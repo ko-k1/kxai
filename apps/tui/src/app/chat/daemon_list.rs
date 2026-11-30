@@ -15,6 +15,13 @@ pub(in crate::app) struct PendingDaemonEdit {
     _task: OwnedTask,
 }
 
+/// A `/permissions` read or revoke the daemon is answering.
+pub(in crate::app) struct PendingPermissions {
+    revoke: bool,
+    rx: tokio::sync::oneshot::Receiver<Result<Option<bool>, String>>,
+    _task: OwnedTask,
+}
+
 pub(in crate::app) struct PendingDaemonList {
     rx: tokio::sync::oneshot::Receiver<
         Result<Option<Vec<koteli_protocol::ConversationSummary>>, String>,
@@ -162,8 +169,65 @@ impl App {
         true
     }
 
+    /// Ask the daemon whether session `id` runs destructive tools unasked,
+    /// revoking that first when `revoke` (`/permissions [reset]`).
+    pub(crate) fn request_session_permissions(&mut self, id: Uuid, revoke: bool) {
+        let Some(endpoint) = self.connection.chat_daemon_endpoint.current() else {
+            self.notify_focused_chat("Cannot read it: not connected to the daemon.");
+            return;
+        };
+        if self.chat.pending_permissions.is_some() {
+            self.notify_focused_chat("Wait for the last /permissions to finish.");
+            return;
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            let _ =
+                tx.send(crate::daemon::session_permissions(endpoint, id.to_string(), revoke).await);
+        });
+        self.chat.pending_permissions = Some(PendingPermissions {
+            revoke,
+            rx,
+            _task: OwnedTask::new(task),
+        });
+    }
+
+    /// Tell the user what the daemon answered to `/permissions`.
+    fn poll_permissions(&mut self) -> bool {
+        let answer = match self
+            .chat
+            .pending_permissions
+            .as_mut()
+            .map(|pending| pending.rx.try_recv())
+        {
+            None | Some(Err(tokio::sync::oneshot::error::TryRecvError::Empty)) => return false,
+            Some(answer) => answer,
+        };
+        let Some(pending) = self.chat.pending_permissions.take() else {
+            return false;
+        };
+        let Ok(answer) = answer else {
+            return true;
+        };
+        let message = match (answer, pending.revoke) {
+            (Ok(Some(true)), _) => "This session runs destructive tools without asking \
+                 (allowed for this session). /permissions reset asks again."
+                .to_owned(),
+            (Ok(_), true) => {
+                "Revoked: this session asks again before each destructive tool.".to_owned()
+            }
+            (Ok(_), false) => "This session asks before each destructive tool.".to_owned(),
+            (Err(error), _) => format!("Cannot read this session's permissions: {error}"),
+        };
+        if let Some(chat) = self.chat_model_mut() {
+            chat.notify_info(message);
+        }
+        true
+    }
+
     pub(crate) fn poll_daemon_conversations(&mut self) -> bool {
         let mut changed = self.poll_daemon_edit();
+        changed |= self.poll_permissions();
         if let Some(pending) = self.chat.pending_daemon_list.as_mut() {
             match pending.rx.try_recv() {
                 Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {}
@@ -284,6 +348,7 @@ mod tests {
             unattended: None,
             size_bytes: 0,
             awaiting: Some("ask_human".into()),
+            destructive_allowed: false,
         }
     }
 

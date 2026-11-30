@@ -3,8 +3,8 @@
 use koteli_application::daemon::{ChatService, ConversationError};
 use koteli_protocol::{
     ConversationCreateParams, ConversationGetParams, ConversationIdParams,
-    ConversationRenameParams, ConversationSendParams, ProtocolErrorCode, RequestEnvelope,
-    ResponseEnvelope,
+    ConversationPermissionsParams, ConversationRenameParams, ConversationSendParams,
+    ProtocolErrorCode, RequestEnvelope, ResponseEnvelope,
 };
 
 use super::chat::session_error_response;
@@ -65,6 +65,20 @@ pub(super) async fn rename(request: &RequestEnvelope, service: &ChatService) -> 
         Err(reply) => return *reply,
     };
     match service.rename_conversation(params).await {
+        Ok(summary) => serialized_response(request.id, summary),
+        Err(error) => conversation_error_response(request.id, &error),
+    }
+}
+
+pub(super) async fn permissions(
+    request: &RequestEnvelope,
+    service: &ChatService,
+) -> ResponseEnvelope {
+    let params: ConversationPermissionsParams = match parse_params_or_reply(request) {
+        Ok(params) => params,
+        Err(reply) => return *reply,
+    };
+    match service.set_conversation_permissions(params).await {
         Ok(summary) => serialized_response(request.id, summary),
         Err(error) => conversation_error_response(request.id, &error),
     }
@@ -177,6 +191,14 @@ mod tests {
             )
             .await,
         );
+        let permitted: ConversationSummary = result(
+            call(
+                &application,
+                RpcMethod::ConversationPermissions,
+                json!({"conversation_id": id, "destructive_allowed": true}),
+            )
+            .await,
+        );
         let listed: ConversationListResult =
             result(call(&application, RpcMethod::ConversationList, json!(null)).await);
         let page: ConversationGetResult = result(
@@ -212,7 +234,12 @@ mod tests {
         );
 
         assert_eq!(renamed.title.as_deref(), Some("Wire"));
+        assert!(permitted.destructive_allowed);
         assert_eq!(listed.conversations.len(), 1);
+        assert!(
+            listed.conversations[0].destructive_allowed,
+            "the list shows it"
+        );
         assert_eq!(listed.conversations[0].message_count, 2);
         assert_eq!(page.offset, 1);
         assert_eq!(page.messages.len(), 1);
@@ -249,6 +276,16 @@ mod tests {
         )
         .await;
 
+        let unknown_permissions = call(
+            &application,
+            RpcMethod::ConversationPermissions,
+            json!({"conversation_id": "never-created", "destructive_allowed": false}),
+        )
+        .await;
+        assert_eq!(
+            unknown_permissions.error_code,
+            Some(ProtocolErrorCode::NotFound)
+        );
         assert_eq!(unknown.error_code, Some(ProtocolErrorCode::NotFound));
         assert!(
             unknown.error.as_deref().unwrap().contains("never-created"),

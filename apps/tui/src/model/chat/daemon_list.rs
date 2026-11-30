@@ -91,6 +91,7 @@ mod tests {
             unattended: None,
             size_bytes: 0,
             awaiting: awaiting.map(str::to_owned),
+            destructive_allowed: false,
         }
     }
 

@@ -109,6 +109,48 @@ pub(crate) async fn edit_daemon_conversation(
     }
 }
 
+/// Whether session `conversation_id` runs destructive tools unasked, after
+/// revoking that when `revoke`.
+///
+/// `Ok(None)` when the daemon keeps no such session: nothing was ever
+/// allowed for it. A daemon that predates `conversation.permissions` cannot
+/// revoke, which is an error rather than a silent no-op.
+pub(crate) async fn session_permissions(
+    endpoint: DaemonEndpoint,
+    conversation_id: String,
+    revoke: bool,
+) -> Result<Option<bool>, String> {
+    let mut client = DaemonClient::connect_endpoint(endpoint)
+        .await
+        .map_err(|error| error.to_string())?;
+    let summary = if revoke {
+        client
+            .conversation_permissions(&conversation_id, false)
+            .await
+    } else {
+        client
+            .conversation_get(koteli_protocol::ConversationGetParams {
+                conversation_id: conversation_id.clone(),
+                offset: 0,
+                limit: Some(0),
+            })
+            .await
+            .map(|page| page.summary)
+    };
+    match summary {
+        Ok(summary) => Ok(Some(summary.destructive_allowed)),
+        Err(ClientError::Daemon {
+            code: Some(ProtocolErrorCode::NotFound),
+            ..
+        }) => Ok(None),
+        Err(ClientError::Daemon {
+            code: Some(ProtocolErrorCode::MethodNotFound),
+            ..
+        }) => Err("this kotelid cannot revoke it; upgrade it".into()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use koteli_protocol::frame as transport;
@@ -148,6 +190,7 @@ mod tests {
             unattended: None,
             size_bytes: 0,
             awaiting: None,
+            destructive_allowed: false,
         }
     }
 

@@ -64,6 +64,11 @@ pub struct ConversationSummary {
     /// `merge_unverified`, or `ask_human`); absent when nothing waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub awaiting: Option<String>,
+    /// "Allow for this session" was answered to a destructive tool's
+    /// confirmation: every turn of the session runs destructive tools
+    /// unasked until `conversation.permissions` revokes it. Absent: asked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub destructive_allowed: bool,
 }
 
 /// `conversation.list` result, most recently updated first.
@@ -104,6 +109,16 @@ pub struct ConversationIdParams {
 pub struct ConversationRenameParams {
     pub conversation_id: String,
     pub title: String,
+}
+
+/// `conversation.permissions` parameters: the session's standing
+/// permissions, as they should be from now on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationPermissionsParams {
+    pub conversation_id: String,
+    /// `false` revokes an "allow for this session": the next destructive
+    /// tool call asks again.
+    pub destructive_allowed: bool,
 }
 
 /// `conversation.delete` result.
@@ -229,6 +244,44 @@ pub struct ConversationCompactResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `destructive_allowed` is absent from an older daemon's summary and
+    /// reads as asked; it is written only when set, under that name.
+    #[test]
+    fn a_summary_names_a_kept_allow_only_when_there_is_one() {
+        let older: ConversationSummary = serde_json::from_value(serde_json::json!({
+            "conversation_id": "c1", "created_at": "", "updated_at": "", "message_count": 0
+        }))
+        .unwrap();
+        assert!(!older.destructive_allowed);
+        assert!(
+            serde_json::to_value(&older)
+                .unwrap()
+                .get("destructive_allowed")
+                .is_none()
+        );
+
+        let allowed = ConversationSummary {
+            destructive_allowed: true,
+            ..older
+        };
+        assert_eq!(
+            serde_json::to_value(&allowed).unwrap()["destructive_allowed"],
+            serde_json::json!(true)
+        );
+        let params: ConversationPermissionsParams = serde_json::from_value(serde_json::json!({
+            "conversation_id": "c1", "destructive_allowed": false
+        }))
+        .unwrap();
+        assert!(!params.destructive_allowed);
+        assert!(
+            serde_json::from_value::<ConversationPermissionsParams>(
+                serde_json::json!({"conversation_id": "c1"})
+            )
+            .is_err(),
+            "a revoke must say what it sets"
+        );
+    }
 
     #[test]
     fn a_send_carries_no_history_and_defaults_what_it_omits() {

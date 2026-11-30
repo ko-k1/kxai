@@ -572,9 +572,13 @@ narrows it, `Ctrl+R` or `↑` steps to an older match and `↓` to a newer one,
 composer unsent. `Ctrl+W`, `Ctrl+B`,
 `Ctrl+F`, and `Ctrl+H/J/K/L` keep their workspace meaning (close tab,
 sidebar, find, focus).
-Names for features koteli lacks (`/btw`, `/plugins`, `/mcp`,
-`/permissions`, `/approvals`, `/memory`, `/login`, `/logout`) answer with a
-notice naming koteli's way instead of an unknown command. `/status` shows the
+Names for features koteli lacks (`/btw`, `/plugins`, `/mcp`, `/memory`,
+`/login`, `/logout`) answer with a notice naming koteli's way instead of an
+unknown command. `/permissions` (alias `/approvals`) says whether the session
+runs destructive tools unasked — an earlier `This session` answer to a
+confirmation, kept with the session in the daemon — and `/permissions reset`
+revokes it (`conversation.permissions`), so the next destructive tool asks
+again. `/status` shows the
 chat's agent, model, project, session, daemon connection, and token spend.
 `/models` opens a pane listing the agent's own model, then each daemon
 profile by name with its model and declared thinking levels (I-043):
@@ -673,8 +677,9 @@ or the remote's advice), never as an error banner.
   (`chat_session.attach`), re-attaching up to three times after a lost
   connection. The transcript shows streamed text with fenced code blocks,
   collapsible reasoning, tool-call cards with bounded output (20,000 chars,
-  50 progress lines), and approval cards (allow once, allow for the session,
-  deny) answered with `chat_agent.confirm`. The `Transcript` event's messages
+  50 progress lines), and approval cards (allow once, allow for this session —
+  kept by the daemon for every later turn of the session — deny) answered
+  with `chat_agent.confirm`. The `Transcript` event's messages
   become the next turn's history; a failed turn the daemon marks safe offers
   Retry. Stop (`Esc`) cancels with `chat_session.cancel`. Turns keep running in
   background conversations; the sidebar marks running, approval-needed, and failed
