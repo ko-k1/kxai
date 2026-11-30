@@ -172,3 +172,8 @@ renames (S3b, S3c). No new dependency, no security-boundary change.
   two-record backup, a turn rewrote a record as v2 with `session_id`, a second
   start did nothing, and the old build then listed no sessions (the downgrade
   the guide covers). Next: S3d, the Rust names.
+- 2026-11-30 — S3d built on `feat-session-rust-names`: the Session* types
+  speak `session.*`; `session_wire` says per method which shape a Rust type
+  speaks. Live across versions (new/old daemon x new/old client): ask, list,
+  and resume all worked; the old `conversation.list` kept its shape. Next:
+  S3e, the docs vocabulary.
