@@ -738,6 +738,22 @@ use a new login. A profile in `agents.toml` that names a provider but no key
 or base URL takes them from the login too, after the provider's environment
 variables. Keys are masked in the event journal like any configured key.
 
+### Listing models
+
+`koteli-cli models` (the `model.list` request) lists every model the usable
+providers serve as `provider/model`, the daemon's own provider marked `*`
+(I-082 S7). A provider is usable when it is the offline `mock`, the daemon's
+provider, one you logged in to, or a preset whose key is in the daemon's
+environment. The daemon asks each provider's own list at once
+(`GET {base}/models` for OpenAI-compatible servers, `/v1/models` for
+Anthropic, `/v1beta/models` for Gemini), each within 10 s, and reuses an
+answer for 10 minutes unless `--refresh` asks again. A provider that cannot
+be asked still lists the models koteli knows for it (the daemon's configured
+model, the preset's default) with the reason, which never holds a URL or a
+key. Logins are read at each request, so a new login is listed without a
+restart; using it for a turn still needs one until a conversation picks its
+own model (S9).
+
 ## Validation
 
 Configuration resolution rejects:

@@ -10,6 +10,7 @@ pub(crate) mod ids;
 pub mod init;
 pub mod login;
 pub mod memory;
+pub mod models;
 pub mod peer;
 pub mod remote;
 pub mod session;

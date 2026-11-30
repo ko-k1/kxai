@@ -43,6 +43,8 @@ pub enum RpcMethod {
     /// Explain an entity, file, or task by the causes the world keeps
     /// (I-079).
     WorldWhy,
+    /// List the models each usable provider serves (I-082 S7).
+    ModelList,
     /// List active agents.
     ListAgents,
     /// Stop an active agent.
@@ -174,6 +176,7 @@ impl RpcMethod {
             Self::WorldStatus => "world.status",
             Self::WorldEntity => "world.entity",
             Self::WorldWhy => "world.why",
+            Self::ModelList => "model.list",
             Self::ListAgents => "list_agents",
             Self::KillAgent => "kill_agent",
             Self::AgentSteer => "agent.steer",
@@ -278,6 +281,7 @@ impl FromStr for RpcMethod {
             "world.status" => Ok(Self::WorldStatus),
             "world.entity" => Ok(Self::WorldEntity),
             "world.why" => Ok(Self::WorldWhy),
+            "model.list" => Ok(Self::ModelList),
             "list_agents" => Ok(Self::ListAgents),
             "kill_agent" => Ok(Self::KillAgent),
             "agent.steer" => Ok(Self::AgentSteer),
@@ -358,6 +362,7 @@ mod tests {
             RpcMethod::WorldStatus,
             RpcMethod::WorldEntity,
             RpcMethod::WorldWhy,
+            RpcMethod::ModelList,
             RpcMethod::ListAgents,
             RpcMethod::KillAgent,
             RpcMethod::AgentSteer,

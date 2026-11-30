@@ -7,6 +7,7 @@ mod config_sources;
 mod error;
 mod events;
 mod graph;
+mod models;
 mod provider_health;
 mod resume_at_start;
 mod state;
@@ -39,6 +40,7 @@ pub use config_sources::{
 pub use error::DaemonApplicationError;
 pub use events::{CursorEvent, EventService, EventServiceError, EventStream, EventStreamFilter};
 pub use graph::GraphService;
+pub use models::{DaemonProvider, MODEL_LIST_TTL, ModelCatalogService};
 pub use provider_health::ProviderHealth;
 pub(crate) use provider_health::{now_rfc3339, record_outcome};
 pub use state::StateRoot;

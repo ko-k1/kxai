@@ -28,6 +28,11 @@ None.
 
 ### I-082 S6–S10: log in to a provider, pick any model
 
+#### T-340: I-082 S7 — list every usable provider's models
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure (provider model lists), protocol (`model.list`), application (model catalog service), client, cli (`models`, linked test), docs (configuration, interaction model)
+- **Desc**: `model.list` lists the offline `mock`, the daemon's provider, logins, and presets keyed in the environment, each asked for its own list at once (10 s each, cached 10 minutes, `refresh` asks again), falling back to the models koteli knows with a reason free of URLs and keys; `koteli-cli models [--provider] [--refresh]` prints them as `provider/model`. One request instead of the plan's separate `provider.list`: each entry already names its source.
+- **Acceptance passed** (2026-11-30): `cargo test -p koteli-cli --test end_to_end a_logged_in_provider_answers_with_its_stored_key` → `1 passed`: `models` lists `stub` with `origin: provider` and the fixture's `["stub","stub-large"]` read with the stored key, plus `mock`; `--provider openai` fails naming `koteli-cli login openai`. Seen failing with the list URL sabotaged (`origin: known`, `the server could not be reached`). Unit tests: provider list shapes and errors (4), the catalog's sources, fallback, cache, and refusal (5), the CLI text and JSON (2), the wire shape (1).
+
 #### T-339: I-082 S6 — connect a provider
 - **Status**: ✅ done | **Priority**: high | **Area**: infrastructure (credential store, key resolution), cli (`login`, `logout`, linked test), docs (configuration)
 - **Desc**: the user's request (2026-11-30) to connect providers like opencode: `koteli-cli login <provider> [--key|--key-stdin] [--base-url]` writes `~/.koteli/credentials.json` (0600 on Unix), `login --list` shows connected providers without keys, `logout <provider>` removes one; a provider's key resolves from the flag, then its env vars, then the store ([plan](../.agents/plans/2026-11-30-connect-and-models.md)).

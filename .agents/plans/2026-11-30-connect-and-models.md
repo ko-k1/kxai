@@ -68,3 +68,4 @@ removed before its replacement exists.
 - 2026-11-30 — plan agreed; S6 started (T-339).
 - 2026-11-30 — the user: "connect instead login like pi": the commands are `login` and `logout` (CLI and TUI), as in pi; API keys and base URLs only, OAuth subscription logins stay out of scope.
 - 2026-11-30 — S6 done (T-339): `credentials.json` store, `koteli-cli login`/`logout`, daemon and profile fill after flags, config, and env; linked test seen failing without the fill; gate passed. Next: S7, the model catalog.
+- 2026-11-30 — S7 done (T-340): one `model.list` request instead of `model.list` plus `provider.list`, since each entry names its source; `koteli-cli models`; linked test seen failing with the list URL sabotaged; the linked harness drops `*_API_KEY` so a developer's keys never reach a real provider. Next: S8, the TUI `/login` and `/models`.

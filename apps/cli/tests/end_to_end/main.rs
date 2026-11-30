@@ -13,7 +13,7 @@ mod harness;
 
 use std::time::Duration;
 
-use fixture_model::ANSWER_PREFIX;
+use fixture_model::{ANSWER_PREFIX, FIXTURE_MODELS};
 use harness::{LOGIN_KEY, Run, Scenario, UTIL_RS};
 
 /// A chat turn or delegation's own bound inside `ask`.
@@ -162,6 +162,55 @@ fn a_logged_in_provider_answers_with_its_stored_key() {
     assert!(
         !scenario.daemon_log().contains(LOGIN_KEY),
         "the daemon logged the stored key"
+    );
+
+    // I-082 S7: the logged-in provider's own list is read with the stored
+    // key, and `mock` is always there.
+    let models = scenario.cli(&["--output", "json", "models"], READ_DEADLINE);
+    assert_eq!(models.code, Some(0), "{models}");
+    let listed = models.json();
+    let stub = listed["providers"]
+        .as_array()
+        .and_then(|providers| providers.iter().find(|p| p["provider"] == "stub"))
+        .unwrap_or_else(|| panic!("stub is not listed: {listed}"));
+    assert_eq!(stub["origin"], "provider", "{listed}");
+    assert_eq!(
+        stub["models"],
+        serde_json::json!(FIXTURE_MODELS),
+        "{listed}"
+    );
+    assert!(
+        listed["providers"]
+            .as_array()
+            .is_some_and(|providers| providers.iter().any(|p| p["provider"] == "mock")),
+        "mock is not listed: {listed}"
+    );
+    assert!(
+        scenario
+            .model
+            .seen()
+            .iter()
+            .any(|line| line == "model list"),
+        "the fixture was never asked for its models: {:?}",
+        scenario.model.seen()
+    );
+    let text = scenario.cli(&["models", "--provider", "stub"], READ_DEADLINE);
+    assert_eq!(text.code, Some(0), "{text}");
+    assert!(text.stdout.contains("stub/stub-large"), "{text}");
+    let unknown = scenario.cli(&["models", "--provider", "openai"], READ_DEADLINE);
+    assert_ne!(
+        unknown.code,
+        Some(0),
+        "an unusable provider listed\n{unknown}"
+    );
+    assert!(
+        unknown.stderr.contains("koteli-cli login openai"),
+        "{unknown}"
+    );
+    let keys = scenario.model.keys_seen();
+    assert!(
+        keys.iter().all(|key| key == LOGIN_KEY),
+        "a request did not carry the stored key: {keys:?}"
     );
 
     let logout = scenario.cli(&["logout", "stub"], READ_DEADLINE);

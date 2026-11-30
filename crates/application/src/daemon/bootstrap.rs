@@ -785,7 +785,17 @@ pub async fn bootstrap_daemon_runtime(
         },
         chat,
     );
-    let application = application.with_event_journal(event_journal.clone());
+    let application = application
+        .with_event_journal(event_journal.clone())
+        .with_model_catalog(super::ModelCatalogService::new(
+            super::DaemonProvider {
+                provider: config.llm_provider.clone(),
+                model: config.llm_model.clone(),
+                api_key: config.llm_api_key.clone(),
+                base_url: config.llm_base_url.clone(),
+            },
+            config.execution_home.clone(),
+        ));
     let application = match memory {
         Some(memory) => application.with_memory(memory),
         None => application,

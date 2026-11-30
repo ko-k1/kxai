@@ -22,6 +22,9 @@ use std::thread::JoinHandle;
 
 use serde_json::{Value, json};
 
+/// The models `GET /models` lists, as an OpenAI-compatible server does.
+pub const FIXTURE_MODELS: [&str; 2] = ["stub", "stub-large"];
+
 /// What a chat turn without `TARGETS:` answers, before the user's message.
 pub const ANSWER_PREFIX: &str = "fixture answer to: ";
 
@@ -105,10 +108,18 @@ fn serve(
     seen: &Mutex<Vec<String>>,
     keys: &Mutex<Vec<String>>,
 ) {
-    let Some((request, key)) = read_request(&stream) else {
+    let Some((incoming, key)) = read_request(&stream) else {
         return;
     };
     keys.lock().expect("fixture key log").push(key);
+    let request = match incoming {
+        Incoming::Chat(request) => request,
+        Incoming::ModelList => {
+            seen.lock().expect("fixture log").push("model list".into());
+            let _sent = write_model_list(stream);
+            return;
+        }
+    };
     let (answer, line) = decide(&request, edit);
     seen.lock().expect("fixture log").push(line);
     // A broken pipe only means the daemon gave up on this call; the test's
@@ -116,11 +127,26 @@ fn serve(
     let _sent = write_answer(stream, &request, &answer);
 }
 
-/// The request's JSON body and its bearer key (`""` without one).
-fn read_request(stream: &TcpStream) -> Option<(Value, String)> {
+/// What the daemon asked.
+enum Incoming {
+    /// A chat completion, with its JSON body.
+    Chat(Value),
+    /// `GET …/models`.
+    ModelList,
+}
+
+/// The request and its bearer key (`""` without one).
+fn read_request(stream: &TcpStream) -> Option<(Incoming, String)> {
     let mut reader = BufReader::new(stream);
     let mut length = 0usize;
     let mut key = String::new();
+    let mut request_line = String::new();
+    reader.read_line(&mut request_line).ok()?;
+    let lists_models = request_line.starts_with("GET ")
+        && request_line
+            .split_whitespace()
+            .nth(1)
+            .is_some_and(|path| path.trim_end_matches('/').ends_with("/models"));
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line).ok()? == 0 {
@@ -141,9 +167,26 @@ fn read_request(stream: &TcpStream) -> Option<(Value, String)> {
             key = value.trim().trim_start_matches("Bearer ").to_owned();
         }
     }
+    if lists_models {
+        return Some((Incoming::ModelList, key));
+    }
     let mut body = vec![0; length];
     reader.read_exact(&mut body).ok()?;
-    Some((serde_json::from_slice(&body).ok()?, key))
+    Some((Incoming::Chat(serde_json::from_slice(&body).ok()?), key))
+}
+
+fn write_model_list(mut stream: TcpStream) -> std::io::Result<()> {
+    let data: Vec<Value> = FIXTURE_MODELS
+        .iter()
+        .map(|id| json!({"id": id, "object": "model"}))
+        .collect();
+    let body = json!({"object": "list", "data": data}).to_string();
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )?;
+    stream.flush()
 }
 
 /// The model's answer: text content and `(tool, arguments)` calls.

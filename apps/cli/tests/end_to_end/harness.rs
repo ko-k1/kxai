@@ -345,6 +345,15 @@ fn isolate(command: &mut Command, home: &Path) {
             command.env(name, value);
         }
     }
+    // WHY: a provider key in the developer's environment would make the
+    // daemon list (and call) that real provider; a linked test reaches only
+    // its fixture model.
+    for (name, _) in std::env::vars_os() {
+        let name = name.to_string_lossy();
+        if name.ends_with("_API_KEY") || name == "LM_API_TOKEN" {
+            command.env_remove(name.as_ref());
+        }
+    }
     command
         .env("HOME", home)
         .env("USERPROFILE", home)

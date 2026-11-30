@@ -13,7 +13,7 @@ use koteli_shared::id::{AgentId, TaskId};
 use crate::error::{CliError, CliResult};
 
 use super::{
-    AgentGateway, AuditGateway, ChatAgentGateway, EventGateway, EventSubscription,
+    AgentGateway, AuditGateway, ChatAgentGateway, EventGateway, EventSubscription, ModelGateway,
     SessionTaskGateway, StatusGateway, TaskGateway,
 };
 
@@ -509,6 +509,19 @@ impl super::MemoryGateway for DaemonGateway {
     ) -> CliResult<koteli_protocol::MemoryListResult> {
         self.client
             .list_memory(file)
+            .await
+            .map_err(map_request_error)
+    }
+}
+
+#[async_trait]
+impl ModelGateway for DaemonGateway {
+    async fn list_models(
+        &mut self,
+        params: koteli_protocol::ModelListParams,
+    ) -> CliResult<koteli_protocol::ModelListResult> {
+        self.client
+            .list_models(params)
             .await
             .map_err(map_request_error)
     }
