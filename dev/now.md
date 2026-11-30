@@ -45,7 +45,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S8a | TUI `/models` filters every model by typing, grouped by provider, recent first; `/model <provider/model>`; seen in the pty check. | T-342 | done |
 | S8b | TUI `/login` and `/logout` panes, sharing `koteli-cli login`'s rules; seen in the pty check. | T-343 | done |
 | S8c | The GUI's `/model` completes from `model.list` and sets the session's model. | T-344 | done |
-| S10 | `llm_*` keys leave `koteli.toml` (the user chose removal), with a migration guide and CHANGELOG entry. | to create | pending |
+| S10 | `llm_*` keys leave `koteli.toml` (refused with the way to move them), the daemon starts on the model chosen last; migration guide and CHANGELOG entry. | T-345 | done |
 
 ## Last closed
 

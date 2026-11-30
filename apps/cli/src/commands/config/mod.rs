@@ -167,7 +167,7 @@ mod tests {
         let shared = PathBuf::from("/p/.koteli/koteli.toml");
         LayeredDaemonFile {
             config: DaemonFileConfig {
-                llm_provider: Some("openai".into()),
+                default_agent: Some("openai".into()),
                 workers: Some(4),
                 ..DaemonFileConfig::default()
             },
@@ -189,7 +189,7 @@ mod tests {
                 },
             ],
             sources: [
-                ("llm_provider".to_owned(), ConfigLevel::Home),
+                ("default_agent".to_owned(), ConfigLevel::Home),
                 ("workers".to_owned(), ConfigLevel::Project),
                 ("validation".to_owned(), ConfigLevel::Home),
             ]
@@ -230,8 +230,8 @@ mod tests {
                 })
         };
         assert_eq!(
-            row("llm_provider"),
-            Some(vec!["llm_provider", "openai", "home"])
+            row("default_agent"),
+            Some(vec!["default_agent", "openai", "home"])
         );
         assert_eq!(row("workers"), Some(vec!["workers", "4", "project"]));
         assert_eq!(row("validation"), Some(vec!["validation", "(set)", "home"]));
@@ -260,17 +260,16 @@ mod tests {
         assert_eq!(json["files"][2]["level"], "local");
         assert_eq!(json["files"][2]["exists"], false);
         assert_eq!(json["sources"]["workers"], "project");
-        assert_eq!(json["sources"]["llm_provider"], "home");
+        assert_eq!(json["sources"]["default_agent"], "home");
         assert_eq!(json["ignored"][0]["key"], "allow_destructive");
         assert_eq!(json["ignored"][0]["reason"], "shared_file_may_not_relax");
         assert_eq!(json["ignored"][1]["reason"], "daemon_reads_home_only");
     }
 
     #[test]
-    fn config_rendering_redacts_api_key() {
+    fn config_rendering_names_no_model_keys() {
         let config = DaemonFileConfig {
-            llm_provider: Some("openai".into()),
-            llm_api_key: Some("secret-value".into()),
+            default_agent: Some("openai".into()),
             repo_path: Some(Path::new("repo").into()),
             ..DaemonFileConfig::default()
         };
@@ -278,11 +277,9 @@ mod tests {
         let output = render::render_config(&config, &Default::default());
 
         assert!(output.contains("openai"));
-        assert!(output.contains("<redacted>"));
-        assert!(!output.contains("secret-value"));
+        assert!(!output.contains("llm_provider") && !output.contains("llm_api_key"));
         let json = render::config_json(&config);
-        assert_eq!(json["llm_api_key"], "<redacted>");
-        assert!(!json.to_string().contains("secret-value"));
+        assert_eq!(json["llm_api_key"], serde_json::Value::Null);
     }
 
     #[test]
@@ -296,9 +293,9 @@ mod tests {
         let json = render::config_json(&config);
 
         assert!(text.contains("workers"));
-        assert!(!text.contains("llm_provider"));
+        assert!(!text.contains("default_agent"));
         assert_eq!(json["workers"], 4);
-        assert_eq!(json["llm_provider"], serde_json::Value::Null);
+        assert_eq!(json["default_agent"], serde_json::Value::Null);
     }
 
     #[test]

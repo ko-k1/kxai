@@ -140,8 +140,11 @@ fn interactive_commands_reject_json_explicitly() {
 #[test]
 fn self_contained_chat_bootstraps_and_exits_cleanly_on_eof() {
     let directory = tempfile::tempdir().unwrap();
+    // WHY an isolated home: the developer's own `~/.koteli` must not decide
+    // the outcome, nor be seeded by the run.
     let output = binary()
-        .current_dir(directory.path())
+        .envs(isolated_home(directory.path()))
+        .current_dir(workspace_dir(directory.path()))
         .args(["chat", "--provider", "mock", "--root", "."])
         .output()
         .unwrap();
@@ -153,8 +156,11 @@ fn self_contained_chat_bootstraps_and_exits_cleanly_on_eof() {
 #[test]
 fn self_contained_config_validation_uses_invalid_input_exit() {
     let directory = tempfile::tempdir().unwrap();
+    // WHY an isolated home: the developer's own `~/.koteli` must not decide
+    // the outcome, nor be seeded by the run.
     let output = binary()
-        .current_dir(directory.path())
+        .envs(isolated_home(directory.path()))
+        .current_dir(workspace_dir(directory.path()))
         .args(["chat", "--provider", "mock", "--workers", "0"])
         .stdin(std::process::Stdio::null())
         .output()

@@ -75,17 +75,12 @@ fn config_fields(config: &DaemonFileConfig) -> Vec<ConfigField> {
     let mut fields = Vec::with_capacity(16);
     push(&mut fields, "port", config.port);
     push(&mut fields, "workers", config.workers);
-    push(&mut fields, "llm_provider", config.llm_provider.as_deref());
-    // WHY: the API key never leaves this module unredacted.
-    push_mapped(
-        &mut fields,
-        "llm_api_key",
-        config.llm_api_key.as_ref(),
-        |_| ("<redacted>".to_owned(), serde_json::json!("<redacted>")),
-    );
-    push(&mut fields, "llm_model", config.llm_model.as_deref());
-    push(&mut fields, "llm_base_url", config.llm_base_url.as_deref());
     push(&mut fields, "llm_temperature", config.llm_temperature);
+    push(
+        &mut fields,
+        "default_agent",
+        config.default_agent.as_deref(),
+    );
     push(&mut fields, "context_window", config.context_window);
     push(&mut fields, "auto_compact", config.auto_compact);
     push(

@@ -343,10 +343,6 @@ pub const DEFAULT_COLD_TIMEOUT_SECS: u64 = 900;
 pub struct DaemonFileConfig {
     pub port: Option<u16>,
     pub workers: Option<usize>,
-    pub llm_provider: Option<String>,
-    pub llm_api_key: Option<String>,
-    pub llm_model: Option<String>,
-    pub llm_base_url: Option<String>,
     pub llm_temperature: Option<f64>,
     pub context_window: Option<u64>,
     pub auto_compact: Option<bool>,
@@ -403,13 +399,6 @@ impl fmt::Debug for DaemonFileConfig {
             .debug_struct("DaemonFileConfig")
             .field("port", &self.port)
             .field("workers", &self.workers)
-            .field("llm_provider", &self.llm_provider)
-            .field(
-                "llm_api_key",
-                &self.llm_api_key.as_ref().map(|_| "<redacted>"),
-            )
-            .field("llm_model", &self.llm_model)
-            .field("llm_base_url", &self.llm_base_url)
             .field("llm_temperature", &self.llm_temperature)
             .field("context_window", &self.context_window)
             .field("auto_compact", &self.auto_compact)
@@ -671,9 +660,45 @@ pub fn load_daemon_config(
     }
 
     let file_config = load_user_daemon_file()?;
+    let provider_flag = overrides.llm_provider.is_some();
     let mut config = resolve_daemon_config(overrides, file_config, project_root)?;
+    if !provider_flag && let Some(home) = config_dir::home() {
+        apply_remembered_model(&mut config, super::DefaultModel::in_home(&home).load());
+    }
     apply_logged_in_provider(&mut config, &provider::CredentialStore::load_user()?);
     Ok(config)
+}
+
+/// Run the daemon on the model last chosen (`/models`, `ask --model`) when
+/// no `--llm-provider` named one (I-082 S10): its key comes from the
+/// provider's environment, then the login ([`apply_logged_in_provider`]).
+///
+/// WHY a warning for an unreadable choice: it loses a preference, not the
+/// daemon, which then runs on `mock` and says so in its status.
+pub fn apply_remembered_model(
+    config: &mut ResolvedDaemonConfig,
+    remembered: Result<Option<String>, String>,
+) {
+    let model = match remembered {
+        Ok(Some(model)) => model,
+        Ok(None) => return,
+        Err(error) => {
+            tracing::warn!(%error, "the last chosen model is unreadable; the daemon runs on mock");
+            return;
+        }
+    };
+    let Some((provider_name, model_id)) = koteli_protocol::split_model_id(&model) else {
+        tracing::warn!(%model, "the last chosen model is not provider/model; the daemon runs on mock");
+        return;
+    };
+    config.llm_provider = provider_name.to_owned();
+    config.llm_model = Some(model_id.to_owned());
+    config.llm_api_key = provider::resolve_api_key(provider_name, None).or_else(|| {
+        std::env::var("KOTELI_LLM_API_KEY")
+            .ok()
+            .filter(|key| !key.trim().is_empty())
+    });
+    config.llm_base_url = None;
 }
 
 /// Fill what the daemon's provider still lacks from `koteli-cli login`.
@@ -755,6 +780,7 @@ fn merge_config_files(
                 path: path.clone(),
                 source: Box::new(source),
             })?;
+        refuse_moved_keys(&path, &table)?;
         merged.extend(table);
     }
 
@@ -764,6 +790,34 @@ fn merge_config_files(
             path: unknown_key_path,
             source: Box::new(source),
         })
+}
+
+/// The `koteli.toml` keys that chose the model before I-082 S10.
+pub(crate) const MOVED_MODEL_KEYS: [&str; 4] =
+    ["llm_provider", "llm_model", "llm_api_key", "llm_base_url"];
+
+/// Refuse a file that still sets a model key, naming what replaced it.
+///
+/// WHY not serde's "unknown field": the key was valid until this release,
+/// and the user needs the way to move it, not a hint at a typo (I-082 S10,
+/// the user's choice to remove the keys rather than keep them).
+pub(crate) fn refuse_moved_keys(
+    path: &Path,
+    table: &toml::value::Table,
+) -> Result<(), DaemonConfigError> {
+    let found: Vec<&str> = MOVED_MODEL_KEYS
+        .into_iter()
+        .filter(|key| table.contains_key(*key))
+        .collect();
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(DaemonConfigError::Invalid(format!(
+        "{}: {} no longer choose the model in koteli.toml. Log in with `koteli-cli login <provider> --key - [--base-url <url>]` (or /login in the TUI), pick a model with /models or `koteli-cli ask --model <provider>/<model>`, and remove {} from this file (see docs/migrations/2026-12-models-leave-koteli-toml.md)",
+        path.display(),
+        found.join(", "),
+        if found.len() == 1 { "it" } else { "them" }
+    )))
 }
 
 pub fn resolve_daemon_config(
@@ -787,14 +841,15 @@ pub fn resolve_daemon_config(
         ));
     }
 
+    // WHY flags only: since I-082 S10 the file names no model; the daemon's
+    // own model is a flag, else the last one chosen (`load_daemon_config`).
     let llm_provider = non_empty(
         overrides
             .llm_provider
-            .or(file.llm_provider)
             .unwrap_or_else(|| DEFAULT_PROVIDER.into()),
         "llm_provider",
     )?;
-    let configured_api_key = overrides.llm_api_key.or(file.llm_api_key);
+    let configured_api_key = overrides.llm_api_key;
     let llm_api_key = provider::resolve_api_key(&llm_provider, configured_api_key).or_else(|| {
         std::env::var("KOTELI_LLM_API_KEY")
             .ok()
@@ -913,8 +968,8 @@ pub fn resolve_daemon_config(
         repo_path,
         llm_provider,
         llm_api_key,
-        llm_model: overrides.llm_model.or(file.llm_model),
-        llm_base_url: overrides.llm_base_url.or(file.llm_base_url),
+        llm_model: overrides.llm_model,
+        llm_base_url: overrides.llm_base_url,
         llm_temperature,
         context_window,
         auto_compact: file.auto_compact.unwrap_or(true),
@@ -1283,8 +1338,6 @@ mod tests {
             DaemonFileConfig {
                 port: Some(5000),
                 workers: Some(9),
-                llm_provider: Some("openai".into()),
-                llm_model: Some("file".into()),
                 ..DaemonFileConfig::default()
             },
             PathBuf::from("project"),
@@ -1306,7 +1359,10 @@ mod tests {
         fs::create_dir_all(root.join(".koteli")).unwrap();
         fs::write(root.join(".koteli/koteli.toml"), "workers = [broken").unwrap();
 
-        let error = load_daemon_file(&root).unwrap_err();
+        // WHY this file alone: `load_daemon_file` also reads the developer's
+        // own `~/.koteli`, which a hermetic test must not depend on.
+        let path = root.join(".koteli/koteli.toml");
+        let error = merge_config_files(vec![path.clone()], path).unwrap_err();
 
         assert!(matches!(error, DaemonConfigError::Parse { .. }));
         fs::remove_dir_all(root).unwrap();
@@ -1321,7 +1377,10 @@ mod tests {
         fs::create_dir_all(root.join(".koteli")).unwrap();
         fs::write(root.join(".koteli/koteli.toml"), "future_setting = true").unwrap();
 
-        let error = load_daemon_file(&root).unwrap_err();
+        // WHY this file alone: `load_daemon_file` also reads the developer's
+        // own `~/.koteli`, which a hermetic test must not depend on.
+        let path = root.join(".koteli/koteli.toml");
+        let error = merge_config_files(vec![path.clone()], path).unwrap_err();
 
         assert!(matches!(error, DaemonConfigError::Parse { .. }));
         fs::remove_dir_all(root).unwrap();
@@ -1975,17 +2034,69 @@ keep = true"
         assert!(rendered.contains("<redacted>"));
     }
 
+    /// I-082 S10: a file that still sets a model key is refused, naming the
+    /// keys and how to move them; a file without one loads.
     #[test]
-    fn file_config_debug_output_redacts_api_keys() {
-        let config = DaemonFileConfig {
-            llm_api_key: Some("file-secret".into()),
-            ..DaemonFileConfig::default()
+    fn a_model_key_in_koteli_toml_is_refused_with_the_way_to_move_it() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("koteli.toml");
+        fs::write(
+            &path,
+            "workers = 2\nllm_provider = \"kilo\"\nllm_api_key = \"k\"\n",
+        )
+        .unwrap();
+
+        let Err(DaemonConfigError::Invalid(message)) =
+            merge_config_files(vec![path.clone()], path.clone())
+        else {
+            panic!("expected the moved keys to be refused");
         };
+        assert!(message.contains("llm_provider, llm_api_key"), "{message}");
+        assert!(message.contains("koteli-cli login"), "{message}");
+        assert!(
+            message.contains("2026-12-models-leave-koteli-toml.md"),
+            "{message}"
+        );
+        assert!(
+            !message.contains("\"k\""),
+            "the key's value is never repeated"
+        );
 
-        let rendered = format!("{config:?}");
+        fs::write(&path, "workers = 2\n").unwrap();
+        assert_eq!(
+            merge_config_files(vec![path.clone()], path)
+                .unwrap()
+                .workers,
+            Some(2)
+        );
+    }
 
-        assert!(!rendered.contains("file-secret"));
-        assert!(rendered.contains("<redacted>"));
+    /// I-082 S10: with no `--llm-provider`, the daemon runs on the model
+    /// chosen last; an unreadable choice leaves it on mock.
+    #[test]
+    fn the_daemon_runs_on_the_model_chosen_last() {
+        let resolve = || {
+            resolve_daemon_config(
+                DaemonConfigOverrides::default(),
+                DaemonFileConfig::default(),
+                PathBuf::from("project"),
+            )
+            .unwrap()
+        };
+        let mut config = resolve();
+        apply_remembered_model(&mut config, Ok(Some("kilo/nvidia/nemotron:free".into())));
+        assert_eq!(config.llm_provider, "kilo");
+        assert_eq!(config.llm_model.as_deref(), Some("nvidia/nemotron:free"));
+
+        for unusable in [
+            Ok(None),
+            Err("broken".to_owned()),
+            Ok(Some("no-slash".into())),
+        ] {
+            let mut config = resolve();
+            apply_remembered_model(&mut config, unusable);
+            assert_eq!(config.llm_provider, DEFAULT_PROVIDER);
+        }
     }
 
     #[test]

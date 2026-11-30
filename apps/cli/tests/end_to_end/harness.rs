@@ -90,6 +90,9 @@ enum Wiring {
     /// `koteli-cli login` stored the key and base URL; the daemon runs on
     /// `mock`, so only a turn that names the fixture's model reaches it.
     LoginOnMock,
+    /// `koteli-cli login`, and `stub/stub-large` kept as the last model
+    /// chosen; the daemon starts with no model flags (I-082 S10).
+    Remembered,
 }
 
 impl Scenario {
@@ -103,6 +106,12 @@ impl Scenario {
     /// line names only the provider and model.
     pub fn logged_in(edit: WorkerEdit) -> Self {
         Self::launch(edit, Wiring::Login)
+    }
+
+    /// The daemon starts with no model flags after a login and a kept
+    /// choice of `stub/stub-large`, as a user's daemon restarts.
+    pub fn remembered_model(edit: WorkerEdit) -> Self {
+        Self::launch(edit, Wiring::Remembered)
     }
 
     /// As [`Self::logged_in`], with the daemon left on `mock`.
@@ -154,8 +163,20 @@ impl Scenario {
         .expect("agents.toml");
         }
 
-        if matches!(wiring, Wiring::Login | Wiring::LoginOnMock) {
+        if matches!(
+            wiring,
+            Wiring::Login | Wiring::LoginOnMock | Wiring::Remembered
+        ) {
             login(&home, &model.base_url());
+        }
+        if wiring == Wiring::Remembered {
+            let runtime = home.join(".koteli").join("runtime");
+            std::fs::create_dir_all(&runtime).expect("runtime directory");
+            std::fs::write(
+                runtime.join("model.json"),
+                r#"{"version":1,"model":"stub/stub-large"}"#,
+            )
+            .expect("model.json");
         }
         let daemon = spawn_daemon(root.path(), &daemon_model_args(wiring, &model));
         let mut scenario = Self {
@@ -299,7 +320,7 @@ fn daemon_model_args(wiring: Wiring, model: &FixtureModel) -> Vec<String> {
         Wiring::Login => ["--llm-provider", "stub", "--llm-model", "stub"]
             .map(String::from)
             .to_vec(),
-        Wiring::None | Wiring::LoginOnMock => Vec::new(),
+        Wiring::None | Wiring::LoginOnMock | Wiring::Remembered => Vec::new(),
     }
 }
 
