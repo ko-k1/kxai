@@ -176,14 +176,14 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `chat_session.resolve` | conversation UUID | newest provider stream |
 | `chat_session.cancel` | conversation ID | `cancelled` |
 | `chat_agent.start` | conversation, root, history, profile, `unattended?` | opaque session ID; the daemon runs the agent turn; `history` replaces the stored conversation (an import, kept for one migration release, [ADR-0015](../adr/0015-daemon-owned-conversations.md)); `unattended` sets the conversation's mode from this turn on, as on `conversation.send` (an older daemon ignores it) |
-| `conversation.create` | `title?`, `unattended?` | `ConversationSummary` of a new, empty conversation |
+| `conversation.create` | `title?`, `unattended?` | `SessionSummary` of a new, empty conversation |
 | `conversation.list` | — | `conversations` (most recently updated first: id, title, times, `message_count`, `last_outcome`, `retry_available`, `unattended`, `size_bytes`, `awaiting`, the prompt a running turn waits on, and `destructive_allowed`, set while the session keeps an "allow for this session"), `unreadable` records with why |
 | `conversation.get` | `conversation_id`, `offset?`, `limit?` (at most 500) | `summary`, a page of `messages`, `offset`, the stored `failed_turn` |
 | `conversation.send` | `conversation_id`, root, this turn's `messages` or `retry: true`, profile choices (absent: the stored ones), `unattended?` (the mode from this turn on) | opaque session ID; the daemon supplies the history; `NotFound` for an unknown conversation, `Conflict` while a turn runs |
 | `conversation.compact` | `conversation_id`, optional `target_tokens` (keep about this much after the cut), `context_window` (sizes the summary), `expected_message_count` | the new `summary`, `removed_messages` (from the start; 0 when nothing was compacted), `summary_text`, `method` (`llm` or `local_fallback`), `reason` when nothing was compacted, `token_usage`, `telemetry`; `Conflict` while a turn runs or when the stored count differs |
-| `conversation.rename` | `conversation_id`, `title` | `ConversationSummary` |
+| `conversation.rename` | `conversation_id`, `title` | `SessionSummary` |
 | `conversation.delete` | `conversation_id` | `deleted`; `Conflict` while a turn runs |
-| `conversation.permissions` | `conversation_id`, `destructive_allowed` (`false` revokes an "allow for this session") | `ConversationSummary`; the session's next turn starts with it; `NotFound` for an unknown session |
+| `conversation.permissions` | `conversation_id`, `destructive_allowed` (`false` revokes an "allow for this session") | `SessionSummary`; the session's next turn starts with it; `NotFound` for an unknown session |
 | `chat_agent.confirm` | session ID, confirmation ID, action | `delivered` |
 | `chat_agent.input` | conversation ID, call ID, one line of `input` for a running interactive `bash` call | `delivered`; false when the call already ended |
 | `session.create` | `title?`, `unattended?` | the new session's summary, named by `session_id` |

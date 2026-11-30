@@ -11,15 +11,14 @@ use koteli_protocol::{
     ChatCompletionResult, ChatConfirmationAction, ChatSessionAttachParams, ChatSessionCancelParams,
     ChatSessionCancelledResult, ChatSessionDeltaFrame, ChatSessionIdParams,
     ChatSessionResolveParams, ChatSessionResolveResult, ChatSessionResult, ChatSessionStartResult,
-    ChatStreamDelta, ClientToken, ConversationCompactParams, ConversationCompactResult,
-    ConversationDeletedResult, ConversationGetParams, ConversationGetResult, ConversationIdParams,
-    ConversationListResult, ConversationPermissionsParams, ConversationRenameParams,
-    ConversationSendParams, ConversationSummary, DaemonEndpoint, DaemonStatusResult,
-    GraphNodeDetail, GraphNodeParams, GraphSnapshotResult, ProtocolErrorCode, RequestEnvelope,
-    RetryTaskParams, RpcMethod, SubscribeFilter, SubscribeParams, SubscribeResult,
-    TaskApprovedResult, TaskCancelledResult, TaskIdParams, TaskRetriedResult, TaskSummary,
-    WorkspaceCallParams, WorkspaceCallResult, WorkspaceClosedResult, WorkspaceIdParams,
-    WorkspaceOpenParams, WorkspaceOpenResult,
+    ChatStreamDelta, ClientToken, DaemonEndpoint, DaemonStatusResult, GraphNodeDetail,
+    GraphNodeParams, GraphSnapshotResult, ProtocolErrorCode, RequestEnvelope, RetryTaskParams,
+    RpcMethod, SessionCompactParams, SessionCompactResult, SessionDeletedResult, SessionIdParams,
+    SessionListResult, SessionMessagesParams, SessionMessagesResult, SessionPermissionsParams,
+    SessionRenameParams, SessionSendParams, SessionSummary, SubscribeFilter, SubscribeParams,
+    SubscribeResult, TaskApprovedResult, TaskCancelledResult, TaskIdParams, TaskRetriedResult,
+    TaskSummary, WorkspaceCallParams, WorkspaceCallResult, WorkspaceClosedResult,
+    WorkspaceIdParams, WorkspaceOpenParams, WorkspaceOpenResult,
 };
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::message::AgentSteer;
@@ -172,28 +171,42 @@ impl DaemonClient {
         connection::response_result(response, method)
     }
 
-    /// Call `legacy` by its `session.*` name when this daemon speaks it.
+    /// Call `legacy` by its `session.*` name when this daemon speaks it,
+    /// else by its own name.
     ///
-    /// `params` and the answer keep today's Rust types: the request and the
-    /// answer are renamed on the wire (`koteli_protocol::session_wire`).
+    /// `params` and the answer are today's Rust types: a session's own types
+    /// speak the `session.*` shape, a run's the old one
+    /// (`koteli_protocol::session_wire`), so only what a type does not
+    /// already say for the daemon at hand is renamed.
     async fn call_session<P, R>(&mut self, legacy: RpcMethod, params: P) -> Result<R, ClientError>
     where
         P: Serialize,
         R: DeserializeOwned,
     {
+        use koteli_protocol::session_wire::{
+            request_from_legacy, request_is_session_shaped, request_to_legacy, result_from_legacy,
+            result_is_session_shaped, result_to_legacy, session_method,
+        };
         let params = serde_json::to_value(params)?;
-        if !self.session_methods {
-            return self.call(legacy, params).await;
-        }
-        let Some((method, current)) =
-            koteli_protocol::session_wire::request_from_legacy(legacy, params.clone())
-        else {
+        let Some(method) = session_method(legacy) else {
             return self.call(legacy, params).await;
         };
-        let result: serde_json::Value = self.call(method, current).await?;
-        Ok(serde_json::from_value(
-            koteli_protocol::session_wire::result_to_legacy(legacy, result),
-        )?)
+        let (sent, params) = match (self.session_methods, request_is_session_shaped(legacy)) {
+            (true, true) => (method, params),
+            (true, false) => {
+                request_from_legacy(legacy, params.clone()).unwrap_or((legacy, params))
+            }
+            (false, true) => request_to_legacy(method, params.clone())
+                .map_or((legacy, params), |(_, params)| (legacy, params)),
+            (false, false) => (legacy, params),
+        };
+        let result: serde_json::Value = self.call(sent, params).await?;
+        let result = match (sent == method, result_is_session_shaped(legacy)) {
+            (true, false) => result_to_legacy(legacy, result),
+            (false, true) => result_from_legacy(legacy, result),
+            _ => result,
+        };
+        Ok(serde_json::from_value(result)?)
     }
 
     // Task operations
@@ -665,29 +678,29 @@ impl DaemonClient {
         self.call_session(RpcMethod::ChatAgentStart, params).await
     }
 
-    /// Read one page of a conversation the daemon stores (ADR-0015).
-    pub async fn conversation_get(
+    /// Read one page of a session's conversation (ADR-0015).
+    pub async fn session_messages(
         &mut self,
-        params: ConversationGetParams,
-    ) -> Result<ConversationGetResult, ClientError> {
+        params: SessionMessagesParams,
+    ) -> Result<SessionMessagesResult, ClientError> {
         self.call_session(RpcMethod::ConversationGet, params).await
     }
 
-    /// List the conversations the daemon keeps for its project, most
-    /// recently updated first.
-    pub async fn conversation_list(&mut self) -> Result<ConversationListResult, ClientError> {
+    /// List the sessions the daemon keeps for its project, most recently
+    /// updated first.
+    pub async fn session_list(&mut self) -> Result<SessionListResult, ClientError> {
         self.call_session(RpcMethod::ConversationList, serde_json::Value::Null)
             .await
     }
 
-    /// Retitle a stored conversation; a blank title clears it.
-    pub async fn conversation_rename(
+    /// Retitle a stored session; a blank title clears it.
+    pub async fn session_rename(
         &mut self,
-        conversation_id: &str,
+        session_id: &str,
         title: &str,
-    ) -> Result<ConversationSummary, ClientError> {
-        let params = ConversationRenameParams {
-            conversation_id: conversation_id.to_owned(),
+    ) -> Result<SessionSummary, ClientError> {
+        let params = SessionRenameParams {
+            session_id: session_id.to_owned(),
             title: title.to_owned(),
         };
         self.call_session(RpcMethod::ConversationRename, params)
@@ -696,64 +709,64 @@ impl DaemonClient {
 
     /// Set a stored session's standing permissions; `false` revokes an
     /// "allow for this session", so the next destructive tool call asks.
-    pub async fn conversation_permissions(
+    pub async fn session_permissions(
         &mut self,
-        conversation_id: &str,
+        session_id: &str,
         destructive_allowed: bool,
-    ) -> Result<ConversationSummary, ClientError> {
-        let params = ConversationPermissionsParams {
-            conversation_id: conversation_id.to_owned(),
+    ) -> Result<SessionSummary, ClientError> {
+        let params = SessionPermissionsParams {
+            session_id: session_id.to_owned(),
             destructive_allowed,
         };
         self.call_session(RpcMethod::ConversationPermissions, params)
             .await
     }
 
-    /// Delete a stored conversation; `deleted` is `false` when the daemon
-    /// kept none. Refused while one of its turns runs.
-    pub async fn conversation_delete(
+    /// Delete a stored session; `deleted` is `false` when the daemon kept
+    /// none. Refused while one of its turns runs.
+    pub async fn session_delete(
         &mut self,
-        conversation_id: &str,
-    ) -> Result<ConversationDeletedResult, ClientError> {
-        let params = ConversationIdParams {
-            conversation_id: conversation_id.to_owned(),
+        session_id: &str,
+    ) -> Result<SessionDeletedResult, ClientError> {
+        let params = SessionIdParams {
+            session_id: session_id.to_owned(),
         };
         self.call_session(RpcMethod::ConversationDelete, params)
             .await
     }
 
-    /// Run a turn on a stored conversation with only its new messages; the
-    /// daemon supplies the history (ADR-0015). Attach to the returned
-    /// session to follow it.
-    pub async fn conversation_send(
+    /// Run a turn on a stored session with only its new messages; the daemon
+    /// supplies the history (ADR-0015). Attach to the returned run to
+    /// follow it.
+    pub async fn session_send(
         &mut self,
-        params: ConversationSendParams,
+        params: SessionSendParams,
     ) -> Result<ChatSessionStartResult, ClientError> {
         self.call_session(RpcMethod::ConversationSend, params).await
     }
 
-    /// Summarize a stored conversation's older turns into one message.
-    pub async fn conversation_compact(
+    /// Summarize a stored session's older turns into one message.
+    pub async fn session_compact(
         &mut self,
-        params: ConversationCompactParams,
-    ) -> Result<ConversationCompactResult, ClientError> {
+        params: SessionCompactParams,
+    ) -> Result<SessionCompactResult, ClientError> {
         self.call_session(RpcMethod::ConversationCompact, params)
             .await
     }
 
-    /// Read a whole stored conversation, page by page.
+    /// Read a session's whole conversation, page by page.
     ///
     /// WHY the last page's summary: a turn that ends between two pages
     /// rewrites the record, and the newest summary describes what was read
     /// last. The pages may then mix two versions; a caller that needs one
     /// version compares `summary.message_count` with the messages it got.
-    pub async fn conversation_read_all(
+    pub async fn session_read_all(
         &mut self,
-        conversation_id: &str,
-    ) -> Result<ConversationGetResult, ClientError> {
+        session_id: &str,
+    ) -> Result<SessionMessagesResult, ClientError> {
         let mut page = self
-            .conversation_get(ConversationGetParams {
-                conversation_id: conversation_id.to_owned(),
+            .session_messages(SessionMessagesParams {
+                session_id: session_id.to_owned(),
                 offset: 0,
                 limit: None,
             })
@@ -765,8 +778,8 @@ impl DaemonClient {
                 break;
             }
             let next = self
-                .conversation_get(ConversationGetParams {
-                    conversation_id: conversation_id.to_owned(),
+                .session_messages(SessionMessagesParams {
+                    session_id: session_id.to_owned(),
                     offset: read,
                     limit: None,
                 })
@@ -783,6 +796,94 @@ impl DaemonClient {
         page.messages = messages;
         page.offset = 0;
         Ok(page)
+    }
+
+    /// [`Self::session_messages`] by its name before 2026-12.
+    #[deprecated(
+        note = "renamed to session_messages; removed after the session namespace migration release"
+    )]
+    pub async fn conversation_get(
+        &mut self,
+        params: SessionMessagesParams,
+    ) -> Result<SessionMessagesResult, ClientError> {
+        self.session_messages(params).await
+    }
+
+    /// [`Self::session_list`] by its name before 2026-12.
+    #[deprecated(
+        note = "renamed to session_list; removed after the session namespace migration release"
+    )]
+    pub async fn conversation_list(&mut self) -> Result<SessionListResult, ClientError> {
+        self.session_list().await
+    }
+
+    /// [`Self::session_rename`] by its name before 2026-12.
+    #[deprecated(
+        note = "renamed to session_rename; removed after the session namespace migration release"
+    )]
+    pub async fn conversation_rename(
+        &mut self,
+        session_id: &str,
+        title: &str,
+    ) -> Result<SessionSummary, ClientError> {
+        self.session_rename(session_id, title).await
+    }
+
+    /// [`Self::session_permissions`] by its name before 2026-12.
+    #[deprecated(
+        note = "renamed to session_permissions; removed after the session namespace migration release"
+    )]
+    pub async fn conversation_permissions(
+        &mut self,
+        session_id: &str,
+        destructive_allowed: bool,
+    ) -> Result<SessionSummary, ClientError> {
+        self.session_permissions(session_id, destructive_allowed)
+            .await
+    }
+
+    /// [`Self::session_delete`] by its name before 2026-12.
+    #[deprecated(
+        note = "renamed to session_delete; removed after the session namespace migration release"
+    )]
+    pub async fn conversation_delete(
+        &mut self,
+        session_id: &str,
+    ) -> Result<SessionDeletedResult, ClientError> {
+        self.session_delete(session_id).await
+    }
+
+    /// [`Self::session_send`] by its name before 2026-12.
+    #[deprecated(
+        note = "renamed to session_send; removed after the session namespace migration release"
+    )]
+    pub async fn conversation_send(
+        &mut self,
+        params: SessionSendParams,
+    ) -> Result<ChatSessionStartResult, ClientError> {
+        self.session_send(params).await
+    }
+
+    /// [`Self::session_compact`] by its name before 2026-12.
+    #[deprecated(
+        note = "renamed to session_compact; removed after the session namespace migration release"
+    )]
+    pub async fn conversation_compact(
+        &mut self,
+        params: SessionCompactParams,
+    ) -> Result<SessionCompactResult, ClientError> {
+        self.session_compact(params).await
+    }
+
+    /// [`Self::session_read_all`] by its name before 2026-12.
+    #[deprecated(
+        note = "renamed to session_read_all; removed after the session namespace migration release"
+    )]
+    pub async fn conversation_read_all(
+        &mut self,
+        session_id: &str,
+    ) -> Result<SessionMessagesResult, ClientError> {
+        self.session_read_all(session_id).await
     }
 
     /// Answer one confirmation request raised by a daemon agent turn.
@@ -1264,7 +1365,7 @@ mod tests {
         let (endpoint, mut seen) = session_daemon(true).await;
         let mut client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
 
-        let listed = client.conversation_list().await.unwrap();
+        let listed = client.session_list().await.unwrap();
         client.chat_agent_undo("s1", "r1").await.unwrap();
         let (deltas_tx, mut deltas) = tokio::sync::mpsc::channel(4);
         let attached = client
@@ -1272,7 +1373,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(listed.conversations[0].conversation_id, "s1");
+        assert_eq!(listed.sessions[0].session_id, "s1");
         assert_eq!(seen.recv().await.unwrap().0, "session.list");
         let (undo, params) = seen.recv().await.unwrap();
         assert_eq!(undo, "session.undo");
@@ -1294,14 +1395,14 @@ mod tests {
         let (endpoint, mut seen) = session_daemon(false).await;
         let mut client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
 
-        let listed = client.conversation_list().await.unwrap();
+        let listed = client.session_list().await.unwrap();
         let (deltas_tx, mut deltas) = tokio::sync::mpsc::channel(4);
         client
             .chat_session_attach_sequenced("r1", 0, deltas_tx)
             .await
             .unwrap();
 
-        assert_eq!(listed.conversations[0].conversation_id, "s1");
+        assert_eq!(listed.sessions[0].session_id, "s1");
         assert_eq!(seen.recv().await.unwrap().0, "conversation.list");
         assert_eq!(seen.recv().await.unwrap().0, "chat_session.attach");
         assert_eq!(deltas.recv().await.unwrap().session_id, "r1");

@@ -1530,6 +1530,13 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **The Rust names say session**: `koteli-protocol`'s session types are `SessionSummary`,
+  `SessionListResult`, `SessionMessagesParams`/`Result` (was `ConversationGet*`), `SessionSendParams`,
+  `SessionCompactParams`/`Result`, `SessionOutcome`, and the rest of `Conversation*`, with
+  `session_id` fields and a list's `sessions`; `koteli-client`'s `conversation_*` methods are
+  `session_*`. The old names are deprecated aliases and wrappers for one release. A run's types
+  (`ChatSession*`, `ChatAgent*`) keep their names this release. The wire is unchanged: the
+  `session.*` methods and the old names answer as before.
 - **The daemon keeps sessions in `sessions/`**: a project's sessions move from
   `~/.koteli/runtime/<project-hash>/conversations/` to `sessions/`, and a record names its id
   `session_id` (`schema_version` 2). The move is automatic at the first start: the old directory is

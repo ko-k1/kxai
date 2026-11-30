@@ -218,7 +218,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use koteli_core::tool::ChatMessage;
-    use koteli_protocol::ConversationOutcome;
+    use koteli_protocol::SessionOutcome;
 
     use super::*;
 
@@ -270,7 +270,7 @@ mod tests {
                 ChatMessage::user("second"),
                 ChatMessage::assistant("two"),
             ],
-            last_outcome: Some(ConversationOutcome::Completed),
+            last_outcome: Some(SessionOutcome::Completed),
             retry: None,
             unattended: None,
         };
@@ -296,7 +296,7 @@ mod tests {
         let (mut app, tab_id, _) = app_with_session(&root);
         let stored = StoredConversation {
             messages: vec![ChatMessage::user("first"), ChatMessage::assistant("one")],
-            last_outcome: Some(ConversationOutcome::Completed),
+            last_outcome: Some(SessionOutcome::Completed),
             retry: None,
             unattended: Some(koteli_protocol::UnattendedMode::Automate),
         };
@@ -321,7 +321,7 @@ mod tests {
         let (mut app, tab_id, session_id) = app_with_session(&root);
         let stored = StoredConversation {
             messages: vec![ChatMessage::user("first"), ChatMessage::assistant("one")],
-            last_outcome: Some(ConversationOutcome::Interrupted),
+            last_outcome: Some(SessionOutcome::Interrupted),
             retry: Some((vec![ChatMessage::user("long job")], true)),
             unattended: None,
         };

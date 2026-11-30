@@ -1,11 +1,10 @@
 //! `conversation.*`: the conversations the daemon keeps (ADR-0015).
 
 use koteli_protocol::{
-    ChatAgentStartParams, ChatFailedTurn, ChatSessionStartResult, ConversationCompactParams,
-    ConversationCompactResult, ConversationCreateParams, ConversationDeletedResult,
-    ConversationGetParams, ConversationGetResult, ConversationListResult, ConversationOutcome,
-    ConversationPermissionsParams, ConversationRenameParams, ConversationSendParams,
-    ConversationSummary, UnattendedMode,
+    ChatAgentStartParams, ChatFailedTurn, ChatSessionStartResult, SessionCompactParams,
+    SessionCompactResult, SessionCreateParams, SessionDeletedResult, SessionListResult,
+    SessionMessagesParams, SessionMessagesResult, SessionOutcome, SessionPermissionsParams,
+    SessionRenameParams, SessionSendParams, SessionSummary, UnattendedMode,
 };
 use tracing::warn;
 
@@ -25,8 +24,8 @@ impl ChatService {
     /// Store a new, empty conversation.
     pub async fn create_conversation(
         &self,
-        params: ConversationCreateParams,
-    ) -> Result<ConversationSummary, SessionError> {
+        params: SessionCreateParams,
+    ) -> Result<SessionSummary, SessionError> {
         let store = self.conversations.clone();
         blocking(move || {
             let record = store.create(params.title, params.unattended)?;
@@ -37,13 +36,13 @@ impl ChatService {
     }
 
     /// Every stored conversation, most recently updated first.
-    pub async fn list_conversations(&self) -> Result<ConversationListResult, SessionError> {
+    pub async fn list_conversations(&self) -> Result<SessionListResult, SessionError> {
         let store = self.conversations.clone();
         let mut listed = blocking(move || store.list()).await?;
         // WHY from the live session, not the record: a waiting prompt does
         // not survive the daemon, so it is never stored.
-        for summary in &mut listed.conversations {
-            summary.awaiting = self.awaiting_prompt(&summary.conversation_id).await;
+        for summary in &mut listed.sessions {
+            summary.awaiting = self.awaiting_prompt(&summary.session_id).await;
         }
         Ok(listed)
     }
@@ -66,20 +65,20 @@ impl ChatService {
     /// One page of a stored conversation.
     pub async fn get_conversation(
         &self,
-        params: ConversationGetParams,
-    ) -> Result<ConversationGetResult, SessionError> {
+        params: SessionMessagesParams,
+    ) -> Result<SessionMessagesResult, SessionError> {
         let store = self.conversations.clone();
-        blocking(move || store.page(&params.conversation_id, params.offset, params.limit)).await
+        blocking(move || store.page(&params.session_id, params.offset, params.limit)).await
     }
 
     pub async fn rename_conversation(
         &self,
-        params: ConversationRenameParams,
-    ) -> Result<ConversationSummary, SessionError> {
+        params: SessionRenameParams,
+    ) -> Result<SessionSummary, SessionError> {
         let store = self.conversations.clone();
         blocking(move || {
-            store.rename(&params.conversation_id, params.title)?;
-            let (record, size) = store.load(&params.conversation_id)?;
+            store.rename(&params.session_id, params.title)?;
+            let (record, size) = store.load(&params.session_id)?;
             Ok(record.summary(size))
         })
         .await
@@ -93,12 +92,12 @@ impl ChatService {
     /// every turn after it.
     pub async fn set_conversation_permissions(
         &self,
-        params: ConversationPermissionsParams,
-    ) -> Result<ConversationSummary, SessionError> {
+        params: SessionPermissionsParams,
+    ) -> Result<SessionSummary, SessionError> {
         let store = self.conversations.clone();
         blocking(move || {
-            store.set_destructive_allowed(&params.conversation_id, params.destructive_allowed)?;
-            let (record, size) = store.load(&params.conversation_id)?;
+            store.set_destructive_allowed(&params.session_id, params.destructive_allowed)?;
+            let (record, size) = store.load(&params.session_id)?;
             Ok(record.summary(size))
         })
         .await
@@ -108,7 +107,7 @@ impl ChatService {
     pub async fn delete_conversation(
         &self,
         conversation_id: String,
-    ) -> Result<ConversationDeletedResult, SessionError> {
+    ) -> Result<SessionDeletedResult, SessionError> {
         // WHY under the binding lock: a turn starting at the same moment
         // would otherwise record into a conversation just deleted.
         let bindings = self.conversation_sessions.lock().await;
@@ -122,7 +121,7 @@ impl ChatService {
         let store = self.conversations.clone();
         let deleted = blocking(move || store.delete(&conversation_id)).await?;
         drop(bindings);
-        Ok(ConversationDeletedResult { deleted })
+        Ok(SessionDeletedResult { deleted })
     }
 
     /// Summarize a stored conversation's older turns into one message, cut
@@ -133,15 +132,15 @@ impl ChatService {
     /// and `reason` says why.
     pub async fn compact_conversation(
         &self,
-        params: ConversationCompactParams,
-    ) -> Result<ConversationCompactResult, SessionError> {
+        params: SessionCompactParams,
+    ) -> Result<SessionCompactResult, SessionError> {
         use crate::compaction::{
             accepts_summary, estimate_messages_tokens, llm_extract::extract_session_summary,
             local_structured_summary, summary_output_limit, whole_turn_split,
         };
         use crate::protocol_conversion::{chat_message_from_core, chat_message_to_core};
 
-        let id = params.conversation_id.clone();
+        let id = params.session_id.clone();
         {
             let bindings = self.conversation_sessions.lock().await;
             if let Some(current) = bindings.get(&id)
@@ -158,7 +157,7 @@ impl ChatService {
         }) {
             return Err(SessionError::Changed { id });
         }
-        let nothing = |summary: ConversationSummary, reason: &str| ConversationCompactResult {
+        let nothing = |summary: SessionSummary, reason: &str| SessionCompactResult {
             summary,
             removed_messages: 0,
             summary_text: None,
@@ -232,7 +231,7 @@ impl ChatService {
             Ok(record.summary(size))
         })
         .await?;
-        Ok(ConversationCompactResult {
+        Ok(SessionCompactResult {
             summary: summary_after,
             removed_messages: u64::try_from(split).unwrap_or(u64::MAX),
             summary_text: Some(summary),
@@ -247,7 +246,7 @@ impl ChatService {
     /// daemon supplies the history (ADR-0015 Decision 2).
     pub async fn send_to_conversation(
         &self,
-        params: ConversationSendParams,
+        params: SessionSendParams,
     ) -> Result<ChatSessionStartResult, ChatSessionError> {
         self.send_to_conversation_from(params, super::IN_PROCESS)
             .await
@@ -256,18 +255,18 @@ impl ChatService {
     /// [`Self::send_to_conversation`] for the connection labelled `client`.
     pub async fn send_to_conversation_from(
         &self,
-        params: ConversationSendParams,
+        params: SessionSendParams,
         client: &str,
     ) -> Result<ChatSessionStartResult, ChatSessionError> {
         let store = self.conversations.clone();
-        let id = params.conversation_id.clone();
+        let id = params.session_id.clone();
         let (record, _) = blocking(move || store.load(&id)).await?;
         let retry = if params.retry {
             match &record.failed_turn {
                 Some(turn) if record.retry_available() => Some(turn.clone()),
                 _ => {
                     return Err(SessionError::NoRetry {
-                        id: params.conversation_id,
+                        id: params.session_id,
                     }
                     .into());
                 }
@@ -282,7 +281,7 @@ impl ChatService {
             None
         };
         let start = ChatAgentStartParams {
-            conversation_id: params.conversation_id,
+            conversation_id: params.session_id,
             root: params.root,
             history: record.messages,
             messages: params.messages,
@@ -391,7 +390,7 @@ impl ChatService {
         let store = self.conversations.clone();
         let id = conversation_id.to_owned();
         if let Err(error) =
-            blocking(move || store.settle_running(&id, ConversationOutcome::Cancelled)).await
+            blocking(move || store.settle_running(&id, SessionOutcome::Cancelled)).await
         {
             warn!(conversation = %conversation_id, %error, "could not store the cancelled turn");
         }
@@ -425,12 +424,12 @@ mod tests {
             .unwrap()
     }
 
-    fn send(conversation_id: &str, root: &Path, text: &str) -> ConversationSendParams {
-        ConversationSendParams {
-            conversation_id: conversation_id.into(),
+    fn send(conversation_id: &str, root: &Path, text: &str) -> SessionSendParams {
+        SessionSendParams {
+            session_id: conversation_id.into(),
             root: root.to_string_lossy().into_owned(),
             messages: vec![ChatMessage::user(text)],
-            ..ConversationSendParams::default()
+            ..SessionSendParams::default()
         }
     }
 
@@ -465,10 +464,10 @@ mod tests {
         let application = runtime.application();
         let chat = application.chat();
         let created = chat
-            .create_conversation(ConversationCreateParams::default())
+            .create_conversation(SessionCreateParams::default())
             .await
             .unwrap();
-        let id = created.conversation_id.clone();
+        let id = created.session_id.clone();
 
         let first = chat
             .send_to_conversation(send(&id, project.path(), "first question"))
@@ -488,8 +487,8 @@ mod tests {
         finished(chat, &second.session_id).await;
 
         let stored = chat
-            .get_conversation(ConversationGetParams {
-                conversation_id: id.clone(),
+            .get_conversation(SessionMessagesParams {
+                session_id: id.clone(),
                 offset: 0,
                 limit: None,
             })
@@ -503,10 +502,7 @@ mod tests {
             .collect();
         assert_eq!(users, ["first question", "second question"]);
         assert_eq!(roles(&stored.messages).last(), Some(&ChatRole::Assistant));
-        assert_eq!(
-            stored.summary.last_outcome,
-            Some(ConversationOutcome::Completed)
-        );
+        assert_eq!(stored.summary.last_outcome, Some(SessionOutcome::Completed));
         assert_eq!(stored.summary.title.as_deref(), Some("first question"));
 
         runtime.shutdown().await.unwrap();
@@ -520,11 +516,11 @@ mod tests {
         let application = first.application();
         let chat = application.chat();
         let created = chat
-            .create_conversation(ConversationCreateParams::default())
+            .create_conversation(SessionCreateParams::default())
             .await
             .unwrap();
         let turn = chat
-            .send_to_conversation(send(&created.conversation_id, project.path(), "remember"))
+            .send_to_conversation(send(&created.session_id, project.path(), "remember"))
             .await
             .unwrap();
         finished(chat, &turn.session_id).await;
@@ -535,19 +531,19 @@ mod tests {
         let chat = application.chat();
         let listed = chat.list_conversations().await.unwrap();
 
-        assert_eq!(listed.conversations.len(), 1, "{listed:?}");
-        let summary = &listed.conversations[0];
-        assert_eq!(summary.conversation_id, created.conversation_id);
+        assert_eq!(listed.sessions.len(), 1, "{listed:?}");
+        let summary = &listed.sessions[0];
+        assert_eq!(summary.session_id, created.session_id);
         assert_eq!(summary.message_count, 2);
         // The restarted daemon continues it without any history sent.
         let next = chat
-            .send_to_conversation(send(&created.conversation_id, project.path(), "again"))
+            .send_to_conversation(send(&created.session_id, project.path(), "again"))
             .await
             .unwrap();
         finished(chat, &next.session_id).await;
         let stored = chat
-            .get_conversation(ConversationGetParams {
-                conversation_id: created.conversation_id.clone(),
+            .get_conversation(SessionMessagesParams {
+                session_id: created.session_id.clone(),
                 offset: 0,
                 limit: None,
             })
@@ -577,8 +573,8 @@ mod tests {
         finished(chat, &turn.session_id).await;
 
         let stored = chat
-            .get_conversation(ConversationGetParams {
-                conversation_id: "held-by-an-old-client".into(),
+            .get_conversation(SessionMessagesParams {
+                session_id: "held-by-an-old-client".into(),
                 offset: 0,
                 limit: None,
             })
@@ -593,10 +589,7 @@ mod tests {
         unnamed.conversation_id = "../outside".into();
         let turn = chat.start_agent_turn(unnamed).await.unwrap();
         finished(chat, &turn.session_id).await;
-        assert_eq!(
-            chat.list_conversations().await.unwrap().conversations.len(),
-            1
-        );
+        assert_eq!(chat.list_conversations().await.unwrap().sessions.len(), 1);
 
         runtime.shutdown().await.unwrap();
     }
@@ -609,14 +602,14 @@ mod tests {
         let application = runtime.application();
         let chat = application.chat();
         let created = chat
-            .create_conversation(ConversationCreateParams::default())
+            .create_conversation(SessionCreateParams::default())
             .await
             .unwrap();
 
         let unknown = chat
             .send_to_conversation(send("never-created", project.path(), "hi"))
             .await;
-        let mut retry = send(&created.conversation_id, project.path(), "");
+        let mut retry = send(&created.session_id, project.path(), "");
         retry.messages.clear();
         retry.retry = true;
         let no_retry = chat.send_to_conversation(retry.clone()).await;
@@ -655,13 +648,13 @@ mod tests {
         let application = runtime.application();
         let chat = application.chat();
         let created = chat
-            .create_conversation(ConversationCreateParams {
+            .create_conversation(SessionCreateParams {
                 title: None,
                 unattended: Some(UnattendedMode::Automate),
             })
             .await
             .unwrap();
-        let id = created.conversation_id.clone();
+        let id = created.session_id.clone();
         let mut params = super::super::tests::start_params(project.path());
         params.conversation_id = id.clone();
         params.messages = vec![ChatMessage::user("long job")];
@@ -699,11 +692,11 @@ mod tests {
         running.announce_awaiting(None).await;
         let answered = chat.list_conversations().await.unwrap();
 
-        let awaiting = |listed: &ConversationListResult| {
+        let awaiting = |listed: &SessionListResult| {
             listed
-                .conversations
+                .sessions
                 .iter()
-                .find(|summary| summary.conversation_id == id)
+                .find(|summary| summary.session_id == id)
                 .unwrap()
                 .awaiting
                 .clone()
@@ -767,10 +760,10 @@ mod tests {
         let application = runtime.application();
         let chat = application.chat();
         let created = chat
-            .create_conversation(ConversationCreateParams::default())
+            .create_conversation(SessionCreateParams::default())
             .await
             .unwrap();
-        let id = created.conversation_id.clone();
+        let id = created.session_id.clone();
         // A turn bound and recorded as running, as `start_turn` leaves one.
         let mut params = super::super::tests::start_params(project.path());
         params.conversation_id = id.clone();
@@ -815,17 +808,14 @@ mod tests {
         );
         assert!(cancelled.cancelled);
         let stored = chat
-            .get_conversation(ConversationGetParams {
-                conversation_id: id.clone(),
+            .get_conversation(SessionMessagesParams {
+                session_id: id.clone(),
                 offset: 0,
                 limit: None,
             })
             .await
             .unwrap();
-        assert_eq!(
-            stored.summary.last_outcome,
-            Some(ConversationOutcome::Cancelled)
-        );
+        assert_eq!(stored.summary.last_outcome, Some(SessionOutcome::Cancelled));
         assert!(stored.summary.retry_available);
         assert!(stored.messages.is_empty());
         assert_eq!(
@@ -834,7 +824,7 @@ mod tests {
         );
         assert_eq!(
             chat.delete_conversation(id).await.unwrap(),
-            ConversationDeletedResult { deleted: true }
+            SessionDeletedResult { deleted: true }
         );
 
         runtime.shutdown().await.unwrap();
@@ -886,7 +876,7 @@ mod tests {
                 TurnEnd {
                     messages: seeded,
                     failed_turn: None,
-                    outcome: ConversationOutcome::Completed,
+                    outcome: SessionOutcome::Completed,
                     previous_manifest: None,
                 },
             )
@@ -895,8 +885,8 @@ mod tests {
         .unwrap();
 
         let compacted = chat
-            .compact_conversation(ConversationCompactParams {
-                conversation_id: "c1".into(),
+            .compact_conversation(SessionCompactParams {
+                session_id: "c1".into(),
                 target_tokens: Some(1_000),
                 context_window: None,
                 expected_message_count: Some(12),
@@ -956,7 +946,7 @@ mod tests {
                 TurnEnd {
                     messages: seeded,
                     failed_turn: None,
-                    outcome: ConversationOutcome::Completed,
+                    outcome: SessionOutcome::Completed,
                     previous_manifest: None,
                 },
             )
@@ -965,8 +955,8 @@ mod tests {
         .unwrap();
 
         let compacted = chat
-            .compact_conversation(ConversationCompactParams {
-                conversation_id: "c1".into(),
+            .compact_conversation(SessionCompactParams {
+                session_id: "c1".into(),
                 target_tokens: None,
                 context_window: None,
                 expected_message_count: Some(6),
@@ -978,8 +968,8 @@ mod tests {
         let method = compacted.method.as_deref().unwrap();
         assert!(["llm", "local_fallback"].contains(&method), "{method}");
         let stored = chat
-            .get_conversation(ConversationGetParams {
-                conversation_id: "c1".into(),
+            .get_conversation(SessionMessagesParams {
+                session_id: "c1".into(),
                 offset: 0,
                 limit: None,
             })
@@ -1031,20 +1021,12 @@ mod tests {
         let runtime = daemon(project.path(), home.path()).await;
         let application = runtime.application();
         let chat = application.chat();
-        let create = || ConversationCreateParams {
+        let create = || SessionCreateParams {
             title: None,
             unattended: None,
         };
-        let allowed = chat
-            .create_conversation(create())
-            .await
-            .unwrap()
-            .conversation_id;
-        let other = chat
-            .create_conversation(create())
-            .await
-            .unwrap()
-            .conversation_id;
+        let allowed = chat.create_conversation(create()).await.unwrap().session_id;
+        let other = chat.create_conversation(create()).await.unwrap().session_id;
         let store = chat.conversations.clone();
         let id = allowed.clone();
         blocking(move || store.set_destructive_allowed(&id, true))
@@ -1056,9 +1038,9 @@ mod tests {
         let listed = chat.list_conversations().await.unwrap();
         let shown = |id: &str| {
             listed
-                .conversations
+                .sessions
                 .iter()
-                .find(|summary| summary.conversation_id == id)
+                .find(|summary| summary.session_id == id)
                 .unwrap()
                 .destructive_allowed
         };
@@ -1066,8 +1048,8 @@ mod tests {
         assert!(!shown(&other));
 
         let revoked = chat
-            .set_conversation_permissions(ConversationPermissionsParams {
-                conversation_id: allowed.clone(),
+            .set_conversation_permissions(SessionPermissionsParams {
+                session_id: allowed.clone(),
                 destructive_allowed: false,
             })
             .await
@@ -1079,8 +1061,8 @@ mod tests {
         );
 
         let unknown = chat
-            .set_conversation_permissions(ConversationPermissionsParams {
-                conversation_id: "never-created".into(),
+            .set_conversation_permissions(SessionPermissionsParams {
+                session_id: "never-created".into(),
                 destructive_allowed: false,
             })
             .await;

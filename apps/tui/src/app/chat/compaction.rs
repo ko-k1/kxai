@@ -138,8 +138,8 @@ impl App {
         let backend =
             DaemonChatBackend::new(self.connection.chat_daemon_endpoint.clone(), "compactor");
         let endpoint = self.connection.chat_daemon_endpoint.current();
-        let compact = koteli_protocol::ConversationCompactParams {
-            conversation_id: session_id.to_string(),
+        let compact = koteli_protocol::SessionCompactParams {
+            session_id: session_id.to_string(),
             target_tokens: target,
             context_window,
             expected_message_count: u64::try_from(messages.len()).ok(),
@@ -400,12 +400,12 @@ impl App {
 /// compact locally instead.
 async fn compact_in_daemon(
     endpoint: koteli_protocol::DaemonEndpoint,
-    params: koteli_protocol::ConversationCompactParams,
+    params: koteli_protocol::SessionCompactParams,
 ) -> Option<CompactorOutput> {
     let mut client = koteli_client::DaemonClient::connect_endpoint(endpoint)
         .await
         .ok()?;
-    match client.conversation_compact(params).await {
+    match client.session_compact(params).await {
         Ok(result) => Some(CompactorOutput {
             summary: result.summary_text.filter(|_| result.removed_messages > 0),
             error: result.reason,

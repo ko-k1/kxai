@@ -67,7 +67,7 @@ impl NoticeBoard {
             let id = session.to_owned();
             let running = tokio::task::spawn_blocking(move || {
                 store.load(&id).map(|(record, _)| {
-                    record.last_outcome == Some(koteli_protocol::ConversationOutcome::Running)
+                    record.last_outcome == Some(koteli_protocol::SessionOutcome::Running)
                 })
             })
             .await;

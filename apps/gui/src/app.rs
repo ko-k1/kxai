@@ -939,7 +939,7 @@ enum TurnStart {
     Import(koteli_protocol::ChatAgentStartParams),
     /// A new turn on a conversation the daemon keeps, with only its new
     /// messages (ADR-0015).
-    Send(koteli_protocol::ConversationSendParams),
+    Send(koteli_protocol::SessionSendParams),
     /// Another client's turn, already running.
     Follow { session_id: String, cursor: u64 },
     /// The conversation's newest turn, running when it was read.

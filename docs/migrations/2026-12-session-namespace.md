@@ -46,11 +46,36 @@ name: it is about the conversation, the messages.
   that a client still uses it.
 - `koteli-client`, and so the TUI, GUI, and `koteli-cli`, uses the
   `session.*` names only with a daemon that lists `session_methods`, and the
-  old names with an older daemon — no failed request first. Their Rust API
-  is unchanged.
-- The Rust wire types keep their names this release (`ConversationSummary`,
-  `ChatSessionStartResult`, …); `koteli_protocol::session_wire` renames their
-  JSON on the wire.
+  old names with an older daemon — no failed request first.
+- The Rust names follow (see below); `koteli_protocol::session_wire` produces
+  the old shape for the old method names.
+
+## The Rust names
+
+A session's own types in `koteli-protocol` are renamed, and speak the
+`session.*` shape (`session_id`, a list's `sessions`):
+
+| Before | Now |
+|---|---|
+| `ConversationSummary`, `ConversationListResult`, `ConversationUnreadable` | `SessionSummary`, `SessionListResult`, `SessionUnreadable` |
+| `ConversationOutcome` | `SessionOutcome` |
+| `ConversationCreateParams`, `ConversationIdParams`, `ConversationRenameParams`, `ConversationPermissionsParams`, `ConversationDeletedResult` | `SessionCreateParams`, `SessionIdParams`, `SessionRenameParams`, `SessionPermissionsParams`, `SessionDeletedResult` |
+| `ConversationGetParams`, `ConversationGetResult` | `SessionMessagesParams`, `SessionMessagesResult` |
+| `ConversationSendParams`, `ConversationCompactParams`, `ConversationCompactResult` | `SessionSendParams`, `SessionCompactParams`, `SessionCompactResult` |
+| their `conversation_id` field, a list's `conversations` | `session_id`, `sessions` |
+
+`koteli-client`'s `conversation_get`, `_list`, `_send`, `_compact`,
+`_rename`, `_delete`, `_permissions`, and `_read_all` are `session_messages`,
+`session_list`, `session_send`, `session_compact`, `session_rename`,
+`session_delete`, `session_permissions`, and `session_read_all`. The old type
+names are `#[deprecated]` aliases and the old methods `#[deprecated]` wrappers
+for one release: code on them compiles, with a warning naming the new one.
+
+A run's types keep their names and their `session_id` (the run) this release:
+`ChatSessionStartResult`, `ChatSessionAttachParams`, `ChatSessionDelta`,
+`ChatSessionResult`, `ChatSessionResolveResult`, and the `ChatAgent*` params.
+`chat_session.start`, a raw provider stream that is not a session, shares
+them; they are renamed when the old names go.
 
 ## The CLI command and the config table
 
@@ -109,7 +134,8 @@ directory; sessions changed after the move are only in `sessions/`.
 ## Removal
 
 The old method names, their shapes, `session_wire`'s legacy direction, the
-client's older-daemon path, `koteli-cli conversation`, and `[conversations]`
+client's older-daemon path, `koteli-cli conversation`, `[conversations]`, and
+the deprecated Rust aliases and wrappers
 are removed in the release after this one.
 
 ## Related documents

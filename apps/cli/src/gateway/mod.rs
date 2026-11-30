@@ -142,18 +142,18 @@ pub struct LatestTurn {
 /// holds them, so only its gateway implements this.
 #[async_trait]
 pub trait ConversationGateway: Send + Sync {
-    async fn list_conversations(&self) -> CliResult<koteli_protocol::ConversationListResult>;
+    async fn list_conversations(&self) -> CliResult<koteli_protocol::SessionListResult>;
 
     /// The whole stored conversation, page by page.
     async fn read_conversation(
         &self,
         conversation_id: &str,
-    ) -> CliResult<koteli_protocol::ConversationGetResult>;
+    ) -> CliResult<koteli_protocol::SessionMessagesResult>;
 
     /// Run a turn on the stored conversation with only its new messages.
     async fn send_to_conversation(
         &self,
-        params: koteli_protocol::ConversationSendParams,
+        params: koteli_protocol::SessionSendParams,
     ) -> CliResult<ChatSessionStartResult>;
 
     /// The conversation's newest agent turn; `None` when it has none.

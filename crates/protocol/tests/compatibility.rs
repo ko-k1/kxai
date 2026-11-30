@@ -151,10 +151,16 @@ fn a_send_names_only_the_new_messages() {
         request.method.parse::<RpcMethod>().unwrap(),
         RpcMethod::ConversationSend
     );
-    let params: koteli_protocol::ConversationSendParams =
-        serde_json::from_value(request.params).unwrap();
+    // WHY through the translation: the old name keeps the old shape on the
+    // wire; the Rust type speaks `session.*` (S3d).
+    let (_, current) = koteli_protocol::session_wire::request_from_legacy(
+        RpcMethod::ConversationSend,
+        request.params,
+    )
+    .unwrap();
+    let params: koteli_protocol::SessionSendParams = serde_json::from_value(current).unwrap();
 
-    assert_eq!(params.conversation_id, "c-stored");
+    assert_eq!(params.session_id, "c-stored");
     assert_eq!(params.messages.len(), 1);
     assert!(!params.retry);
     assert_eq!(
@@ -174,23 +180,45 @@ fn a_compaction_keeps_its_field_names() {
         request.method.parse::<RpcMethod>().unwrap(),
         RpcMethod::ConversationCompact
     );
-    let params: koteli_protocol::ConversationCompactParams =
-        serde_json::from_value(request.params.clone()).unwrap();
+    use koteli_protocol::session_wire::{
+        request_from_legacy, request_to_legacy, result_from_legacy, result_to_legacy,
+    };
+    let (_, current) =
+        request_from_legacy(RpcMethod::ConversationCompact, request.params.clone()).unwrap();
+    let params: koteli_protocol::SessionCompactParams = serde_json::from_value(current).unwrap();
+    assert_eq!(params.session_id, "c-stored");
     assert_eq!(params.target_tokens, Some(4000));
     assert_eq!(params.context_window, Some(128_000));
     assert_eq!(params.expected_message_count, Some(12));
-    assert_eq!(serde_json::to_value(&params).unwrap(), request.params);
+    assert_eq!(
+        request_to_legacy(
+            RpcMethod::SessionCompact,
+            serde_json::to_value(&params).unwrap()
+        )
+        .map(|(_, legacy)| legacy),
+        Some(request.params)
+    );
 
-    let result: koteli_protocol::ConversationCompactResult =
-        serde_json::from_value(pinned["result"].clone()).unwrap();
+    let result: koteli_protocol::SessionCompactResult = serde_json::from_value(result_from_legacy(
+        RpcMethod::ConversationCompact,
+        pinned["result"].clone(),
+    ))
+    .unwrap();
+    assert_eq!(result.summary.session_id, "c-stored");
     assert_eq!(result.removed_messages, 8);
     assert_eq!(result.method.as_deref(), Some("llm"));
     assert!(result.reason.is_none());
-    assert_eq!(serde_json::to_value(&result).unwrap(), pinned["result"]);
+    assert_eq!(
+        result_to_legacy(
+            RpcMethod::ConversationCompact,
+            serde_json::to_value(&result).unwrap()
+        ),
+        pinned["result"]
+    );
 
     // Only the id is required.
-    let minimal: koteli_protocol::ConversationCompactParams =
-        serde_json::from_value(serde_json::json!({"conversation_id": "c"})).unwrap();
+    let minimal: koteli_protocol::SessionCompactParams =
+        serde_json::from_value(serde_json::json!({"session_id": "c"})).unwrap();
     assert_eq!(minimal.target_tokens, None);
 }
 
@@ -263,31 +291,41 @@ fn the_shared_stream_events_keep_their_field_names() {
 
 #[test]
 fn a_conversation_list_keeps_its_field_names() {
-    let listed: koteli_protocol::ConversationListResult =
-        serde_json::from_str(CONVERSATION_LIST_RESULT).unwrap();
+    use koteli_protocol::session_wire::{result_from_legacy, result_to_legacy};
+    let pinned: serde_json::Value = serde_json::from_str(CONVERSATION_LIST_RESULT).unwrap();
+    let listed: koteli_protocol::SessionListResult = serde_json::from_value(result_from_legacy(
+        RpcMethod::ConversationList,
+        pinned.clone(),
+    ))
+    .unwrap();
 
-    let summary = &listed.conversations[0];
-    assert_eq!(summary.conversation_id, "c-stored");
+    let summary = &listed.sessions[0];
+    assert_eq!(summary.session_id, "c-stored");
     assert_eq!(
         summary.last_outcome,
-        Some(koteli_protocol::ConversationOutcome::Interrupted)
+        Some(koteli_protocol::SessionOutcome::Interrupted)
     );
     assert!(summary.retry_available);
     assert!(summary.unattended.is_none());
     assert_eq!(summary.size_bytes, 2048);
     // An older daemon sends no `awaiting`: nothing waits.
     assert!(summary.awaiting.is_none());
-    let waiting = &listed.conversations[1];
+    let waiting = &listed.sessions[1];
     assert_eq!(waiting.awaiting.as_deref(), Some("write_file"));
     assert_eq!(
         waiting.unattended,
         Some(koteli_protocol::UnattendedMode::Wait)
     );
-    assert_eq!(listed.unreadable[0].conversation_id, "c-future");
-    // Re-encoding keeps every spelling the fixture pins.
-    let again = serde_json::to_value(&listed).unwrap();
-    let pinned: serde_json::Value = serde_json::from_str(CONVERSATION_LIST_RESULT).unwrap();
+    assert_eq!(listed.unreadable[0].session_id, "c-future");
+    // Re-encoding for the old name keeps every spelling the fixture pins.
+    let again = result_to_legacy(
+        RpcMethod::ConversationList,
+        serde_json::to_value(&listed).unwrap(),
+    );
     assert_eq!(again, pinned);
+    // And the type itself speaks the `session.*` fixture.
+    let session: serde_json::Value = serde_json::from_str(SESSION_LIST_RESULT).unwrap();
+    assert_eq!(serde_json::to_value(&listed).unwrap(), session);
 }
 
 const CLIENT_TOKEN_RESULTS: &str = include_str!("fixtures/client-token-results.json");

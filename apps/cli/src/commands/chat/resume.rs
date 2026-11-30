@@ -5,8 +5,8 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use koteli_protocol::{
-    ChatAgentUndoParams, ChatMessage, ChatRole, ConversationGetResult, ConversationSendParams,
-    EVENT_PROMPT, EVENT_PROMPT_RESOLVED, EVENT_USER_MESSAGE,
+    ChatAgentUndoParams, ChatMessage, ChatRole, EVENT_PROMPT, EVENT_PROMPT_RESOLVED,
+    EVENT_USER_MESSAGE, SessionMessagesResult, SessionSendParams,
 };
 use koteli_shared::context::truncate_chars;
 use tokio::io::AsyncWriteExt;
@@ -95,13 +95,13 @@ pub(super) async fn run_resumed_chat(
                     _ => {}
                 }
                 let started = gateway
-                    .send_to_conversation(ConversationSendParams {
-                        conversation_id: conversation_id.to_owned(),
+                    .send_to_conversation(SessionSendParams {
+                        session_id: conversation_id.to_owned(),
                         root: options.root.clone(),
                         messages: vec![ChatMessage::user(input)],
                         system_prompt: options.system_prompt.clone(),
                         allow_destructive: options.allow_destructive,
-                        ..ConversationSendParams::default()
+                        ..SessionSendParams::default()
                     })
                     .await?;
                 // WHY no follow: the message joined a running task and
@@ -230,13 +230,13 @@ async fn send_during_turn(
         return format!("({line} is taken once the turn ends; type it again then)");
     }
     let sent = gateway
-        .send_to_conversation(ConversationSendParams {
-            conversation_id: conversation_id.to_owned(),
+        .send_to_conversation(SessionSendParams {
+            session_id: conversation_id.to_owned(),
             root: options.root.clone(),
             messages: vec![ChatMessage::user(line)],
             system_prompt: options.system_prompt.clone(),
             allow_destructive: options.allow_destructive,
-            ..ConversationSendParams::default()
+            ..SessionSendParams::default()
         })
         .await;
     match sent {
@@ -278,7 +278,7 @@ async fn undo_own_turn(
 }
 
 /// The resumed conversation: its title and its last few messages.
-fn print_resumed(stored: &ConversationGetResult) {
+fn print_resumed(stored: &SessionMessagesResult) {
     let title = stored.summary.title.as_deref().unwrap_or("(untitled)");
     println!(
         "Resumed \"{title}\" · {} messages",
@@ -330,7 +330,7 @@ mod tests {
     use koteli_protocol::{
         ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentEvent, ChatAgentStartParams,
         ChatAgentUndoResult, ChatSessionDelta, ChatSessionStartResult, ChatSessionStatus,
-        ConversationListResult, ConversationSummary,
+        SessionListResult, SessionSummary,
     };
 
     use super::*;
@@ -353,7 +353,7 @@ mod tests {
         /// Whether `other-1` is still running when it is found.
         other_running: bool,
         latest_calls: Mutex<usize>,
-        sent: Mutex<Vec<ConversationSendParams>>,
+        sent: Mutex<Vec<SessionSendParams>>,
         attached: Mutex<Vec<(String, u64, Vec<String>)>>,
         /// How long an attached turn runs before it ends.
         hold: Duration,
@@ -394,19 +394,19 @@ mod tests {
 
     #[async_trait]
     impl ConversationGateway for FakeDaemon {
-        async fn list_conversations(&self) -> CliResult<ConversationListResult> {
-            Ok(ConversationListResult::default())
+        async fn list_conversations(&self) -> CliResult<SessionListResult> {
+            Ok(SessionListResult::default())
         }
 
-        async fn read_conversation(&self, id: &str) -> CliResult<ConversationGetResult> {
+        async fn read_conversation(&self, id: &str) -> CliResult<SessionMessagesResult> {
             if !self.known {
                 return Err(CliError::InvalidInput(format!(
                     "no conversation {id:?} is stored"
                 )));
             }
-            Ok(ConversationGetResult {
-                summary: ConversationSummary {
-                    conversation_id: id.into(),
+            Ok(SessionMessagesResult {
+                summary: SessionSummary {
+                    session_id: id.into(),
                     title: Some("Fix the parser".into()),
                     created_at: String::new(),
                     updated_at: String::new(),
@@ -426,7 +426,7 @@ mod tests {
 
         async fn send_to_conversation(
             &self,
-            params: ConversationSendParams,
+            params: SessionSendParams,
         ) -> CliResult<ChatSessionStartResult> {
             self.sent.lock().unwrap().push(params);
             let running = self.running.load(std::sync::atomic::Ordering::SeqCst);
@@ -564,7 +564,7 @@ mod tests {
 
         let sent = daemon.sent.lock().unwrap();
         assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0].conversation_id, "c1");
+        assert_eq!(sent[0].session_id, "c1");
         assert_eq!(sent[0].messages.len(), 1, "the daemon holds the history");
         assert_eq!(sent[0].messages[0].content, "next question");
         let attached = daemon.attached.lock().unwrap();

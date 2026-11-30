@@ -13,7 +13,7 @@ use koteli_shared::context::LlmCallTelemetry;
 /// How a conversation's last turn ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ConversationOutcome {
+pub enum SessionOutcome {
     /// A turn is running now.
     Running,
     /// The turn finished normally.
@@ -39,8 +39,8 @@ pub enum UnattendedMode {
 
 /// One conversation as `conversation.list` reports it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ConversationSummary {
-    pub conversation_id: String,
+pub struct SessionSummary {
+    pub session_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     /// RFC 3339.
@@ -49,7 +49,7 @@ pub struct ConversationSummary {
     pub updated_at: String,
     pub message_count: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_outcome: Option<ConversationOutcome>,
+    pub last_outcome: Option<SessionOutcome>,
     /// The last turn failed, was cancelled, or was interrupted, and can be
     /// replayed with `conversation.send` and `retry`.
     #[serde(default)]
@@ -73,25 +73,25 @@ pub struct ConversationSummary {
 
 /// `conversation.list` result, most recently updated first.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct ConversationListResult {
+pub struct SessionListResult {
     #[serde(default)]
-    pub conversations: Vec<ConversationSummary>,
+    pub sessions: Vec<SessionSummary>,
     /// Records the daemon could not read (an unknown version or a damaged
     /// file), by conversation id, with why. Kept, never rewritten.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub unreadable: Vec<ConversationUnreadable>,
+    pub unreadable: Vec<SessionUnreadable>,
 }
 
 /// A stored record `conversation.list` skipped.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ConversationUnreadable {
-    pub conversation_id: String,
+pub struct SessionUnreadable {
+    pub session_id: String,
     pub reason: String,
 }
 
 /// `conversation.create` parameters.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct ConversationCreateParams {
+pub struct SessionCreateParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -100,22 +100,22 @@ pub struct ConversationCreateParams {
 
 /// Names one conversation (`conversation.delete`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ConversationIdParams {
-    pub conversation_id: String,
+pub struct SessionIdParams {
+    pub session_id: String,
 }
 
 /// `conversation.rename` parameters.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ConversationRenameParams {
-    pub conversation_id: String,
+pub struct SessionRenameParams {
+    pub session_id: String,
     pub title: String,
 }
 
 /// `conversation.permissions` parameters: the session's standing
 /// permissions, as they should be from now on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ConversationPermissionsParams {
-    pub conversation_id: String,
+pub struct SessionPermissionsParams {
+    pub session_id: String,
     /// `false` revokes an "allow for this session": the next destructive
     /// tool call asks again.
     pub destructive_allowed: bool,
@@ -123,14 +123,14 @@ pub struct ConversationPermissionsParams {
 
 /// `conversation.delete` result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ConversationDeletedResult {
+pub struct SessionDeletedResult {
     pub deleted: bool,
 }
 
 /// `conversation.get` parameters: one page of messages.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ConversationGetParams {
-    pub conversation_id: String,
+pub struct SessionMessagesParams {
+    pub session_id: String,
     /// Index of the first message returned.
     #[serde(default)]
     pub offset: u64,
@@ -145,8 +145,8 @@ pub const CONVERSATION_PAGE_MAX: u64 = 500;
 
 /// `conversation.get` result.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ConversationGetResult {
-    pub summary: ConversationSummary,
+pub struct SessionMessagesResult {
+    pub summary: SessionSummary,
     /// Messages `offset..offset + messages.len()` of `summary.message_count`.
     #[serde(default)]
     pub messages: Vec<ChatMessage>,
@@ -160,8 +160,8 @@ pub struct ConversationGetResult {
 ///
 /// WHY no `history`: the daemon holds the conversation and supplies it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct ConversationSendParams {
-    pub conversation_id: String,
+pub struct SessionSendParams {
+    pub session_id: String,
     /// As [`crate::ChatAgentStartParams::root`].
     pub root: String,
     /// This turn's messages. Ignored when `retry` is set.
@@ -199,8 +199,8 @@ pub struct ConversationSendParams {
 /// every turn (its system prompt and tool definitions) and on its compaction
 /// settings, which the daemon does not know.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ConversationCompactParams {
-    pub conversation_id: String,
+pub struct SessionCompactParams {
+    pub session_id: String,
     /// Keep at most about this many tokens after the cut; absent, keep about
     /// the last five messages.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -218,8 +218,8 @@ pub struct ConversationCompactParams {
 
 /// `conversation.compact` result.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ConversationCompactResult {
-    pub summary: ConversationSummary,
+pub struct SessionCompactResult {
+    pub summary: SessionSummary,
     /// The messages the summary replaced, from the start; 0 when nothing was
     /// compacted.
     #[serde(default)]
@@ -241,16 +241,94 @@ pub struct ConversationCompactResult {
     pub telemetry: Option<LlmCallTelemetry>,
 }
 
+// The names before 2026-12, kept for one migration release
+// (`docs/migrations/2026-12-session-namespace.md`). The types they name speak
+// the `session.*` shape (`session_id`, `sessions`); the old method names'
+// shape is `crate::session_wire`'s to produce.
+#[deprecated(
+    note = "renamed to SessionOutcome; removed after the session namespace migration release"
+)]
+pub type ConversationOutcome = SessionOutcome;
+#[deprecated(
+    note = "renamed to SessionSummary; removed after the session namespace migration release"
+)]
+pub type ConversationSummary = SessionSummary;
+#[deprecated(
+    note = "renamed to SessionListResult; removed after the session namespace migration release"
+)]
+pub type ConversationListResult = SessionListResult;
+#[deprecated(
+    note = "renamed to SessionUnreadable; removed after the session namespace migration release"
+)]
+pub type ConversationUnreadable = SessionUnreadable;
+#[deprecated(
+    note = "renamed to SessionCreateParams; removed after the session namespace migration release"
+)]
+pub type ConversationCreateParams = SessionCreateParams;
+#[deprecated(
+    note = "renamed to SessionIdParams; removed after the session namespace migration release"
+)]
+pub type ConversationIdParams = SessionIdParams;
+#[deprecated(
+    note = "renamed to SessionRenameParams; removed after the session namespace migration release"
+)]
+pub type ConversationRenameParams = SessionRenameParams;
+#[deprecated(
+    note = "renamed to SessionPermissionsParams; removed after the session namespace migration release"
+)]
+pub type ConversationPermissionsParams = SessionPermissionsParams;
+#[deprecated(
+    note = "renamed to SessionDeletedResult; removed after the session namespace migration release"
+)]
+pub type ConversationDeletedResult = SessionDeletedResult;
+#[deprecated(
+    note = "renamed to SessionMessagesParams; removed after the session namespace migration release"
+)]
+pub type ConversationGetParams = SessionMessagesParams;
+#[deprecated(
+    note = "renamed to SessionMessagesResult; removed after the session namespace migration release"
+)]
+pub type ConversationGetResult = SessionMessagesResult;
+#[deprecated(
+    note = "renamed to SessionSendParams; removed after the session namespace migration release"
+)]
+pub type ConversationSendParams = SessionSendParams;
+#[deprecated(
+    note = "renamed to SessionCompactParams; removed after the session namespace migration release"
+)]
+pub type ConversationCompactParams = SessionCompactParams;
+#[deprecated(
+    note = "renamed to SessionCompactResult; removed after the session namespace migration release"
+)]
+pub type ConversationCompactResult = SessionCompactResult;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A caller still on the old names compiles, warned, and gets the
+    /// session types, which speak `session_id`.
+    #[test]
+    #[allow(deprecated)]
+    fn the_old_names_still_name_the_session_types() {
+        let summary: ConversationSummary = serde_json::from_value(serde_json::json!({
+            "session_id": "s1", "created_at": "", "updated_at": "", "message_count": 0
+        }))
+        .unwrap();
+        let listed: ConversationListResult = SessionListResult {
+            sessions: vec![summary],
+            unreadable: Vec::new(),
+        };
+        let same: SessionListResult = listed;
+        assert_eq!(same.sessions[0].session_id, "s1");
+    }
 
     /// `destructive_allowed` is absent from an older daemon's summary and
     /// reads as asked; it is written only when set, under that name.
     #[test]
     fn a_summary_names_a_kept_allow_only_when_there_is_one() {
-        let older: ConversationSummary = serde_json::from_value(serde_json::json!({
-            "conversation_id": "c1", "created_at": "", "updated_at": "", "message_count": 0
+        let older: SessionSummary = serde_json::from_value(serde_json::json!({
+            "session_id": "c1", "created_at": "", "updated_at": "", "message_count": 0
         }))
         .unwrap();
         assert!(!older.destructive_allowed);
@@ -261,7 +339,7 @@ mod tests {
                 .is_none()
         );
 
-        let allowed = ConversationSummary {
+        let allowed = SessionSummary {
             destructive_allowed: true,
             ..older
         };
@@ -269,14 +347,14 @@ mod tests {
             serde_json::to_value(&allowed).unwrap()["destructive_allowed"],
             serde_json::json!(true)
         );
-        let params: ConversationPermissionsParams = serde_json::from_value(serde_json::json!({
-            "conversation_id": "c1", "destructive_allowed": false
+        let params: SessionPermissionsParams = serde_json::from_value(serde_json::json!({
+            "session_id": "c1", "destructive_allowed": false
         }))
         .unwrap();
         assert!(!params.destructive_allowed);
         assert!(
-            serde_json::from_value::<ConversationPermissionsParams>(
-                serde_json::json!({"conversation_id": "c1"})
+            serde_json::from_value::<SessionPermissionsParams>(
+                serde_json::json!({"session_id": "c1"})
             )
             .is_err(),
             "a revoke must say what it sets"
@@ -285,8 +363,8 @@ mod tests {
 
     #[test]
     fn a_send_carries_no_history_and_defaults_what_it_omits() {
-        let params: ConversationSendParams = serde_json::from_value(serde_json::json!({
-            "conversation_id": "c1",
+        let params: SessionSendParams = serde_json::from_value(serde_json::json!({
+            "session_id": "c1",
             "root": ".",
             "messages": [{"role": "user", "content": "hi"}],
         }))
@@ -303,11 +381,11 @@ mod tests {
     #[test]
     fn outcomes_and_modes_keep_their_snake_case_spelling() {
         let outcomes = [
-            (ConversationOutcome::Running, "running"),
-            (ConversationOutcome::Completed, "completed"),
-            (ConversationOutcome::Failed, "failed"),
-            (ConversationOutcome::Cancelled, "cancelled"),
-            (ConversationOutcome::Interrupted, "interrupted"),
+            (SessionOutcome::Running, "running"),
+            (SessionOutcome::Completed, "completed"),
+            (SessionOutcome::Failed, "failed"),
+            (SessionOutcome::Cancelled, "cancelled"),
+            (SessionOutcome::Interrupted, "interrupted"),
         ];
         for (outcome, spelling) in outcomes {
             assert_eq!(serde_json::to_value(outcome).unwrap(), spelling);
