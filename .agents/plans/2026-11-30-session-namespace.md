@@ -101,7 +101,24 @@ revert the PR; no data format changes.
 
 ## S2 plan — the wire speaks `session.*`
 
-Status: draft — awaiting agreement.
+Status: agreed 2026-11-30 (user: "yes"); built on `feat-session-namespace-wire`.
+
+As built, where it differs from the draft below (each narrower or equal):
+
+- The Rust wire types and fields keep their names this release; the new
+  methods are the old ones with their JSON renamed by
+  `koteli_protocol::session_wire`. `Conversation*` → `Session*` moves to S3,
+  with the storage and internals it shares a vocabulary with.
+- A client knows the daemon speaks `session.*` from
+  `daemon_status.features` (`session_methods`), not from a `MethodNotFound`
+  retry: no failed request against an older daemon, and the test fakes that
+  play one keep passing unchanged.
+- `session.run` answers both `chat_session.get` (by `run_id`) and
+  `chat_session.resolve` (by `session_id`); `session.attach` and
+  `session.confirm` take `run_id`, or `session_id` for the newest run.
+- `session.undo` names the turn by `run_id` (the run `chat_agent.start`
+  returned), not a separate `turn_id`.
+- An old name is logged once per daemon, not once per connection.
 
 ### Method mapping
 
