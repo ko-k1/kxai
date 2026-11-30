@@ -108,7 +108,7 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
             .and_then(|tab| tab.session_id);
         let Some(session_id) = session_id else {
             if let Some(chat) = app.chat_model_mut() {
-                chat.notify_warn("Send a message to save the conversation before renaming it.");
+                chat.notify_warn("Send a message to save the session before renaming it.");
                 chat.clear_input();
             }
             return false;
@@ -316,7 +316,10 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
         return false;
     }
 
-    if matches!(input, "/conversations" | "/conversations list") {
+    if matches!(
+        input,
+        "/sessions" | "/sessions list" | "/conversations" | "/conversations list"
+    ) {
         app.show_chat_session_picker(false);
         return false;
     }
@@ -628,10 +631,10 @@ fn status_summary(app: &App) -> String {
         "not connected"
     };
     let Some(chat) = app.chat_model() else {
-        return format!("Conversation: {session}\nDaemon: {daemon}");
+        return format!("Session: {session}\nDaemon: {daemon}");
     };
     format!(
-        "Agent: {}\nModel: {}\nProject: {}\nConversation: {session}\nDaemon: {daemon}\nUnattended: {}\nTokens: {}",
+        "Agent: {}\nModel: {}\nProject: {}\nSession: {session}\nDaemon: {daemon}\nUnattended: {}\nTokens: {}",
         chat.current_agent.name(),
         display_model(&chat.model_display()),
         app.session.current_dir,
@@ -671,8 +674,7 @@ fn live_tab_summary(app: &App) -> String {
         labels.push(format!("{focus}{}:{title}{busy}{pending}", display_idx + 1));
     }
     if labels.is_empty() {
-        return "Tabs: no saved conversation tabs | /new starts a blank conversation here"
-            .to_string();
+        return "Tabs: no saved session tabs | /new starts a blank session here".to_string();
     }
     format!(
         "Tabs: {} | Alt+Left/Right switch | Alt+1..4 jump | Ctrl+N new | Ctrl+W close",
@@ -841,7 +843,7 @@ mod tests {
         assert!(
             chat.notifications
                 .iter()
-                .any(|notice| notice.text.contains("Started a new conversation"))
+                .any(|notice| notice.text.contains("Started a new session"))
         );
 
         app.chat_model_mut()
@@ -956,7 +958,7 @@ mod tests {
         assert_eq!(app.chat_workspace().unwrap().tab_count(), 2);
         assert_eq!(app.session.store.sessions.len(), session_count);
         assert_eq!(app.session.store.load_messages(existing_id).len(), 1);
-        assert_eq!(app.connection.status_message, "Started a new conversation.");
+        assert_eq!(app.connection.status_message, "Started a new session.");
 
         let workspace = app.chat_workspace().unwrap();
         let busy_chat = &workspace
@@ -1068,6 +1070,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// `/sessions` opens the picker, and so do the names it had before
+    /// (`/conversations`, with or without `list`).
+    #[test]
+    fn sessions_and_its_old_name_open_the_picker() {
+        for input in [
+            "/sessions",
+            "/sessions list",
+            "/conversations",
+            "/conversations list",
+        ] {
+            let root = test_root("sessions-picker");
+            let mut app = test_app(&root);
+
+            assert!(!handle_slash_command(&mut app, input));
+
+            assert!(app.chat_model().unwrap().show_session_picker, "{input}");
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
     #[test]
     fn rename_command_handles_saved_busy_blank_and_unsaved_sessions() {
         let root = test_root("rename-command");
@@ -1082,7 +1104,7 @@ mod tests {
         assert!(!handle_slash_command(&mut app, "/rename New title"));
         assert_eq!(
             app.chat_model().unwrap().notifications.last().unwrap().text,
-            "Send a message to save the conversation before renaming it."
+            "Send a message to save the session before renaming it."
         );
 
         let session_id = app
@@ -1589,7 +1611,7 @@ mod tests {
             "Agent: ",
             "Model: qwen-3",
             "Project: ",
-            "Conversation: not saved yet",
+            "Session: not saved yet",
             "Daemon: ",
             "Tokens: ",
         ] {

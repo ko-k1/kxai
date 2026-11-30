@@ -29,7 +29,7 @@ pub(super) const VERSION_LABEL: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 pub(super) const TIPS: &[&str] = &[
     "Start with the outcome; mention files, commands, or constraints when they matter.",
     "Use /agent to switch Build, Plan, Ask, or Refactor before sending.",
-    "Use /conversations to reopen earlier work, /new to reset this screen.",
+    "Use /sessions to reopen earlier work, /new to reset this screen.",
 ];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

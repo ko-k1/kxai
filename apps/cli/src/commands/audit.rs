@@ -85,7 +85,7 @@ fn line(record: &EventRecord) -> String {
         about.push(format!("agent {agent}"));
     }
     if let Some(session) = &decision.session {
-        about.push(format!("conversation {session}"));
+        about.push(format!("session {session}"));
     }
     if !about.is_empty() {
         line.push_str(&format!(" ({})", about.join(", ")));
@@ -171,7 +171,7 @@ mod tests {
             format!(
                 "Security decisions:\n  \
                  [2026-11-10 09:30:00] denied capability by policy: write src/b.rs — outside the agent's capability grants (task {task})\n  \
-                 [2026-11-10 09:30:00] allowed confirmation by human: pre_allow destructive tools (conversation conversation-1)\n"
+                 [2026-11-10 09:30:00] allowed confirmation by human: pre_allow destructive tools (session conversation-1)\n"
             )
         );
     }

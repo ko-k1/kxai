@@ -52,7 +52,7 @@ fn print_conversations(
             }
         }
         OutputFormat::Text => {
-            writeln!(output, "Conversations:").map_err(CliError::internal)?;
+            writeln!(output, "Sessions:").map_err(CliError::internal)?;
             if listed.conversations.is_empty() {
                 writeln!(output, "  (none)").map_err(CliError::internal)?;
             }
@@ -89,7 +89,7 @@ fn print_conversations(
     // read is still worth knowing about.
     for unreadable in &listed.unreadable {
         eprintln!(
-            "unreadable conversation {}: {}",
+            "unreadable session {}: {}",
             unreadable.conversation_id, unreadable.reason
         );
     }

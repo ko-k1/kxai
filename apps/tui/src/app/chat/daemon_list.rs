@@ -95,7 +95,7 @@ impl App {
             rx,
             _task: OwnedTask::new(task),
         });
-        self.notify_focused_chat("Opening the conversation from the daemon…");
+        self.notify_focused_chat("Opening the session from the daemon…");
         true
     }
 
@@ -245,7 +245,7 @@ impl App {
                         // sessions, as before.
                         Ok(None) => self.chat.daemon_conversations.clear(),
                         Err(error) => {
-                            tracing::warn!(%error, "could not list the daemon's conversations");
+                            tracing::warn!(%error, "could not list the daemon's sessions");
                         }
                     }
                 }
@@ -267,9 +267,7 @@ impl App {
             Ok(Ok(Some(stored))) => {
                 self.adopt_daemon_conversation(pending.id, pending.target, stored)
             }
-            Ok(Ok(None)) => {
-                self.notify_focused_chat("The daemon no longer keeps that conversation.")
-            }
+            Ok(Ok(None)) => self.notify_focused_chat("The daemon no longer keeps that session."),
             Ok(Err(error)) => self.notify_focused_chat(format!("Cannot open it: {error}")),
             Err(_) => {}
         }
@@ -315,7 +313,7 @@ impl App {
                 })
             });
         if let Err(error) = created {
-            self.notify_focused_chat(format!("Saving the conversation failed: {error}"));
+            self.notify_focused_chat(format!("Saving the session failed: {error}"));
             return;
         }
         match target {
