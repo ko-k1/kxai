@@ -7,6 +7,7 @@ mod events;
 mod in_process;
 mod input;
 mod layout;
+mod login_pane;
 mod model_picker;
 mod notifications;
 mod session;
@@ -30,6 +31,7 @@ pub use self::input::{
 #[cfg(test)]
 pub use self::layout::DEFAULT_TERMINAL_ROWS;
 pub use self::layout::{ChatRegion, IdeAreas, IdeLayout, RegionSeparator};
+pub use self::login_pane::{LoginAction, LoginChoice, LoginPane, LoginStep};
 pub use self::model_picker::{
     ModelChoice, ModelPicker, ModelRowKind, picker_rows, recent_models, restored_choice,
 };
@@ -161,6 +163,8 @@ pub struct ChatModel {
     pub model_choice: ModelChoice,
     /// The open `/models` pane.
     pub model_picker: Option<ModelPicker>,
+    /// The open `/login` or `/logout` pane (I-082 S8b).
+    pub login_pane: Option<LoginPane>,
     /// The conversation's unattended mode as this tab last knew it: chosen
     /// with `/unattended` or read from the daemon. `None`: unknown here, so
     /// the daemon's stored choice or its default applies.
@@ -591,6 +595,7 @@ impl ChatModel {
             auto_compact_override: None,
             model_choice: ModelChoice::default(),
             model_picker: None,
+            login_pane: None,
             unattended: None,
             unattended_next: None,
             unhelpful_auto_compaction_reported: false,

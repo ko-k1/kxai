@@ -1,6 +1,7 @@
 mod agent_picker;
 mod bash_input;
 mod confirmation;
+mod login;
 mod model_picker;
 mod readline;
 mod regions;
@@ -22,6 +23,7 @@ use crate::model::chat::{SpatialDirection, matching_slash_commands, slash_comman
 
 use agent_picker::{handle_agent_picker_key, normal_chat_tab_agent};
 use confirmation::handle_confirmation_key;
+use login::handle_login_key;
 use model_picker::handle_model_picker_key;
 use session_picker::handle_session_picker_key;
 use shell_trigger::{is_control_c_key, should_open_shell_from_key};
@@ -157,6 +159,10 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         return handled;
     }
 
+    if let Some(handled) = handle_login_key(app, key) {
+        return handled;
+    }
+
     let chat = match app.chat_model_mut() {
         Some(c) => c,
         None => return false,
@@ -197,6 +203,7 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             chat.show_session_picker = false;
             chat.show_agent_picker = false;
             chat.model_picker = None;
+            chat.login_pane = None;
             chat.show_theme_picker = false;
             chat.theme_picker_items.clear();
             false
@@ -738,6 +745,7 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
         chat.show_session_picker = false;
         chat.show_agent_picker = false;
         chat.model_picker = None;
+        chat.login_pane = None;
         chat.show_theme_picker = false;
         chat.theme_picker_items.clear();
         return;

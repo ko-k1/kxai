@@ -214,6 +214,10 @@ pub(super) fn render_chat_overlays(
         render_model_picker(f, picker, &chat.model_choice, area);
     }
 
+    if let Some(pane) = &chat.login_pane {
+        render_login_pane(f, pane, area);
+    }
+
     if chat.show_theme_picker {
         render_theme_picker(f, chat, area);
     }
@@ -562,6 +566,128 @@ fn render_model_picker(
         .border_type(BorderType::Plain)
         .border_style(accent)
         .title(" Model ")
+        .title_style(accent.add_modifier(Modifier::BOLD));
+    clear(f, popup_area);
+    f.render_widget(Paragraph::new(Text::from(content)).block(block), popup_area);
+}
+
+/// The `/login` and `/logout` panes: the providers to pick from, then the
+/// chosen provider's fields, a key shown only as `•` (I-082 S8b).
+fn render_login_pane(f: &mut Frame, pane: &crate::model::chat::LoginPane, area: Rect) {
+    use crate::model::chat::{LoginPane, LoginStep};
+
+    let accent = Style::default().fg(theme().accent);
+    let muted = Style::default().fg(theme().muted);
+    let text = Style::default().fg(theme().text);
+    let title = if pane.logout { "Log out" } else { "Log in" };
+    let mut content = vec![
+        Line::from(""),
+        Line::from(Span::styled(
+            format!("  {title}"),
+            accent.add_modifier(Modifier::BOLD),
+        )),
+    ];
+    let hint = match &pane.step {
+        LoginStep::Choose => {
+            content.push(Line::from(vec![
+                Span::styled("  Provider: ", muted),
+                if pane.query.is_empty() {
+                    Span::styled("type to filter", muted)
+                } else {
+                    Span::styled(format!("{}▏", pane.query), text)
+                },
+            ]));
+            content.push(Line::from(""));
+            let visible = pane.visible();
+            for (index, choice) in visible.iter().enumerate() {
+                let selected = index == pane.selection;
+                let mut spans = vec![
+                    Span::raw("    "),
+                    Span::styled(
+                        LoginPane::label(choice).to_owned(),
+                        if selected {
+                            accent.add_modifier(Modifier::BOLD | Modifier::REVERSED)
+                        } else {
+                            text
+                        },
+                    ),
+                ];
+                if choice.logged_in && !pane.logout {
+                    spans.push(Span::styled("  logged in", muted));
+                }
+                content.push(Line::from(spans));
+            }
+            if visible.is_empty() {
+                content.push(Line::from(Span::styled("    no provider matches", muted)));
+            }
+            if pane.logout {
+                "  ↑/↓ provider · Enter log out · Esc cancel"
+            } else {
+                "  type to filter · ↑/↓ provider · Enter choose · Esc cancel"
+            }
+        }
+        LoginStep::Fill {
+            choice,
+            fields,
+            focus,
+        } => {
+            content.push(Line::from(Span::styled(
+                format!("  {}", LoginPane::label(choice)),
+                text.add_modifier(Modifier::BOLD),
+            )));
+            content.push(Line::from(""));
+            for (index, field) in fields.iter().enumerate() {
+                let shown = if field.secret {
+                    "•".repeat(field.value.chars().count())
+                } else {
+                    field.value.clone()
+                };
+                let cursor = if index == *focus { "▏" } else { "" };
+                content.push(Line::from(vec![
+                    Span::styled(format!("  {:<14}", field.label), muted),
+                    Span::styled(
+                        format!("{shown}{cursor}"),
+                        if index == *focus {
+                            accent.add_modifier(Modifier::BOLD)
+                        } else {
+                            text
+                        },
+                    ),
+                ]));
+            }
+            "  Enter next / log in · Tab field · Esc back"
+        }
+    };
+    content.push(Line::from(""));
+    if let Some(error) = &pane.error {
+        content.push(Line::from(Span::styled(
+            format!("  ! {error}"),
+            Style::default().fg(theme().error),
+        )));
+    }
+    if let Some(note) = &pane.note {
+        content.push(Line::from(Span::styled(format!("  {note}"), muted)));
+    }
+    content.push(Line::from(Span::styled(hint, muted)));
+
+    let frame_rows = usize::from(area.height.saturating_sub(2));
+    content.truncate(frame_rows.max(1));
+    let max_content_w = content.iter().map(|line| line.width()).max().unwrap_or(40);
+    let popup_w = (max_content_w as u16 + 4)
+        .max(48)
+        .min(area.width.saturating_sub(2));
+    let popup_h = (content.len() as u16 + 2).min(area.height.saturating_sub(2));
+    let popup_area = Rect {
+        x: area.x + (area.width.saturating_sub(popup_w)) / 2,
+        y: area.y + (area.height.saturating_sub(popup_h)) / 2,
+        width: popup_w,
+        height: popup_h,
+    };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(accent)
+        .title(format!(" {title} "))
         .title_style(accent.add_modifier(Modifier::BOLD));
     clear(f, popup_area);
     f.render_widget(Paragraph::new(Text::from(content)).block(block), popup_area);
@@ -1892,6 +2018,47 @@ mod tests {
         }
         assert!(rendered.contains("No mentions found"));
         assert_eq!(rendered.matches("@x").count(), 1);
+    }
+
+    #[test]
+    fn the_login_pane_shows_a_key_only_as_dots() {
+        use crate::model::chat::{LoginChoice, LoginPane};
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let mut pane = LoginPane::login(vec![LoginChoice {
+            name: "groq".into(),
+            needs_key: true,
+            default_base_url: None,
+            logged_in: true,
+        }]);
+        let render = |pane: &LoginPane| {
+            let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
+            let frame = terminal
+                .draw(|frame| render_login_pane(frame, pane, frame.area()))
+                .unwrap();
+            let buffer = frame.buffer.clone();
+            (0..20)
+                .map(|y| (0..80).map(|x| buffer[(x, y)].symbol()).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let list = render(&pane);
+        assert!(list.contains("groq  logged in"), "{list}");
+        assert!(list.contains("another OpenAI-compatible server"), "{list}");
+
+        pane.enter();
+        "sk-secret"
+            .chars()
+            .for_each(|character| pane.type_char(character));
+        let form = render(&pane);
+        assert!(
+            !form.contains("sk-secret"),
+            "the key is shown in clear:\n{form}"
+        );
+        assert!(
+            form.contains("API key") && form.contains("•••••••••"),
+            "{form}"
+        );
     }
 
     #[test]

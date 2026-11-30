@@ -174,6 +174,11 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
         "/models",
         "Choose any model your providers serve, and its thinking level",
     ),
+    slash_command(
+        "/login",
+        "Log in to a model provider with its key or base URL",
+    ),
+    slash_command_with_args("/logout", "[provider]", "Forget a provider's login"),
     slash_command_with_args(
         "/unattended",
         "[wait|automate]",
@@ -221,7 +226,6 @@ pub const SLASH_ALIASES: &[(&str, &str)] = &[
 ];
 
 const OPERATOR_TOOLS: &str = "declare operator tools as [[command_tool]] in ~/.koteli/koteli.toml.";
-const NO_LOGIN: &str = "log in to a provider from a shell with `koteli-cli login <provider>` (or `logout`); /models then lists its models.";
 
 /// Names other harnesses give a feature koteli does not have, with where
 /// koteli covers that need instead.
@@ -241,8 +245,6 @@ pub const SLASH_MIGRATION_HINTS: &[(&str, &[&str])] = &[
             "koteli reads project instructions from AGENTS.md at the project root; /init writes a starting one.",
         ],
     ),
-    ("/login", &[NO_LOGIN]),
-    ("/logout", &[NO_LOGIN]),
 ];
 
 fn slash_name(input: &str) -> &str {
@@ -1103,7 +1105,7 @@ mod tests {
 
     #[test]
     fn migration_hints_cover_names_without_a_koteli_command() {
-        for name in ["/btw", "/plugins", "/mcp", "/memory", "/login", "/logout"] {
+        for name in ["/btw", "/plugins", "/mcp", "/memory"] {
             assert!(slash_migration_hint(name).is_some(), "{name}");
         }
         assert!(
