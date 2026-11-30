@@ -67,6 +67,48 @@ pub(crate) async fn list_daemon_conversations(
     }
 }
 
+/// A change to a stored conversation, sent to the daemon before the TUI
+/// makes it locally.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ConversationEdit {
+    Rename(String),
+    Delete,
+}
+
+/// Apply `edit` to the daemon's copy of `conversation_id`.
+///
+/// `Ok(true)` when the daemon changed its copy, `Ok(false)` when it keeps
+/// none to change (a session only this TUI has, or an older daemon without
+/// the method), so the caller changes only the local one. Any other refusal,
+/// a running turn included, is the daemon's reason.
+pub(crate) async fn edit_daemon_conversation(
+    endpoint: DaemonEndpoint,
+    conversation_id: String,
+    edit: ConversationEdit,
+) -> Result<bool, String> {
+    let mut client = DaemonClient::connect_endpoint(endpoint)
+        .await
+        .map_err(|error| error.to_string())?;
+    let edited = match edit {
+        ConversationEdit::Rename(title) => client
+            .conversation_rename(&conversation_id, &title)
+            .await
+            .map(|_| true),
+        ConversationEdit::Delete => client
+            .conversation_delete(&conversation_id)
+            .await
+            .map(|result| result.deleted),
+    };
+    match edited {
+        Ok(edited) => Ok(edited),
+        Err(ClientError::Daemon {
+            code: Some(ProtocolErrorCode::MethodNotFound | ProtocolErrorCode::NotFound),
+            ..
+        }) => Ok(false),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use koteli_protocol::frame as transport;

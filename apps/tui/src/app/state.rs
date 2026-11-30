@@ -93,6 +93,8 @@ pub struct ChatWorkspaceState {
     pub(super) daemon_conversations: Vec<koteli_protocol::ConversationSummary>,
     pub(super) pending_daemon_list: Option<chat::PendingDaemonList>,
     pub(super) pending_daemon_open: Option<chat::PendingDaemonOpen>,
+    /// A rename or delete the daemon applies before this TUI does.
+    pub(super) pending_daemon_edit: Option<chat::PendingDaemonEdit>,
 }
 
 pub struct SessionState {

@@ -131,7 +131,11 @@ sends typed text, which a worker's question takes as its answer.
 The TUI's session picker lists the daemon's conversations, those another
 client started included, marked `awaiting you` while a prompt waits, and
 opens one it never had into a local session under the same id (I-046 S1,
-[TUI](interaction-model.md#tui-koteli)).
+[TUI](interaction-model.md#tui-koteli)). Renaming or deleting a conversation
+there changes the daemon's record first (`conversation.rename`,
+`conversation.delete`) and the local session after, so a deleted one does
+not come back in the next listing; a daemon without the methods, or a
+session it never had, leaves only the local change.
 
 Every client shows and switches the mode (I-046 S2): the TUI's and the
 GUI's `/unattended [wait|automate]`, sent once with the next turn, and

@@ -2020,6 +2020,14 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **The TUI renames and deletes conversations in the daemon too**: the session picker changed only
+  its own copy under `~/.koteli/session`, so a deleted conversation came back as a `daemon` row, a
+  renamed one kept its old title in the GUI and `koteli-cli conversation list`, and a conversation
+  only the daemon had could be neither renamed nor deleted ("Conversation no longer exists"). Rename
+  (F2) and delete (Ctrl+D) now go through `conversation.rename` and `conversation.delete` first; a
+  running turn refuses the delete with its reason, and while disconnected a conversation the daemon
+  listed is left unchanged rather than changed here alone. `koteli-client` gains
+  `conversation_rename` and `conversation_delete`.
 - **A fresh install answers its first question offline**: the seeded `~/.koteli/agents.toml` named
   `anthropic`, `openai`, `lm-studio`, and `opencode-zen`, so the first chat turn failed with "API key
   required for 'anthropic'" while `status` said `mock`, and startup warned about four missing keys. A
