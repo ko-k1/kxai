@@ -36,7 +36,7 @@ pub const AUTOMATION_APPROVER: &str = "unattended automation";
 
 /// The resolved `[sessions]` settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ConversationSettings {
+pub struct SessionSettings {
     /// The mode of a conversation that never chose one.
     pub unattended: UnattendedMode,
     /// How long a prompt waits while no client is attached, in `wait` mode.
@@ -44,7 +44,7 @@ pub struct ConversationSettings {
     pub automate_merge: AutomateMerge,
 }
 
-impl Default for ConversationSettings {
+impl Default for SessionSettings {
     fn default() -> Self {
         Self {
             unattended: UnattendedMode::Wait,
@@ -57,19 +57,19 @@ impl Default for ConversationSettings {
 /// The settings, and the mode of each conversation whose turn is running.
 #[derive(Clone, Default)]
 pub struct Unattended {
-    settings: ConversationSettings,
+    settings: SessionSettings,
     running: Arc<Mutex<HashMap<String, UnattendedMode>>>,
 }
 
 impl Unattended {
-    pub fn new(settings: ConversationSettings) -> Self {
+    pub fn new(settings: SessionSettings) -> Self {
         Self {
             settings,
             running: Arc::default(),
         }
     }
 
-    pub fn settings(&self) -> ConversationSettings {
+    pub fn settings(&self) -> SessionSettings {
         self.settings
     }
 
@@ -224,9 +224,9 @@ mod tests {
 
     #[test]
     fn a_conversation_runs_in_its_own_mode_else_the_default() {
-        let unattended = Unattended::new(ConversationSettings {
+        let unattended = Unattended::new(SessionSettings {
             unattended: UnattendedMode::Automate,
-            ..ConversationSettings::default()
+            ..SessionSettings::default()
         });
         assert_eq!(unattended.effective(None), UnattendedMode::Automate);
         assert_eq!(

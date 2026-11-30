@@ -47,7 +47,7 @@ pub enum ChatSessionError {
     Provider(ChatFailure),
     /// The stored conversation refused the turn (ADR-0015).
     #[error(transparent)]
-    Conversation(#[from] super::conversations::ConversationError),
+    Conversation(#[from] super::session_store::SessionError),
 }
 
 /// Consistent point-in-time view of a session, read under one lock.

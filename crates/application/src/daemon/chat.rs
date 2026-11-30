@@ -2,8 +2,6 @@
 
 mod agent;
 mod coding_task;
-mod conversation_api;
-mod conversations;
 mod injection;
 mod instructions;
 mod notices;
@@ -11,14 +9,16 @@ mod prompt;
 mod routed;
 mod scopes;
 mod session;
+mod session_api;
+mod session_store;
 mod unattended;
 mod usage;
 mod world_why;
 
 pub use coding_task::{ChatApprovals, CodingTaskPipeline};
-pub use conversations::ConversationError;
 pub use session::ChatSessionError;
-pub use unattended::{AutomateMerge, ConversationSettings, Unattended};
+pub use session_store::SessionError;
+pub use unattended::{AutomateMerge, SessionSettings, Unattended};
 pub use usage::{ChatUsage, DURATION_BUCKETS_MS, DurationHistogram};
 
 use std::collections::{HashMap, HashSet};
@@ -298,7 +298,7 @@ pub struct ChatService {
     /// running task workers; `None` where no task repository runs on disk.
     pins: Option<Arc<koteli_core::snapshot_pins::PinRegistry>>,
     /// The project's conversations (ADR-0015).
-    conversations: conversations::ConversationStore,
+    conversations: session_store::SessionStore,
     /// What a prompt does while no client can answer it (ADR-0015).
     unattended: Unattended,
     /// How turns are routed (I-056 S5), and the world whose definitions
@@ -358,9 +358,8 @@ impl ChatService {
         code_graph: CodeGraphService,
         events: EventService,
     ) -> Self {
-        let conversations = conversations::ConversationStore::new(
-            workspace.state.sessions_dir(&workspace.project_root),
-        );
+        let conversations =
+            session_store::SessionStore::new(workspace.state.sessions_dir(&workspace.project_root));
         Self {
             behaviors,
             workspace,
@@ -534,7 +533,7 @@ impl ChatService {
                 ChatSessionError::TaskNotWorking(format!("{}: {error}; try again", task.task_id))
             })?;
         let notice =
-            conversations::task_notice(injection::notice_text(task.task_id, &message.content));
+            session_store::task_notice(injection::notice_text(task.task_id, &message.content));
         if let Err(error) = self
             .conversations
             .append_notice(&params.conversation_id, notice)
@@ -592,7 +591,7 @@ impl ChatService {
         };
         if let Err(error) = self
             .conversations
-            .append_notice(&params.conversation_id, conversations::task_notice(text))
+            .append_notice(&params.conversation_id, session_store::task_notice(text))
         {
             warn!(conversation = %params.conversation_id, %error, "a steering notice was not kept");
         }
@@ -1382,12 +1381,12 @@ impl ChatService {
         // WHY under the same lock: the conversation must lose the turn
         // before another can start on it. WHY not fatal: the files are back
         // already; a client whose copy differs imports it on its next turn.
-        let conversation_trimmed_to = if conversations::valid_id(&params.conversation_id) {
+        let conversation_trimmed_to = if session_store::valid_id(&params.conversation_id) {
             let store = self.conversations.clone();
             let (id, turn) = (params.conversation_id.clone(), params.session_id.clone());
-            match conversation_api::blocking(move || store.undo_turn(&id, &turn)).await {
+            match session_api::blocking(move || store.undo_turn(&id, &turn)).await {
                 Ok(cut) => cut,
-                Err(ConversationError::NotFound(_)) => None,
+                Err(SessionError::NotFound(_)) => None,
                 Err(error) => {
                     warn!(conversation = %params.conversation_id, %error, "could not take the undone turn out of the stored conversation");
                     None
