@@ -81,21 +81,12 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
             }
             return false;
         };
-        match app.session.store.rename_session(session_id, title) {
-            Ok(title) => {
-                app.connection.status_message = format!("Renamed conversation to \"{title}\".");
-                if let Some(chat) = app.chat_model_mut() {
-                    chat.notify_info(format!("Renamed conversation to \"{title}\"."));
-                    chat.clear_input();
-                }
-            }
-            Err(error) => {
-                if let Some(chat) = app.chat_model_mut() {
-                    chat.notify_error(format!("Conversation rename failed: {error}"));
-                    chat.clear_input();
-                }
-            }
+        if let Some(chat) = app.chat_model_mut() {
+            chat.clear_input();
         }
+        // WHY the picker's path: the daemon keeps its own copy, which a
+        // local rename alone would leave with the old title.
+        app.rename_chat_session(session_id, title);
         return false;
     }
 
@@ -1085,6 +1076,77 @@ mod tests {
         let reloaded = crate::session::SessionStore::new(&root);
         assert_eq!(reloaded.sessions[0].title, "Busy session title");
 
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// `/rename` renames the daemon's copy too, as the picker does, so other
+    /// clients see the new title.
+    #[tokio::test]
+    async fn rename_command_renames_the_daemons_copy() {
+        use koteli_protocol::frame as transport;
+        use koteli_protocol::{RequestEnvelope, ResponseEnvelope, RpcMethod};
+
+        let root = test_root("rename-daemon");
+        let mut app = test_app(&root);
+        let session_id = app
+            .session
+            .store
+            .try_create_session_with_title("Ask", "unit-model", "Before")
+            .unwrap();
+        app.chat_workspace_mut()
+            .unwrap()
+            .focused_tab_mut()
+            .unwrap()
+            .session_id = Some(session_id);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint =
+            koteli_protocol::DaemonEndpoint::loopback(listener.local_addr().unwrap().port());
+        app.connection.chat_daemon_endpoint.replace(Some(endpoint));
+        let (renamed_tx, mut renamed_rx) = tokio::sync::mpsc::channel(1);
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            while let Ok(Some(frame)) = transport::recv_frame(&mut stream).await {
+                let request: RequestEnvelope = serde_json::from_value(frame).unwrap();
+                let answer = if request.method == RpcMethod::DaemonStatus.as_str() {
+                    serde_json::json!({"running_tasks": 0, "queued_tasks": 0, "total_events": 0, "uptime_secs": 0})
+                } else {
+                    assert_eq!(request.method, RpcMethod::ConversationRename.as_str());
+                    renamed_tx.send(request.params.clone()).await.unwrap();
+                    serde_json::json!({
+                        "conversation_id": request.params["conversation_id"],
+                        "title": request.params["title"],
+                        "created_at": "", "updated_at": "", "message_count": 0,
+                        "retry_available": false, "size_bytes": 0
+                    })
+                };
+                transport::send_frame(&mut stream, &ResponseEnvelope::ok(request.id, answer))
+                    .await
+                    .unwrap();
+            }
+        });
+
+        assert!(!handle_slash_command(&mut app, "/rename From the slash"));
+        let sent = tokio::time::timeout(std::time::Duration::from_secs(5), renamed_rx.recv())
+            .await
+            .expect("the daemon is asked to rename")
+            .unwrap();
+        for _ in 0..500 {
+            app.poll_daemon_conversations();
+            if app.session.store.current_info().unwrap().title == "From the slash" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+
+        assert_eq!(
+            sent,
+            serde_json::json!({"conversation_id": session_id.to_string(), "title": "From the slash"})
+        );
+        assert_eq!(
+            app.session.store.current_info().unwrap().title,
+            "From the slash"
+        );
+        server.abort();
         let _ = std::fs::remove_dir_all(root);
     }
 
