@@ -13,7 +13,7 @@ use serde::Deserialize;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-/// `[conversations] automate_merge`: what the merge gate does in `automate`.
+/// `[sessions] automate_merge`: what the merge gate does in `automate`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AutomateMerge {
@@ -24,7 +24,7 @@ pub enum AutomateMerge {
     Merge,
 }
 
-/// The default `[conversations] unattended_wait`, in seconds: 24 hours.
+/// The default `[sessions] unattended_wait`, in seconds: 24 hours.
 pub const DEFAULT_UNATTENDED_WAIT_SECS: u64 = 24 * 60 * 60;
 
 /// What a worker's question is answered in `automate` mode.
@@ -34,7 +34,7 @@ pub const AUTOMATED_QUESTION_REPLY: &str =
 /// Who the merge gate names as approver when automation merges.
 pub const AUTOMATION_APPROVER: &str = "unattended automation";
 
-/// The resolved `[conversations]` settings.
+/// The resolved `[sessions]` settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConversationSettings {
     /// The mode of a conversation that never chose one.

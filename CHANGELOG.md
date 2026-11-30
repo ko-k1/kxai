@@ -1530,6 +1530,12 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **`koteli-cli session` and `[sessions]`**: `koteli-cli session [list]` lists the daemon's sessions
+  (`--output json` names each `session_id`); `koteli-cli conversation` still runs it for one
+  release, with a notice on stderr and its old `conversation_id` JSON. In `koteli.toml`,
+  `[sessions]` replaces `[conversations]` (`unattended`, `unattended_wait`, `automate_merge`); the
+  old table is read for one release with a warning in the daemon's log and from `config validate`,
+  and `[sessions]` wins when both are set.
 - **The clients say "session" for the unit of work**: the TUI's picker is `/sessions` (`Select
   Session`), with `/conversations` kept as one of its other names; `/new`, `/rename`, `/agent`,
   `/graph`, `/split`, and `/status` describe the session, and the notices name it ("Deleted

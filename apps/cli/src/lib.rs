@@ -48,8 +48,12 @@ pub enum Command {
     /// Ask the running daemon's chat for work in one turn, for scripts
     Ask(commands::ask::AskCommand),
 
-    /// List the running daemon's conversations (resume one with `chat --resume`)
-    Conversation(commands::conversation::ConversationCommand),
+    /// List the running daemon's sessions (resume one with `chat --resume`)
+    Session(commands::session::SessionCommand),
+
+    /// The name of `session` before 2026-12, kept for one migration release
+    #[command(hide = true)]
+    Conversation(commands::session::SessionCommand),
 
     /// Run runtime in daemon mode
     Start(commands::start::StartCommand),
@@ -108,8 +112,13 @@ pub async fn run(cli: Cli) -> CliResult<()> {
         Some(Command::Task(command)) => commands::task::handle_task(command, output).await,
         Some(Command::Agent(command)) => commands::agent::handle_agent(command, output).await,
         Some(Command::Ask(command)) => commands::ask::handle_ask(command, output).await,
+        Some(Command::Session(command)) => {
+            commands::session::handle_session(command, output, commands::session::CalledAs::Session)
+                .await
+        }
         Some(Command::Conversation(command)) => {
-            commands::conversation::handle_conversation(command, output).await
+            commands::session::handle_session(command, output, commands::session::CalledAs::OldName)
+                .await
         }
         Some(Command::Chat(command)) => {
             output.require_text("chat")?;
@@ -158,11 +167,13 @@ mod tests {
 
     use super::*;
 
-    /// Bare `conversation` and `remote` list, as `clients` does, and `ask`
-    /// takes `--agent` with `--profile` kept as its older name (I-048 S2).
+    /// Bare `session` (and its old name `conversation`) and `remote` list,
+    /// as `clients` does, and `ask` takes `--agent` with `--profile` kept as
+    /// its older name (I-048 S2).
     #[test]
     fn list_commands_default_to_list_and_ask_takes_agent() {
         for args in [
+            ["koteli-cli", "session"],
             ["koteli-cli", "conversation"],
             ["koteli-cli", "remote"],
             ["koteli-cli", "clients"],
@@ -193,6 +204,7 @@ mod tests {
                 "agent",
                 "chat",
                 "ask",
+                "session",
                 "conversation",
                 "start",
                 "status",

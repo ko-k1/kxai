@@ -265,7 +265,7 @@ as data. The conversation record does not change shape: a notice uses the
 
 A merge gate a task reaches while no turn waits on it (a task resumed at
 start) is asked in its conversation since I-051 S3b (ADR-0017 Decision 3).
-In an `automate` conversation the merge is decided by `[conversations]
+In an `automate` conversation the merge is decided by `[sessions]
 automate_merge` at once. Otherwise `ChatApprovals` parks the gate, posts a
 notice (`Task <id> waits for your approval to merge its change. Send any
 message in this conversation to be asked; …`), and the next turn that starts

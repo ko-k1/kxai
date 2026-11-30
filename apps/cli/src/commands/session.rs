@@ -1,5 +1,6 @@
-//! `koteli-cli conversation`: the conversations the running daemon keeps
-//! (ADR-0015).
+//! `koteli-cli session`: the sessions the running daemon keeps (ADR-0015).
+//! `koteli-cli conversation` is its name before 2026-12, kept for one
+//! migration release.
 
 use std::io::Write;
 
@@ -10,44 +11,74 @@ use crate::error::{CliError, CliResult};
 use crate::gateway::{ConversationGateway, DaemonGateway};
 use crate::output::format::OutputFormat;
 
+/// What the old command name prints on stderr before its output.
+pub(crate) const OLD_NAME_NOTICE: &str = "koteli-cli conversation is now koteli-cli session; \
+     the old name works until the next release";
+
 #[derive(Args)]
-pub struct ConversationCommand {
+pub struct SessionCommand {
     /// `list` when absent, as `koteli-cli clients` does.
     #[command(subcommand)]
-    pub command: Option<ConversationSubcommand>,
+    pub command: Option<SessionSubcommand>,
 }
 
 #[derive(Subcommand)]
-pub enum ConversationSubcommand {
-    /// List the daemon's conversations for this project, newest first;
-    /// resume one with `koteli-cli chat --resume <id>`
+pub enum SessionSubcommand {
+    /// List the daemon's sessions for this project, newest first; resume
+    /// one with `koteli-cli chat --resume <id>`
     List,
 }
 
-pub async fn handle_conversation(
-    command: ConversationCommand,
+/// Which name the command was called by: the old one keeps its output, so a
+/// script written against it reads what it always read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CalledAs {
+    Session,
+    /// `koteli-cli conversation`.
+    OldName,
+}
+
+pub async fn handle_session(
+    command: SessionCommand,
     output: OutputFormat,
+    called_as: CalledAs,
 ) -> CliResult<()> {
-    match command.command.unwrap_or(ConversationSubcommand::List) {
-        ConversationSubcommand::List => {
+    if called_as == CalledAs::OldName {
+        // WHY stderr: stdout stays what a script parses.
+        eprintln!("{OLD_NAME_NOTICE}");
+    }
+    match command.command.unwrap_or(SessionSubcommand::List) {
+        SessionSubcommand::List => {
             let gateway = DaemonGateway::connect_current_dir().await?.into_chat();
             let listed = gateway.list_conversations().await?;
             let mut stdout = std::io::stdout().lock();
-            print_conversations(&listed, output, &mut stdout)
+            print_sessions(&listed, output, called_as, &mut stdout)
         }
     }
 }
 
-fn print_conversations(
+fn print_sessions(
     listed: &ConversationListResult,
     output_format: OutputFormat,
+    called_as: CalledAs,
     output: &mut impl Write,
 ) -> CliResult<()> {
     match output_format {
         // One object per line, as `audit --json` prints its records.
         OutputFormat::Json => {
             for summary in &listed.conversations {
-                serde_json::to_writer(&mut *output, summary).map_err(CliError::internal)?;
+                let mut line = serde_json::to_value(summary).map_err(CliError::internal)?;
+                // WHY renamed here: the summary type keeps its wire name
+                // until the Rust names move (S3d); this output says
+                // `session_id`, and the old command name keeps
+                // `conversation_id`.
+                if called_as == CalledAs::Session
+                    && let Some(object) = line.as_object_mut()
+                    && let Some(id) = object.remove("conversation_id")
+                {
+                    object.insert("session_id".into(), id);
+                }
+                serde_json::to_writer(&mut *output, &line).map_err(CliError::internal)?;
                 writeln!(output).map_err(CliError::internal)?;
             }
         }
@@ -145,9 +176,9 @@ mod tests {
     }
 
     #[test]
-    fn the_list_says_which_conversation_awaits_the_user() {
+    fn the_list_says_which_session_awaits_the_user() {
         let mut text = Vec::new();
-        print_conversations(&listed(), OutputFormat::Text, &mut text).unwrap();
+        print_sessions(&listed(), OutputFormat::Text, CalledAs::Session, &mut text).unwrap();
         let text = String::from_utf8(text).unwrap();
 
         assert!(
@@ -164,25 +195,36 @@ mod tests {
         );
     }
 
-    #[test]
-    fn json_prints_one_parseable_summary_per_line() {
+    fn json_lines(called_as: CalledAs) -> Vec<serde_json::Value> {
         let mut json = Vec::new();
-        print_conversations(&listed(), OutputFormat::Json, &mut json).unwrap();
-        let json = String::from_utf8(json).unwrap();
-
-        let lines: Vec<serde_json::Value> = json
+        print_sessions(&listed(), OutputFormat::Json, called_as, &mut json).unwrap();
+        String::from_utf8(json)
+            .unwrap()
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
+            .collect()
+    }
+
+    /// `session --output json` names each session `session_id`; the old
+    /// command name keeps `conversation_id`, so a script on it still reads.
+    #[test]
+    fn json_prints_one_parseable_summary_per_line_under_either_name() {
+        let lines = json_lines(CalledAs::Session);
+        let old = json_lines(CalledAs::OldName);
+
         assert_eq!(lines.len(), 3);
         assert_eq!(lines[1]["awaiting"], "write_file");
+        assert_eq!(lines[0]["session_id"], "c1");
+        assert!(lines[0].get("conversation_id").is_none(), "{}", lines[0]);
+        assert_eq!(old[0]["conversation_id"], "c1");
+        assert!(old[0].get("session_id").is_none(), "{}", old[0]);
     }
 
     #[test]
     fn an_empty_list_says_so() {
         let mut text = Vec::new();
         let empty = ConversationListResult::default();
-        print_conversations(&empty, OutputFormat::Text, &mut text).unwrap();
+        print_sessions(&empty, OutputFormat::Text, CalledAs::Session, &mut text).unwrap();
         assert!(String::from_utf8(text).unwrap().contains("(none)"));
     }
 }

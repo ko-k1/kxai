@@ -75,7 +75,7 @@ conversation.
 Each conversation has an unattended mode (I-045 S3b), chosen with
 `conversation.create`, `conversation.send`, or an importing
 `chat_agent.start` and kept in its record, else
-`[conversations] unattended`
+`[sessions] unattended`
 ([configuration](../architecture/configuration.md)). In `wait` (the default)
 a prompt waits up to `unattended_wait` (24 h by default) while no client is
 attached to the turn, and 300 s from when a client attaches; past that it is

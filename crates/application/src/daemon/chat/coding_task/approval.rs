@@ -319,7 +319,7 @@ impl ChatApprovals {
                 .await;
         };
         // WHY decided here, unasked: in `automate` nobody is expected to
-        // answer, and `[conversations] automate_merge` is the human's
+        // answer, and `[sessions] automate_merge` is the human's
         // standing answer.
         if self.unattended.automates(&asker.session) {
             let decision = match self.unattended.settings().automate_merge {
@@ -328,7 +328,7 @@ impl ChatApprovals {
                 },
                 AutomateMerge::Refuse => GateDecision::Refused {
                     reason: "unattended automation refuses merges \
-                             ([conversations] automate_merge = \"refuse\")"
+                             ([sessions] automate_merge = \"refuse\")"
                         .into(),
                 },
             };
@@ -402,7 +402,7 @@ impl ChatApprovals {
                 },
                 AutomateMerge::Refuse => GateDecision::Refused {
                     reason: "unattended automation refuses merges \
-                             ([conversations] automate_merge = \"refuse\")"
+                             ([sessions] automate_merge = \"refuse\")"
                         .into(),
                 },
             };
