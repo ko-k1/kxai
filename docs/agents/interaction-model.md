@@ -269,7 +269,7 @@ Interactive:
   koteli-cli chat [--provider <name>] [--allow-destructive]
   koteli-cli chat --resume <conversation-id> [--allow-destructive]
                                        # a conversation the running daemon keeps, shared with other clients
-  koteli-cli conversation [list]       # the daemon's conversations, newest first (--output json: one per line)
+  koteli-cli session [list]            # the daemon's sessions, newest first (--output json: one per line)
 
 Scripted (one turn in the running daemon's chat):
   koteli-cli ask "<prompt>" | - [--yes | --interactive] [--unattended wait|automate] [--agent <name>] [--root <dir>] [--timeout <secs>]
@@ -303,7 +303,7 @@ Output:
 
 With `--output json`, `task list`, `task status`, `task cost`, `task stats`,
 `agent`, and `status` print one JSON document (a list as one array), while
-`conversation list`, `audit`, `clients`, and `remote list` print one object
+`session list`, `audit`, `clients`, and `remote list` print one object
 per line (NDJSON), which a script can read as the list grows; `pair` and
 `remote add`/`remove` print one object. Every client words the same events
 alike: a prompt settled elsewhere reads `<tool> allowed|answered|denied by
@@ -377,10 +377,12 @@ turn another client sends (`[client-3] > …`, then the answer), and a prompt
 someone else settles (`· write_file allowed by client-3`; a late local answer
 is reported as not used). The in-process provider options are refused with
 `--resume`; `/undo` takes back this terminal's last turn.
-`koteli-cli conversation list` prints each conversation's id, title, message
+`koteli-cli session list` prints each session's id, title, message
 count, and state (`awaiting you: <prompt>` while a prompt waits), and
-`unattended: wait` or `unattended: automate` when the conversation chose a
-mode.
+`unattended: wait` or `unattended: automate` when the session chose a
+mode; `--output json` names each `session_id`. `koteli-cli conversation`,
+its name before 2026-12, still runs it for one release: it prints a notice
+on stderr and keeps its JSON's `conversation_id`.
 
 ## TUI (`koteli`)
 

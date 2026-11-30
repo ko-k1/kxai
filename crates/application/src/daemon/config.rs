@@ -388,7 +388,10 @@ pub struct DaemonFileConfig {
     pub events: Option<EventsFileConfig>,
     /// Where traces are exported.
     pub telemetry: Option<TelemetryFileConfig>,
-    /// What a prompt does while no client can answer it.
+    /// What a prompt does while no client can answer it (`[sessions]`).
+    pub sessions: Option<ConversationsFileConfig>,
+    /// `[sessions]` by its name before 2026-12, read with a warning for one
+    /// migration release ([`session_table`]).
     pub conversations: Option<ConversationsFileConfig>,
     /// The opt-in TLS listener for clients on other machines.
     pub remote: Option<RemoteFileConfig>,
@@ -844,7 +847,11 @@ pub fn resolve_daemon_config(
     }
     let prices = price_table(file.prices.unwrap_or_default())?;
     let events = event_settings(file.events.unwrap_or_default())?;
-    let conversations = conversation_settings(file.conversations.unwrap_or_default())?;
+    let (table, warnings) = session_table(file.sessions, file.conversations);
+    for warning in &warnings {
+        tracing::warn!("{warning}");
+    }
+    let conversations = conversation_settings(table.unwrap_or_default())?;
     // WHY no environment here: daemons in tests resolve their config too,
     // and must never export to a collector a developer's shell names; only
     // the real daemon adds the fallback (`with_otlp_endpoint_env`).
@@ -996,6 +1003,36 @@ fn otlp_endpoint(
     Ok(Some(endpoint))
 }
 
+/// The `[sessions]` table in effect, and a warning for each use of its old
+/// name `[conversations]`.
+///
+/// WHY `[sessions]` wins when both are set: it is the name a user writes
+/// today, and a `[conversations]` beside it is a leftover, not a choice.
+pub fn session_table(
+    sessions: Option<ConversationsFileConfig>,
+    conversations: Option<ConversationsFileConfig>,
+) -> (Option<ConversationsFileConfig>, Vec<String>) {
+    match (sessions, conversations) {
+        (Some(sessions), Some(_)) => (
+            Some(sessions),
+            vec![
+                "koteli.toml sets both [sessions] and [conversations], its old name; \
+                 [sessions] applies and [conversations] is ignored"
+                    .into(),
+            ],
+        ),
+        (None, Some(old)) => (
+            Some(old),
+            vec![
+                "koteli.toml's [conversations] is now [sessions]; the old name is read \
+                 until the next release"
+                    .into(),
+            ],
+        ),
+        (sessions, None) => (sessions, Vec::new()),
+    }
+}
+
 fn conversation_settings(
     config: ConversationsFileConfig,
 ) -> Result<super::chat::ConversationSettings, DaemonConfigError> {
@@ -1003,7 +1040,7 @@ fn conversation_settings(
     let unattended_wait = match config.unattended_wait {
         Some(0) => {
             return Err(DaemonConfigError::Invalid(
-                "conversations.unattended_wait must be greater than zero".into(),
+                "sessions.unattended_wait must be greater than zero".into(),
             ));
         }
         Some(seconds) => std::time::Duration::from_secs(seconds),
@@ -1634,7 +1671,7 @@ mod tests {
     }
 
     #[test]
-    fn the_conversations_section_sets_what_an_unanswered_prompt_does() {
+    fn the_sessions_section_sets_what_an_unanswered_prompt_does() {
         use super::super::chat::{AutomateMerge, ConversationSettings};
         use koteli_protocol::UnattendedMode;
         let resolve_with = |section: &str| {
@@ -1648,23 +1685,61 @@ mod tests {
             unattended_wait: std::time::Duration::from_secs(600),
             automate_merge: AutomateMerge::Merge,
         };
-        let cases = [
-            ("", Ok(ConversationSettings::default())),
-            (
-                "[conversations]\nunattended = \"automate\"\nunattended_wait = 600\nautomate_merge = \"merge\"",
-                Ok(set),
-            ),
-            ("[conversations]\nunattended_wait = 0", Err(())),
-            ("[conversations]\nunattended = \"never\"", Err(())),
-            ("[conversations]\nautomate_merge = \"always\"", Err(())),
-            ("[conversations]\nwait = 5", Err(())),
-        ];
-        for (section, expected) in cases {
-            assert_eq!(resolve_with(section), expected, "{section}");
+        // WHY both names: `[conversations]` is read the same for one
+        // migration release.
+        for table in ["[sessions]", "[conversations]"] {
+            let cases = [
+                ("", Ok(ConversationSettings::default())),
+                (
+                    "\nunattended = \"automate\"\nunattended_wait = 600\nautomate_merge = \"merge\"",
+                    Ok(set),
+                ),
+                ("\nunattended_wait = 0", Err(())),
+                ("\nunattended = \"never\"", Err(())),
+                ("\nautomate_merge = \"always\"", Err(())),
+                ("\nwait = 5", Err(())),
+            ];
+            for (body, expected) in cases {
+                let section = if body.is_empty() {
+                    String::new()
+                } else {
+                    format!("{table}{body}")
+                };
+                assert_eq!(resolve_with(&section), expected, "{section}");
+            }
         }
+        let both = "[sessions]\nunattended = \"automate\"\n[conversations]\nunattended = \"wait\"";
+        assert_eq!(
+            resolve_with(both).unwrap().unattended,
+            UnattendedMode::Automate,
+            "[sessions] wins over its old name"
+        );
         assert_eq!(
             ConversationSettings::default().unattended_wait,
             std::time::Duration::from_secs(86_400)
+        );
+    }
+
+    /// The old table name is warned about, alone or beside the new one; the
+    /// new name alone is not.
+    #[test]
+    fn the_old_sessions_table_name_is_warned_about() {
+        let table = |text: &str| -> Option<ConversationsFileConfig> {
+            let file: DaemonFileConfig = toml::from_str(text).unwrap();
+            file.sessions.or(file.conversations)
+        };
+        let new = table("[sessions]\nunattended = \"wait\"");
+        let old = table("[conversations]\nunattended = \"wait\"");
+
+        assert!(session_table(new, None).1.is_empty());
+        assert!(session_table(None, None).1.is_empty());
+        let (used, warned) = session_table(None, old);
+        assert!(used.is_some());
+        assert!(warned[0].contains("now [sessions]"), "{warned:?}");
+        let (_, warned) = session_table(new, old);
+        assert!(
+            warned[0].contains("[conversations] is ignored"),
+            "{warned:?}"
         );
     }
 

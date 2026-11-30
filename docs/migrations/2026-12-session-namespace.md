@@ -52,16 +52,34 @@ name: it is about the conversation, the messages.
   `ChatSessionStartResult`, …); `koteli_protocol::session_wire` renames their
   JSON on the wire.
 
+## The CLI command and the config table
+
+| Before | Now |
+|---|---|
+| `koteli-cli conversation [list]` | `koteli-cli session [list]`; `--output json` names each `session_id` |
+| `[conversations]` in `koteli.toml` (`unattended`, `unattended_wait`, `automate_merge`) | `[sessions]`, same keys |
+
+For one release `koteli-cli conversation` still runs the list: it prints
+`koteli-cli conversation is now koteli-cli session; …` on stderr and keeps
+its JSON's `conversation_id`. `[conversations]` is still read, with a warning
+in the daemon's log and from `koteli-cli config validate` (on stderr, or
+`warnings` in its JSON); when both tables are set, `[sessions]` applies and
+`[conversations]` is ignored with a warning.
+
 ## What to do
 
 - A script or integration calling the daemon over TCP: switch to the
   `session.*` names and field names above before the next release.
-- Nothing for TUI, GUI, or `koteli-cli` users.
+- A script calling `koteli-cli conversation`: call `koteli-cli session`, and
+  read `session_id` from its JSON.
+- A `koteli.toml` with `[conversations]`: rename the table to `[sessions]`.
+- Nothing else for TUI, GUI, or `koteli-cli` users.
 
 ## Removal
 
-The old method names, their shapes, `session_wire`'s legacy direction, and
-the client's older-daemon path are removed in the release after this one.
+The old method names, their shapes, `session_wire`'s legacy direction, the
+client's older-daemon path, `koteli-cli conversation`, and `[conversations]`
+are removed in the release after this one.
 
 ## Related documents
 

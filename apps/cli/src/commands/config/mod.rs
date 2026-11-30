@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use clap::Args;
 use koteli_application::daemon::{
     DaemonConfigError, LayeredDaemonFile, load_daemon_file, load_home_layered_daemon_file,
-    load_layered_daemon_file, load_user_daemon_file,
+    load_layered_daemon_file, load_user_daemon_file, session_table,
 };
 use koteli_client::discovery;
 use koteli_shared::config_dir;
@@ -95,7 +95,7 @@ fn handle_config_validate(output: OutputFormat) -> CliResult<()> {
             .map(|_| load_user_daemon_file())
             .transpose(),
     };
-    let Some(_) = found.map_err(map_config_error)? else {
+    let Some(file) = found.map_err(map_config_error)? else {
         match output {
             OutputFormat::Text => println!("No koteli.toml found — nothing to validate."),
             OutputFormat::Json => print!(
@@ -108,15 +108,25 @@ fn handle_config_validate(output: OutputFormat) -> CliResult<()> {
         }
         return Ok(());
     };
+    let (_, warnings) = session_table(file.sessions, file.conversations);
     match output {
-        OutputFormat::Text => println!("koteli.toml is valid and uses supported settings."),
-        OutputFormat::Json => print!(
-            "{}",
-            format::render_json(&serde_json::json!({
+        OutputFormat::Text => {
+            // WHY stderr: stdout stays the one-line verdict a script reads.
+            for warning in &warnings {
+                eprintln!("warning: {warning}");
+            }
+            println!("koteli.toml is valid and uses supported settings.");
+        }
+        OutputFormat::Json => {
+            let mut verdict = serde_json::json!({
                 "valid": true,
                 "found": true
-            }))?
-        ),
+            });
+            if !warnings.is_empty() {
+                verdict["warnings"] = serde_json::json!(warnings);
+            }
+            print!("{}", format::render_json(&verdict)?);
+        }
     }
     Ok(())
 }

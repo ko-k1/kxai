@@ -51,8 +51,8 @@ pub struct ChatCommand {
     #[arg(long)]
     pub repo_path: Option<std::path::PathBuf>,
 
-    /// Resume a conversation the running daemon keeps (`koteli-cli
-    /// conversation list` shows them), instead of a new in-process chat;
+    /// Resume a session the running daemon keeps (`koteli-cli
+    /// session list` shows them), instead of a new in-process chat;
     /// other clients on it are shown as they send and answer
     #[arg(
         long,

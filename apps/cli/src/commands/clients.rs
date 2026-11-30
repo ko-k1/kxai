@@ -197,7 +197,7 @@ fn print_tokens(
     output: &mut impl Write,
 ) -> CliResult<()> {
     match output_format {
-        // One object per line, as `conversation list --output json` prints.
+        // One object per line, as `session list --output json` prints.
         OutputFormat::Json => {
             for token in tokens {
                 serde_json::to_writer(&mut *output, token).map_err(CliError::internal)?;

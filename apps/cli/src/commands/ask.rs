@@ -61,7 +61,7 @@ pub struct AskCommand {
     /// The conversation's unattended mode from this turn on: `wait` leaves a
     /// prompt this command would deny for another client to answer (a TUI
     /// opening the conversation), `automate` has the daemon answer every
-    /// prompt by policy. Absent, the daemon's `[conversations] unattended`.
+    /// prompt by policy. Absent, the daemon's `[sessions] unattended`.
     #[arg(long, value_enum)]
     pub unattended: Option<UnattendedArg>,
 }
