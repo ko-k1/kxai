@@ -851,6 +851,7 @@ mod tests {
                 previous_manifest: None,
                 profile: Some("build".into()),
                 model_profile: None,
+                model: None,
                 reasoning_effort: None,
                 system_prompt: None,
                 allow_destructive: true,

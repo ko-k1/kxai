@@ -751,8 +751,24 @@ answer for 10 minutes unless `--refresh` asks again. A provider that cannot
 be asked still lists the models koteli knows for it (the daemon's configured
 model, the preset's default) with the reason, which never holds a URL or a
 key. Logins are read at each request, so a new login is listed without a
-restart; using it for a turn still needs one until a conversation picks its
-own model (S9).
+restart.
+
+### Choosing a model
+
+A turn names the model that answers as `provider/model`
+(`koteli-cli ask --model groq/llama-3.3-70b`, the `model` field of
+`chat_agent.start` and `conversation.send`), any model `koteli-cli models`
+lists (I-082 S9). The daemon finds the provider's key and endpoint as
+`model.list` does, at the turn, so a new login answers without a restart;
+the prompt and tools stay the agent's, and any thinking level is passed on.
+A provider that is not usable is refused, naming `koteli-cli login`.
+
+The conversation keeps its model, so the next turn of it runs there too.
+Naming a model replaces a stored model profile (`model_profile`) and the
+other way round. A client's explicit choice is also kept as the default in
+`~/.koteli/runtime/model.json` (version 1); a turn in auto mode that names no
+model and no model profile runs on it, while a named agent keeps its own
+model. An unreadable default is logged and the daemon's model answers.
 
 ## Validation
 

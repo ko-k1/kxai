@@ -463,6 +463,7 @@ impl Thread {
                 previous_manifest: self.previous_manifest.clone(),
                 profile: self.profile.clone(),
                 model_profile: None,
+                model: None,
                 reasoning_effort: None,
                 system_prompt: None,
                 allow_destructive: false,

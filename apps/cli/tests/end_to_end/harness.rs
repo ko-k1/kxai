@@ -87,6 +87,9 @@ enum Wiring {
     /// `koteli-cli login` stored the key and base URL; the daemon is told
     /// only the provider and model.
     Login,
+    /// `koteli-cli login` stored the key and base URL; the daemon runs on
+    /// `mock`, so only a turn that names the fixture's model reaches it.
+    LoginOnMock,
 }
 
 impl Scenario {
@@ -100,6 +103,11 @@ impl Scenario {
     /// line names only the provider and model.
     pub fn logged_in(edit: WorkerEdit) -> Self {
         Self::launch(edit, Wiring::Login)
+    }
+
+    /// As [`Self::logged_in`], with the daemon left on `mock`.
+    pub fn logged_in_on_mock(edit: WorkerEdit) -> Self {
+        Self::launch(edit, Wiring::LoginOnMock)
     }
 
     /// Start a daemon as a user's first run does: an empty home, no
@@ -146,7 +154,7 @@ impl Scenario {
         .expect("agents.toml");
         }
 
-        if wiring == Wiring::Login {
+        if matches!(wiring, Wiring::Login | Wiring::LoginOnMock) {
             login(&home, &model.base_url());
         }
         let daemon = spawn_daemon(root.path(), &daemon_model_args(wiring, &model));
@@ -291,7 +299,7 @@ fn daemon_model_args(wiring: Wiring, model: &FixtureModel) -> Vec<String> {
         Wiring::Login => ["--llm-provider", "stub", "--llm-model", "stub"]
             .map(String::from)
             .to_vec(),
-        Wiring::None => Vec::new(),
+        Wiring::None | Wiring::LoginOnMock => Vec::new(),
     }
 }
 

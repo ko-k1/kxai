@@ -7,6 +7,15 @@
 
 use serde::{Deserialize, Serialize};
 
+/// `provider/model` split at its first `/`: the provider, then the model id,
+/// which may hold more slashes (`kilo/nvidia/nemotron`). `None` when either
+/// side is empty.
+pub fn split_model_id(id: &str) -> Option<(&str, &str)> {
+    let (provider, model) = id.trim().split_once('/')?;
+    let (provider, model) = (provider.trim(), model.trim());
+    (!provider.is_empty() && !model.is_empty()).then_some((provider, model))
+}
+
 /// `model.list` parameters.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelListParams {
@@ -68,6 +77,18 @@ pub struct ModelListResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_id_splits_at_its_first_slash_only() {
+        assert_eq!(split_model_id("groq/llama"), Some(("groq", "llama")));
+        assert_eq!(
+            split_model_id(" kilo/nvidia/nemotron:free "),
+            Some(("kilo", "nvidia/nemotron:free"))
+        );
+        for bad in ["llama", "/llama", "groq/", ""] {
+            assert_eq!(split_model_id(bad), None, "{bad:?}");
+        }
+    }
 
     #[test]
     fn the_wire_shape_is_pinned() {

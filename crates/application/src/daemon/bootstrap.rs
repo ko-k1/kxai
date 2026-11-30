@@ -745,6 +745,24 @@ pub async fn bootstrap_daemon_runtime(
     approvals.install_notices(chat.notice_board());
     // WHY only with `execution_home`: records hold earlier file contents;
     // only the real daemon writes them under the user's home.
+    // WHY one catalog: `model.list` and a turn that names `provider/model`
+    // must agree on which providers are usable and how each is called.
+    let model_catalog = Arc::new(super::ModelCatalogService::new(
+        super::DaemonProvider {
+            provider: config.llm_provider.clone(),
+            model: config.llm_model.clone(),
+            api_key: config.llm_api_key.clone(),
+            base_url: config.llm_base_url.clone(),
+        },
+        config.execution_home.clone(),
+    ));
+    let chat = chat.with_models(
+        model_catalog.clone(),
+        config
+            .execution_home
+            .as_deref()
+            .map(super::DefaultModel::in_home),
+    );
     let chat = match &config.execution_home {
         Some(home) => chat.with_undo_store(
             crate::chat_undo::UndoStore::open(FileUndoJournal::for_project(
@@ -787,15 +805,7 @@ pub async fn bootstrap_daemon_runtime(
     );
     let application = application
         .with_event_journal(event_journal.clone())
-        .with_model_catalog(super::ModelCatalogService::new(
-            super::DaemonProvider {
-                provider: config.llm_provider.clone(),
-                model: config.llm_model.clone(),
-                api_key: config.llm_api_key.clone(),
-                base_url: config.llm_base_url.clone(),
-            },
-            config.execution_home.clone(),
-        ));
+        .with_model_catalog(model_catalog);
     let application = match memory {
         Some(memory) => application.with_memory(memory),
         None => application,

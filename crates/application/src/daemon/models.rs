@@ -8,7 +8,8 @@
 //! models koteli knows for it, with the reason.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use koteli_infrastructure::model::provider::{
@@ -78,9 +79,23 @@ impl ModelCatalogService {
     }
 
     #[cfg(test)]
-    fn with_environment_key(mut self, key: EnvironmentKey) -> Self {
+    pub(crate) fn with_environment_key(mut self, key: EnvironmentKey) -> Self {
         self.environment_key = key;
         self
+    }
+
+    /// Where and with which key `provider` is called, when it is usable;
+    /// else why not, naming how to log in.
+    pub(crate) fn endpoint(&self, provider: &str) -> Result<ModelListRequest, String> {
+        let mut candidates = self.candidates().map_err(|error| error.to_string())?;
+        candidates
+            .remove(provider)
+            .map(|candidate| candidate.request)
+            .ok_or_else(|| {
+                format!(
+                    "'{provider}' is not a usable provider; log in with `koteli-cli login {provider}`"
+                )
+            })
     }
 
     pub async fn list(
@@ -262,6 +277,79 @@ fn endpoint_of(request: &ModelListRequest) -> (Option<String>, Option<String>) {
     (request.base_url.clone(), request.api_key.clone())
 }
 
+/// The file under `~/.koteli/runtime` that keeps the last model a client
+/// chose, which a turn in auto mode with no model of its own runs on.
+pub const DEFAULT_MODEL_FILE: &str = "model.json";
+
+const DEFAULT_MODEL_VERSION: u32 = 1;
+
+/// The last chosen model, `provider/model` (I-082 S9).
+#[derive(Debug, Clone)]
+pub struct DefaultModel {
+    path: PathBuf,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct DefaultModelFile {
+    version: u32,
+    model: String,
+}
+
+impl DefaultModel {
+    /// The default kept under `koteli_home` (the daemon's `~/.koteli`).
+    pub fn in_home(koteli_home: &Path) -> Self {
+        Self {
+            path: koteli_home.join("runtime").join(DEFAULT_MODEL_FILE),
+        }
+    }
+
+    /// The kept model; `None` when none was chosen yet.
+    pub fn load(&self) -> Result<Option<String>, String> {
+        let contents = match std::fs::read_to_string(&self.path) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(format!("cannot read {}: {error}", self.path.display())),
+        };
+        let file: DefaultModelFile = serde_json::from_str(&contents)
+            .map_err(|error| format!("{} is not a default model: {error}", self.path.display()))?;
+        if file.version != DEFAULT_MODEL_VERSION {
+            return Err(format!(
+                "{} has version {}; this koteli reads version {DEFAULT_MODEL_VERSION}",
+                self.path.display(),
+                file.version
+            ));
+        }
+        Ok(Some(file.model))
+    }
+
+    /// Keep `model` as the default: temp file, flush, sync, rename.
+    pub fn save(&self, model: &str) -> Result<(), String> {
+        let fail = |error: std::io::Error| format!("cannot write {}: {error}", self.path.display());
+        let dir = self.path.parent().unwrap_or(Path::new("."));
+        std::fs::create_dir_all(dir).map_err(fail)?;
+        let contents = serde_json::to_vec(&DefaultModelFile {
+            version: DEFAULT_MODEL_VERSION,
+            model: model.to_owned(),
+        })
+        .map_err(|error| fail(std::io::Error::other(error)))?;
+        let temporary = self
+            .path
+            .with_extension(format!("json.{}.tmp", std::process::id()));
+        let written = std::fs::File::create(&temporary).and_then(|mut file| {
+            file.write_all(&contents)?;
+            file.flush()?;
+            file.sync_all()
+        });
+        if let Err(error) = written.and_then(|()| std::fs::rename(&temporary, &self.path)) {
+            if let Err(cleanup) = std::fs::remove_file(&temporary) {
+                tracing::debug!(%cleanup, "no temporary default model file to remove");
+            }
+            return Err(fail(error));
+        }
+        Ok(())
+    }
+}
+
 /// The models koteli knows for `provider` without asking it.
 fn known_models(provider: &str, configured: Option<&str>) -> Vec<String> {
     let mut known: Vec<String> = configured
@@ -416,6 +504,50 @@ mod tests {
             panic!("expected NotFound");
         };
         assert!(message.contains("koteli-cli login openai"), "{message}");
+    }
+
+    #[test]
+    fn the_default_model_survives_a_round_trip_and_a_bad_file_is_named() {
+        let home = tempfile::tempdir().unwrap();
+        let default = DefaultModel::in_home(home.path());
+        assert_eq!(default.load().unwrap(), None);
+        default.save("groq/llama").unwrap();
+        default.save("kilo/nvidia/nemotron").unwrap();
+        assert_eq!(
+            default.load().unwrap().as_deref(),
+            Some("kilo/nvidia/nemotron")
+        );
+        std::fs::write(home.path().join("runtime").join(DEFAULT_MODEL_FILE), "{").unwrap();
+        assert!(
+            default
+                .load()
+                .unwrap_err()
+                .contains("is not a default model")
+        );
+    }
+
+    #[test]
+    fn an_endpoint_is_found_for_a_usable_provider_only() {
+        let catalog = ModelCatalogService::new(
+            DaemonProvider {
+                provider: "koteli-endpoint-test".into(),
+                model: None,
+                api_key: Some("k".into()),
+                base_url: Some("http://127.0.0.1:9/v1".into()),
+            },
+            None,
+        )
+        .with_environment_key(no_environment);
+        let found = catalog.endpoint("koteli-endpoint-test").unwrap();
+        assert_eq!(found.api_key.as_deref(), Some("k"));
+        assert_eq!(found.base_url.as_deref(), Some("http://127.0.0.1:9/v1"));
+        assert!(catalog.endpoint("mock").is_ok());
+        assert!(
+            catalog
+                .endpoint("openai")
+                .unwrap_err()
+                .contains("koteli-cli login openai")
+        );
     }
 
     #[tokio::test]

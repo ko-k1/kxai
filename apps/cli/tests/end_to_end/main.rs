@@ -219,6 +219,81 @@ fn a_logged_in_provider_answers_with_its_stored_key() {
     assert_eq!(again.code, Some(2), "a second logout succeeded\n{again}");
 }
 
+/// A turn names any model a logged-in provider serves, and the next turn
+/// that names none runs on it too (I-082 S9).
+#[test]
+fn a_named_model_answers_and_becomes_the_default() {
+    let scenario = Scenario::logged_in_on_mock(append_marker);
+
+    let mock = ask(&scenario, "What does add do?");
+    assert_eq!(mock.code, Some(0), "{mock}");
+    assert!(
+        mock.stdout
+            .contains("[mock response to: What does add do?]"),
+        "the daemon's own model did not answer\n{mock}"
+    );
+    assert!(scenario.model.models_asked().is_empty());
+
+    let named = scenario.cli(
+        &[
+            "ask",
+            "--yes",
+            "--timeout",
+            ASK_TIMEOUT_SECS,
+            "--model",
+            "stub/stub-large",
+            "What does add do?",
+        ],
+        ASK_DEADLINE,
+    );
+    assert_eq!(
+        named.code,
+        Some(0),
+        "{named}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert!(
+        named
+            .stdout
+            .contains(&format!("{ANSWER_PREFIX}What does add do?")),
+        "the named model did not answer\n{named}"
+    );
+    assert_eq!(scenario.model.models_asked(), ["stub-large"]);
+    assert!(
+        scenario
+            .model
+            .keys_seen()
+            .iter()
+            .all(|key| key == LOGIN_KEY),
+        "the named model was not called with the stored key"
+    );
+
+    let remembered = ask(&scenario, "What does the helper do?");
+    assert_eq!(remembered.code, Some(0), "{remembered}");
+    assert!(
+        remembered
+            .stdout
+            .contains(&format!("{ANSWER_PREFIX}What does the helper do?")),
+        "the last chosen model did not answer the next turn\n{remembered}"
+    );
+    assert_eq!(
+        scenario.model.models_asked().last().map(String::as_str),
+        Some("stub-large")
+    );
+
+    let unusable = scenario.cli(
+        &["ask", "--yes", "--model", "openai/gpt-x", "hi"],
+        ASK_DEADLINE,
+    );
+    assert_ne!(unusable.code, Some(0), "{unusable}");
+    assert!(
+        unusable.stderr.contains("koteli-cli login openai"),
+        "the refusal does not say how to log in\n{unusable}"
+    );
+    let malformed = scenario.cli(&["ask", "--model", "stub", "hi"], READ_DEADLINE);
+    assert_eq!(malformed.code, Some(2), "{malformed}");
+}
+
 #[test]
 fn a_question_is_answered_by_the_configured_model() {
     let scenario = Scenario::start(append_marker);

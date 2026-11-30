@@ -32,6 +32,10 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **Any model for a turn (I-082 S9)**: `koteli-cli ask --model provider/model` (and the `model` field of
+  `chat_agent.start` and `conversation.send`) runs a turn on any model a usable provider serves, using
+  your login's key without a daemon restart; the conversation keeps it, and the last model chosen
+  becomes the default for later auto-mode turns (`~/.koteli/runtime/model.json`).
 - **`koteli-cli models` (I-082 S7)**: lists every model your providers serve as `provider/model`, read
   from each provider's own model list (the offline `mock`, the daemon's provider, your logins, and
   presets keyed in the environment), cached for 10 minutes, with the reason when a provider cannot be

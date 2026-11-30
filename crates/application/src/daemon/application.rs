@@ -40,7 +40,7 @@ pub struct DaemonApplication {
     graph: GraphService,
     workspaces: WorkspaceService,
     /// Lists usable providers' models (I-082 S7).
-    models: super::ModelCatalogService,
+    models: Arc<super::ModelCatalogService>,
     provider_health: Arc<ProviderHealth>,
     behaviors: Arc<ApplicationBehaviorFactory>,
     status: DaemonStatusSettings,
@@ -86,14 +86,14 @@ impl DaemonApplication {
         let chat = chat.with_task_ledger(tasks.clone());
         // WHY no key or home here: the bootstrap replaces this with the
         // daemon's resolved provider and its `~/.koteli` logins.
-        let models = super::ModelCatalogService::new(
+        let models = Arc::new(super::ModelCatalogService::new(
             super::DaemonProvider {
                 provider: status.llm_provider.clone(),
                 model: status.llm_model.clone(),
                 ..super::DaemonProvider::default()
             },
             None,
-        );
+        ));
         Self {
             models,
             graph: GraphService::start(events.clone(), tasks.clone(), None),
@@ -455,7 +455,7 @@ impl DaemonApplication {
     }
 
     /// List the models usable providers serve with `catalog`.
-    pub(crate) fn with_model_catalog(mut self, catalog: super::ModelCatalogService) -> Self {
+    pub(crate) fn with_model_catalog(mut self, catalog: Arc<super::ModelCatalogService>) -> Self {
         self.models = catalog;
         self
     }
