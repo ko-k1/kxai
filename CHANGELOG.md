@@ -1530,6 +1530,10 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **`koteli-cli ask` names the session too**: after its first stderr line, `conversation <id>`
+  (kept for one release, as scripts read it), `ask` prints `session <id>`; its wait notice reads
+  `(session <id>)`, and the daemon's errors about a session say session (`no session "<id>" is
+  stored`, `a turn is running in session "<id>"`, …).
 - **The Rust names say session**: `koteli-protocol`'s session types are `SessionSummary`,
   `SessionListResult`, `SessionMessagesParams`/`Result` (was `ConversationGet*`), `SessionSendParams`,
   `SessionCompactParams`/`Result`, `SessionOutcome`, and the rest of `Conversation*`, with

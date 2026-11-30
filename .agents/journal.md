@@ -699,3 +699,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-30 | task | S3c: sessions/ store with one-time backup+move, schema 2 session_id; live with a real pre-S3c build | used: verify-change | helped: - | misled: - | changed: -
 - 2026-11-30 | task | S3d: Session* Rust types and session_* client methods with deprecated aliases; wire unchanged, checked across versions | used: verify-change | helped: - | misled: - | changed: -
 - 2026-11-30 | task | S3e docs vocabulary; caught my S2/S3c edits below ADR-0015's Status line (ADRs immutable but Status) and folded them into it | used: update-docs | helped: - | misled: - | changed: -
+- 2026-11-30 | task | ask stderr adds session <id> after the kept conversation line; daemon session errors say session; live-checked | used: verify-change | helped: - | misled: - | changed: -

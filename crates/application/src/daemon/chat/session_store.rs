@@ -158,10 +158,10 @@ impl SessionRecord {
 /// Why a conversation operation failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SessionError {
-    #[error("no conversation {0:?} is stored")]
+    #[error("no session {0:?} is stored")]
     NotFound(String),
     #[error(
-        "conversation id {0:?} is not usable: use 1 to 128 letters, digits, '.', '_', or '-', \
+        "session id {0:?} is not usable: use 1 to 128 letters, digits, '.', '_', or '-', \
          not starting with '.'"
     )]
     InvalidId(String),
@@ -170,15 +170,15 @@ pub enum SessionError {
          {SESSION_SCHEMA_VERSION}: upgrade koteli to open it"
     )]
     UnsupportedVersion { id: String, found: u64 },
-    #[error("conversation {id:?} is damaged: {reason}")]
+    #[error("session {id:?} is damaged: {reason}")]
     Damaged { id: String, reason: String },
-    #[error("conversation {id:?} has no turn to retry")]
+    #[error("session {id:?} has no turn to retry")]
     NoRetry { id: String },
-    #[error("conversation {id:?} changed since it was read; read it again and resend")]
+    #[error("session {id:?} changed since it was read; read it again and resend")]
     Changed { id: String },
-    #[error("a turn is running for conversation {id:?}; wait for it or interrupt it")]
+    #[error("a turn is running in session {id:?}; wait for it or interrupt it")]
     TurnInProgress { id: String },
-    #[error("the conversation store's task failed: {0}")]
+    #[error("the session store's task failed: {0}")]
     Task(String),
     #[error("could not {operation} {path}: {reason}")]
     Io {

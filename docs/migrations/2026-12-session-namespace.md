@@ -126,6 +126,11 @@ directory; sessions changed after the move are only in `sessions/`.
   `session.*` names and field names above before the next release.
 - A script calling `koteli-cli conversation`: call `koteli-cli session`, and
   read `session_id` from its JSON.
+- A script reading `koteli-cli ask`'s first stderr line (`conversation <id>`):
+  read the `session <id>` line that now follows it; the first goes with the
+  old names. A script matching `ask`'s wait notice reads `(session <id>)`,
+  and the daemon's errors about a session say `session`, not
+  `conversation` (`no session "<id>" is stored`).
 - A `koteli.toml` with `[conversations]`: rename the table to `[sessions]`.
 - A tool that reads the daemon's session files: read `sessions/` and
   `session_id`.
@@ -134,9 +139,9 @@ directory; sessions changed after the move are only in `sessions/`.
 ## Removal
 
 The old method names, their shapes, `session_wire`'s legacy direction, the
-client's older-daemon path, `koteli-cli conversation`, `[conversations]`, and
-the deprecated Rust aliases and wrappers
-are removed in the release after this one.
+client's older-daemon path, `koteli-cli conversation`, `[conversations]`,
+`ask`'s `conversation <id>` stderr line, and the deprecated Rust aliases and
+wrappers are removed in the release after this one.
 
 ## Related documents
 
