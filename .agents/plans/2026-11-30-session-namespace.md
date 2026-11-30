@@ -99,6 +99,85 @@ revert the PR; no data format changes.
 - Public API addition: `DaemonClient::conversation_rename` and
   `conversation_delete` in `koteli-client`.
 
+## S2 plan — the wire speaks `session.*`
+
+Status: draft — awaiting agreement.
+
+### Method mapping
+
+The unit is the session; its conversation is the messages. A method about
+the unit takes the session's name; one about the messages says so.
+
+| Today | S2 | Params change |
+|---|---|---|
+| `conversation.create` | `session.create` | — |
+| `conversation.list` | `session.list` | result `conversations` → `sessions` |
+| `conversation.get` | `session.messages` | pages the session's conversation |
+| `conversation.send` | `session.send` | — |
+| `conversation.compact` | `session.compact` | — |
+| `conversation.rename` / `.delete` / `.permissions` | `session.rename` / `.delete` / `.permissions` | — |
+| `chat_session.attach` | `session.attach` | keyed by the **session** id; the daemon attaches to its current or last run |
+| `chat_session.cancel` | `session.cancel` | session id |
+| `chat_session.get` | `session.run` | session id → the last run's retained terminal state |
+| `chat_session.resolve` | folded into `session.attach` | (it only mapped a session to its newest run) |
+| `chat_agent.confirm` / `.undo` / `.input` | `session.confirm` / `.undo` / `.input` | session id + prompt/turn id |
+| `chat_agent.start` | `session.import` | the one-release import path (history replaces the stored conversation) |
+| `chat_session.start`, `chat_completion*` | unchanged | raw provider streams, not sessions |
+
+Field names in the new methods: `conversation_id` → `session_id`; today's
+`session_id` (the opaque live-run id) → `run_id`, returned in results but
+never needed to address a session. Types: `Conversation*` wire types become
+`Session*` (`SessionSummary`, `SessionListResult`, …) with `pub type`
+aliases under the old names for one release.
+
+### Compatibility (rules/compatibility.md, RPC row)
+
+- The daemon accepts every old method name with its **old param and result
+  shapes** for one release (old decoders kept: today's `session_id` means a
+  run there, so a serde alias cannot map it), and logs one deprecation
+  warning per method per connection.
+- Clients (TUI, GUI, CLI, `koteli-client`) send only the new methods; against
+  an older daemon a new method answers `MethodNotFound`, and the client falls
+  back to the old name once — the same fallback pattern S1 used.
+- Golden fixtures in `crates/protocol/tests/compatibility.rs` for both
+  spellings of every renamed method.
+- Migration guide: `docs/migrations/2026-12-session-namespace.md` (mapping
+  table above, removal release).
+- Events already say `session` (`ChatTurnStarted { session, turn_id }`): no
+  change.
+
+### Out of S2
+
+Storage paths and record field names, `koteli-cli conversation` →
+`session`, slash commands and UI words, glossary and ADR-0015 wording (S3);
+removing the old names (S4).
+
+### Files (by area)
+
+`crates/protocol` (method.rs, conversation.rs → session.rs with
+re-exports, chat.rs run ids, tests/compatibility.rs); `apps/kotelid/src/handler`
+(dispatch both spellings, deprecation log); `crates/application/src/daemon/chat`
+(attach/cancel/get by session id; the service API renamed with old names
+delegating); `crates/client` (new calls, fallback); `apps/tui`, `apps/gui`,
+`apps/cli` gateways (call sites only); `docs/agents/interaction-model.md`
+RPC table, `docs/adr/0015…` status note, the migration guide, `CHANGELOG.md`.
+
+### Tests
+
+| Behavior | Check |
+|---|---|
+| Every new method answers; every old one still answers with its old shape | kotelid handler table test over both spellings / an unknown method still `MethodNotFound` |
+| `session.attach` by session id reaches the running turn and the last finished one | application test / an unknown session → `NotFound` |
+| A new client against an old-only daemon falls back once | client test with a fake daemon answering `MethodNotFound` / a daemon error other than that is not retried |
+| Golden fixtures for both spellings | protocol compatibility test |
+| Live: TUI, GUI-less CLI `ask`/`chat --resume` against a new daemon; the previous release's `koteli-cli` against the new daemon | scratch daemon runs |
+
+### Approvals needed
+
+Wire break with a one-release bridge (every renamed method and field), public
+API renames in `koteli-protocol` and `koteli-client` (aliases kept), a new
+migration guide.
+
 ## Progress log
 
 - 2026-11-30 — Root cause found: no client calls `conversation.rename` or
