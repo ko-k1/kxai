@@ -52,7 +52,7 @@ pub(super) async fn run_resumed_chat(
     if let Some(turn) = gateway.latest_turn(conversation_id).await? {
         seen.insert(turn.session_id.clone());
         if turn.running {
-            println!("(a turn is running on this conversation; following it)");
+            println!("(a turn is running in this session; following it)");
             if follow(
                 gateway,
                 &turn.session_id,
@@ -83,7 +83,7 @@ pub(super) async fn run_resumed_chat(
                     "" => continue,
                     "/exit" | "/quit" => break,
                     "/help" => {
-                        println!("/exit    Exit chat (the conversation stays in the daemon)");
+                        println!("/exit    Exit chat (the session stays in the daemon)");
                         println!("/undo    Take back this terminal's last turn");
                         println!("/help    Show this message");
                         continue;

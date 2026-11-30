@@ -21,9 +21,7 @@ impl App {
         });
         if let Some(chat) = self.chat_model_mut() {
             match persistence_error {
-                Some(error) => {
-                    chat.notify_error(format!("Saving the conversation failed: {error}"))
-                }
+                Some(error) => chat.notify_error(format!("Saving the session failed: {error}")),
                 None => chat.notify_info(format!("Model: {shown}. It answers from the next turn.")),
             }
         }
@@ -96,7 +94,7 @@ impl App {
                 .err()
         });
         if let Some(error) = persistence_error {
-            self.notify_focused_chat(format!("Saving the conversation failed: {error}"));
+            self.notify_focused_chat(format!("Saving the session failed: {error}"));
         }
     }
 
@@ -171,7 +169,7 @@ impl App {
                 .store
                 .update_agent_model(session_id, &agent_name, &model_name)
         {
-            self.notify_focused_chat(format!("Saving the conversation failed: {error}"));
+            self.notify_focused_chat(format!("Saving the session failed: {error}"));
         }
         self.sync_active_shell_session();
         self.queue_live_chat_observation(session_id, 20);
@@ -242,7 +240,7 @@ impl App {
             chat.restore_retryable_turn(recovered);
         }
         if let Some(error) = recovery_error {
-            chat.notify_error(format!("Conversation recovery failed: {error}"));
+            chat.notify_error(format!("Session recovery failed: {error}"));
         }
         if let Some(notice) = notice {
             chat.notify_warn(notice);
@@ -252,10 +250,7 @@ impl App {
         chat.session_search.clear();
         chat.session_picker_selection =
             session_selection_index(&self.session.store.sessions, session_id);
-        chat.notify_info(format!(
-            "Loaded conversation: {}",
-            session_display_title(&info)
-        ));
+        chat.notify_info(format!("Loaded session: {}", session_display_title(&info)));
         let agent_name = chat.current_agent.name().to_string();
         let model_name = chat.model_name.clone();
         Some((chat, agent_name, model_name))
@@ -353,7 +348,7 @@ impl App {
         if let Err(error) = self.session.store.refresh_index()
             && let Some(chat) = self.chat_model_mut()
         {
-            chat.notify_error(format!("Conversation refresh failed: {error}"));
+            chat.notify_error(format!("Session refresh failed: {error}"));
         }
         let split = split && !self.focused_tab_shows_new_session_page();
         // WHY here: the picker is where another client's conversations are
@@ -411,7 +406,7 @@ impl App {
             })
             .is_some_and(|tab| tab.chat.agent_busy)
         {
-            let message = "Agent is busy. Interrupt or wait before deleting conversations.";
+            let message = "Agent is busy. Interrupt or wait before deleting sessions.";
             self.connection.status_message = message.into();
             if let Some(chat) = self.chat_model_mut() {
                 chat.pending_session_delete = None;
@@ -466,7 +461,7 @@ impl App {
         if local && !self.session.store.delete_session(session_id) {
             if let Some(chat) = self.chat_model_mut() {
                 chat.show_session_picker = true;
-                chat.notify_error("Deleting the local copy of the conversation failed.");
+                chat.notify_error("Deleting the local copy of the session failed.");
             }
             self.clamp_session_picker_to_filter();
             return;
@@ -477,7 +472,7 @@ impl App {
             self.shell.active_session = None;
         }
 
-        let message = format!("Deleted conversation: {title}");
+        let message = format!("Deleted session: {title}");
         let mut notified = false;
         if let Some(workspace) = self.chat.workspace.as_mut() {
             for tab in workspace.tabs_mut() {
@@ -511,7 +506,7 @@ impl App {
         let title = crate::session::normalize_session_title(title);
         if title.is_empty() {
             if let Some(chat) = self.chat_model_mut() {
-                chat.notify_warn("Conversation title cannot be blank.");
+                chat.notify_warn("Session title cannot be blank.");
             }
             return;
         }
@@ -547,7 +542,7 @@ impl App {
         {
             if let Err(error) = self.session.store.rename_session(session_id, title) {
                 if let Some(chat) = self.chat_model_mut() {
-                    chat.notify_error(format!("Conversation rename failed: {error}"));
+                    chat.notify_error(format!("Session rename failed: {error}"));
                 }
                 return;
             }
@@ -557,7 +552,7 @@ impl App {
             self.session_gone();
             return;
         }
-        let message = format!("Renamed conversation to \"{title}\".");
+        let message = format!("Renamed session to \"{title}\".");
         self.connection.status_message = message.clone();
         if let Some(chat) = self.chat_model_mut() {
             chat.session_rename = None;
@@ -572,7 +567,7 @@ impl App {
             chat.pending_session_delete = None;
             chat.session_rename = None;
             chat.show_session_picker = true;
-            chat.notify_warn("Conversation no longer exists.");
+            chat.notify_warn("Session no longer exists.");
         }
         self.clamp_session_picker_to_filter();
     }

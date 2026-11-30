@@ -113,7 +113,7 @@ impl App {
                     // WHY a log, not a notice: the tab works without the
                     // daemon's copy, and an unreachable daemon is already
                     // shown in the status bar.
-                    tracing::warn!(%error, "could not read the stored conversation");
+                    tracing::warn!(%error, "could not read the stored session");
                     false
                 }
             };
@@ -192,7 +192,7 @@ impl App {
             write_error = Some(error.to_string());
         }
         if let Some(error) = write_error {
-            self.notify_focused_chat(format!("Saving the conversation failed: {error}"));
+            self.notify_focused_chat(format!("Saving the session failed: {error}"));
             return true;
         }
         let Some((mut chat, _, _)) = self.load_chat_session_model(session_id) else {

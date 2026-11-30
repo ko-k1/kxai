@@ -890,18 +890,14 @@ mod tests {
 
         assert_eq!(app.session.store.current_id, Some(session_id));
         assert_eq!(app.session.store.sessions.len(), 1);
-        assert!(
-            app.connection
-                .status_message
-                .contains("deleting conversations")
-        );
+        assert!(app.connection.status_message.contains("deleting sessions"));
         let chat = app.chat_model().unwrap();
         assert!(chat.pending_session_delete.is_none());
         assert!(chat.show_session_picker);
         assert!(
             chat.notifications
                 .iter()
-                .any(|notice| notice.text.contains("deleting conversations"))
+                .any(|notice| notice.text.contains("deleting sessions"))
         );
 
         let _ = std::fs::remove_dir_all(root);

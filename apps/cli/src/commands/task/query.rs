@@ -58,7 +58,7 @@ fn render_task_list(tasks: Vec<TaskSummary>) -> CliResult<String> {
     Ok(format::render_table(
         &[
             "ID",
-            "Conversation",
+            "Session",
             "Description",
             "Kind",
             "State",
@@ -100,7 +100,7 @@ pub(super) async fn task_status(
         vec!["Kind".into(), summary.kind],
         vec!["State".into(), summary.state],
         vec![
-            "Conversation".into(),
+            "Session".into(),
             summary.session.unwrap_or_else(|| "-".into()),
         ],
         vec![
@@ -455,7 +455,7 @@ mod tests {
         );
         assert!(lines[parent].contains("01234567"), "{list}");
         assert!(
-            lines.iter().any(|line| line.contains("| Conversation ")),
+            lines.iter().any(|line| line.contains("| Session ")),
             "{list}"
         );
     }

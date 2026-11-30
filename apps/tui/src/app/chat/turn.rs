@@ -213,7 +213,7 @@ impl App {
             chat.notify_warn("The turn's delegated coding task merged its change; that stays.");
         }
         if let Err(error) = persisted {
-            chat.notify_error(format!("Saving the conversation failed: {error}"));
+            chat.notify_error(format!("Saving the session failed: {error}"));
         }
     }
 }

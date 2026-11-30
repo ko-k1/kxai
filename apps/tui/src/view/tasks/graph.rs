@@ -209,7 +209,7 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &mut App) {
         .as_ref()
         .is_some_and(|pane| pane.focused);
     let title = match scope {
-        GraphScope::All => " Agents · every conversation ".to_string(),
+        GraphScope::All => " Agents · every session ".to_string(),
         GraphScope::Task(task_id) => {
             let task_id = task_id.to_string();
             format!(
@@ -226,7 +226,7 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &mut App) {
                 .root(&crate::model::graph::session_root_id(&session))
                 .unwrap_or_default();
             format!(
-                " Conversation {} · {} ",
+                " Session {} · {} ",
                 short(&session),
                 middle_fit(&root.display_title(), 40)
             )
@@ -952,7 +952,7 @@ fn draw_root_pane(f: &mut Frame, area: Rect, app: &App, root: &SessionRoot) {
     } else if local {
         "Waiting for your next message in its chat."
     } else {
-        "Its chat is not open in this TUI. Open the conversation from the conversation picker to ask or interrupt it."
+        "Its chat is not open in this TUI. Open the session from the session picker to ask or interrupt it."
     };
     let mut footer = wrapped(note, width, Style::default().fg(theme().muted), "");
     if local {
@@ -988,7 +988,7 @@ fn draw_root_pane(f: &mut Frame, area: Rect, app: &App, root: &SessionRoot) {
                         .add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
-                    format!(" conversation {}", short(&root.session)),
+                    format!(" session {}", short(&root.session)),
                     Style::default().fg(theme().muted),
                 ),
             ]),
@@ -1163,7 +1163,7 @@ mod tests {
         let text = screen(&draw(&mut app, 160, 30));
         let short = &session.to_string()[..8];
         assert!(
-            text.contains(&format!("Conversation {short} · tidy both files")),
+            text.contains(&format!("Session {short} · tidy both files")),
             "{text}"
         );
         assert!(text.contains("tidy both files"), "{text}");
@@ -1302,10 +1302,7 @@ mod tests {
         let buffer = draw(&mut app, 100, 20);
         let text = screen(&buffer);
         let first_row = text.lines().next().unwrap();
-        assert!(
-            first_row.starts_with(" Agents · every conversation "),
-            "{text}"
-        );
+        assert!(first_row.starts_with(" Agents · every session "), "{text}");
         assert!(
             !first_row.contains('╭') && !first_row.contains('─'),
             "{text}"
@@ -1328,9 +1325,6 @@ mod tests {
         let title: String = (canvas.x..canvas.right())
             .map(|x| buffer[(x, canvas.y - 1)].symbol().to_string())
             .collect();
-        assert!(
-            title.starts_with(" Agents · every conversation "),
-            "{title}"
-        );
+        assert!(title.starts_with(" Agents · every session "), "{title}");
     }
 }

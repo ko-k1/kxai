@@ -409,8 +409,8 @@ failures and backpressure.
   no longer streams it, the tab reads the stored conversation once
   (`conversation.get`), appends a turn that finished meanwhile to the local
   session, and offers `/retry` for one the daemon could not finish
-  ([migration](../migrations/2026-11-turns-outlive-the-tui.md)). The conversation
-  picker (`/conversations`) also lists the daemon's conversations, those another
+  ([migration](../migrations/2026-11-turns-outlive-the-tui.md)). The session
+  picker (`/sessions`) also lists the daemon's sessions, those another
   client started included (`conversation.list`, asked each time the picker
   opens; such a row's agent column reads `daemon`), and marks a row
   `awaiting you: <prompt>` while its turn waits; opening a conversation only
@@ -640,21 +640,21 @@ the top-level blocks that changed. The transcript renders only the entries in vi
 estimates the rest, so a restored session shows its whole history; syntax
 highlighting is capped at 8 ms a frame and finishes on later frames.
 
-Slash commands, as `/help` lists them (`/conversations`, `/stop`, and the
+Slash commands, as `/help` lists them (`/sessions`, `/stop`, and the
 rest take no argument unless one is shown):
 
 | Command | Does |
 |---|---|
 | `/help` | Show slash commands |
-| `/agent` | Choose this conversation's agent profile |
-| `/new` | Start a new conversation |
-| `/rename` *title* | Rename this conversation |
+| `/agent` | Choose this session's agent profile |
+| `/new` | Start a new session |
+| `/rename` *title* | Rename this session |
 | `/tabs` | Show live tabs |
 | `/tab close` | Close the focused tab |
-| `/split` | Open a conversation in a split pane |
+| `/split` | Open a session in a split pane |
 | `/unsplit` | Collapse split panes |
 | `/tasks` | Show background tasks |
-| `/graph` | Show this conversation's agent graph (also `Ctrl+G`) |
+| `/graph` | Show this session's agent graph (also `Ctrl+G`) |
 | `/exit`, `/quit` | Exit the app |
 | `/retry` | Retry the failed turn |
 | `/stop` | Stop the running turn (also `Esc` twice) |
@@ -665,17 +665,17 @@ rest take no argument unless one is shown):
 | `/compact` [`auto on`\|`off`\|*percent*] | Compact the conversation or configure auto mode |
 | `/context` | Show context and cache telemetry |
 | `/cost` | Show cumulative token spend |
-| `/status` | Show agent, model, project, and conversation |
+| `/status` | Show agent, model, project, and session |
 | `/preferences` (alias `/statusbar`) | Configure rendering and status-bar metrics |
 | `/models` | Choose the model and thinking level |
 | `/unattended` [`wait`\|`automate`] | Show or set what prompts do while no client answers |
 | `/theme` [*name* \| `create` *name*] | List, select, or create a color theme |
-| `/conversations` | Open the conversation picker |
+| `/sessions` | Open the session picker |
 | `/init` | Create the project's `.koteli/` config |
 
 Names other harnesses use run a koteli command when typed in full, without
 showing in completion or `/help`: `/q` runs `/exit`; `/resume`, `/continue`,
-`/history`, `/session`, and `/sessions` run `/conversations`; `/project` runs
+`/history`, `/session`, and `/conversations` (its name before 2026-12) run `/sessions`; `/project` runs
 `/status`; `/model`, `/effort`, and `/variants` run `/models`; `/settings` and
 `/config` run `/preferences`; `/usage` runs `/cost`; `/themes` runs `/theme`;
 `/mode` and `/agents` run `/agent`; `/compress` runs `/compact`; and

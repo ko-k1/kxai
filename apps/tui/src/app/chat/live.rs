@@ -224,9 +224,8 @@ impl App {
                         observation.task,
                     );
                     if live {
-                        tab.chat.notify_info(
-                            "Following this conversation's live turn from another client.",
-                        );
+                        tab.chat
+                            .notify_info("Following this session's live turn from another client.");
                     }
                     changed = true;
                 }
@@ -247,9 +246,8 @@ impl App {
                         .as_mut()
                         .and_then(|workspace| workspace.tab_mut(tab_id))
                     {
-                        tab.chat.notify_warn(format!(
-                            "Following the live conversation failed: {error}"
-                        ));
+                        tab.chat
+                            .notify_warn(format!("Following the live turn failed: {error}"));
                         changed = true;
                     }
                 }

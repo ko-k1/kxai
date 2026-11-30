@@ -53,11 +53,11 @@ pub const SLASH_COMMANDS: &[SlashCommandSpec] = &[
     },
     SlashCommandSpec {
         name: "/agent",
-        description: "Choose this conversation's agent profile",
+        description: "Choose this session's agent profile",
     },
     SlashCommandSpec {
         name: "/new",
-        description: "Start a new conversation",
+        description: "Start a new session",
     },
     SlashCommandSpec {
         name: "/tasks",
@@ -65,7 +65,7 @@ pub const SLASH_COMMANDS: &[SlashCommandSpec] = &[
     },
     SlashCommandSpec {
         name: "/graph",
-        description: "Show this conversation's agent graph",
+        description: "Show this session's agent graph",
     },
     SlashCommandSpec {
         name: "/retry",
@@ -346,7 +346,7 @@ impl Thread {
 
     /// A conversation the daemon lists, loaded when opened.
     fn listed(summary: &koteli_protocol::ConversationSummary) -> Self {
-        let title = summary.title.as_deref().unwrap_or("Untitled conversation");
+        let title = summary.title.as_deref().unwrap_or("Untitled session");
         Self {
             stored: true,
             loaded: false,
@@ -2267,11 +2267,11 @@ fn select_agent(model: &mut GuiModel, requested: Option<String>) -> Vec<Effect> 
             thread.profile = None;
             thread.push_notice(
                 NoticeTone::Info,
-                "Agent reset to the daemon default for this conversation.",
+                "Agent reset to the daemon default for this session.",
             );
         } else {
             model.composer_notice =
-                Some("Agent reset to the daemon default for the next conversation.".into());
+                Some("Agent reset to the daemon default for the next session.".into());
         }
         return Vec::new();
     }
@@ -2281,10 +2281,10 @@ fn select_agent(model: &mut GuiModel, requested: Option<String>) -> Vec<Effect> 
         thread.profile = Some(name.clone());
         thread.push_notice(
             NoticeTone::Info,
-            format!("Agent set to {name} for this conversation."),
+            format!("Agent set to {name} for this session."),
         );
     } else {
-        model.composer_notice = Some(format!("Agent set to {name} for the next conversation."));
+        model.composer_notice = Some(format!("Agent set to {name} for the next session."));
     }
     Vec::new()
 }
@@ -2343,7 +2343,7 @@ fn unattended_command(model: &mut GuiModel, requested: Option<&str>) -> Vec<Effe
         None => {
             model.draft_unattended = Some(mode);
             model.composer_notice = Some(format!(
-                "Unattended set to {} for the next conversation.",
+                "Unattended set to {} for the next session.",
                 unattended_name(mode)
             ));
         }
@@ -2368,11 +2368,11 @@ fn command_help() -> String {
 
 fn graph_command(model: &mut GuiModel) -> Vec<Effect> {
     let Some(thread) = model.current_thread() else {
-        model.operation_error = Some("Open a conversation before opening its graph.".into());
+        model.operation_error = Some("Open a session before opening its graph.".into());
         return Vec::new();
     };
     let Some(scope) = session_scope(&thread.id) else {
-        model.operation_error = Some("This conversation has no graph.".into());
+        model.operation_error = Some("This session has no graph.".into());
         return Vec::new();
     };
     reduce(model, Action::Navigate(Nav::Graph(scope)))
@@ -3194,7 +3194,7 @@ mod tests {
                 .operation_error
                 .as_deref()
                 .unwrap()
-                .contains("Open a conversation")
+                .contains("Open a session")
         );
 
         let id = Uuid::now_v7().to_string();

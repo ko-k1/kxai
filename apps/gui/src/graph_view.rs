@@ -97,7 +97,7 @@ impl App {
             GraphScope::All | GraphScope::Task(_) => None,
         };
         let title = match scope {
-            GraphScope::All => "Agent graph · every conversation".to_string(),
+            GraphScope::All => "Agent graph · every session".to_string(),
             GraphScope::Task(task_id) => {
                 let id = task_id.to_string();
                 let description = self
@@ -120,7 +120,7 @@ impl App {
                         .unwrap_or_default()
                         .display_title(),
                 };
-                format!("Conversation {} · {name}", short(&session))
+                format!("Session {} · {name}", short(&session))
             }
         };
 
@@ -137,11 +137,11 @@ impl App {
         if let Some(thread) = thread {
             let id = thread.id.clone();
             actions = actions.child(
-                button("graph-thread", "Conversation", ButtonKind::Secondary).on_click(
-                    cx.listener(move |this, _: &ClickEvent, window, cx| {
+                button("graph-thread", "Session", ButtonKind::Secondary).on_click(cx.listener(
+                    move |this, _: &ClickEvent, window, cx| {
                         this.navigate_to(Nav::Chat(Some(id.clone())), window, cx);
-                    }),
-                ),
+                    },
+                )),
             );
         }
         actions = actions.child(
@@ -451,7 +451,7 @@ impl App {
             color,
             alert: false,
             latest: if thread.is_some() {
-                "A conversation in this window".into()
+                "A session in this window".into()
             } else {
                 "Its chat is elsewhere".into()
             },
@@ -501,7 +501,7 @@ impl App {
 
         if let Some(root) = self.model.graph.root(id) {
             return pane
-                .child(heading("Conversation").child(close))
+                .child(heading("Session").child(close))
                 .child(self.render_root_pane(scope, &root, cx));
         }
         let Some(node) = self.model.graph.node(id) else {
@@ -752,14 +752,11 @@ impl App {
         if let Some(thread) = thread {
             let id = thread.id.clone();
             buttons = buttons.child(
-                button(
-                    "graph-root-thread",
-                    "Open conversation",
-                    ButtonKind::Secondary,
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.navigate_to(Nav::Chat(Some(id.clone())), window, cx);
-                })),
+                button("graph-root-thread", "Open session", ButtonKind::Secondary).on_click(
+                    cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.navigate_to(Nav::Chat(Some(id.clone())), window, cx);
+                    }),
+                ),
             );
             if thread.is_busy() {
                 let id = thread.id.clone();
@@ -776,14 +773,11 @@ impl App {
             && let Some(session_view) = session_scope(&root.session)
         {
             buttons = buttons.child(
-                button(
-                    "graph-root-session",
-                    "Conversation graph",
-                    ButtonKind::Secondary,
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.navigate_to(Nav::Graph(session_view), window, cx);
-                })),
+                button("graph-root-session", "Session graph", ButtonKind::Secondary).on_click(
+                    cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.navigate_to(Nav::Graph(session_view), window, cx);
+                    }),
+                ),
             );
         }
         div()
@@ -802,7 +796,7 @@ impl App {
                     .text_size(px(12.))
                     .text_color(theme::TEXT_SECONDARY)
                     .child(format!(
-                        "Conversation {} · {} tasks, {} open",
+                        "Session {} · {} tasks, {} open",
                         short(&root.session),
                         root.tasks,
                         root.open_tasks

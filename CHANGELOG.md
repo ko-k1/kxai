@@ -1530,6 +1530,12 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **The clients say "session" for the unit of work**: the TUI's picker is `/sessions` (`Select
+  Session`), with `/conversations` kept as one of its other names; `/new`, `/rename`, `/agent`,
+  `/graph`, `/split`, and `/status` describe the session, and the notices name it ("Deleted
+  session: …", "Session no longer exists.", "Started a new session."). The GUI's commands, sidebar,
+  and graph, and `koteli-cli`'s list, task column, audit, and `chat --resume` text say session too.
+  "Conversation" stays where the messages are meant ("Compacting conversation…").
 - **The wire names a session `session`**: the methods that address the unit of work are
   `session.*` (`session.create`, `.list`, `.messages`, `.send`, `.compact`, `.rename`, `.delete`,
   `.permissions`, `.attach`, `.cancel`, `.run`, `.confirm`, `.input`, `.undo`, `.import`), naming
