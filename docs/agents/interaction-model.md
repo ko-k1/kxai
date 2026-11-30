@@ -296,6 +296,8 @@ System:
   koteli-cli remote add <name> <host:port> --token <token>|- | koteli-cli remote [list] | koteli-cli remote remove <name>
   koteli-cli --daemon <name> <command>  # any command against a stored remote (or KOTELI_DAEMON=<name>)
   koteli-cli config show | koteli-cli config validate | koteli-cli metrics
+  koteli-cli login [<provider> [--key <key>|-] [--base-url <url>]] | koteli-cli logout <provider>
+                                       # store or forget a provider's key or base URL (needs no daemon)
 
 Output:
   koteli-cli --output text <command>  # default

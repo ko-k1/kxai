@@ -1,9 +1,13 @@
 //! Provider configuration and backend construction.
 
+mod credential_store;
 mod credentials;
 mod factory;
 mod presets;
 
+pub use credential_store::{
+    CREDENTIALS_FILE, CREDENTIALS_VERSION, CredentialStore, CredentialStoreError, StoredProvider,
+};
 pub use credentials::{provider_env_var_names, resolve_api_key, resolve_api_key_reference};
 pub use factory::{create_backend, create_backend_with_retries};
 pub use presets::{

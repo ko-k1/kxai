@@ -2,6 +2,7 @@
 //! fixture model, and the real `kotelid`, driven through the real
 //! `koteli-cli`. Everything is owned by the [`Scenario`] and stopped on drop.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::OnceLock;
@@ -72,14 +73,33 @@ pub struct Scenario {
     daemon: Child,
     pub model: FixtureModel,
     root: TempDir,
-    /// Whether the daemon was started on the fixture model.
-    wired: bool,
+    /// How the daemon reaches the fixture model.
+    wiring: Wiring,
+}
+
+/// How a scenario's daemon is pointed at the fixture model.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wiring {
+    /// Model, key, and base URL on the daemon's command line.
+    Flags,
+    /// Nothing: a user's first run.
+    None,
+    /// `koteli-cli login` stored the key and base URL; the daemon is told
+    /// only the provider and model.
+    Login,
 }
 
 impl Scenario {
     /// Start a daemon whose workers rewrite each target with `edit`.
     pub fn start(edit: WorkerEdit) -> Self {
-        Self::launch(edit, true)
+        Self::launch(edit, Wiring::Flags)
+    }
+
+    /// Start a daemon after `koteli-cli login stub --key - --base-url
+    /// <fixture>` ran in its home with [`LOGIN_KEY`]; the daemon's command
+    /// line names only the provider and model.
+    pub fn logged_in(edit: WorkerEdit) -> Self {
+        Self::launch(edit, Wiring::Login)
     }
 
     /// Start a daemon as a user's first run does: an empty home, no
@@ -90,10 +110,10 @@ impl Scenario {
         fn unchanged(_path: &str, content: &str) -> String {
             content.to_owned()
         }
-        Self::launch(unchanged, false)
+        Self::launch(unchanged, Wiring::None)
     }
 
-    fn launch(edit: WorkerEdit, wired: bool) -> Self {
+    fn launch(edit: WorkerEdit, wiring: Wiring) -> Self {
         let root = TempDir::new().expect("scenario directory");
         let home = root.path().join("home");
         let project = home.join("project");
@@ -112,7 +132,7 @@ impl Scenario {
         // when the file is missing. A wired scenario declares the one role
         // it drives, with a short prompt and no web tool; a first run keeps
         // the seeded file.
-        if wired {
+        if wiring == Wiring::Flags {
             std::fs::write(
             home.join(".koteli/agents.toml"),
             format!(
@@ -126,19 +146,21 @@ impl Scenario {
         .expect("agents.toml");
         }
 
-        let model_url = wired.then(|| model.base_url());
-        let daemon = spawn_daemon(root.path(), model_url.as_deref());
+        if wiring == Wiring::Login {
+            login(&home, &model.base_url());
+        }
+        let daemon = spawn_daemon(root.path(), &daemon_model_args(wiring, &model));
         let mut scenario = Self {
             daemon,
             model,
             root,
-            wired,
+            wiring,
         };
         if !scenario.wait_until_serving() {
             // WHY once more: the ports were free when chosen, but another
             // process may have taken one before the daemon bound it.
-            let model_url = scenario.wired.then(|| scenario.model.base_url());
-            scenario.daemon = spawn_daemon(scenario.root.path(), model_url.as_deref());
+            let args = daemon_model_args(scenario.wiring, &scenario.model);
+            scenario.daemon = spawn_daemon(scenario.root.path(), &args);
             assert!(
                 scenario.wait_until_serving(),
                 "kotelid could not bind its ports twice\n{}",
@@ -229,13 +251,56 @@ impl Drop for Scenario {
     }
 }
 
+/// The key [`Scenario::logged_in`] stores with `koteli-cli login`.
+pub const LOGIN_KEY: &str = "logged-in-key";
+
+/// Run `koteli-cli login stub --key - --base-url <url>` in `home`, the key
+/// on stdin as a user pipes it.
+fn login(home: &Path, url: &str) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_koteli-cli"));
+    command
+        .args(["login", "stub", "--key", "-", "--base-url", url])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    isolate(&mut command, home);
+    let mut child = command.spawn().expect("start koteli-cli login");
+    child
+        .stdin
+        .take()
+        .expect("login stdin")
+        .write_all(format!("{LOGIN_KEY}\n").as_bytes())
+        .expect("write the key");
+    let run = Run::from(child.wait_with_output().expect("koteli-cli login output"));
+    assert_eq!(run.code, Some(0), "koteli-cli login failed\n{run}");
+}
+
+/// The model flags `kotelid` starts with under `wiring`.
+fn daemon_model_args(wiring: Wiring, model: &FixtureModel) -> Vec<String> {
+    match wiring {
+        Wiring::Flags => vec![
+            "--llm-provider".into(),
+            "stub".into(),
+            "--llm-base-url".into(),
+            model.base_url(),
+            "--llm-model".into(),
+            "stub".into(),
+            "--llm-api-key".into(),
+            "stub-key".into(),
+        ],
+        Wiring::Login => ["--llm-provider", "stub", "--llm-model", "stub"]
+            .map(String::from)
+            .to_vec(),
+        Wiring::None => Vec::new(),
+    }
+}
+
 /// Start `kotelid` for the scenario under `root` on two free loopback ports,
-/// on the fixture model at `model_url` when one is given, else on the
-/// model the home configures.
+/// with `model_args` naming its model (none: the model the home configures).
 ///
 /// WHY chosen here: `kotelid` refuses port 0, so the test asks the OS for
 /// free ports and passes them.
-fn spawn_daemon(root: &Path, model_url: Option<&str>) -> Child {
+fn spawn_daemon(root: &Path, model_args: &[String]) -> Child {
     let home = root.join("home");
     let log = std::fs::File::create(root.join("daemon.log")).expect("daemon log");
     let (port, http_port) = (free_port(), free_port());
@@ -251,11 +316,7 @@ fn spawn_daemon(root: &Path, model_url: Option<&str>) -> Child {
         .stdin(Stdio::null())
         .stdout(log.try_clone().expect("daemon log"))
         .stderr(log);
-    if let Some(model_url) = model_url {
-        command
-            .args(["--llm-provider", "stub", "--llm-base-url", model_url])
-            .args(["--llm-model", "stub", "--llm-api-key", "stub-key"]);
-    }
+    command.args(model_args);
     isolate(&mut command, &home);
     command.spawn().expect("start kotelid")
 }

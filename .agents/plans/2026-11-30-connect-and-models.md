@@ -6,7 +6,7 @@ Status: agreed — 2026-11-30 (the user: key storage "0600 file", old keys
 ## Goal
 
 Choosing a model works like opencode, Claude Code, and Codex: a provider is
-connected once (`koteli-cli connect`, TUI `/connect`), `/models` lists every
+connected once (`koteli-cli login`, TUI `/login`), `/models` lists every
 model the connected providers serve and picks one by typing to filter, and
 the choice follows the conversation and becomes the default. `agents.toml`
 profiles describe roles (prompt, tools, optionally a pinned model);
@@ -26,19 +26,19 @@ profile.
 
 - In: `crates/infrastructure` (credential store, model catalog), `crates/protocol`
   (additive RPCs and a `model` field), `crates/application` (key resolution,
-  per-conversation model, config schema), `apps/cli` (`connect`,
-  `disconnect`, `models`, `--model provider/model`), `apps/tui` (`/connect`,
+  per-conversation model, config schema), `apps/cli` (`login`,
+  `logout`, `models`, `--model provider/model`), `apps/tui` (`/login`,
   `/models`, `/model <id>`), `apps/gui` (model picker), docs and migration.
-- Out: OS keyring; OAuth logins; changing tier, risk, or fallback routing;
+- Out: OS keyring; OAuth subscription logins (pi's Claude Pro / Copilot flow); changing tier, risk, or fallback routing;
   the `[default]` table of `agents.toml` beyond what S10 decides with the user.
 
 ## Slices
 
 | Slice | Observable acceptance |
 |---|---|
-| S6 | `koteli-cli connect <provider> [--key …] [--base-url …]` stores the provider in `~/.koteli/credentials.json` (mode 0600 on Unix), `koteli-cli connect --list` shows connected providers without keys, `disconnect` removes one; the daemon resolves a key flag → env var → store, held by a linked test where a stored key reaches the fixture model. |
+| S6 | `koteli-cli login <provider> [--key …] [--base-url …]` stores the provider in `~/.koteli/credentials.json` (mode 0600 on Unix), `koteli-cli login --list` shows connected providers without keys, `logout` removes one; the daemon resolves a key flag → env var → store, held by a linked test where a stored key reaches the fixture model. |
 | S7 | `model.list` and `provider.list` RPCs; `koteli-cli models` lists `provider/model` for each connected provider from its `/models` endpoint, falling back to preset defaults offline; `mock` is always connected. |
-| S8 | TUI `/connect` pane; `/models` is a filterable list grouped by provider with thinking levels and recent models first; `/model <provider/model>` sets one directly; seen in the pty check at 80 columns. |
+| S8 | TUI `/login` pane; `/models` is a filterable list grouped by provider with thinking levels and recent models first; `/model <provider/model>` sets one directly; seen in the pty check at 80 columns. |
 | S9 | `ChatAgentStartParams.model` (additive) carries `provider/model`; the conversation keeps it daemon-side and the last pick is the default (`~/.koteli/runtime/model.json`); the GUI picks a model; `ask --model provider/model`. |
 | S10 | `llm_provider`, `llm_model`, `llm_api_key`, `llm_base_url` removed from `koteli.toml` (`config validate` names the move), migration guide, configuration and model-router pages, CHANGELOG. |
 
@@ -66,3 +66,5 @@ removed before its replacement exists.
 ## Progress log
 
 - 2026-11-30 — plan agreed; S6 started (T-339).
+- 2026-11-30 — the user: "connect instead login like pi": the commands are `login` and `logout` (CLI and TUI), as in pi; API keys and base URLs only, OAuth subscription logins stay out of scope.
+- 2026-11-30 — S6 done (T-339): `credentials.json` store, `koteli-cli login`/`logout`, daemon and profile fill after flags, config, and env; linked test seen failing without the fill; gate passed. Next: S7, the model catalog.

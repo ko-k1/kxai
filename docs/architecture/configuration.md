@@ -692,9 +692,11 @@ For the selected provider, credentials are resolved in this order:
 1. explicit `--llm-api-key`;
 2. `llm_api_key` in `~/.koteli/koteli.toml`;
 3. provider-specific environment names such as `ANTHROPIC_API_KEY`;
-4. `KOTELI_LLM_API_KEY`.
+4. `KOTELI_LLM_API_KEY`;
+5. the provider's login in `~/.koteli/credentials.json` (below).
 
-Empty values are ignored. `mock` needs no key. If a configured real provider
+Empty values are ignored. A base URL resolves the same way: `--llm-base-url`,
+then `llm_base_url`, then the login's base URL, then the provider preset's. `mock` needs no key. If a configured real provider
 is missing a key or has invalid startup settings, the daemon remains available
 for status and reports a typed provider readiness error; provider-backed work
 fails explicitly rather than silently using another backend.
@@ -710,6 +712,31 @@ An unset referenced variable is reported and treated as no key, never as the
 literal string. Provider-specific names are derived from the provider
 (`{PROVIDER}_API_KEY`, e.g. `anthropic` → `ANTHROPIC_API_KEY`); `lm-studio`
 additionally falls back to `LM_API_TOKEN`.
+
+### Logging in to a provider
+
+`koteli-cli login` stores a provider's key or base URL once, as pi and
+opencode do, so no key is written into `koteli.toml` or the shell's
+environment (I-082 S6):
+
+```text
+koteli-cli login openai                 # asks for the key on stdin
+printf %s "$KEY" | koteli-cli login groq --key -
+koteli-cli login lm-studio --base-url http://192.168.0.200:1234/v1
+koteli-cli login kilo --key - --base-url https://api.kilo.ai/api/gateway
+koteli-cli login                        # lists logins, never their keys
+koteli-cli logout openai
+```
+
+A preset that needs a key refuses a login without one; any other name needs
+`--base-url` and is called as an OpenAI-compatible server; `mock` needs no
+login. The file is `~/.koteli/credentials.json`, version 1, owner-only (mode
+0600 on Unix) and replaced atomically; a file of another version or one that
+does not parse stops the daemon with the reason rather than being read as
+empty. `kotelid` reads it when it starts, so a running daemon is restarted to
+use a new login. A profile in `agents.toml` that names a provider but no key
+or base URL takes them from the login too, after the provider's environment
+variables. Keys are masked in the event journal like any configured key.
 
 ## Validation
 

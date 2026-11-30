@@ -9,6 +9,8 @@ Commands:
   ask        Ask the running daemon's chat for work in one turn, for scripts
   session    List the running daemon's sessions (resume one with `chat --resume`)
   start      Run runtime in daemon mode
+  login      Log in to a model provider (stores its key or base URL), or list the ones you are in
+  logout     Forget a provider's stored key and base URL
   status     Show system status
   dashboard  Print a login link for the daemon's web dashboard
   trace      Show trace for a task

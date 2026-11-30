@@ -7,7 +7,7 @@ use koteli_shared::reasoning::ReasoningEffort;
 use koteli_shared::task::ToolPermissions;
 use serde::Deserialize;
 
-use crate::model::provider::resolve_api_key_reference;
+use crate::model::provider::{CredentialStore, resolve_api_key, resolve_api_key_reference};
 use crate::project_path::ProjectPathResolver;
 
 const AGENTS_FILE: &str = "agents.toml";
@@ -191,6 +191,12 @@ fn load_agent_profiles_in(koteli_dir: &Path) -> HashMap<String, AgentProfile> {
     let default_base_url = raw.default.as_ref().and_then(|d| d.base_url.as_deref());
     let default_temperature = raw.default.as_ref().and_then(|d| d.temperature);
     let default_context_window = raw.default.as_ref().and_then(|d| d.context_window);
+    // WHY warn, not fail: a broken store must not take the whole roster down;
+    // a profile that needed a stored key then fails by name at its first turn.
+    let logged_in = CredentialStore::load_in(koteli_dir).unwrap_or_else(|error| {
+        tracing::warn!("ignoring logged-in providers: {error}");
+        CredentialStore::default()
+    });
 
     let agents = match &raw.agent {
         Some(a) => a,
@@ -218,11 +224,22 @@ fn load_agent_profiles_in(koteli_dir: &Path) -> HashMap<String, AgentProfile> {
                 .map(resolve_profile_api_key)
                 .unwrap_or_default(),
         };
+        // WHY env before the store: a key in the provider's environment
+        // variables is the user's explicit choice for this process.
+        let stored = logged_in.provider(&provider);
+        let api_key = if api_key.is_empty() && resolve_api_key(&provider, None).is_none() {
+            stored
+                .and_then(|stored| stored.api_key.clone())
+                .unwrap_or_default()
+        } else {
+            api_key
+        };
         let base_url = entry
             .base_url
             .as_deref()
             .or(default_base_url)
-            .map(|s| s.to_string());
+            .map(|s| s.to_string())
+            .or_else(|| stored.and_then(|stored| stored.base_url.clone()));
         let temperature = entry.temperature.or(default_temperature);
         let context_window = entry.context_window.or(default_context_window);
         let description = entry
@@ -791,6 +808,47 @@ context-window = 64000
         let profiles = load_agent_profiles_in(&root.path().join(".koteli"));
         assert_eq!(profiles["inherited"].context_window, Some(32_000));
         assert_eq!(profiles["override"].context_window, Some(64_000));
+    }
+
+    #[test]
+    fn a_profile_without_a_key_runs_with_its_logged_in_provider() {
+        let root = tempfile::tempdir().unwrap();
+        let koteli = root.path().join(".koteli");
+        std::fs::create_dir_all(&koteli).unwrap();
+        std::fs::write(
+            koteli.join("agents.toml"),
+            r#"
+[agent.stored]
+provider = "koteli-profile-login-test"
+model = "m"
+
+[agent.literal]
+provider = "koteli-profile-login-test"
+model = "m"
+api-key = "literal"
+base_url = "http://own/v1"
+"#,
+        )
+        .unwrap();
+        let mut store = CredentialStore::default();
+        store.login(
+            "koteli-profile-login-test",
+            Some("stored-key"),
+            Some("http://stored/v1"),
+        );
+        store.save_in(&koteli).unwrap();
+
+        let profiles = load_agent_profiles_in(&koteli);
+        assert_eq!(profiles["stored"].api_key, "stored-key");
+        assert_eq!(
+            profiles["stored"].base_url.as_deref(),
+            Some("http://stored/v1")
+        );
+        assert_eq!(profiles["literal"].api_key, "literal");
+        assert_eq!(
+            profiles["literal"].base_url.as_deref(),
+            Some("http://own/v1")
+        );
     }
 
     #[test]
