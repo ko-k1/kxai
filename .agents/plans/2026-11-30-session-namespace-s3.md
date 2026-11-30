@@ -165,3 +165,10 @@ renames (S3b, S3c). No new dependency, no security-boundary change.
 
 - 2026-11-30 — Drafted after S2 (#574, open). Awaiting agreement on the
   slices, their order, and the S3c migration.
+- 2026-11-30 — Agreed. S3a #575 (merged), S3b #576. S3c built on
+  `feat-session-storage`: the store file is `chat/session_store.rs`, not
+  `sessions.rs`, because `chat/session.rs` (a run) sits beside it. Live with a
+  real pre-S3c build: its `conversations/` (v1) moved to `sessions/` with a
+  two-record backup, a turn rewrote a record as v2 with `session_id`, a second
+  start did nothing, and the old build then listed no sessions (the downgrade
+  the guide covers). Next: S3d, the Rust names.
