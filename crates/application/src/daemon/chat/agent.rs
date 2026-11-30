@@ -212,6 +212,13 @@ impl PreparedAgentTurn {
         Self { progress, ..self }
     }
 
+    /// Run destructive tools unasked: the session keeps an "allow for this
+    /// session" the human gave in an earlier turn.
+    pub(super) fn allowing_destructive(mut self) -> Self {
+        self.agent.config.allow_destructive = true;
+        self
+    }
+
     /// Store the turn's conversation through `recorder`.
     pub(super) fn with_recorder(self, recorder: Option<TurnRecorder>) -> Self {
         Self { recorder, ..self }
@@ -333,7 +340,7 @@ pub(super) async fn run_turn(
                     let response = if name == GATE_CONFIRMATION || name == ASK_HUMAN_TOOL {
                         response
                     } else {
-                        park_recorded(session.clone(), name.clone(), response)
+                        park_recorded(session.clone(), name.clone(), response, recorder.clone())
                     };
                     pending.lock().await.insert(key.clone(), response);
                     expire_confirmation(
@@ -546,6 +553,7 @@ fn park_recorded(
     session: Arc<ChatSession>,
     tool: String,
     response: oneshot::Sender<ConfirmationAction>,
+    recorder: Option<TurnRecorder>,
 ) -> oneshot::Sender<ConfirmationAction> {
     let (parked, answered) = oneshot::channel();
     tokio::spawn(async move {
@@ -553,6 +561,14 @@ fn park_recorded(
         session
             .announce_decision(confirmation_decision(&tool, answer.as_ref()))
             .await;
+        // WHY kept before the turn sees the answer: the session's next turn,
+        // in any client, must find the allow the human just gave. A turn
+        // with no record (no session to keep it in) keeps it for itself only.
+        if matches!(answer, Some(ConfirmationAction::AllowSession))
+            && let Some(recorder) = &recorder
+        {
+            recorder.allow_destructive().await;
+        }
         if let Some(answer) = answer {
             let _ = response.send(answer);
         }
@@ -1603,6 +1619,79 @@ mod tests {
                 DecisionAction::AllowOnce
             )
         );
+    }
+
+    /// Run a writing turn recorded in `store` and answer its confirmation
+    /// with `action`; the record the session keeps afterwards.
+    async fn answered_with(
+        action: ChatConfirmationAction,
+    ) -> super::super::conversations::ConversationRecord {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let store =
+            super::super::conversations::ConversationStore::new(state.path().join("conversations"));
+        let id = store.create(None, None).unwrap().conversation_id;
+        let bus = Arc::new(koteli_core::event::EventBus::new());
+        let session = announced_session(&bus);
+        let pending: PendingConfirmations = Arc::new(Mutex::new(HashMap::new()));
+        let prepared = turn(&root, false).with_recorder(Some(TurnRecorder {
+            store: store.clone(),
+            conversation_id: id.clone(),
+        }));
+        let running = tokio::spawn({
+            let session = session.clone();
+            let pending = pending.clone();
+            async move { run_turn(prepared, session, pending, CONFIRMATION_TIMEOUT).await }
+        });
+        let confirmation_id = parked_id(&pending).await;
+        let answer = confirm(
+            &pending,
+            ChatAgentConfirmParams {
+                session_id: session.id.clone(),
+                confirmation_id,
+                action,
+            },
+        )
+        .await;
+        running.await.unwrap();
+        assert!(answer.delivered);
+        assert!(
+            root.path().join("notes.txt").exists(),
+            "the allowed call ran"
+        );
+        store.load(&id).unwrap().0
+    }
+
+    /// "Allow for this session" is kept with the session, so its next turn
+    /// finds it; "allow once" is not.
+    #[tokio::test]
+    async fn allow_for_this_session_is_kept_with_the_session() {
+        let allowed = answered_with(ChatConfirmationAction::AllowSession).await;
+        let once = answered_with(ChatConfirmationAction::AllowOnce).await;
+
+        assert!(allowed.destructive_allowed, "kept for the session");
+        assert!(!once.destructive_allowed, "allow once grants nothing later");
+    }
+
+    /// A turn of a session that keeps its allow runs a destructive tool
+    /// without asking anyone.
+    #[tokio::test]
+    async fn a_session_that_keeps_its_allow_runs_destructive_tools_unasked() {
+        let root = tempfile::tempdir().unwrap();
+        let bus = Arc::new(koteli_core::event::EventBus::new());
+        let session = announced_session(&bus);
+        let pending: PendingConfirmations = Arc::new(Mutex::new(HashMap::new()));
+
+        let prepared = turn(&root, false).allowing_destructive();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            run_turn(prepared, session, pending.clone(), CONFIRMATION_TIMEOUT),
+        )
+        .await
+        .expect("the turn ends without waiting for an answer");
+
+        assert!(root.path().join("notes.txt").exists(), "the call ran");
+        assert!(pending.lock().await.is_empty(), "nobody was asked");
     }
 
     /// A session for an agent turn of "conversation", announcing on `bus`.

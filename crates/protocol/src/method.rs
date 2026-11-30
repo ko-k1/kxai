@@ -92,6 +92,8 @@ pub enum RpcMethod {
     ConversationRename,
     /// Delete a stored conversation.
     ConversationDelete,
+    /// Set or revoke a stored session's standing permissions.
+    ConversationPermissions,
     /// Fetch a coherent daemon status snapshot.
     DaemonStatus,
     /// Issue a named client token with an expiry (ADR-0016); answered only
@@ -161,6 +163,7 @@ impl RpcMethod {
             Self::ConversationSend => "conversation.send",
             Self::ConversationRename => "conversation.rename",
             Self::ConversationDelete => "conversation.delete",
+            Self::ConversationPermissions => "conversation.permissions",
             Self::DaemonStatus => "daemon_status",
             Self::ClientTokenIssue => "client_token.issue",
             Self::ClientTokenList => "client_token.list",
@@ -249,6 +252,7 @@ impl FromStr for RpcMethod {
             "conversation.send" => Ok(Self::ConversationSend),
             "conversation.rename" => Ok(Self::ConversationRename),
             "conversation.delete" => Ok(Self::ConversationDelete),
+            "conversation.permissions" => Ok(Self::ConversationPermissions),
             "daemon_status" => Ok(Self::DaemonStatus),
             "client_token.issue" => Ok(Self::ClientTokenIssue),
             "client_token.list" => Ok(Self::ClientTokenList),
@@ -312,6 +316,7 @@ mod tests {
             RpcMethod::ConversationCompact,
             RpcMethod::ConversationRename,
             RpcMethod::ConversationDelete,
+            RpcMethod::ConversationPermissions,
             RpcMethod::DaemonStatus,
             RpcMethod::ClientTokenIssue,
             RpcMethod::ClientTokenList,

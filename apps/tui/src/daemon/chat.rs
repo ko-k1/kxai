@@ -956,6 +956,7 @@ mod tests {
                             unattended: None,
                             size_bytes: 0,
                             awaiting: None,
+                            destructive_allowed: false,
                         },
                         messages: wire_messages(&["earlier"]),
                         offset: 0,

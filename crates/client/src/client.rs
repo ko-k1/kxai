@@ -13,12 +13,13 @@ use koteli_protocol::{
     ChatSessionResolveParams, ChatSessionResolveResult, ChatSessionResult, ChatSessionStartResult,
     ChatStreamDelta, ClientToken, ConversationCompactParams, ConversationCompactResult,
     ConversationDeletedResult, ConversationGetParams, ConversationGetResult, ConversationIdParams,
-    ConversationListResult, ConversationRenameParams, ConversationSendParams, ConversationSummary,
-    DaemonEndpoint, DaemonStatusResult, GraphNodeDetail, GraphNodeParams, GraphSnapshotResult,
-    ProtocolErrorCode, RequestEnvelope, RetryTaskParams, RpcMethod, SubscribeFilter,
-    SubscribeParams, SubscribeResult, TaskApprovedResult, TaskCancelledResult, TaskIdParams,
-    TaskRetriedResult, TaskSummary, WorkspaceCallParams, WorkspaceCallResult,
-    WorkspaceClosedResult, WorkspaceIdParams, WorkspaceOpenParams, WorkspaceOpenResult,
+    ConversationListResult, ConversationPermissionsParams, ConversationRenameParams,
+    ConversationSendParams, ConversationSummary, DaemonEndpoint, DaemonStatusResult,
+    GraphNodeDetail, GraphNodeParams, GraphSnapshotResult, ProtocolErrorCode, RequestEnvelope,
+    RetryTaskParams, RpcMethod, SubscribeFilter, SubscribeParams, SubscribeResult,
+    TaskApprovedResult, TaskCancelledResult, TaskIdParams, TaskRetriedResult, TaskSummary,
+    WorkspaceCallParams, WorkspaceCallResult, WorkspaceClosedResult, WorkspaceIdParams,
+    WorkspaceOpenParams, WorkspaceOpenResult,
 };
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::message::AgentSteer;
@@ -657,6 +658,20 @@ impl DaemonClient {
             title: title.to_owned(),
         };
         self.call(RpcMethod::ConversationRename, params).await
+    }
+
+    /// Set a stored session's standing permissions; `false` revokes an
+    /// "allow for this session", so the next destructive tool call asks.
+    pub async fn conversation_permissions(
+        &mut self,
+        conversation_id: &str,
+        destructive_allowed: bool,
+    ) -> Result<ConversationSummary, ClientError> {
+        let params = ConversationPermissionsParams {
+            conversation_id: conversation_id.to_owned(),
+            destructive_allowed,
+        };
+        self.call(RpcMethod::ConversationPermissions, params).await
     }
 
     /// Delete a stored conversation; `deleted` is `false` when the daemon

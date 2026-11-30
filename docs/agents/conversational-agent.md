@@ -286,6 +286,13 @@ and `bash`, because validating a delegated change builds and tests the
 project. A present
 destructive tool still emits `ConfirmRequest` until the session authorizes it —
 confirmation never adds an omitted tool or overrides a profile permission.
+"Allow for this session" (`AllowSession`) authorizes the whole session, not
+the turn: the daemon keeps it on the session's record
+(`destructive_allowed`), so every later turn — from any client, after a
+daemon restart — starts with destructive tools allowed and records a
+`pre_allow` decision, until `conversation.permissions` (the TUI's
+`/permissions reset`) revokes it. The merge gate and a worker's question are
+not destructive-tool confirmations: an allow there approves that one answer.
 A turn names its profile, and the daemon uses that profile's grant verbatim;
 without a named profile it gets read/write/web and never `bash`, because
 shell is the one capability a per-call confirmation cannot bound. The shell

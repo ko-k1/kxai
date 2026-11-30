@@ -4,7 +4,8 @@ use koteli_protocol::{
     ChatAgentStartParams, ChatFailedTurn, ChatSessionStartResult, ConversationCompactParams,
     ConversationCompactResult, ConversationCreateParams, ConversationDeletedResult,
     ConversationGetParams, ConversationGetResult, ConversationListResult, ConversationOutcome,
-    ConversationRenameParams, ConversationSendParams, ConversationSummary, UnattendedMode,
+    ConversationPermissionsParams, ConversationRenameParams, ConversationSendParams,
+    ConversationSummary, UnattendedMode,
 };
 use tracing::warn;
 
@@ -78,6 +79,25 @@ impl ChatService {
         let store = self.conversations.clone();
         blocking(move || {
             store.rename(&params.conversation_id, params.title)?;
+            let (record, size) = store.load(&params.conversation_id)?;
+            Ok(record.summary(size))
+        })
+        .await
+    }
+
+    /// Set or revoke the session's standing permissions; the next turn
+    /// starts with them.
+    ///
+    /// WHY not refused while a turn runs: that turn keeps what it started
+    /// with (its loop holds its own allow), and a revoke must still reach
+    /// every turn after it.
+    pub async fn set_conversation_permissions(
+        &self,
+        params: ConversationPermissionsParams,
+    ) -> Result<ConversationSummary, ConversationError> {
+        let store = self.conversations.clone();
+        blocking(move || {
+            store.set_destructive_allowed(&params.conversation_id, params.destructive_allowed)?;
             let (record, size) = store.load(&params.conversation_id)?;
             Ok(record.summary(size))
         })
@@ -299,7 +319,7 @@ impl ChatService {
         params: &ChatAgentStartParams,
         turn_id: &str,
         source: TurnSource,
-    ) -> Result<(Option<TurnRecorder>, Option<UnattendedMode>), ChatSessionError> {
+    ) -> Result<(Option<TurnRecorder>, Option<UnattendedMode>, bool), ChatSessionError> {
         let history_len = u64::try_from(params.history.len()).unwrap_or(u64::MAX);
         // WHY the turn as its own replay: a cancel or a daemon stop leaves
         // the conversation before the turn, and this is how to rerun it.
@@ -324,7 +344,7 @@ impl ChatService {
             );
             // WHY the asked mode still: unrecorded, the turn has no stored
             // choice, but the client asked for this one.
-            return Ok((None, unattended));
+            return Ok((None, unattended, false));
         }
         let start = TurnStart {
             conversation_id: params.conversation_id.clone(),
@@ -347,6 +367,9 @@ impl ChatService {
                     conversation_id: params.conversation_id.clone(),
                 }),
                 record.unattended,
+                // WHY the stored allow: an "allow for this session" the
+                // human gave in an earlier turn holds for this one.
+                record.destructive_allowed,
             )),
             Err(error) if importing => {
                 warn!(
@@ -354,7 +377,7 @@ impl ChatService {
                     %error,
                     "could not store the imported conversation; the turn runs unrecorded"
                 );
-                Ok((None, unattended))
+                Ok((None, unattended, false))
             }
             Err(error) => Err(error.into()),
         }
@@ -646,7 +669,7 @@ mod tests {
         let mut params = super::super::tests::start_params(project.path());
         params.conversation_id = id.clone();
         params.messages = vec![ChatMessage::user("long job")];
-        let (_, chosen) = chat
+        let (_, chosen, _) = chat
             .begin_recording(
                 &params,
                 "running-turn",
@@ -709,7 +732,7 @@ mod tests {
         params.conversation_id = id.clone();
         params.unattended = Some(UnattendedMode::Automate);
 
-        let (_, named) = chat
+        let (_, named, _) = chat
             .begin_recording(&params, "turn-1", TurnSource::Import)
             .await
             .unwrap();
@@ -721,7 +744,7 @@ mod tests {
         let mut unnamed = params.clone();
         unnamed.conversation_id = uuid::Uuid::now_v7().to_string();
         unnamed.unattended = None;
-        let (_, default) = chat
+        let (_, default, _) = chat
             .begin_recording(&unnamed, "turn-2", TurnSource::Import)
             .await
             .unwrap();
@@ -729,7 +752,7 @@ mod tests {
 
         let mut unstorable = params.clone();
         unstorable.conversation_id = "../not a file".into();
-        let (recorder, asked) = chat
+        let (recorder, asked, _) = chat
             .begin_recording(&unstorable, "turn-3", TurnSource::Import)
             .await
             .unwrap();
@@ -977,6 +1000,95 @@ mod tests {
             compacted.summary_text.as_ref()
         );
         assert!(stored.messages[1].content.starts_with("question 1"));
+        runtime.shutdown().await.unwrap();
+    }
+
+    /// Whether the next turn of session `id` would start allowed.
+    async fn next_turn_allowed(chat: &ChatService, project: &Path, id: &str, turn: &str) -> bool {
+        let mut params = super::super::tests::start_params(project);
+        params.conversation_id = id.to_owned();
+        params.messages = vec![ChatMessage::user("again")];
+        let revision = created_revision(chat, id).await;
+        let (_, _, allowed) = chat
+            .begin_recording(
+                &params,
+                turn,
+                TurnSource::Stored {
+                    revision,
+                    unattended: None,
+                },
+            )
+            .await
+            .unwrap();
+        // WHY settled: begin_recording marks the record running, and the
+        // next probe needs it idle again.
+        chat.settle_cancelled(id).await;
+        allowed
+    }
+
+    /// An allow kept with a session reaches its next turn and no other
+    /// session's; `conversation.permissions` revokes it.
+    #[tokio::test]
+    async fn a_kept_allow_reaches_the_next_turn_until_revoked() {
+        let project = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let runtime = daemon(project.path(), home.path()).await;
+        let application = runtime.application();
+        let chat = application.chat();
+        let create = || ConversationCreateParams {
+            title: None,
+            unattended: None,
+        };
+        let allowed = chat
+            .create_conversation(create())
+            .await
+            .unwrap()
+            .conversation_id;
+        let other = chat
+            .create_conversation(create())
+            .await
+            .unwrap()
+            .conversation_id;
+        let store = chat.conversations.clone();
+        let id = allowed.clone();
+        blocking(move || store.set_destructive_allowed(&id, true))
+            .await
+            .unwrap();
+
+        assert!(next_turn_allowed(chat, project.path(), &allowed, "turn-1").await);
+        assert!(!next_turn_allowed(chat, project.path(), &other, "turn-2").await);
+        let listed = chat.list_conversations().await.unwrap();
+        let shown = |id: &str| {
+            listed
+                .conversations
+                .iter()
+                .find(|summary| summary.conversation_id == id)
+                .unwrap()
+                .destructive_allowed
+        };
+        assert!(shown(&allowed), "the list shows the allow");
+        assert!(!shown(&other));
+
+        let revoked = chat
+            .set_conversation_permissions(ConversationPermissionsParams {
+                conversation_id: allowed.clone(),
+                destructive_allowed: false,
+            })
+            .await
+            .unwrap();
+        assert!(!revoked.destructive_allowed);
+        assert!(
+            !next_turn_allowed(chat, project.path(), &allowed, "turn-3").await,
+            "the next turn asks again"
+        );
+
+        let unknown = chat
+            .set_conversation_permissions(ConversationPermissionsParams {
+                conversation_id: "never-created".into(),
+                destructive_allowed: false,
+            })
+            .await;
+        assert!(matches!(unknown, Err(ConversationError::NotFound(_))));
         runtime.shutdown().await.unwrap();
     }
 

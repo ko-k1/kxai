@@ -95,6 +95,8 @@ pub struct ChatWorkspaceState {
     pub(super) pending_daemon_open: Option<chat::PendingDaemonOpen>,
     /// A rename or delete the daemon applies before this TUI does.
     pub(super) pending_daemon_edit: Option<chat::PendingDaemonEdit>,
+    /// A `/permissions` read or revoke in flight.
+    pub(super) pending_permissions: Option<chat::PendingPermissions>,
 }
 
 pub struct SessionState {

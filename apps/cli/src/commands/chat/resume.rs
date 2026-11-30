@@ -416,6 +416,7 @@ mod tests {
                     unattended: None,
                     size_bytes: 0,
                     awaiting: None,
+                    destructive_allowed: false,
                 },
                 messages: vec![ChatMessage::user("first"), ChatMessage::assistant("one")],
                 offset: 0,

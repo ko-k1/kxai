@@ -628,7 +628,7 @@ Where decisions are made today, and what each leaves behind:
 | Repository capability (read, write, delete, proposal commit binding) | `CapabilityEnforcer` (`crates/infrastructure/src/repository/capability.rs`) | agent, path, action; not the task, though the task is at hand where the enforcer is built (`crates/application/src/agent/repository_scope.rs`) | a `warn!` line; the worker's `AgentNodeToolCall` result holds the error text. A refused read is reported as `RepoError::WriteDenied`; `glob` silently drops paths outside the grant |
 | Handed-off file write | `HandoffRepository` (`crates/core/src/handoff.rs`) | agent, path | a `warn!` line and the tool result |
 | Child task outside authority (no spawn grant, grant or deadline exceeded, too deep, too many children) | `crates/core/src/runtime/submit.rs` | parent agent, child task, `AuthorityError` | `TaskFailed` with the reason as `Internal` error text |
-| Destructive chat tool confirmation | `before_tool_call` in `crates/core/src/chat.rs`; answer delivered by `confirm` in `crates/application/src/daemon/chat/agent.rs` | session, turn, tool, arguments, the answer (`AllowOnce`, `AllowSession`, `AllowDir`, `AskAgent`, `Deny`) | `ChatTurnAwaiting` names the tool while the turn waits; the answer is not published. A dropped answer channel is treated as `Deny`, and `AllowDir` behaves as `AllowOnce`. With `allow_destructive` set, destructive tools run with no record that they were pre-allowed |
+| Destructive chat tool confirmation | `before_tool_call` in `crates/core/src/chat.rs`; answer delivered by `confirm` in `crates/application/src/daemon/chat/agent.rs` | session, turn, tool, arguments, the answer (`AllowOnce`, `AllowSession`, `AllowDir`, `AskAgent`, `Deny`) | `ChatTurnAwaiting` names the tool while the turn waits; the answer is not published. A dropped answer channel is treated as `Deny`, and `AllowDir` behaves as `AllowOnce`. `AllowSession` is kept on the session's record (`destructive_allowed`) until `conversation.permissions` revokes it, so the session's later turns start pre-allowed. With `allow_destructive` set, destructive tools run with no record that they were pre-allowed |
 | Worker tool approval (controlled mode) | `approval` in `crates/agents/src/worker/steering.rs` | agent, task, tool, arguments, approve or deny, the human's reason | `AgentNodeApproval` with `Pending`, `Approved`, or `Denied` is journaled. A release ("go on alone") is recorded as `Approved`, and the denial reason is not in the event |
 | Merge of an unverified high-risk change | `CompletionGate` (`crates/core/src/completion_gate.rs`), asked by `crates/application/src/daemon/chat/coding_task/approval.rs`, applied in `crates/infrastructure/src/workflow.rs` | task, verification state, the approver's name or the refusal reason ("the human declined", "no client answered") | a hard validation check in the task's results and a `tracing` line; not an event |
 | Operator command tool value | `crates/infrastructure/src/tools/command_tool.rs` | tool, argument name, refused value | the tool result only |
@@ -680,8 +680,9 @@ Other facts:
    human. Every human-mediated allow: a confirmation answered with an allow,
    a worker approval, an approved merge gate, and a worker released to go on alone (recorded as its
    own `action`, so it is no longer read as an approval). One record per
-   turn that starts with `allow_destructive`, since its destructive calls
-   then run unasked. Not recorded: routine allowed reads and writes (already
+   turn that starts with `allow_destructive`, or in a session that keeps an
+   earlier "allow for this session", since its destructive calls then run
+   unasked. Not recorded: routine allowed reads and writes (already
    in `AgentNodeToolCall`) and `glob` filtering (every read grant is
    `read:**` today, so it would only add noise).
 3. **Publishing.** The decision point publishes through the `EventBus` it

@@ -59,6 +59,38 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
 
     let current_dir = app.session.current_dir.clone();
 
+    if input == "/permissions" || input.starts_with("/permissions ") {
+        let revoke = match input["/permissions".len()..].trim() {
+            "" => false,
+            "reset" => true,
+            _ => {
+                if let Some(chat) = app.chat_model_mut() {
+                    chat.notify_warn("Usage: /permissions [reset]");
+                    chat.clear_input();
+                }
+                return false;
+            }
+        };
+        if let Some(chat) = app.chat_model_mut() {
+            chat.clear_input();
+        }
+        let session_id = app
+            .chat_workspace()
+            .and_then(|workspace| workspace.focused_tab())
+            .and_then(|tab| tab.session_id);
+        match session_id {
+            Some(session_id) => app.request_session_permissions(session_id, revoke),
+            // WHY no question to the daemon: a session no turn has reached
+            // was never allowed anything.
+            None => {
+                if let Some(chat) = app.chat_model_mut() {
+                    chat.notify_info("This session asks before each destructive tool.");
+                }
+            }
+        }
+        return false;
+    }
+
     if input == "/rename" || input.starts_with("/rename ") {
         let title = input
             .strip_prefix("/rename")
@@ -1147,6 +1179,178 @@ mod tests {
             "From the slash"
         );
         server.abort();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A fake daemon keeping one session that allows destructive tools;
+    /// records each request but the status probe. `can_revoke: false` is a
+    /// daemon that predates `conversation.permissions`.
+    async fn permissions_daemon(
+        can_revoke: bool,
+    ) -> (
+        koteli_protocol::DaemonEndpoint,
+        tokio::sync::mpsc::Receiver<(String, serde_json::Value)>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        use koteli_protocol::frame as transport;
+        use koteli_protocol::{ProtocolErrorCode, RequestEnvelope, ResponseEnvelope, RpcMethod};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint =
+            koteli_protocol::DaemonEndpoint::loopback(listener.local_addr().unwrap().port());
+        let (seen_tx, seen_rx) = tokio::sync::mpsc::channel(8);
+        let server = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let seen_tx = seen_tx.clone();
+                tokio::spawn(async move {
+                    while let Ok(Some(frame)) = transport::recv_frame(&mut stream).await {
+                        let request: RequestEnvelope = serde_json::from_value(frame).unwrap();
+                        let summary = |allowed: bool| {
+                            serde_json::json!({
+                                "conversation_id": request.params["conversation_id"],
+                                "created_at": "", "updated_at": "", "message_count": 0,
+                                "destructive_allowed": allowed
+                            })
+                        };
+                        let response = if request.method == RpcMethod::DaemonStatus.as_str() {
+                            ResponseEnvelope::ok(
+                                request.id,
+                                serde_json::json!({"running_tasks": 0, "queued_tasks": 0, "total_events": 0, "uptime_secs": 0}),
+                            )
+                        } else {
+                            seen_tx
+                                .send((request.method.clone(), request.params.clone()))
+                                .await
+                                .unwrap();
+                            if request.method == RpcMethod::ConversationGet.as_str() {
+                                ResponseEnvelope::ok(
+                                    request.id,
+                                    serde_json::json!({"summary": summary(true), "messages": [], "offset": 0}),
+                                )
+                            } else if can_revoke {
+                                ResponseEnvelope::ok(request.id, summary(false))
+                            } else {
+                                ResponseEnvelope::coded_err(
+                                    request.id,
+                                    ProtocolErrorCode::MethodNotFound,
+                                    "unknown method",
+                                )
+                            }
+                        };
+                        transport::send_frame(&mut stream, &response).await.unwrap();
+                    }
+                });
+            }
+        });
+        (endpoint, seen_rx, server)
+    }
+
+    /// Poll until a notification containing `text` shows.
+    async fn wait_for_notice(app: &mut App, text: &str) {
+        for _ in 0..500 {
+            app.poll_daemon_conversations();
+            if app
+                .chat_model()
+                .unwrap()
+                .notifications
+                .iter()
+                .any(|notice| notice.text.contains(text))
+            {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let shown: Vec<_> = app
+            .chat_model()
+            .unwrap()
+            .notifications
+            .iter()
+            .map(|notice| notice.text.clone())
+            .collect();
+        panic!("no notice with {text:?}; shown: {shown:?}");
+    }
+
+    fn saved_session(app: &mut App) -> uuid::Uuid {
+        let session_id = app
+            .session
+            .store
+            .try_create_session_with_title("Ask", "unit-model", "Saved")
+            .unwrap();
+        app.chat_workspace_mut()
+            .unwrap()
+            .focused_tab_mut()
+            .unwrap()
+            .session_id = Some(session_id);
+        session_id
+    }
+
+    /// `/permissions` says a session runs destructive tools unasked, and
+    /// `/permissions reset` revokes that in the daemon.
+    #[tokio::test]
+    async fn permissions_shows_and_resets_the_sessions_allow() {
+        let root = test_root("permissions");
+        let mut app = test_app(&root);
+        let session_id = saved_session(&mut app);
+        let (endpoint, mut seen, server) = permissions_daemon(true).await;
+        app.connection.chat_daemon_endpoint.replace(Some(endpoint));
+
+        assert!(!handle_slash_command(&mut app, "/permissions"));
+        wait_for_notice(&mut app, "runs destructive tools without asking").await;
+        assert!(!handle_slash_command(&mut app, "/permissions reset"));
+        wait_for_notice(&mut app, "Revoked").await;
+
+        let (read, _) = seen.recv().await.unwrap();
+        let (revoke, params) = seen.recv().await.unwrap();
+        assert_eq!(read, "conversation.get");
+        assert_eq!(revoke, "conversation.permissions");
+        assert_eq!(
+            params,
+            serde_json::json!({"conversation_id": session_id.to_string(), "destructive_allowed": false})
+        );
+        server.abort();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A daemon that cannot revoke says so instead of pretending it did.
+    #[tokio::test]
+    async fn permissions_reset_against_an_older_daemon_says_it_cannot() {
+        let root = test_root("permissions-old");
+        let mut app = test_app(&root);
+        saved_session(&mut app);
+        let (endpoint, _seen, server) = permissions_daemon(false).await;
+        app.connection.chat_daemon_endpoint.replace(Some(endpoint));
+
+        assert!(!handle_slash_command(&mut app, "/permissions reset"));
+        wait_for_notice(&mut app, "cannot revoke it").await;
+
+        assert!(
+            !app.chat_model()
+                .unwrap()
+                .notifications
+                .iter()
+                .any(|notice| notice.text.contains("Revoked"))
+        );
+        server.abort();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A wrong argument shows the usage; an unsaved session was never
+    /// allowed anything, so it says so without asking a daemon.
+    #[test]
+    fn permissions_usage_and_an_unsaved_session() {
+        let root = test_root("permissions-usage");
+        let mut app = test_app(&root);
+
+        assert!(!handle_slash_command(&mut app, "/permissions everything"));
+        assert_eq!(
+            app.chat_model().unwrap().notifications.last().unwrap().text,
+            "Usage: /permissions [reset]"
+        );
+        assert!(!handle_slash_command(&mut app, "/permissions"));
+        assert_eq!(
+            app.chat_model().unwrap().notifications.last().unwrap().text,
+            "This session asks before each destructive tool."
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 

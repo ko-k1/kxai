@@ -68,6 +68,14 @@ pub(crate) struct ConversationRecord {
     /// client only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub turns: Vec<TurnMark>,
+    /// "Allow for this session" was answered to a destructive tool's
+    /// confirmation: the session's turns run destructive tools unasked.
+    ///
+    /// WHY no schema bump: absent reads as asked, and a daemon that predates
+    /// the field drops it on its next write, so a downgrade fails closed —
+    /// the user is asked again — rather than refusing to open the session.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub destructive_allowed: bool,
 }
 
 /// Where one turn began in a conversation's messages.
@@ -101,6 +109,7 @@ impl ConversationRecord {
             last_outcome: None,
             failed_turn: None,
             turns: Vec::new(),
+            destructive_allowed: false,
         }
     }
 
@@ -131,6 +140,7 @@ impl ConversationRecord {
             unattended: self.unattended,
             awaiting: None,
             size_bytes,
+            destructive_allowed: self.destructive_allowed,
         }
     }
 }
@@ -384,6 +394,22 @@ impl ConversationStore {
         })
     }
 
+    /// Set whether the session's turns run destructive tools unasked.
+    pub fn set_destructive_allowed(
+        &self,
+        id: &str,
+        allowed: bool,
+    ) -> Result<ConversationRecord, ConversationError> {
+        self.locked(|directory| {
+            let (mut record, _) = read(directory, id)?;
+            if record.destructive_allowed != allowed {
+                record.destructive_allowed = allowed;
+                write(directory, &mut record)?;
+            }
+            Ok(record)
+        })
+    }
+
     /// Remove a conversation; `false` when none was stored.
     pub fn delete(&self, id: &str) -> Result<bool, ConversationError> {
         self.locked(|directory| {
@@ -597,6 +623,20 @@ impl TurnRecorder {
         self.log("mark the turn unsafe to replay", written);
     }
 
+    /// Keep "allow for this session" with the session, so its later turns
+    /// run destructive tools unasked.
+    pub async fn allow_destructive(&self) {
+        let recorder = self.clone();
+        let written = tokio::task::spawn_blocking(move || {
+            recorder
+                .store
+                .set_destructive_allowed(&recorder.conversation_id, true)
+                .map(|_| ())
+        })
+        .await;
+        self.log("keep the session's allow", written);
+    }
+
     pub async fn finish(&self, end: TurnEnd) {
         let recorder = self.clone();
         let written = tokio::task::spawn_blocking(move || {
@@ -778,6 +818,32 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let store = ConversationStore::new(directory.path().join("conversations"));
         (directory, store)
+    }
+
+    /// A session's allow survives a restart (a new store over the same
+    /// files); a record written before the field existed reads as asked.
+    #[test]
+    fn a_sessions_allow_survives_a_restart_and_old_records_ask() {
+        let (directory, store) = store();
+        let id = store.create(None, None).unwrap().conversation_id;
+        store.set_destructive_allowed(&id, true).unwrap();
+
+        let reopened = ConversationStore::new(directory.path().join("conversations"));
+        assert!(reopened.load(&id).unwrap().0.destructive_allowed);
+
+        let old = r#"{"schema_version": 1, "conversation_id": "old", "revision": 1,
+            "created_at": "2026-11-01T00:00:00Z", "updated_at": "2026-11-01T00:00:00Z"}"#;
+        std::fs::write(directory.path().join("conversations/old.json"), old).unwrap();
+        assert!(!reopened.load("old").unwrap().0.destructive_allowed);
+
+        reopened.set_destructive_allowed(&id, false).unwrap();
+        let written =
+            std::fs::read_to_string(directory.path().join(format!("conversations/{id}.json")))
+                .unwrap();
+        assert!(
+            !written.contains("destructive_allowed"),
+            "a revoked allow leaves no field behind: {written}"
+        );
     }
 
     fn pending(prepared: Vec<ChatMessage>, history_len: usize) -> ChatFailedTurn {

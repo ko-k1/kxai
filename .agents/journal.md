@@ -692,3 +692,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-29 | task | auto mode by default (T-338): no agent chosen; auto turns route as decide, read-only, delegate; gate stopped at step 5 by low memory | used: plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-30 | task | TUI rename/delete routed through the daemon; session-namespace plan recorded (S1 done, live-checked) | used: plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-30 | task | /rename routed through the daemon (follow-up to #570); S3 plan covers slash commands | used: verify-change | helped: - | misled: - | changed: -
+- 2026-11-30 | task | session-wide allow: AllowSession kept on the session record, /permissions [reset]; live-checked across restart and clients; gate stopped at step 5 by low memory | used: live-check-delegation, plan-change, verify-change | helped: - | misled: - | changed: -

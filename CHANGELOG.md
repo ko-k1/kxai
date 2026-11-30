@@ -1530,6 +1530,16 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **"Allow for this session" lasts for the session**: answering a destructive tool's confirmation
+  with it used to allow only the rest of that turn, so the next turn asked again. The daemon now
+  keeps the allow on the session's record (`destructive_allowed`, an optional field; records
+  without it ask), so every later turn of the session — from any client, after a restart — runs
+  destructive tools unasked and records a `pre_allow` decision. `/permissions` (alias
+  `/approvals`, until now a hint) shows it and `/permissions reset` revokes it through the new
+  `conversation.permissions` method; `ConversationSummary` gains `destructive_allowed`, and
+  `koteli-client` gains `conversation_permissions`. The choice reads `This session` in the TUI
+  and `Allow for this session` in the GUI. The merge gate and worker questions are unchanged: an
+  allow there approves that one answer.
 - **No agent is chosen by default: conversations run in auto mode**: with no agent named, the daemon
   decides each turn, delegating a change that names project files to the worker pipeline without a chat
   model call, and answering anything else with read and web tools only. `default_agent` now defaults to

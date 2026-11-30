@@ -1134,6 +1134,7 @@ impl ChatService {
             }
             _ => resolved.backend,
         };
+        let mut pre_allowed = params.allow_destructive;
         let mut prepared = agent::PreparedAgentTurn::new_guided(
             backend,
             tools,
@@ -1185,7 +1186,12 @@ impl ChatService {
             }
             // INVARIANT: recorded under the same lock, so the stored
             // conversation says `running` exactly while a turn is bound.
-            let (recorder, chosen) = self.begin_recording(&params, &session.id, source).await?;
+            let (recorder, chosen, session_allowed) =
+                self.begin_recording(&params, &session.id, source).await?;
+            if session_allowed && !params.allow_destructive {
+                prepared = prepared.allowing_destructive();
+                pre_allowed = true;
+            }
             prepared = prepared
                 .with_recorder(recorder)
                 .with_unattended(self.unattended.effective(chosen), self.unattended.clone())
@@ -1212,9 +1218,10 @@ impl ChatService {
         if let Err(error) = self.events.publish(started).await {
             warn!(turn = %session.id, %error, "could not announce the chat turn's start");
         }
-        // WHY recorded once here: with `allow_destructive` the turn's
-        // destructive calls run unasked, so no confirmation records them.
-        if params.allow_destructive {
+        // WHY recorded once here: with `allow_destructive`, or a session that
+        // keeps an earlier "allow for this session", the turn's destructive
+        // calls run unasked, so no confirmation records them.
+        if pre_allowed {
             use koteli_shared::event::{
                 DecidedBy, DecisionAction, DecisionOutcome, DecisionPoint, SecurityDecision,
             };

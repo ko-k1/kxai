@@ -12,7 +12,8 @@ pub(crate) use chat::{
     DaemonTurnLauncher, LiveChatObservation, cancel_live_conversation, observe_live_conversation,
 };
 pub(crate) use conversation::{
-    ConversationEdit, edit_daemon_conversation, list_daemon_conversations, read_stored_conversation,
+    ConversationEdit, edit_daemon_conversation, list_daemon_conversations,
+    read_stored_conversation, session_permissions,
 };
 pub use endpoint::SharedDaemonEndpoint;
 pub use ledger::ChatSessionLedger;

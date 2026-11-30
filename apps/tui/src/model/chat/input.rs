@@ -182,6 +182,11 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
         "List, select, or create a color theme",
     ),
     slash_command("/conversations", "Open the conversation picker"),
+    slash_command_with_args(
+        "/permissions",
+        "[reset]",
+        "Show, or reset, whether this session runs destructive tools unasked",
+    ),
     slash_command("/init", "Create .koteli/ project config"),
 ];
 
@@ -209,10 +214,9 @@ pub const SLASH_ALIASES: &[(&str, &str)] = &[
     ("/thinking", "/details"),
     ("/effort", "/models"),
     ("/variants", "/models"),
+    ("/approvals", "/permissions"),
 ];
 
-const CONFIRMATIONS: &str = "koteli confirms each destructive call: allow once, allow for the \
-     session, or deny; allow_destructive in koteli.toml skips the confirmation.";
 const OPERATOR_TOOLS: &str = "declare operator tools as [[command_tool]] in ~/.koteli/koteli.toml.";
 const NO_LOGIN: &str =
     "koteli has no login; set llm_provider and llm_api_key in ~/.koteli/koteli.toml.";
@@ -229,8 +233,6 @@ pub const SLASH_MIGRATION_HINTS: &[(&str, &[&str])] = &[
     ),
     ("/plugins", &["koteli has no plugins; ", OPERATOR_TOOLS]),
     ("/mcp", &["koteli has no MCP client yet; ", OPERATOR_TOOLS]),
-    ("/permissions", &[CONFIRMATIONS]),
-    ("/approvals", &[CONFIRMATIONS]),
     (
         "/memory",
         &[
@@ -1099,16 +1101,7 @@ mod tests {
 
     #[test]
     fn migration_hints_cover_names_without_a_koteli_command() {
-        for name in [
-            "/btw",
-            "/plugins",
-            "/mcp",
-            "/permissions",
-            "/approvals",
-            "/memory",
-            "/login",
-            "/logout",
-        ] {
+        for name in ["/btw", "/plugins", "/mcp", "/memory", "/login", "/logout"] {
             assert!(slash_migration_hint(name).is_some(), "{name}");
         }
         assert!(

@@ -129,6 +129,9 @@ pub(super) async fn dispatch(
         Ok(RpcMethod::ConversationCompact) => conversation::compact(request, state.chat()).await,
         Ok(RpcMethod::ConversationRename) => conversation::rename(request, state.chat()).await,
         Ok(RpcMethod::ConversationDelete) => conversation::delete(request, state.chat()).await,
+        Ok(RpcMethod::ConversationPermissions) => {
+            conversation::permissions(request, state.chat()).await
+        }
         Ok(RpcMethod::DaemonStatus) => match state.status().await {
             Ok(status) => serialized_response(request.id, status),
             Err(error) => service_error_response(request.id, error),

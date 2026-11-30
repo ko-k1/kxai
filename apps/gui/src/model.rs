@@ -2425,7 +2425,7 @@ pub fn user_bubble_text(text: &str, from: Option<&str>) -> String {
 pub fn answer_label(answer: PromptAnswer) -> &'static str {
     match answer {
         PromptAnswer::AllowOnce => "Allow once",
-        PromptAnswer::AllowSession => "Allow for this conversation",
+        PromptAnswer::AllowSession => "Allow for this session",
         PromptAnswer::AllowDir => "Allow in this directory",
         PromptAnswer::Deny => "Deny",
     }
@@ -2437,7 +2437,7 @@ pub const TEXT_ANSWER_HINT: &str = "Or type an answer in the composer and send i
 pub fn confirmation_label(action: &ChatConfirmationAction) -> &'static str {
     match action {
         ChatConfirmationAction::AllowOnce => "Allowed once",
-        ChatConfirmationAction::AllowSession => "Allowed for this conversation",
+        ChatConfirmationAction::AllowSession => "Allowed for this session",
         ChatConfirmationAction::AllowDir => "Allowed in this directory",
         ChatConfirmationAction::AskAgent { .. } => "Sent back to the agent",
         ChatConfirmationAction::Deny => "Denied",
@@ -3905,6 +3905,7 @@ mod tests {
             unattended: None,
             size_bytes: 0,
             awaiting: awaiting.map(str::to_owned),
+            destructive_allowed: false,
         }
     }
 
