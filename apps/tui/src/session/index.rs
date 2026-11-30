@@ -409,6 +409,7 @@ impl SessionStore {
             auto_compact_override: None,
             last_compaction: None,
             model_profile: None,
+            model_id: None,
             reasoning_effort: None,
         };
         std::fs::create_dir_all(self.sessions_dir.join(id.to_string()))?;
@@ -473,6 +474,7 @@ impl SessionStore {
         &mut self,
         session_id: Uuid,
         model_profile: Option<&str>,
+        model_id: Option<&str>,
         reasoning_effort: Option<koteli_shared::reasoning::ReasoningEffort>,
     ) -> io::Result<()> {
         if self
@@ -481,14 +483,17 @@ impl SessionStore {
             .find(|session| session.id == session_id)
             .is_none_or(|session| {
                 session.model_profile.as_deref() == model_profile
+                    && session.model_id.as_deref() == model_id
                     && session.reasoning_effort == reasoning_effort
             })
         {
             return Ok(());
         }
         let model_profile = model_profile.map(str::to_owned);
+        let model_id = model_id.map(str::to_owned);
         self.update_session(session_id, move |session| {
             session.model_profile = model_profile;
+            session.model_id = model_id;
             session.reasoning_effort = reasoning_effort;
         })
     }

@@ -16,7 +16,12 @@ impl App {
         let persistence_error = session_id.and_then(|session_id| {
             self.session
                 .store
-                .update_model_choice(session_id, choice.profile.as_deref(), choice.effort)
+                .update_model_choice(
+                    session_id,
+                    choice.profile.as_deref(),
+                    choice.model_id.as_deref(),
+                    choice.effort,
+                )
                 .err()
         });
         if let Some(chat) = self.chat_model_mut() {
@@ -221,6 +226,7 @@ impl App {
         chat.model_name = model_name;
         let (model_choice, model_notice) = crate::model::chat::restored_choice(
             info.model_profile.as_deref(),
+            info.model_id.as_deref(),
             info.reasoning_effort,
             self.connection.daemon.get_agent_profiles(),
         );

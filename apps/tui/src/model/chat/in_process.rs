@@ -42,6 +42,7 @@ impl TurnLauncher for InProcessTurns {
                 previous_manifest,
                 conversation_id,
                 model_profile: _,
+                model: _,
                 // WHY ignored: nothing outlives this client, so nothing runs
                 // unattended.
                 unattended: _,

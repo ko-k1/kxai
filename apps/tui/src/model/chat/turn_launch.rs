@@ -36,6 +36,8 @@ pub(crate) struct TurnRequest {
     pub(crate) conversation_id: String,
     /// Profile whose model answers instead of the role's (`/models`).
     pub(crate) model_profile: Option<String>,
+    /// `provider/model` that answers instead (`/models`, I-082 S8).
+    pub(crate) model: Option<String>,
     /// The conversation's unattended mode from this turn on (`/unattended`);
     /// absent, the daemon keeps the stored one.
     pub(crate) unattended: Option<koteli_protocol::UnattendedMode>,

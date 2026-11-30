@@ -25,6 +25,7 @@ use super::project_context::ProjectContext;
 mod compaction;
 mod daemon_list;
 mod live;
+mod models;
 mod session;
 mod stored;
 mod sync;
@@ -83,6 +84,7 @@ pub(super) struct PendingUndo {
 pub(super) use daemon_list::{
     PendingDaemonEdit, PendingDaemonList, PendingDaemonOpen, PendingPermissions,
 };
+pub(super) use models::PendingModelList;
 pub(super) use stored::PendingStoredRead;
 
 pub(super) struct PendingLiveObservation {

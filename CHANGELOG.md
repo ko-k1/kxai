@@ -32,6 +32,10 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **`/models` lists every model your providers serve (I-082 S8)**: the TUI pane lists, under headings,
+  the agent's model, recent choices, declared profiles, and each logged-in provider's models; typing
+  filters it, and `/model provider/model` chooses one directly. The choice is sent as `provider/model`
+  and saved with the session.
 - **Any model for a turn (I-082 S9)**: `koteli-cli ask --model provider/model` (and the `model` field of
   `chat_agent.start` and `conversation.send`) runs a turn on any model a usable provider serves, using
   your login's key without a daemon restart; the conversation keeps it, and the last model chosen

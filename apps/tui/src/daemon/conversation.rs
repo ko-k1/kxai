@@ -11,6 +11,26 @@ use crate::model::chat::stored::StoredConversation;
 /// `None` when the daemon keeps none: an older daemon without
 /// `conversation.get`, or a conversation no turn has reached since the
 /// daemon began keeping them.
+/// The models the daemon's usable providers serve (`model.list`, I-082 S8).
+pub(crate) async fn list_daemon_models(
+    endpoint: DaemonEndpoint,
+) -> Result<koteli_protocol::ModelListResult, String> {
+    let mut client = DaemonClient::connect_endpoint(endpoint)
+        .await
+        .map_err(|error| error.to_string())?;
+    match client
+        .list_models(koteli_protocol::ModelListParams::default())
+        .await
+    {
+        Ok(result) => Ok(result),
+        Err(ClientError::Daemon {
+            code: Some(ProtocolErrorCode::MethodNotFound),
+            ..
+        }) => Err("this daemon cannot list models; update kotelid".to_owned()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 pub(crate) async fn read_stored_conversation(
     endpoint: DaemonEndpoint,
     conversation_id: String,
