@@ -359,7 +359,7 @@ impl ChatService {
         events: EventService,
     ) -> Self {
         let conversations = conversations::ConversationStore::new(
-            workspace.state.conversations_dir(&workspace.project_root),
+            workspace.state.sessions_dir(&workspace.project_root),
         );
         Self {
             behaviors,

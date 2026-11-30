@@ -1,8 +1,11 @@
-//! The conversations a daemon keeps for its project (ADR-0015 Decision 1).
+//! The sessions a daemon keeps for its project (ADR-0015 Decision 1).
 //!
-//! One JSON record per conversation under
-//! `~/.koteli/runtime/<project>/conversations/<id>.json`, rewritten whole
-//! after each change through a temp file, sync, and rename.
+//! One JSON record per session under
+//! `~/.koteli/runtime/<project>/sessions/<id>.json`, rewritten whole after
+//! each change through a temp file, sync, and rename. Before 2026-12 the
+//! directory was `conversations/` and a record named its id
+//! `conversation_id` (`schema_version` 1); the store moves the directory on
+//! first use ([`migrate`]) and reads a v1 record as it is.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -18,7 +21,17 @@ use serde::{Deserialize, Serialize};
 use tracing::warn;
 
 /// The record version this daemon writes and the newest it reads.
-pub(crate) const CONVERSATION_SCHEMA_VERSION: u32 = 1;
+///
+/// 2: the id is `session_id`. 1 (before 2026-12): `conversation_id`, read as
+/// it is and written as 2 on the next change.
+pub(crate) const SESSION_SCHEMA_VERSION: u32 = 2;
+
+/// The sessions directory's name before 2026-12, beside the one the store
+/// is given; [`migrate`] moves it.
+const LEGACY_DIR: &str = "conversations";
+
+/// Where [`migrate`] copies [`LEGACY_DIR`] before moving it, once.
+const LEGACY_BACKUP_DIR: &str = "conversations.v1-backup";
 
 /// The longest title derived from a first message.
 const DERIVED_TITLE_CHARS: usize = 80;
@@ -33,7 +46,9 @@ const MAX_ID_LEN: usize = 128;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ConversationRecord {
     pub schema_version: u32,
-    pub conversation_id: String,
+    /// WHY the alias: a v1 record names it `conversation_id`.
+    #[serde(alias = "conversation_id")]
+    pub session_id: String,
     /// Bumped by every write, so a send built from one read cannot start on
     /// a conversation another turn changed since.
     pub revision: u64,
@@ -94,8 +109,8 @@ impl ConversationRecord {
     fn new(conversation_id: String) -> Self {
         let now = now();
         Self {
-            schema_version: CONVERSATION_SCHEMA_VERSION,
-            conversation_id,
+            schema_version: SESSION_SCHEMA_VERSION,
+            session_id: conversation_id,
             revision: 0,
             title: None,
             created_at: now.clone(),
@@ -130,7 +145,7 @@ impl ConversationRecord {
 
     pub fn summary(&self, size_bytes: u64) -> ConversationSummary {
         ConversationSummary {
-            conversation_id: self.conversation_id.clone(),
+            conversation_id: self.session_id.clone(),
             title: self.title.clone(),
             created_at: self.created_at.clone(),
             updated_at: self.updated_at.clone(),
@@ -157,7 +172,7 @@ pub enum ConversationError {
     InvalidId(String),
     #[error(
         "conversation {id:?} was written with schema_version {found}; this daemon reads up to \
-         {CONVERSATION_SCHEMA_VERSION}: upgrade koteli to open it"
+         {SESSION_SCHEMA_VERSION}: upgrade koteli to open it"
     )]
     UnsupportedVersion { id: String, found: u64 },
     #[error("conversation {id:?} is damaged: {reason}")]
@@ -213,8 +228,10 @@ pub(crate) struct TurnEnd {
 #[derive(Clone, Debug)]
 pub(crate) struct ConversationStore {
     directory: PathBuf,
-    /// `true` once records a previous daemon left `running` were settled.
-    recovered: Arc<Mutex<bool>>,
+    /// The directory in use, once [`migrate`] ran and the records a
+    /// previous daemon left `running` were settled: `directory`, or the
+    /// pre-2026-12 one when moving it failed this run.
+    active: Arc<Mutex<Option<PathBuf>>>,
     /// Notices that arrived while their conversation's turn ran, appended
     /// when it ends. WHY not written at once: a turn's end replaces the
     /// record's messages with its own, which would drop them.
@@ -247,7 +264,7 @@ impl ConversationStore {
     pub fn new(directory: PathBuf) -> Self {
         Self {
             directory,
-            recovered: Arc::new(Mutex::new(false)),
+            active: Arc::new(Mutex::new(None)),
             queued: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -293,33 +310,16 @@ impl ConversationStore {
         &self,
         operation: impl FnOnce(&Path) -> Result<T, ConversationError>,
     ) -> Result<T, ConversationError> {
-        let mut recovered = self
-            .recovered
+        let mut active = self
+            .active
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !*recovered {
-            self.recover();
-            *recovered = true;
-        }
-        operation(&self.directory)
-    }
-
-    /// Settle every record a stopped daemon left `running` as `interrupted`.
-    ///
-    /// WHY here: this process has run no turn yet, so any `running` record
-    /// belongs to a daemon that stopped mid-turn (a crash or a shutdown that
-    /// aborted it). Its `failed_turn` already holds the replay.
-    fn recover(&self) {
-        for (id, read) in read_all(&self.directory) {
-            let Ok((mut record, _)) = read else { continue };
-            if record.last_outcome != Some(ConversationOutcome::Running) {
-                continue;
-            }
-            record.last_outcome = Some(ConversationOutcome::Interrupted);
-            if let Err(error) = write(&self.directory, &mut record) {
-                warn!(conversation = %id, %error, "could not mark an interrupted turn");
-            }
-        }
+        let directory = active.get_or_insert_with(|| {
+            let directory = migrate(&self.directory);
+            recover(&directory);
+            directory
+        });
+        operation(directory)
     }
 
     pub fn create(
@@ -663,6 +663,97 @@ impl TurnRecorder {
     }
 }
 
+/// Settle every record a stopped daemon left `running` in `directory` as
+/// `interrupted`.
+///
+/// WHY at the store's first use: this process has run no turn yet, so any
+/// `running` record belongs to a daemon that stopped mid-turn (a crash or a
+/// shutdown that aborted it). Its `failed_turn` already holds the replay.
+fn recover(directory: &Path) {
+    for (id, read) in read_all(directory) {
+        let Ok((mut record, _)) = read else { continue };
+        if record.last_outcome != Some(ConversationOutcome::Running) {
+            continue;
+        }
+        record.last_outcome = Some(ConversationOutcome::Interrupted);
+        if let Err(error) = write(directory, &mut record) {
+            warn!(session = %id, %error, "could not mark an interrupted turn");
+        }
+    }
+}
+
+/// The directory the store uses this run: `directory`, after moving the
+/// pre-2026-12 `conversations/` beside it there; that old directory itself
+/// when the move failed.
+///
+/// WHY a copy first, kept: the move changes where a user's sessions live, and
+/// an older daemon no longer finds them there; `conversations.v1-backup/` is
+/// what a downgrade restores from. Made once: a later start finds it.
+///
+/// INVARIANT: never loses a session. A failure before the rename leaves
+/// `conversations/` where it was, and the store uses it until the next start
+/// tries again; the rename itself is one step on one filesystem.
+fn migrate(directory: &Path) -> PathBuf {
+    let Some(parent) = directory.parent() else {
+        return directory.to_path_buf();
+    };
+    let legacy = parent.join(LEGACY_DIR);
+    if !legacy.is_dir() {
+        return directory.to_path_buf();
+    }
+    if directory.exists() {
+        warn!(
+            sessions = %directory.display(),
+            legacy = %legacy.display(),
+            "both the sessions directory and its pre-2026-12 name exist; using sessions/ and \
+             leaving conversations/ as it is"
+        );
+        return directory.to_path_buf();
+    }
+    let backup = parent.join(LEGACY_BACKUP_DIR);
+    match back_up(&legacy, &backup).and_then(|()| std::fs::rename(&legacy, directory)) {
+        Ok(()) => {
+            tracing::info!(
+                sessions = %directory.display(),
+                backup = %backup.display(),
+                "moved the sessions from conversations/ (their pre-2026-12 directory)"
+            );
+            directory.to_path_buf()
+        }
+        Err(error) => {
+            warn!(
+                legacy = %legacy.display(),
+                %error,
+                "could not move the sessions from conversations/; using them there until the \
+                 next start"
+            );
+            legacy
+        }
+    }
+}
+
+/// Copy the record files of `from` to `to`, unless `to` exists already.
+///
+/// WHY through a staging directory: a copy cut short must not pass for the
+/// backup at the next start.
+fn back_up(from: &Path, to: &Path) -> std::io::Result<()> {
+    if to.exists() {
+        return Ok(());
+    }
+    let staging = to.with_extension("v1-backup-partial");
+    if staging.exists() {
+        std::fs::remove_dir_all(&staging)?;
+    }
+    koteli_infrastructure::execution_store::create_private_dir(&staging)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            std::fs::copy(entry.path(), staging.join(entry.file_name()))?;
+        }
+    }
+    std::fs::rename(&staging, to)
+}
+
 /// Whether `id` can name a record file.
 ///
 /// WHY strict: the id arrives from a client and becomes a file name; a
@@ -711,7 +802,7 @@ pub(crate) fn decode(id: &str, bytes: &[u8]) -> Result<ConversationRecord, Conve
         .get("schema_version")
         .and_then(serde_json::Value::as_u64)
         .ok_or_else(|| damaged("it has no schema_version".into()))?;
-    if found > u64::from(CONVERSATION_SCHEMA_VERSION) || found == 0 {
+    if found > u64::from(SESSION_SCHEMA_VERSION) || found == 0 {
         return Err(ConversationError::UnsupportedVersion {
             id: id.to_owned(),
             found,
@@ -719,25 +810,22 @@ pub(crate) fn decode(id: &str, bytes: &[u8]) -> Result<ConversationRecord, Conve
     }
     let record: ConversationRecord =
         serde_json::from_value(value).map_err(|error| damaged(error.to_string()))?;
-    if record.conversation_id != id {
-        return Err(damaged(format!(
-            "it names conversation {:?}",
-            record.conversation_id
-        )));
+    if record.session_id != id {
+        return Err(damaged(format!("it names session {:?}", record.session_id)));
     }
     Ok(record)
 }
 
 fn write(directory: &Path, record: &mut ConversationRecord) -> Result<(), ConversationError> {
-    let path = record_path(directory, &record.conversation_id)?;
-    record.schema_version = CONVERSATION_SCHEMA_VERSION;
+    let path = record_path(directory, &record.session_id)?;
+    record.schema_version = SESSION_SCHEMA_VERSION;
     record.revision = record.revision.saturating_add(1);
     record.updated_at = now();
     // WHY private: a conversation holds project content and tool output.
     koteli_infrastructure::execution_store::create_private_dir(directory)
         .map_err(|error| io_error("create", directory, &error))?;
     let bytes = serde_json::to_vec_pretty(record).map_err(|error| ConversationError::Damaged {
-        id: record.conversation_id.clone(),
+        id: record.session_id.clone(),
         reason: error.to_string(),
     })?;
     crate::atomic_file::write(&path, &bytes).map_err(|error| io_error("write", &path, &error))
@@ -814,6 +902,114 @@ fn len_u64(len: usize) -> u64 {
 mod tests {
     use super::*;
 
+    /// A runtime directory holding a pre-2026-12 `conversations/` with one
+    /// v1 record, `old-1`.
+    fn v1_runtime() -> tempfile::TempDir {
+        let runtime = tempfile::tempdir().unwrap();
+        let legacy = runtime.path().join("conversations");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(
+            legacy.join("old-1.json"),
+            r#"{"schema_version": 1, "conversation_id": "old-1", "revision": 3,
+                "title": "from v1", "created_at": "2026-11-01T00:00:00Z",
+                "updated_at": "2026-11-01T00:00:00Z", "messages": []}"#,
+        )
+        .unwrap();
+        runtime
+    }
+
+    fn ids(store: &ConversationStore) -> Vec<String> {
+        store
+            .list()
+            .unwrap()
+            .conversations
+            .into_iter()
+            .map(|summary| summary.conversation_id)
+            .collect()
+    }
+
+    /// A v1 `conversations/` is backed up once and moved to `sessions/`; its
+    /// record reads as it is and is written as v2 on its next change; a
+    /// second start finds nothing to do.
+    #[test]
+    fn a_v1_directory_moves_to_sessions_with_a_backup() {
+        let runtime = v1_runtime();
+        let sessions = runtime.path().join("sessions");
+        let store = ConversationStore::new(sessions.clone());
+
+        assert_eq!(ids(&store), ["old-1"]);
+        assert!(sessions.join("old-1.json").is_file(), "moved");
+        assert!(!runtime.path().join("conversations").exists());
+        let backup = runtime.path().join("conversations.v1-backup/old-1.json");
+        let kept: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&backup).unwrap()).unwrap();
+        assert_eq!(kept["schema_version"], 1, "the backup is the v1 record");
+        let on_disk = |path: &Path| -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+        };
+        assert_eq!(on_disk(&sessions.join("old-1.json"))["schema_version"], 1);
+
+        store.rename("old-1", "renamed".into()).unwrap();
+        let written = on_disk(&sessions.join("old-1.json"));
+        assert_eq!(written["schema_version"], 2);
+        assert_eq!(written["session_id"], "old-1");
+        assert!(written.get("conversation_id").is_none(), "{written}");
+
+        let again = ConversationStore::new(sessions.clone());
+        assert_eq!(ids(&again), ["old-1"], "a second start does nothing");
+        assert_eq!(
+            on_disk(&backup)["schema_version"],
+            1,
+            "the backup stays as made"
+        );
+    }
+
+    /// With both directories, `sessions/` is used and `conversations/` is
+    /// left as it is.
+    #[test]
+    fn with_both_directories_sessions_is_used_and_the_old_one_left() {
+        let runtime = v1_runtime();
+        let sessions = runtime.path().join("sessions");
+        let store = ConversationStore::new(sessions.clone());
+        let created = store.create(None, None).unwrap().session_id;
+        std::fs::create_dir_all(runtime.path().join("conversations")).unwrap();
+        std::fs::write(runtime.path().join("conversations/late.json"), "{}").unwrap();
+
+        let reopened = ConversationStore::new(sessions);
+
+        let mut listed = ids(&reopened);
+        listed.sort();
+        let mut expected = vec![created, "old-1".to_owned()];
+        expected.sort();
+        assert_eq!(listed, expected, "sessions/ only: not `late`");
+        assert!(runtime.path().join("conversations/late.json").is_file());
+    }
+
+    /// A backup that cannot be made leaves the sessions where they were, and
+    /// usable this run; the next start tries again.
+    #[test]
+    fn a_failed_move_keeps_the_sessions_usable() {
+        let runtime = v1_runtime();
+        // A file where the backup's staging directory would go: the copy
+        // fails before anything moves.
+        std::fs::write(runtime.path().join("conversations.v1-backup-partial"), "x").unwrap();
+        let sessions = runtime.path().join("sessions");
+        let store = ConversationStore::new(sessions.clone());
+
+        assert_eq!(ids(&store), ["old-1"], "read where they are");
+        store.rename("old-1", "still works".into()).unwrap();
+        assert!(runtime.path().join("conversations/old-1.json").is_file());
+        assert!(!sessions.exists(), "nothing moved");
+
+        std::fs::remove_file(runtime.path().join("conversations.v1-backup-partial")).unwrap();
+        let next_start = ConversationStore::new(sessions.clone());
+        assert_eq!(ids(&next_start), ["old-1"]);
+        assert!(
+            sessions.join("old-1.json").is_file(),
+            "moved at the next start"
+        );
+    }
+
     fn store() -> (tempfile::TempDir, ConversationStore) {
         let directory = tempfile::tempdir().unwrap();
         let store = ConversationStore::new(directory.path().join("conversations"));
@@ -825,7 +1021,7 @@ mod tests {
     #[test]
     fn a_sessions_allow_survives_a_restart_and_old_records_ask() {
         let (directory, store) = store();
-        let id = store.create(None, None).unwrap().conversation_id;
+        let id = store.create(None, None).unwrap().session_id;
         store.set_destructive_allowed(&id, true).unwrap();
 
         let reopened = ConversationStore::new(directory.path().join("conversations"));
@@ -877,18 +1073,16 @@ mod tests {
             .create(Some("Parser".into()), Some(UnattendedMode::Automate))
             .unwrap();
 
-        let (loaded, size) = store.load(&created.conversation_id).unwrap();
+        let (loaded, size) = store.load(&created.session_id).unwrap();
 
         assert_eq!(loaded, created);
         assert!(size > 0);
-        let raw = std::fs::read(
-            store
-                .directory
-                .join(format!("{}.json", created.conversation_id)),
-        )
-        .unwrap();
+        let raw =
+            std::fs::read(store.directory.join(format!("{}.json", created.session_id))).unwrap();
         let value: serde_json::Value = serde_json::from_slice(&raw).unwrap();
-        assert_eq!(value["schema_version"], 1);
+        assert_eq!(value["schema_version"], 2);
+        assert_eq!(value["session_id"], created.session_id.as_str());
+        assert!(value.get("conversation_id").is_none(), "{value}");
         assert_eq!(value["unattended"], "automate");
     }
 
@@ -911,8 +1105,8 @@ mod tests {
     fn a_record_this_daemon_cannot_read_is_refused_by_name() {
         type Expected = fn(&ConversationError) -> bool;
         let cases: [(&str, Expected); 5] = [
-            (r#"{"schema_version": 2, "conversation_id": "c"}"#, |e| {
-                matches!(e, ConversationError::UnsupportedVersion { found: 2, .. })
+            (r#"{"schema_version": 3, "session_id": "c"}"#, |e| {
+                matches!(e, ConversationError::UnsupportedVersion { found: 3, .. })
                     && e.to_string().contains("upgrade koteli")
             }),
             (r#"{"schema_version": 0, "conversation_id": "c"}"#, |e| {
@@ -949,10 +1143,7 @@ mod tests {
         let listed = store.list().unwrap();
 
         assert_eq!(listed.conversations.len(), 1);
-        assert_eq!(
-            listed.conversations[0].conversation_id,
-            kept.conversation_id
-        );
+        assert_eq!(listed.conversations[0].conversation_id, kept.session_id);
         assert_eq!(listed.unreadable.len(), 1);
         assert_eq!(listed.unreadable[0].conversation_id, "c-future");
         assert_eq!(
@@ -1024,7 +1215,7 @@ mod tests {
     fn a_notice_is_appended_to_an_idle_conversation_as_data() {
         let (_dir, store) = store();
         let created = store.create(None, None).unwrap();
-        let id = created.conversation_id;
+        let id = created.session_id;
 
         let placed = store
             .append_notice(&id, task_notice("task merged"))
@@ -1097,17 +1288,15 @@ mod tests {
     fn a_send_from_a_stale_read_is_refused() {
         let (_dir, store) = store();
         let created = store.create(None, None).unwrap();
-        store
-            .rename(&created.conversation_id, "renamed".into())
-            .unwrap();
+        store.rename(&created.session_id, "renamed".into()).unwrap();
 
-        let mut stale = start(&created.conversation_id, None, "hi");
+        let mut stale = start(&created.session_id, None, "hi");
         stale.expected_revision = Some(created.revision);
         let refused = store.begin_turn(stale);
 
         assert!(matches!(refused, Err(ConversationError::Changed { .. })));
-        let mut fresh = start(&created.conversation_id, None, "hi");
-        fresh.expected_revision = Some(store.load(&created.conversation_id).unwrap().0.revision);
+        let mut fresh = start(&created.session_id, None, "hi");
+        fresh.expected_revision = Some(store.load(&created.session_id).unwrap().0.revision);
         assert!(store.begin_turn(fresh).is_ok());
     }
 
@@ -1213,10 +1402,10 @@ mod tests {
         let (_dir, store) = store();
         let created = store.create(None, None).unwrap();
 
-        assert!(store.delete(&created.conversation_id).unwrap());
-        assert!(!store.delete(&created.conversation_id).unwrap());
+        assert!(store.delete(&created.session_id).unwrap());
+        assert!(!store.delete(&created.session_id).unwrap());
         assert!(matches!(
-            store.load(&created.conversation_id),
+            store.load(&created.session_id),
             Err(ConversationError::NotFound(_))
         ));
     }

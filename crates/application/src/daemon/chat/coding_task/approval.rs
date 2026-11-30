@@ -944,7 +944,7 @@ mod tests {
     fn parking(limit: Duration) -> (tempfile::TempDir, ChatApprovals, ConversationStore, String) {
         let directory = tempfile::tempdir().unwrap();
         let store = ConversationStore::new(directory.path().join("conversations"));
-        let conversation = store.create(None, None).unwrap().conversation_id;
+        let conversation = store.create(None, None).unwrap().session_id;
         let approvals = ChatApprovals::default().with_park_limit(limit);
         approvals.install_notices(NoticeBoard::new(
             store.clone(),

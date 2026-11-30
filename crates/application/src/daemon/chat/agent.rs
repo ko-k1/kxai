@@ -1630,7 +1630,7 @@ mod tests {
         let state = tempfile::tempdir().unwrap();
         let store =
             super::super::conversations::ConversationStore::new(state.path().join("conversations"));
-        let id = store.create(None, None).unwrap().conversation_id;
+        let id = store.create(None, None).unwrap().session_id;
         let bus = Arc::new(koteli_core::event::EventBus::new());
         let session = announced_session(&bus);
         let pending: PendingConfirmations = Arc::new(Mutex::new(HashMap::new()));

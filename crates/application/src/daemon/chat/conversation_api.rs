@@ -30,7 +30,7 @@ impl ChatService {
         let store = self.conversations.clone();
         blocking(move || {
             let record = store.create(params.title, params.unattended)?;
-            let (record, size) = store.load(&record.conversation_id)?;
+            let (record, size) = store.load(&record.session_id)?;
             Ok(record.summary(size))
         })
         .await
