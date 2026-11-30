@@ -66,6 +66,35 @@ in the daemon's log and from `koteli-cli config validate` (on stderr, or
 `warnings` in its JSON); when both tables are set, `[sessions]` applies and
 `[conversations]` is ignored with a warning.
 
+## Where the daemon keeps sessions
+
+| Before | Now |
+|---|---|
+| `~/.koteli/runtime/<project-hash>/conversations/<id>.json` | `~/.koteli/runtime/<project-hash>/sessions/<id>.json` |
+| a record's `conversation_id`, `schema_version: 1` | `session_id`, `schema_version: 2` |
+
+The move happens by itself, the first time the new daemon opens a project's
+sessions:
+
+1. `conversations/` is copied once to `conversations.v1-backup/` (through a
+   staging directory, so a copy cut short is never taken for the backup).
+2. `conversations/` is renamed to `sessions/`.
+3. Each record stays as it was (version 1, still read) until its next change,
+   which writes it as version 2.
+
+If the copy or the rename fails, the daemon logs why, keeps using
+`conversations/` for that run, and tries again at its next start; no session
+is lost either way. If both directories exist (a `conversations/` made again
+after the move), `sessions/` is used and the other is left untouched, with a
+warning.
+
+**Going back to an older daemon**: it looks in `conversations/`, which no
+longer exists, and refuses a version-2 record it meets (`conversation "<id>"
+was written with schema_version 2; this daemon reads up to 1: upgrade koteli
+to open it`). To downgrade, stop the daemon and copy
+`conversations.v1-backup/` back to `conversations/` in that project's runtime
+directory; sessions changed after the move are only in `sessions/`.
+
 ## What to do
 
 - A script or integration calling the daemon over TCP: switch to the
@@ -73,7 +102,9 @@ in the daemon's log and from `koteli-cli config validate` (on stderr, or
 - A script calling `koteli-cli conversation`: call `koteli-cli session`, and
   read `session_id` from its JSON.
 - A `koteli.toml` with `[conversations]`: rename the table to `[sessions]`.
-- Nothing else for TUI, GUI, or `koteli-cli` users.
+- A tool that reads the daemon's session files: read `sessions/` and
+  `session_id`.
+- Nothing else for TUI, GUI, or `koteli-cli` users: the move is automatic.
 
 ## Removal
 

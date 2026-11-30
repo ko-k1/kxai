@@ -171,7 +171,7 @@ pub enum SessionError {
     )]
     InvalidId(String),
     #[error(
-        "conversation {id:?} was written with schema_version {found}; this daemon reads up to \
+        "session {id:?} was written with schema_version {found}; this daemon reads up to \
          {SESSION_SCHEMA_VERSION}: upgrade koteli to open it"
     )]
     UnsupportedVersion { id: String, found: u64 },

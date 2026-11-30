@@ -40,9 +40,11 @@ rather than treating the turn as failed. See
 
 The daemon keeps each conversation of its project
 ([ADR-0015](../adr/0015-daemon-owned-conversations.md), built in I-045 S2):
-one record per conversation under
-`~/.koteli/runtime/<project>/conversations/<id>.json` (`schema_version: 1`,
-rewritten whole through a temp file, sync, and rename; the directory is the
+one record per session under
+`~/.koteli/runtime/<project>/sessions/<id>.json` (`schema_version: 2`, the id
+as `session_id`; `conversations/` and `schema_version: 1` before 2026-12, moved
+and read as they are by the store at its first use, with a
+`conversations.v1-backup/` copy kept; rewritten whole through a temp file, sync, and rename; the directory is the
 user's alone), holding its title (the first user line unless set), times,
 model choices, messages with tool calls and results, the last turn's outcome
 (`running`, `completed`, `failed`, `cancelled`, `interrupted`), and the turn a

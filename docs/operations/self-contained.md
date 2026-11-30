@@ -98,7 +98,8 @@ to the stored remote that `--daemon <name>` names
   `store/` (blobs, trees, snapshots, and the commit log;
   [repository model](../core/repository-model.md#filesystemrepository)),
   `web-cache/` ([web tools](../core/web-tools.md#cache)),
-  `conversations/` (the daemon's conversations;
+  `sessions/` (the daemon's sessions; `conversations/` before 2026-12, and
+  `conversations.v1-backup/` once it moved;
   [conversational agent](../agents/conversational-agent.md#current-implementation)),
   `agent-<uuid>.json` execution snapshots
   ([snapshot store](../core/execution-runtime.md#snapshot-store)), `undo/`
