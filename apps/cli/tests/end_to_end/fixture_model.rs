@@ -36,6 +36,7 @@ pub struct FixtureModel {
     port: u16,
     seen: Arc<Mutex<Vec<String>>>,
     keys: Arc<Mutex<Vec<String>>>,
+    asked: Arc<Mutex<Vec<String>>>,
     stop: Arc<AtomicBool>,
     accept: Option<JoinHandle<()>>,
 }
@@ -47,20 +48,27 @@ impl FixtureModel {
         let port = listener.local_addr().expect("fixture model address").port();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let keys = Arc::new(Mutex::new(Vec::new()));
+        let asked = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let accept = {
-            let (seen, keys, stop) = (Arc::clone(&seen), Arc::clone(&keys), Arc::clone(&stop));
+            let (seen, keys, asked, stop) = (
+                Arc::clone(&seen),
+                Arc::clone(&keys),
+                Arc::clone(&asked),
+                Arc::clone(&stop),
+            );
             std::thread::spawn(move || {
                 for stream in listener.incoming() {
                     if stop.load(Ordering::SeqCst) {
                         break;
                     }
                     let Ok(stream) = stream else { continue };
-                    let (seen, keys) = (Arc::clone(&seen), Arc::clone(&keys));
+                    let (seen, keys, asked) =
+                        (Arc::clone(&seen), Arc::clone(&keys), Arc::clone(&asked));
                     // WHY a thread per connection: the daemon calls the model
                     // from several tasks at once (chat turn, gateway, worker).
                     // Each handler ends with its one request.
-                    std::thread::spawn(move || serve(stream, edit, &seen, &keys));
+                    std::thread::spawn(move || serve(stream, edit, &seen, &keys, &asked));
                 }
             })
         };
@@ -68,6 +76,7 @@ impl FixtureModel {
             port,
             seen,
             keys,
+            asked,
             stop,
             accept: Some(accept),
         }
@@ -83,6 +92,11 @@ impl FixtureModel {
     /// `worker writes […]`, `tool result`.
     pub fn seen(&self) -> Vec<String> {
         self.seen.lock().expect("fixture log").clone()
+    }
+
+    /// The `model` each chat request named, in arrival order.
+    pub fn models_asked(&self) -> Vec<String> {
+        self.asked.lock().expect("fixture model log").clone()
     }
 
     /// The bearer key of each request, in arrival order (`""` when none).
@@ -107,6 +121,7 @@ fn serve(
     edit: WorkerEdit,
     seen: &Mutex<Vec<String>>,
     keys: &Mutex<Vec<String>>,
+    asked: &Mutex<Vec<String>>,
 ) {
     let Some((incoming, key)) = read_request(&stream) else {
         return;
@@ -120,6 +135,10 @@ fn serve(
             return;
         }
     };
+    asked
+        .lock()
+        .expect("fixture model log")
+        .push(request["model"].as_str().unwrap_or_default().to_owned());
     let (answer, line) = decide(&request, edit);
     seen.lock().expect("fixture log").push(line);
     // A broken pipe only means the daemon gave up on this call; the test's

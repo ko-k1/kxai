@@ -307,8 +307,17 @@ pub struct ChatAgentStartParams {
     /// it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_profile: Option<String>,
+    /// The model that answers, as `provider/model` (I-082 S9): any model
+    /// `model.list` names. It wins over `model_profile`; tools and prompt
+    /// stay `profile`'s.
+    ///
+    /// WHY only names: the daemon finds the provider's key and endpoint
+    /// itself (its own provider, `koteli-cli login`, or its environment),
+    /// so neither crosses the wire. An older daemon ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// Thinking level for the turn's model calls; it must be `off` or one
-    /// the answering profile declares.
+    /// the answering profile declares (any level for `model`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<ReasoningEffort>,
     /// System prompt override.
@@ -583,6 +592,7 @@ mod tests {
             previous_manifest: None,
             profile: None,
             model_profile: None,
+            model: None,
             reasoning_effort: None,
             system_prompt: None,
             allow_destructive: false,

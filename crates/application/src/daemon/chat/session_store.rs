@@ -59,6 +59,10 @@ pub(crate) struct SessionRecord {
     pub profile: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_profile: Option<String>,
+    /// The conversation's model as `provider/model` (I-082 S9). WHY no
+    /// schema bump: an optional field an older daemon skips.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<ReasoningEffort>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -116,6 +120,7 @@ impl SessionRecord {
             updated_at: now,
             profile: None,
             model_profile: None,
+            model: None,
             reasoning_effort: None,
             unattended: None,
             messages: Vec::new(),
@@ -200,6 +205,7 @@ pub(crate) struct TurnStart {
     pub pending: ChatFailedTurn,
     pub profile: Option<String>,
     pub model_profile: Option<String>,
+    pub model: Option<String>,
     pub reasoning_effort: Option<ReasoningEffort>,
     pub unattended: Option<UnattendedMode>,
     /// The turn's session id; `None` records no start for it.
@@ -444,7 +450,12 @@ impl SessionStore {
                 record.title = derive_title(&record.messages, &start.pending.prepared);
             }
             record.profile = start.profile.or(record.profile);
-            record.model_profile = start.model_profile.or(record.model_profile);
+            // WHY replaced together: a turn that names a model or a model
+            // profile is the conversation's one choice of who answers.
+            if start.model.is_some() || start.model_profile.is_some() {
+                record.model = start.model;
+                record.model_profile = start.model_profile;
+            }
             record.reasoning_effort = start.reasoning_effort.or(record.reasoning_effort);
             record.unattended = start.unattended.or(record.unattended);
             record.last_outcome = Some(SessionOutcome::Running);
@@ -1045,6 +1056,7 @@ mod tests {
             pending: pending(vec![ChatMessage::user(text)], history_len),
             profile: Some("coder".into()),
             model_profile: None,
+            model: None,
             reasoning_effort: None,
             unattended: None,
             turn_id: None,
@@ -1281,6 +1293,31 @@ mod tests {
         let mut fresh = start(&created.session_id, None, "hi");
         fresh.expected_revision = Some(store.load(&created.session_id).unwrap().0.revision);
         assert!(store.begin_turn(fresh).is_ok());
+    }
+
+    /// I-082 S9: a model and a model profile replace each other, and a turn
+    /// naming neither keeps the stored choice.
+    #[test]
+    fn a_named_model_and_a_model_profile_replace_each_other() {
+        let (_dir, store) = store();
+        let mut first = start("c-model", Some(Vec::new()), "a");
+        first.model_profile = Some("fast".into());
+        store.begin_turn(first).unwrap();
+        let read = |store: &SessionStore| {
+            let record = store.load("c-model").unwrap().0;
+            (record.model, record.model_profile)
+        };
+        assert_eq!(read(&store), (None, Some("fast".into())));
+
+        let mut named = start("c-model", Some(Vec::new()), "b");
+        named.model = Some("groq/llama".into());
+        store.begin_turn(named).unwrap();
+        assert_eq!(read(&store), (Some("groq/llama".into()), None));
+
+        store
+            .begin_turn(start("c-model", Some(Vec::new()), "c"))
+            .unwrap();
+        assert_eq!(read(&store), (Some("groq/llama".into()), None));
     }
 
     #[test]

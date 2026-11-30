@@ -258,6 +258,7 @@ impl ChatService {
         params: SessionSendParams,
         client: &str,
     ) -> Result<ChatSessionStartResult, ChatSessionError> {
+        let explicit_model = params.model.is_some();
         let store = self.conversations.clone();
         let id = params.session_id.clone();
         let (record, _) = blocking(move || store.load(&id)).await?;
@@ -280,6 +281,19 @@ impl ChatService {
         } else {
             None
         };
+        // WHY one choice: naming a model replaces a stored model profile and
+        // the other way round, so a conversation never keeps two answers to
+        // "who answers".
+        let (model, model_profile) = match (params.model, params.model_profile) {
+            (Some(model), profile) => (Some(model), profile),
+            (None, Some(profile)) => (None, Some(profile)),
+            (None, None) => (record.model, record.model_profile),
+        };
+        self.remember_model(if explicit_model {
+            model.as_deref()
+        } else {
+            None
+        });
         let start = ChatAgentStartParams {
             conversation_id: params.session_id,
             root: params.root,
@@ -290,7 +304,8 @@ impl ChatService {
             // WHY the stored choices as the fallback: a client continuing a
             // conversation it did not start should get the same model.
             profile: params.profile.or(record.profile),
-            model_profile: params.model_profile.or(record.model_profile),
+            model_profile,
+            model,
             reasoning_effort: params.reasoning_effort.or(record.reasoning_effort),
             system_prompt: params.system_prompt,
             allow_destructive: params.allow_destructive,
@@ -352,6 +367,7 @@ impl ChatService {
             pending,
             profile: params.profile.clone(),
             model_profile: params.model_profile.clone(),
+            model: params.model.clone(),
             reasoning_effort: params.reasoning_effort,
             unattended,
             turn_id: Some(turn_id.to_owned()),
@@ -867,6 +883,7 @@ mod tests {
                 },
                 profile: None,
                 model_profile: None,
+                model: None,
                 reasoning_effort: None,
                 unattended: None,
                 turn_id: None,
@@ -937,6 +954,7 @@ mod tests {
                 },
                 profile: None,
                 model_profile: None,
+                model: None,
                 reasoning_effort: None,
                 unattended: None,
                 turn_id: None,

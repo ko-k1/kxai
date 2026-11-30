@@ -83,6 +83,8 @@ pub enum ChatBackendResolutionError {
         profile: String,
         level: ReasoningEffort,
     },
+    #[error("model {model:?} cannot be used: {message}")]
+    Model { model: String, message: String },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -540,6 +542,42 @@ impl ApplicationBehaviorFactory {
             model: backend.model,
             prompt: role.prompt.map(str::to_owned),
             context_window: answering.context_window,
+            permissions: role.profile.map(|profile| profile.tool_permissions),
+        })
+    }
+
+    /// [`resolve_chat_backend_for`](Self::resolve_chat_backend_for) answered
+    /// by `model` of the provider `endpoint` names (I-082 S9): prompt and
+    /// tool permissions stay `profile_name`'s.
+    ///
+    /// WHY built per turn and not cached: a login or key that changed since
+    /// the last turn takes effect at once, and building a backend makes no
+    /// call.
+    pub async fn resolve_chat_backend_on_model(
+        &self,
+        profile_name: Option<&str>,
+        endpoint: &koteli_infrastructure::model::provider::ModelListRequest,
+        model: &str,
+    ) -> Result<ResolvedChatBackend, ChatBackendResolutionError> {
+        let role = self.profiles.resolve(profile_name)?;
+        let model_id = format!("{}/{model}", endpoint.provider);
+        let (backend, model) = koteli_infrastructure::model::provider::create_backend_with_retries(
+            &endpoint.provider,
+            endpoint.api_key.clone(),
+            Some(model),
+            endpoint.base_url.as_deref(),
+            None,
+            koteli_infrastructure::model::RetryPolicy::default(),
+        )
+        .map_err(|error| ChatBackendResolutionError::Model {
+            model: model_id,
+            message: error.to_string(),
+        })?;
+        Ok(ResolvedChatBackend {
+            backend: Arc::from(backend),
+            model,
+            prompt: role.prompt.map(str::to_owned),
+            context_window: None,
             permissions: role.profile.map(|profile| profile.tool_permissions),
         })
     }

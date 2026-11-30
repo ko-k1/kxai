@@ -313,6 +313,12 @@ pub struct ChatService {
     turn_context: Option<Arc<crate::agent::ApplicationBehaviorFactory>>,
     /// The tasks a conversation's ledger is read from (I-069).
     task_ledger: Option<super::TaskService>,
+    /// Where a turn that names `provider/model` finds that provider (I-082
+    /// S9); `None`, such a turn is refused.
+    models: Option<Arc<super::ModelCatalogService>>,
+    /// The last model a client chose, which an auto-mode turn with no model
+    /// of its own runs on; `None` keeps none (tests, no home).
+    default_model: Option<super::DefaultModel>,
 }
 
 /// Where a starting turn's conversation comes from.
@@ -382,6 +388,8 @@ impl ChatService {
             router_world: None,
             turn_context: None,
             task_ledger: None,
+            models: None,
+            default_model: None,
         }
     }
 
@@ -401,6 +409,63 @@ impl ChatService {
     pub fn with_default_agent(mut self, agent: impl Into<String>) -> Self {
         self.default_agent = agent.into();
         self
+    }
+
+    /// Answer turns that name `provider/model` through `catalog`, and keep
+    /// the last chosen model in `default_model` (I-082 S9).
+    pub(crate) fn with_models(
+        mut self,
+        catalog: Arc<super::ModelCatalogService>,
+        default_model: Option<super::DefaultModel>,
+    ) -> Self {
+        self.models = Some(catalog);
+        self.default_model = default_model;
+        self
+    }
+
+    /// Keep `model`, a client's explicit choice, as the default for later
+    /// auto-mode turns. WHY a warning only: failing to remember a choice
+    /// must not fail the turn that made it.
+    pub(crate) fn remember_model(&self, model: Option<&str>) {
+        if let (Some(default), Some(model)) = (&self.default_model, model)
+            && let Err(error) = default.save(model)
+        {
+            warn!(%error, "the chosen model is not kept as the default");
+        }
+    }
+
+    /// The model an auto-mode turn with no model of its own runs on.
+    fn remembered_model(&self) -> Option<String> {
+        let default = self.default_model.as_ref()?;
+        match default.load() {
+            Ok(model) => model,
+            Err(error) => {
+                // WHY on the daemon's model: a broken file loses a
+                // preference, not the conversation; the warning names it.
+                warn!(%error, "the default model is unreadable; the daemon's model answers");
+                None
+            }
+        }
+    }
+
+    /// The backend `model` (`provider/model`) answers with, prompt and
+    /// tools staying `role`'s.
+    async fn resolve_named_model(
+        &self,
+        role: Option<&str>,
+        model: &str,
+    ) -> Result<crate::agent::ResolvedChatBackend, String> {
+        let (provider, model_id) = koteli_protocol::split_model_id(model)
+            .ok_or_else(|| format!("model {model:?} is not provider/model"))?;
+        let catalog = self
+            .models
+            .as_ref()
+            .ok_or_else(|| "this daemon cannot run a turn on a named model".to_owned())?;
+        let endpoint = catalog.endpoint(provider)?;
+        self.behaviors
+            .resolve_chat_backend_on_model(role, &endpoint, model_id)
+            .await
+            .map_err(|error| error.to_string())
     }
 
     /// Read each conversation's ledger from `tasks` (I-069 S2).
@@ -911,6 +976,7 @@ impl ChatService {
         params: ChatAgentStartParams,
         client: &str,
     ) -> Result<ChatSessionStartResult, ChatSessionError> {
+        self.remember_model(params.model.as_deref());
         self.start_turn(params, TurnSource::Import, client).await
     }
 
@@ -924,17 +990,35 @@ impl ChatService {
         // WHY: with no agent named, the system decides each turn's shape
         // from the router: a change is delegated, anything else answered.
         let auto = role.is_none();
-        let resolved = self
-            .behaviors
-            .resolve_chat_backend_for(
-                role.as_deref(),
-                params.model_profile.as_deref(),
-                params.reasoning_effort,
-            )
-            .await
-            .map_err(|error| {
-                ChatSessionError::Provider(koteli_protocol::ChatFailure::invalid(error.to_string()))
-            })?;
+        // WHY the remembered model only in auto mode and only with no model
+        // named: an agent profile may pin its own model, and a turn that
+        // names one chose already (I-082 S9).
+        let model = params.model.clone().or_else(|| {
+            (auto && params.model_profile.is_none())
+                .then(|| self.remembered_model())
+                .flatten()
+        });
+        let resolved = match model.as_deref() {
+            Some(model) => self
+                .resolve_named_model(role.as_deref(), model)
+                .await
+                .map_err(|message| {
+                    ChatSessionError::Provider(koteli_protocol::ChatFailure::invalid(message))
+                })?,
+            None => self
+                .behaviors
+                .resolve_chat_backend_for(
+                    role.as_deref(),
+                    params.model_profile.as_deref(),
+                    params.reasoning_effort,
+                )
+                .await
+                .map_err(|error| {
+                    ChatSessionError::Provider(koteli_protocol::ChatFailure::invalid(
+                        error.to_string(),
+                    ))
+                })?,
+        };
         let invalid = |message: String| {
             ChatSessionError::Provider(koteli_protocol::ChatFailure::invalid(message))
         };
@@ -1785,6 +1869,7 @@ mod tests {
             previous_manifest: None,
             profile: None,
             model_profile: None,
+            model: None,
             reasoning_effort: None,
             system_prompt: None,
             allow_destructive: false,

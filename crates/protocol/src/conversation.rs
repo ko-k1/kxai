@@ -178,6 +178,11 @@ pub struct SessionSendParams {
     /// choice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_profile: Option<String>,
+    /// As [`crate::ChatAgentStartParams::model`]; absent, the stored choice.
+    /// Naming one of `model` and `model_profile` replaces the other's
+    /// stored choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// Absent, the stored choice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<ReasoningEffort>,

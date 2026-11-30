@@ -177,7 +177,7 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `chat_session.get` | session ID | retained terminal state |
 | `chat_session.resolve` | conversation UUID | newest provider stream |
 | `chat_session.cancel` | conversation ID | `cancelled` |
-| `chat_agent.start` | conversation, root, history, profile, `unattended?` | opaque session ID; the daemon runs the agent turn; `history` replaces the stored conversation (an import, kept for one migration release, [ADR-0015](../adr/0015-daemon-owned-conversations.md)); `unattended` sets the conversation's mode from this turn on, as on `conversation.send` (an older daemon ignores it) |
+| `chat_agent.start` | conversation, root, history, profile, `model?` (`provider/model`, I-082 S9), `unattended?` | opaque session ID; the daemon runs the agent turn on `model` when named ([choosing a model](../architecture/configuration.md#choosing-a-model)); `history` replaces the stored conversation (an import, kept for one migration release, [ADR-0015](../adr/0015-daemon-owned-conversations.md)); `unattended` sets the conversation's mode from this turn on, as on `conversation.send` (an older daemon ignores it) |
 | `conversation.create` | `title?`, `unattended?` | `SessionSummary` of a new, empty conversation |
 | `conversation.list` | — | `conversations` (most recently updated first: id, title, times, `message_count`, `last_outcome`, `retry_available`, `unattended`, `size_bytes`, `awaiting`, the prompt a running turn waits on, and `destructive_allowed`, set while the session keeps an "allow for this session"), `unreadable` records with why |
 | `conversation.get` | `conversation_id`, `offset?`, `limit?` (at most 500) | `summary`, a page of `messages`, `offset`, the stored `failed_turn` |
@@ -274,7 +274,7 @@ Interactive:
   koteli-cli session [list]            # the daemon's sessions, newest first (--output json: one per line)
 
 Scripted (one turn in the running daemon's chat):
-  koteli-cli ask "<prompt>" | - [--yes | --interactive] [--unattended wait|automate] [--agent <name>] [--root <dir>] [--timeout <secs>]
+  koteli-cli ask "<prompt>" | - [--yes | --interactive] [--unattended wait|automate] [--agent <name>] [--model <provider/model>] [--root <dir>] [--timeout <secs>]
 
 Daemon Control:
   koteli-cli start [--workers] [--repo-path] [--llm-*]

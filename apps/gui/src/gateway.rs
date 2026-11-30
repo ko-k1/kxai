@@ -774,6 +774,7 @@ mod tests {
             previous_manifest: None,
             profile: None,
             model_profile: None,
+            model: None,
             reasoning_effort: None,
             system_prompt: None,
             allow_destructive: false,

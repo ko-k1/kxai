@@ -40,7 +40,9 @@ pub use config_sources::{
 pub use error::DaemonApplicationError;
 pub use events::{CursorEvent, EventService, EventServiceError, EventStream, EventStreamFilter};
 pub use graph::GraphService;
-pub use models::{DaemonProvider, MODEL_LIST_TTL, ModelCatalogService};
+pub use models::{
+    DEFAULT_MODEL_FILE, DaemonProvider, DefaultModel, MODEL_LIST_TTL, ModelCatalogService,
+};
 pub use provider_health::ProviderHealth;
 pub(crate) use provider_health::{now_rfc3339, record_outcome};
 pub use state::StateRoot;

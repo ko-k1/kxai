@@ -40,6 +40,11 @@ pub struct AskCommand {
     #[arg(long = "agent", alias = "profile", value_name = "NAME")]
     pub profile: Option<String>,
 
+    /// The model that answers, as provider/model (see `koteli-cli models`);
+    /// absent, the last model chosen in auto mode, else the daemon's.
+    #[arg(long, value_name = "PROVIDER/MODEL")]
+    pub model: Option<String>,
+
     /// Run destructive tools and delegation without asking; without it each
     /// is denied.
     #[arg(long, short = 'y')]
@@ -142,6 +147,8 @@ pub(crate) struct AskRequest {
     pub interactive: bool,
     /// The conversation's unattended mode from this turn on.
     pub unattended: Option<UnattendedMode>,
+    /// `provider/model` that answers, when chosen.
+    pub model: Option<String>,
 }
 
 pub async fn handle_ask(command: AskCommand, output: OutputFormat) -> CliResult<()> {
@@ -194,7 +201,15 @@ pub async fn handle_ask(command: AskCommand, output: OutputFormat) -> CliResult<
         stream: output == OutputFormat::Text,
         interactive: command.interactive,
         unattended: command.unattended.map(UnattendedMode::from),
+        model: command.model,
     };
+    if let Some(model) = &request.model
+        && koteli_protocol::split_model_id(model).is_none()
+    {
+        return Err(CliError::InvalidInput(format!(
+            "--model {model:?} is not provider/model (see `koteli-cli models`)"
+        )));
+    }
     let conversation_id = request.conversation_id.clone();
     let mut stdout = std::io::stdout();
     let mut stderr = std::io::stderr();
@@ -285,6 +300,7 @@ pub(crate) async fn run_ask_answering(
             previous_manifest: None,
             profile: Some(request.profile.clone()),
             model_profile: None,
+            model: request.model.clone(),
             reasoning_effort: None,
             system_prompt: None,
             allow_destructive: request.allow_destructive,
@@ -721,6 +737,7 @@ mod tests {
             stream,
             interactive: false,
             unattended: None,
+            model: None,
         }
     }
 
