@@ -39,6 +39,8 @@ pub struct DaemonApplication {
     events: EventService,
     graph: GraphService,
     workspaces: WorkspaceService,
+    /// Lists usable providers' models (I-082 S7).
+    models: super::ModelCatalogService,
     provider_health: Arc<ProviderHealth>,
     behaviors: Arc<ApplicationBehaviorFactory>,
     status: DaemonStatusSettings,
@@ -82,7 +84,18 @@ impl DaemonApplication {
         // WHY here: a conversation's ledger is read from the tasks this
         // service lists (I-069).
         let chat = chat.with_task_ledger(tasks.clone());
+        // WHY no key or home here: the bootstrap replaces this with the
+        // daemon's resolved provider and its `~/.koteli` logins.
+        let models = super::ModelCatalogService::new(
+            super::DaemonProvider {
+                provider: status.llm_provider.clone(),
+                model: status.llm_model.clone(),
+                ..super::DaemonProvider::default()
+            },
+            None,
+        );
         Self {
+            models,
             graph: GraphService::start(events.clone(), tasks.clone(), None),
             tasks,
             agents: AgentService::new(runtime.clone(), behaviors.clone()),
@@ -439,6 +452,16 @@ impl DaemonApplication {
             .submit_task(task)
             .await
             .map_err(|error| map_runtime_error("create test task", error))
+    }
+
+    /// List the models usable providers serve with `catalog`.
+    pub(crate) fn with_model_catalog(mut self, catalog: super::ModelCatalogService) -> Self {
+        self.models = catalog;
+        self
+    }
+
+    pub fn models(&self) -> &super::ModelCatalogService {
+        &self.models
     }
 
     pub fn agents(&self) -> &AgentService {

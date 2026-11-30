@@ -98,6 +98,7 @@ pub(super) async fn dispatch(
         },
         Ok(RpcMethod::WorldEntity) => world_entity(request, state).await,
         Ok(RpcMethod::WorldWhy) => world_why(request, state).await,
+        Ok(RpcMethod::ModelList) => model_list(request, state).await,
         Ok(RpcMethod::ListAgents) => list_agents(request, state).await,
         Ok(RpcMethod::KillAgent) => kill_agent(request, state).await,
         Ok(RpcMethod::AgentSteer) => steer_agent(request, state).await,
@@ -264,6 +265,22 @@ async fn world_why(request: &RequestEnvelope, state: &DaemonApplication) -> Resp
         Err(reply) => return *reply,
     };
     match state.world_why(&params.target, params.depth).await {
+        Ok(result) => serialized_response(request.id, result),
+        Err(error) => service_error_response(request.id, error),
+    }
+}
+
+async fn model_list(request: &RequestEnvelope, state: &DaemonApplication) -> ResponseEnvelope {
+    // WHY: every parameter is optional, so a request without any lists all.
+    let params: koteli_protocol::ModelListParams = if request.params.is_null() {
+        koteli_protocol::ModelListParams::default()
+    } else {
+        match parse_params_or_reply(request) {
+            Ok(params) => params,
+            Err(reply) => return *reply,
+        }
+    };
+    match state.models().list(params).await {
         Ok(result) => serialized_response(request.id, result),
         Err(error) => service_error_response(request.id, error),
     }
