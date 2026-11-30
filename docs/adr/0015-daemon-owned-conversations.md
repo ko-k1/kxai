@@ -28,17 +28,11 @@ conversation `koteli-cli` left waiting). Accepted by the user
 It supersedes the client-held transcript of
 [ADR-0005](0005-daemon-owned-agent-loop.md) (Consequence "clients must send
 the full conversation", Amendment item 2) and nothing else of it; clients
-still send the transcript until they move to `conversation.send`.
-
-Since 2026-11-30 the wire names what this ADR calls a conversation a
-**session** — the unit of work — and keeps "conversation" for the chat
-inside it: the `conversation.*` methods are `session.*`, the session is
-`session_id`, and a turn's run is `run_id`
-([session namespace migration](../migrations/2026-12-session-namespace.md));
-the old names are answered for one release. The store this ADR decides is
-`~/.koteli/runtime/<project-hash>/sessions/` since then, its record
-`schema_version: 2` with the id as `session_id`; the decision text below keeps
-the names it was accepted with.
+still send the transcript until they move to `conversation.send`. Since
+2026-11-30 what this ADR calls a conversation is built as a **session**
+(`session.*` methods, `session_id`, a run's `run_id`, the store under
+`sessions/` at `schema_version: 2`), "conversation" naming the chat inside it
+([session namespace migration](../migrations/2026-12-session-namespace.md)).
 
 **Date:** 2026-11-20
 

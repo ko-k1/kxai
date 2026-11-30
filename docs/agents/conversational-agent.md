@@ -32,13 +32,13 @@ turn; a failed turn's transcript is the rolled-back conversation plus what a
 retry needs. The TUI keeps only tool *definitions*, to estimate its context.
 Interrupting cancels the turn in the daemon; quitting the TUI leaves a turn it
 started running there and says so, and a reopened TUI follows it or adopts
-its end from the stored conversation
-([migration](../migrations/2026-11-turns-outlive-the-tui.md)). A conversation runs one agent turn at a time, and a
+its end from the stored session
+([migration](../migrations/2026-11-turns-outlive-the-tui.md)). A session runs one agent turn at a time, and a
 client whose connection drops re-attaches from the last update it received
 rather than treating the turn as failed. See
 [ADR-0005](../adr/0005-daemon-owned-agent-loop.md).
 
-The daemon keeps each conversation of its project
+The daemon keeps each session of its project
 ([ADR-0015](../adr/0015-daemon-owned-conversations.md), built in I-045 S2):
 one record per session under
 `~/.koteli/runtime/<project>/sessions/<id>.json` (`schema_version: 2`, the id
@@ -48,47 +48,48 @@ and read as they are by the store at its first use, with a
 user's alone), holding its title (the first user line unless set), times,
 model choices, messages with tool calls and results, the last turn's outcome
 (`running`, `completed`, `failed`, `cancelled`, `interrupted`), and the turn a
-retry replays. `conversation.send` runs a turn with only its new messages and
-the daemon supplies the history; `conversation.compact` replaces older whole
+retry replays. `session.send` runs a turn with only its new messages and
+the daemon supplies the history; `session.compact` replaces older whole
 turns with one summary (the `compactor` profile, else a summary built from the
-messages), and `chat_agent.undo` also takes the turn out of the stored
+messages), and `session.undo` also takes the turn out of the session's
 conversation, by the turn starts the record keeps (I-045 S4a);
-`conversation.list`, `get` (paged), `create`, `rename`, and `delete` complete
-the set
+`session.list`, `messages` (paged), `create`, `rename`, `delete`, and
+`permissions` complete the set (the `conversation.*` names they had before
+2026-12 still answer for one release)
 ([methods](interaction-model.md#supported-methods)). While a turn runs, the
 record holds the conversation before it and the turn as its replay, so an
 interrupt stores `cancelled` and a daemon that stops mid-turn leaves it
-`interrupted` on the next daemon's first conversation call (a task it
+`interrupted` on the next daemon's first session call (a task it
 delegated resumes on its own and its end arrives as a notice in the
-conversation, see [resuming at
+session, see [resuming at
 start](../core/execution-runtime.md#resuming-at-start)); either is
-replayable with `retry` unless the turn had called a tool. `chat_agent.start`
-with `history` still works for one migration release, as an import: the
+replayable with `retry` unless the turn had called a tool. `session.import`
+(`chat_agent.start`) with `history` still works for one migration release, as an import: the
 client's history replaces the stored conversation (an empty one empties it),
-and the turn's end is stored. The TUI sends a turn with `conversation.send`
+and the turn's end is stored. The TUI sends a turn with `session.send`
 when the daemon's copy has the tab's length and last message, and imports
 otherwise (no stored copy, an older daemon, a copy that differs, a retry); it
-compacts through `conversation.compact` and applies the same cut to its local
+compacts through `session.compact` and applies the same cut to its local
 session, compacting locally only when the daemon cannot. It reads the stored
-conversation to catch up after a quit (S3a). `koteli-cli` and the GUI still
+session to catch up after a quit (S3a). `koteli-cli` and the GUI still
 send `history` (S4c, S4d). Nothing is evicted; a client deletes a
-conversation.
+session.
 
-Each conversation has an unattended mode (I-045 S3b), chosen with
-`conversation.create`, `conversation.send`, or an importing
+Each session has an unattended mode (I-045 S3b), chosen with
+`session.create`, `session.send`, or an importing
 `chat_agent.start` and kept in its record, else
 `[sessions] unattended`
 ([configuration](../architecture/configuration.md)). In `wait` (the default)
 a prompt waits up to `unattended_wait` (24 h by default) while no client is
 attached to the turn, and 300 s from when a client attaches; past that it is
-denied as unanswered, as before. `conversation.list` names the prompt a
+denied as unanswered, as before. `session.list` names the prompt a
 running turn waits on (`awaiting`). In `automate` no prompt is shown: a tool
 confirmation is allowed (the turn has only the tools its profile grants), the
 merge gate follows `automate_merge`, and a worker's question is told no human
 is available; each answer is recorded as decided by `policy`, and the
 transcript keeps the call and its result.
 
-Several clients share one conversation's stream (I-045 S4b): every agent turn
+Several clients share one session's stream (I-045 S4b): every agent turn
 opens with `UserMessage`, naming the connection that sent it (`client-<n>`;
 `in-process` for the CLI's local gateway), and an answered, expired, or
 automated prompt is published as `PromptResolved`, the first answer
@@ -99,7 +100,7 @@ the gate's as `allow_once` or `deny` (`automate_merge`), a question's as
 `chat_session.attach`'s `events`. The TUI asks for `prompt_resolved`;
 `koteli-cli chat --resume <id>` asks for both and shows another client's turns
 and answers (I-045 S4c, [CLI](interaction-model.md#cli-koteli-cli)); the GUI
-lists and opens the daemon's conversations, asks for both, and follows a turn
+lists and opens the daemon's sessions, asks for both, and follows a turn
 another client starts on an open thread (I-045 S4d,
 [GUI](interaction-model.md#gui-koteli-gui)).
 
@@ -111,7 +112,7 @@ in text.
 
 A client that attaches mid-turn replays the turn without being asked again
 what was already settled (a replayed prompt whose `PromptResolved` is in the
-replay arrives as an empty delta), and `conversation.list` stops naming a
+replay arrives as an empty delta), and `session.list` stops naming a
 prompt as `awaiting` once it is answered or expires.
 
 Seen live (I-045 S6, 2026-11-24), against a real `kotelid` and a scripted
@@ -130,12 +131,12 @@ two faults the previous paragraph describes as fixed.
 The TUI answers prompts as before: its confirmation's `Ask agent` choice
 sends typed text, which a worker's question takes as its answer.
 
-The TUI's session picker lists the daemon's conversations, those another
+The TUI's session picker lists the daemon's sessions, those another
 client started included, marked `awaiting you` while a prompt waits, and
 opens one it never had into a local session under the same id (I-046 S1,
-[TUI](interaction-model.md#tui-koteli)). Renaming or deleting a conversation
-there changes the daemon's record first (`conversation.rename`,
-`conversation.delete`) and the local session after, so a deleted one does
+[TUI](interaction-model.md#tui-koteli)). Renaming or deleting a session
+there changes the daemon's record first (`session.rename`,
+`session.delete`) and the local session after, so a deleted one does
 not come back in the next listing; a daemon without the methods, or a
 session it never had, leaves only the local change.
 
@@ -242,14 +243,14 @@ Whatever the router's mode, a fresh turn whose last user message names
 project files or definitions (at most 8 files) also gets their compiled
 history after the `Routing:` note: the project memory, the Semantic World
 facts, and the recent events of those files (I-062 S3), after the
-conversation's ledger of the tasks it delegated (I-069; also when the
+session's ledger of the tasks it delegated (I-069; also when the
 message names no file), under a fixed 16 KiB with the compiled-context header
 (untrusted data, source `chat_context`), likewise sent with each of the turn's
 model calls and never stored
 ([Context Compiler](../semantic/context-compiler.md#what-exists-today), I-062 S2).
 
-A message that is not a question, sent while the conversation's turn still
-runs, joins a task that conversation delegated and that is still running
+A message that is not a question, sent while the session's turn still
+runs, joins a task that session delegated and that is still running
 (the newest whose targets it names, or the only one) instead of being
 refused as `TurnInProgress`: its worker receives it as a steering ask; a
 message that is only `stop`, `wait`, `go on`, or begins `instead,` (and
@@ -292,7 +293,7 @@ confirmation never adds an omitted tool or overrides a profile permission.
 the turn: the daemon keeps it on the session's record
 (`destructive_allowed`), so every later turn — from any client, after a
 daemon restart — starts with destructive tools allowed and records a
-`pre_allow` decision, until `conversation.permissions` (the TUI's
+`pre_allow` decision, until `session.permissions` (the TUI's
 `/permissions reset`) revokes it. The merge gate and a worker's question are
 not destructive-tool confirmations: an allow there approves that one answer.
 A turn names its profile, and the daemon uses that profile's grant verbatim;
@@ -350,10 +351,10 @@ changes that take it back: built from the turn's overlay just before its
 commit, each carrying the hash the turn wrote. `chat_agent.undo` applies
 them as one change proposal on the project store, so a file edited since
 the turn refuses the whole undo before anything is written. Turns are taken
-back newest first, never while a turn runs in the conversation. Records are
-bounded (20 per conversation, 64 MiB in all). `kotelid` also writes each to
+back newest first, never while a turn runs in the session. Records are
+bounded (20 per session, 64 MiB in all). `kotelid` also writes each to
 `~/.koteli/runtime/<project-hash>/undo/<sequence>.json` (format version 1:
-the conversation and turn ids, the project root, whether the turn delegated,
+the session and turn ids, the project root, whether the turn delegated,
 and each inverse change with its content in base64) and loads them at start,
 so they survive a restart; an undone or evicted record's file is deleted,
 and one that does not parse or that a newer koteli wrote is skipped with a

@@ -1038,7 +1038,7 @@ host.
 **Accepted by the user 2026-11-24 (I-047 S1: option C, `rcgen`, the surface as designed, loopback unchanged), recorded in [ADR-0016](../adr/0016-remote-daemon-clients.md). Built by I-047 S2 to S5 and seen live in S6 ([remote daemons](../agents/interaction-model.md#remote-daemons)). `max_clients` counts distinct client tokens, not connections (amended by the user 2026-11-24, I-047 S4: one client opens several connections). Where Evidence describes the code, it describes it before S2.** A user
 on another machine attaches a koteli client to their own daemon over a
 connection they opted into, which is encrypted and authenticated, works in
-its conversations as a local client does, and can list and revoke each
+its sessions as a local client does, and can list and revoke each
 remote client's access. A daemon with no remote opt-in behaves exactly as
 today. [ADR-0015](../adr/0015-daemon-owned-conversations.md) §9 ("Remote-ready,
 not remote") names the parts: a TLS listener opt-in, per-client tokens with
@@ -1171,7 +1171,7 @@ Observable acceptance per build slice:
 | Tokens | Against a real daemon: `pair` prints a token; `koteli-cli status` with it succeeds and `clients` lists it with `last_used_at`; after `revoke`, or past a short `--expires`, the same command fails with `permission_denied`, and an open `ask` with it is closed; a client token cannot call `client_token.*`. |
 | Remote endpoint | `koteli-cli --daemon <name> status` reaches a daemon through `ssh -L` (or a port forward) with its client token and from a directory with no project; a wrong token is refused. |
 | TLS listener | With `[remote] listen` set, a client in another network namespace attaches over TLS with the pinned fingerprint and runs `ask`; a changed certificate, the per-start token, and a connection past `max_clients` are refused; without the setting, `ss` shows only the two loopback listeners. |
-| Labels | A remote client's message and answer show its label in a second, local TUI attached to the same conversation. |
+| Labels | A remote client's message and answer show its label in a second, local TUI attached to the same session. |
 
 ### Constraints
 

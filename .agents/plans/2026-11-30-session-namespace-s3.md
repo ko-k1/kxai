@@ -177,3 +177,14 @@ renames (S3b, S3c). No new dependency, no security-boundary change.
   speaks. Live across versions (new/old daemon x new/old client): ask, list,
   and resume all worked; the old `conversation.list` kept its shape. Next:
   S3e, the docs vocabulary.
+- 2026-11-30 — S3e on `docs-session-vocabulary`: the glossary defines
+  Session, Conversation, Run, and Turn (Chat Session and Conversation Turn
+  point to them); the conversational agent, interaction model (GUI section
+  whole), and security model say session for the unit and name `session.*`.
+  Deviation: ADR-0015's text is not rewritten — accepted ADRs are immutable
+  but for their Status line (`.agents/rules/docs.md`); the S2/S3c note that had
+  been added below it moved into the Status line. Found, not changed (code,
+  and the first is documented for scripts): `koteli-cli ask`'s stderr line
+  `conversation <id>`, its wait notice `(conversation <id>)`, and `chat
+  --resume`'s `no conversation … is stored`. S3 is done but for that choice;
+  next is S4, removing the old names after the migration release.

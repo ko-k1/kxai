@@ -73,7 +73,7 @@ session index.
 
 **ChatEvent** — A typed event emitted by the conversational agent during a conversation turn (`crates/core/src/chat.rs`): `Retry`, `Token`, `ThoughtDelta`, `ThoughtCompleted`, `ToolCallMade`, `ToolSuccess`, `ToolOutput`, `ToolError`, `ToolProgress`, `ConfirmRequest`, `TokenUsage`, `LlmCallCompleted`, `ContextWarning`, `Done`, `Error`. Each UI layer renders these according to its visibility settings.
 
-**Chat Session** — An interactive conversation between a user and the ConversationalAgent. State includes conversation history. Under [ADR-0012](adr/0012-sessions-own-orchestration.md) it is the frame of work: its graph shows and controls the agents orchestrating it, rooted at its chat agent, and the tasks its agents create belong to it.
+**Chat Session** — See **Session**; the name before 2026-12.
 
 **Client Token** — A daemon's per-start secret in
 `~/.koteli/auth/<tcp-port>.token`, readable only by the daemon's user. TCP
@@ -118,11 +118,13 @@ general-purpose knowledge worker.
 
 **Context Pollution** — Degradation of AI response quality caused by irrelevant or outdated information in the context.
 
+**Conversation** — The user-and-model chat inside a **Session**: its messages, with their tool calls and results, which a turn reads as its history and compaction shortens. Not the unit of work: before 2026-12 the word also named the session itself (`conversation.*` methods, `conversation_id`), as the old names kept for one release still do ([session namespace migration](migrations/2026-12-session-namespace.md)).
+
 **ConfirmRequest** — A ChatEvent variant emitted when the conversational agent wants to perform a destructive operation (`write_file`, `edit_file`, `bash`) and `allow_destructive` is false. The UI pauses and prompts the user to accept or deny.
 
 **ConversationalAgent** — An interactive AI agent that runs a REPL loop with tool-use capability. Users drive koteli through natural language: ask questions, search code, read/write files, run commands, or spawn coding child agents. Emits a `ChatEvent` stream that UI layers render. Uses `SamplingBackend` for LLM inference and a `Tool` registry for tool execution.
 
-**Conversation Turn** — A single user message and the resulting assistant response in a chat session. May involve multiple tool call/result round-trips within one turn.
+**Conversation Turn** — See **Turn**.
 
 **Coordinator** — The `koteli-agents` behavior that runs one child task per step of a task's execution plan and observes their outcomes ([worker agent](agents/worker-agent.md#coordinator-behavior)). Validation and commit are separate responsibilities of `TransactionalWorkflowDriver`.
 
@@ -287,6 +289,8 @@ client and server. It is distinct from the future MCP design documents.
 
 **Root Coordinator** — The top-level coordinator in the design of the [agent model](agents/agent-model.md#agent-hierarchy).
 
+**Run** — One **Turn** executing in the daemon, addressed by `run_id` (`session.attach`, `session.run`, `session.confirm`, `session.undo`): its stream of deltas, its prompts, its result. A session has at most one run at a time. Its Rust types are still named `ChatSession*` (`ChatSessionStartResult`, `ChatSessionDelta`), whose `session_id` is the run, until the old method names go.
+
 ## S
 
 **Sampling** — The `sampling/createMessage` method of the [MCP architecture](mcp/architecture.md), for requesting LLM inference from an LLM-enabled node. Not a method of the daemon protocol; see SamplingBackend.
@@ -312,6 +316,8 @@ client and server. It is distinct from the future MCP design documents.
 **Semantic State** — The epistemic status of a semantic object: `UNKNOWN`, `UNVERIFIED`, `PARTIAL`, `VERIFIED`, `FAILED`, `CONFLICT`, `STALE`, or `SUPERSEDED`. See [semantic/semantic-world.md](semantic/semantic-world.md).
 
 **Semantic World** — The shared, structured, versioned representation of the environment koteli operates in; context is a projection of it. See [semantic/overview.md](semantic/overview.md) and ADR-0010.
+
+**Session** — The unit of work a user opens, lists, renames, resumes, and deletes, kept by the daemon per project (`~/.koteli/runtime/<project-hash>/sessions/`, `session.*` methods, `session_id`): its title, unattended mode, standing permissions, its **Conversation**, and its turns, as other agent harnesses call it. Under [ADR-0012](adr/0012-sessions-own-orchestration.md) it is the frame of work: its graph shows and controls the agents orchestrating it, rooted at its chat agent, and the tasks its agents create belong to it. Any client can follow and answer it ([ADR-0015](adr/0015-daemon-owned-conversations.md)).
 
 **Shared State & Evidence Store** — Where state history, artifact references, verification results, and audit records live, so agent messages carry references instead of copies; built on the Semantic World state. See [core/adaptive-orchestration.md](core/adaptive-orchestration.md#state-delta-protocol).
 
@@ -362,6 +368,8 @@ client and server. It is distinct from the future MCP design documents.
 **Trace** — A record of a single operation's execution, including timing, tokens, and errors.
 
 **Trait Implementation Graph** — A code graph tracking which types implement which traits. Used for semantic conflict detection.
+
+**Turn** — One user message and what answers it in a **Session**: the model's replies with every tool call and result round-trip between them. A turn executing is a **Run**.
 
 **tree-sitter** — The parser framework behind the Code Graph: it parses Rust for the syntactic index ([semantic indexing](operations/semantic-indexing.md)).
 

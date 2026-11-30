@@ -10,7 +10,7 @@ reading_order: 8
 # Interaction Model
 
 Status: **Current — daemon, CLI, TUI, GUI chat and task, TCP, and HTTP
-boundaries** as of 2026-11-12. GUI conversation persistence is Future.
+boundaries** as of 2026-11-12. GUI session persistence is Future.
 
 ## Design Principle
 
@@ -56,7 +56,8 @@ then N bytes of UTF-8 JSON decoded as `RequestEnvelope`/`ResponseEnvelope`.
 
 A request may carry an `idempotency_key` (1 to 128 characters of
 `A-Z a-z 0-9 . _ : -`; another is refused as `InvalidRequest`). For
-`chat.agent.start`, `conversation.send`, and `peer.run_task`, a repeat of a
+`session.import` and `session.send` (and their old names `chat_agent.start`
+and `conversation.send`), and `peer.run_task`, a repeat of a
 key from the same credential (client token label, or the per-start token;
 for `peer.run_task`, the verified sending node) gets the first request's
 response without running again: a repeat while the first runs waits for
@@ -209,7 +210,7 @@ logged once by the daemon
 ([migration](../migrations/2026-12-session-namespace.md)).
 | `chat_agent.undo` | conversation, the turn's session ID | `reverted` paths, `delegated_kept`, `conversation_trimmed_to` (the stored conversation was cut to that many messages, absent when the daemon does not know where the turn began); `Conflict` while a turn runs, when a later turn must be undone first, or when a file changed since |
 | `workspace.open` / `workspace.call` / `workspace.commit` / `workspace.rollback` | workspace ops | receipts |
-| `daemon_status` | — | scheduler + event bus stats, and `default_agent` (`auto`, or the profile new conversations start with) |
+| `daemon_status` | — | scheduler + event bus stats, and `default_agent` (`auto`, or the profile new sessions start with) |
 | `client_token.issue` | `label` (1 to 64 of `A-Z a-z 0-9 . _ -`), `expires_in_secs?` (default 30 days, at most 365) | the whole `token`, shown once, its `summary`, and `remote?` (the TLS listener's `listen` and `tls_fingerprint`, when `[remote]` started one); `Conflict` when the label is taken; per-start token only ([client tokens](#client-tokens)) |
 | `client_token.list` | — | `tokens`: each one's `id`, `label`, `created_at_unix_ms`, `expires_at_unix_ms`, `last_used_at_unix_ms?`, soonest to expire first; never a secret; per-start token only |
 | `client_token.revoke` | `label` | the `revoked` summary; its connections close; `NotFound` for an unknown label; per-start token only |
@@ -267,8 +268,8 @@ Agent Management:
 
 Interactive:
   koteli-cli chat [--provider <name>] [--allow-destructive]
-  koteli-cli chat --resume <conversation-id> [--allow-destructive]
-                                       # a conversation the running daemon keeps, shared with other clients
+  koteli-cli chat --resume <session-id> [--allow-destructive]
+                                       # a session the running daemon keeps, shared with other clients
   koteli-cli session [list]            # the daemon's sessions, newest first (--output json: one per line)
 
 Scripted (one turn in the running daemon's chat):
@@ -315,7 +316,7 @@ reachable: <why>; start `kotelid` and retry``, or, for a
 is open``; while disconnected the TUI and GUI say `Not connected to the
 daemon`.
 
-`koteli-cli ask` runs one chat turn in the daemon, in a new conversation
+`koteli-cli ask` runs one chat turn in the daemon, in a new session
 (stderr's first line is `conversation <id>`, and that id is the `session` of
 every task the turn delegates), and exits when the turn ends; a turn that delegates ends after
 the delegated work. The reply goes to stdout and tool steps to stderr,
@@ -370,8 +371,8 @@ Chat runs a tool-capable REPL (`koteli-cli chat [--provider <name>]
 [`conversational-agent.md`](conversational-agent.md). `koteli-cli chat
 --resume <id>` instead connects to the running daemon (exit 3 without one, 2
 for an unknown id, 4 for a daemon without `conversation.*`), shows the
-conversation's title and last six messages, and sends each turn with
-`conversation.send` and only its new message. It attaches asking for
+session's title and last six messages, and sends each turn with
+`session.send` and only its new message. It attaches asking for
 `user_message` and `prompt_resolved`: while it waits for input it shows a
 turn another client sends (`[client-3] > …`, then the answer), and a prompt
 someone else settles (`· write_file allowed by client-3`; a late local answer
@@ -407,22 +408,22 @@ failures and backpressure.
   answer box; Enter sends the typed answer, and Enter alone or `Esc`
   declines it. `Ctrl+Q` quits while any prompt is open, as quitting mid-turn
   does: the prompt stays unanswered in the daemon, for another client or
-  the conversation's unattended wait. A reopened session follows a running turn live; when the daemon
-  no longer streams it, the tab reads the stored conversation once
-  (`conversation.get`), appends a turn that finished meanwhile to the local
+  the session's unattended wait. A reopened session follows a running turn live; when the daemon
+  no longer streams it, the tab reads the stored session once
+  (`session.messages`), appends a turn that finished meanwhile to the local
   session, and offers `/retry` for one the daemon could not finish
   ([migration](../migrations/2026-11-turns-outlive-the-tui.md)). The session
   picker (`/sessions`) also lists the daemon's sessions, those another
-  client started included (`conversation.list`, asked each time the picker
+  client started included (`session.list`, asked each time the picker
   opens; such a row's agent column reads `daemon`), and marks a row
-  `awaiting you: <prompt>` while its turn waits; opening a conversation only
-  the daemon has reads it (`conversation.get`) into a new local session under
+  `awaiting you: <prompt>` while its turn waits; opening a session only
+  the daemon has reads it (`session.messages`) into a new local session under
   the same id and follows a running turn. Rename (F2, or `/rename` for the
-  open conversation) and delete (Ctrl+D)
-  change the daemon's record first (`conversation.rename`,
-  `conversation.delete`); a running turn refuses the delete, and while
+  open session) and delete (Ctrl+D)
+  change the daemon's record first (`session.rename`,
+  `session.delete`); a running turn refuses the delete, and while
   disconnected a row the daemon listed is left as it is. `/unattended` shows the
-  conversation's unattended mode (as the daemon last said it, or the
+  session's unattended mode (as the daemon last said it, or the
   daemon's default when it chose none), and `/unattended wait|automate`
   sets it, sent once with the next turn; `/status` shows it too. It is
   refused for a turn run in process, which never outlives the TUI. The TUI
@@ -430,7 +431,7 @@ failures and backpressure.
   client, automation, or the expiry settles closes at once, saying who and
   how (`write_file allowed by laptop`, with the connection's label, a
   client token's name for a [remote daemon's](#remote-daemons) client); it
-  follows a turn another client sends on the same conversation, asking for
+  follows a turn another client sends on the same session, asking for
   `user_message` too and saying who sent it (``Message from `laptop` ``), and
   adopts it, so its own next turn still sends only its new message
 - **Node Graph** (`g`) — agent cards on a canvas with ports and wires; drag
@@ -556,7 +557,7 @@ until it is done the count ends in `…`.
 changed (`chat_agent.undo`), then the turn leaves the history and the
 transcript and its prompt returns to an empty composer; repeating it walks
 further back. The daemon keeps what takes a turn back for the last 20 turns
-of a conversation and 64 MiB in all, on disk as well as in memory (see the
+of a session and 64 MiB in all, on disk as well as in memory (see the
 [conversational agent](conversational-agent.md)), so a reopened session's
 turns can still be undone after a daemon restart. For a turn the daemon kept
 nothing for (evicted, too large, or run by a daemon without a koteli home),
@@ -601,7 +602,7 @@ Names for features koteli lacks (`/btw`, `/plugins`, `/mcp`, `/memory`,
 unknown command. `/permissions` (alias `/approvals`) says whether the session
 runs destructive tools unasked — an earlier `This session` answer to a
 confirmation, kept with the session in the daemon — and `/permissions reset`
-revokes it (`conversation.permissions`), so the next destructive tool asks
+revokes it (`session.permissions`), so the next destructive tool asks
 again. `/status` shows the
 chat's agent, model, project, session, daemon connection, and token spend.
 `/models` opens a pane listing the agent's own model, then each daemon
@@ -686,7 +687,7 @@ showing in completion or `/help`: `/q` runs `/exit`; `/resume`, `/continue`,
 ## GUI (`koteli-gui`)
 
 GPUI desktop app for Windows and Linux (Wayland/X11), laid out like a desktop
-coding agent: a conversation sidebar, a transcript, and a composer. It connects to
+coding agent: a session sidebar, a transcript, and a composer. It connects to
 the discovered daemon, or to the [remote daemon](#remote-daemons)
 `koteli-gui --daemon <name>` (or `KOTELI_DAEMON`) names, retrying the same one.
 The status names a remote (`Connected · home (<host>:<port>)`). Without a
@@ -694,60 +695,60 @@ connection it reads `Not connected · click to retry`, with the reason under it
 in the shared wording (``daemon not reachable: …; start `kotelid` and retry``,
 or the remote's advice), never as an error banner.
 
-- **Conversations.** Each sidebar entry is one daemon conversation (`conversation_id`). A
-  prompt starts a daemon-run agent turn (`chat_agent.start`, root `.`, the
-  conversation's selected agent profile or the daemon default,
-  `allow_destructive: false`) and the GUI follows its session
-  (`chat_session.attach`), re-attaching up to three times after a lost
+- **Sessions.** Each sidebar entry is one daemon session (`session_id`). A
+  prompt starts a daemon-run agent turn (`session.import`, root `.`, the
+  session's selected agent profile or the daemon default,
+  `allow_destructive: false`) and the GUI follows its run
+  (`session.attach`), re-attaching up to three times after a lost
   connection. The transcript shows streamed text with fenced code blocks,
   collapsible reasoning, tool-call cards with bounded output (20,000 chars,
   50 progress lines), and approval cards (allow once, allow for this session —
   kept by the daemon for every later turn of the session — deny) answered
-  with `chat_agent.confirm`. The `Transcript` event's messages
+  with `session.confirm`. The `Transcript` event's messages
   become the next turn's history; a failed turn the daemon marks safe offers
-  Retry. Stop (`Esc`) cancels with `chat_session.cancel`. Turns keep running in
-  background conversations; the sidebar marks running, approval-needed, and failed
-  conversations. On connecting it also lists the daemon's stored conversations
-  (`conversation.list`), newest first, marked approval-needed while a prompt
+  Retry. Stop (`Esc`) cancels with `session.cancel`. Turns keep running in
+  background sessions; the sidebar marks running, approval-needed, and failed
+  sessions. On connecting it also lists the daemon's stored sessions
+  (`session.list`), newest first, marked approval-needed while a prompt
   awaits, and lists them again on refresh and whenever a turn starts, waits, or
-  ends on a conversation it is not following, so one another client starts
-  appears at the top and a mark clears when its prompt is answered elsewhere; opening one reads it (`conversation.get`) into the conversation,
+  ends on a session it is not following, so one another client starts
+  appears at the top and a mark clears when its prompt is answered elsewhere; opening one reads it (`session.messages`) into the session,
   tool calls as settled cards, and follows its turn if one is running. A
-  conversation the daemon keeps sends each turn with `conversation.send` and only
-  its new message; a new conversation's first turn imports as before. The GUI
+  session the daemon keeps sends each turn with `session.send` and only
+  its new message; a new session's first turn imports as before. The GUI
   attaches asking for `user_message` and `prompt_resolved`: a turn another
-  client starts on an open conversation (announced by `ChatTurnStarted` on the
+  client starts on an open session (announced by `ChatTurnStarted` on the
   event stream) is followed, its prompt shown as `client-3 · …`, and an
   approval card someone else settles closes as `write_file allowed by client-3`.
   It asks for typed prompts too: a card offers the answers the prompt lists,
   and while one that accepts text is open (a worker's question), what the
   composer sends answers it.
-  Conversations made here and not yet sent live in memory only.
+  Sessions made here and not yet sent live in memory only.
 - **Input.** Fields are focusable, IME-aware GPUI text inputs: `Enter` sends,
   `Shift+Enter` adds a line, `Tab` moves between form fields (or completes the
   highlighted slash command), and clipboard and selection keys use the platform
-  modifier. `Ctrl+N` opens a new conversation, `Ctrl+T` the background tasks, `Ctrl+L`
-  the composer (from another view, back in the conversation open last),
-  `Ctrl+G` the open conversation's agent graph (every conversation's when none
-  is open), and `Ctrl+R` refreshes the tasks and the conversation list;
-  `Alt+Up`/`Alt+Down` open the previous or next conversation in the sidebar,
+  modifier. `Ctrl+N` opens a new session, `Ctrl+T` the background tasks, `Ctrl+L`
+  the composer (from another view, back in the session open last),
+  `Ctrl+G` the open session's agent graph (every session's when none
+  is open), and `Ctrl+R` refreshes the tasks and the session list;
+  `Alt+Up`/`Alt+Down` open the previous or next session in the sidebar,
   and `Alt+1` to `Alt+4` choose a waiting prompt's answers in the order its
   buttons show them (each button names its key). A
   sidebar row shows `awaiting you` while its prompt waits, otherwise when the
   daemon last changed it (`MM-DD HH:MM`, UTC); the background tasks list shows
-  each task's description, conversation, kind, verification, and creation
+  each task's description, session, kind, verification, and creation
   time (`11-24 07:59 UTC`).
 - **Slash commands.** A single-line composer entry starting with `/` runs a
   command instead of a prompt: `/help`, `/agent [name]`, `/new`, `/tasks`,
   `/graph`, `/retry`, `/stop`, and `/unattended [wait|automate]`, which shows
-  the conversation's unattended mode or sets it from its next turn (or the next
-  conversation's, when none is open); the composer's hint shows the mode beside the
+  the session's unattended mode or sets it from its next turn (or the next
+  session's, when none is open); the composer's hint shows the mode beside the
   agent. `/agent` lists the daemon's profiles
   (`get_agent_profiles`) and the current choice; `/agent <name>` switches the
-  current conversation, or the next conversation when none is open, and the choice travels
-  as `chat_agent.start`'s `profile`. `/agent default` returns a conversation, or the
-  next conversation, to the daemon default; a declared profile named `default` still
-  wins. Switching is refused while that conversation's turn runs, or for a profile
+  current session, or the next session when none is open, and the choice travels
+  as the turn's `profile`. `/agent default` returns a session, or the
+  next session, to the daemon default; a declared profile named `default` still
+  wins. Switching is refused while that session's turn runs, or for a profile
   the daemon does not report. Matching command and profile names appear above
   the composer while you type; `Up`/`Down` move the highlight, `Tab` completes
   it, and `Esc` first trims the command to `/` and then clears it instead of
