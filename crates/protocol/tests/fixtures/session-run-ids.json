@@ -1,0 +1,18 @@
+{
+  "undo": {
+    "legacy": {"method": "chat_agent.undo", "params": {"conversation_id": "c-stored", "session_id": "run-7"}},
+    "session": {"method": "session.undo", "params": {"session_id": "c-stored", "run_id": "run-7"}}
+  },
+  "confirm": {
+    "legacy": {"method": "chat_agent.confirm", "params": {"session_id": "run-7", "confirmation_id": "call-1", "action": {"action": "allow_once"}}},
+    "session": {"method": "session.confirm", "params": {"run_id": "run-7", "confirmation_id": "call-1", "action": {"action": "allow_once"}}}
+  },
+  "started": {
+    "legacy": {"session_id": "run-7", "next_cursor": 0, "status": "running"},
+    "session": {"run_id": "run-7", "next_cursor": 0, "status": "running"}
+  },
+  "frame": {
+    "legacy": {"request_id": 3, "session_id": "run-7", "cursor": 5, "content": "hi"},
+    "session": {"request_id": 3, "run_id": "run-7", "cursor": 5, "content": "hi"}
+  }
+}

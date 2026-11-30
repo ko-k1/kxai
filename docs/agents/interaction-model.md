@@ -183,8 +183,30 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `conversation.compact` | `conversation_id`, optional `target_tokens` (keep about this much after the cut), `context_window` (sizes the summary), `expected_message_count` | the new `summary`, `removed_messages` (from the start; 0 when nothing was compacted), `summary_text`, `method` (`llm` or `local_fallback`), `reason` when nothing was compacted, `token_usage`, `telemetry`; `Conflict` while a turn runs or when the stored count differs |
 | `conversation.rename` | `conversation_id`, `title` | `ConversationSummary` |
 | `conversation.delete` | `conversation_id` | `deleted`; `Conflict` while a turn runs |
+| `conversation.permissions` | `conversation_id`, `destructive_allowed` (`false` revokes an "allow for this session") | `ConversationSummary`; the session's next turn starts with it; `NotFound` for an unknown session |
 | `chat_agent.confirm` | session ID, confirmation ID, action | `delivered` |
 | `chat_agent.input` | conversation ID, call ID, one line of `input` for a running interactive `bash` call | `delivered`; false when the call already ended |
+| `session.create` | `title?`, `unattended?` | the new session's summary, named by `session_id` |
+| `session.list` | — | `sessions` (each summary by `session_id`), `unreadable` (by `session_id`) |
+| `session.messages` | `session_id`, `offset?`, `limit?` | a page of the session's conversation: `summary` (by `session_id`), `messages`, `offset`, `failed_turn` |
+| `session.send` | `session_id`, root, this turn's `messages` or `retry: true`, profile choices, `unattended?`; idempotent with a key | `run_id` of the turn, `next_cursor`, `status` |
+| `session.compact` | `session_id`, `target_tokens?`, `context_window?`, `expected_message_count` | as `conversation.compact`, its `summary` by `session_id` |
+| `session.rename` / `session.delete` / `session.permissions` | `session_id`, and `title` / — / `destructive_allowed` | as `conversation.rename` / `.delete` / `.permissions`, summaries by `session_id` |
+| `session.attach` | `run_id`, or `session_id` for the session's newest run; `cursor?`, `events?` | delta frames naming the run `run_id`, then the run's result |
+| `session.cancel` | `session_id` | `cancelled` |
+| `session.run` | `run_id`, or `session_id` | that run's state (`run_id`, `status`, cursors, `result?`, `failure?`), or the session's newest run (`session_id`, `run_id`, `status`, cursors, `request`, `interrupted`) |
+| `session.confirm` | `run_id` (or `session_id` for the newest run), `confirmation_id`, `action` | `delivered` |
+| `session.input` | `session_id`, `call_id`, `input` | `delivered` |
+| `session.undo` | `session_id`, `run_id` of the turn to take back | as `chat_agent.undo` |
+| `session.import` | as `chat_agent.start`, the session as `session_id`; idempotent with a key | `run_id` of the turn |
+
+A daemon lists `session_methods` in `daemon_status.features` when it answers
+the `session.*` methods; a client uses them only then, and the names they
+replace otherwise. Those names (`conversation.*`, `chat_session.attach`,
+`.get`, `.resolve`, `.cancel`, `chat_agent.start`, `.confirm`, `.input`,
+`.undo`) keep their shapes and are answered for one migration release, each
+logged once by the daemon
+([migration](../migrations/2026-12-session-namespace.md)).
 | `chat_agent.undo` | conversation, the turn's session ID | `reverted` paths, `delegated_kept`, `conversation_trimmed_to` (the stored conversation was cut to that many messages, absent when the daemon does not know where the turn began); `Conflict` while a turn runs, when a later turn must be undone first, or when a file changed since |
 | `workspace.open` / `workspace.call` / `workspace.commit` / `workspace.rollback` | workspace ops | receipts |
 | `daemon_status` | — | scheduler + event bus stats, and `default_agent` (`auto`, or the profile new conversations start with) |

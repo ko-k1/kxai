@@ -42,6 +42,10 @@ pub struct DaemonClient {
     stream: Transport,
     next_id: AtomicU64,
     endpoint: DaemonEndpoint,
+    /// The daemon listed `session_methods` when this client connected: the
+    /// renamed methods go by their `session.*` names. An older daemon is
+    /// asked by the names it knows.
+    session_methods: bool,
 }
 
 impl DaemonClient {
@@ -125,8 +129,13 @@ impl DaemonClient {
                 stream,
                 next_id: AtomicU64::new(1),
                 endpoint,
+                session_methods: false,
             };
-            client.daemon_status().await?;
+            let status = client.daemon_status().await?;
+            client.session_methods = status
+                .features
+                .iter()
+                .any(|feature| feature == koteli_protocol::SESSION_METHODS);
             Ok(client)
         };
 
@@ -161,6 +170,30 @@ impl DaemonClient {
         );
         let response = connection::request(&mut self.stream, &request).await?;
         connection::response_result(response, method)
+    }
+
+    /// Call `legacy` by its `session.*` name when this daemon speaks it.
+    ///
+    /// `params` and the answer keep today's Rust types: the request and the
+    /// answer are renamed on the wire (`koteli_protocol::session_wire`).
+    async fn call_session<P, R>(&mut self, legacy: RpcMethod, params: P) -> Result<R, ClientError>
+    where
+        P: Serialize,
+        R: DeserializeOwned,
+    {
+        let params = serde_json::to_value(params)?;
+        if !self.session_methods {
+            return self.call(legacy, params).await;
+        }
+        let Some((method, current)) =
+            koteli_protocol::session_wire::request_from_legacy(legacy, params.clone())
+        else {
+            return self.call(legacy, params).await;
+        };
+        let result: serde_json::Value = self.call(method, current).await?;
+        Ok(serde_json::from_value(
+            koteli_protocol::session_wire::result_to_legacy(legacy, result),
+        )?)
     }
 
     // Task operations
@@ -629,7 +662,7 @@ impl DaemonClient {
         &mut self,
         params: ChatAgentStartParams,
     ) -> Result<ChatSessionStartResult, ClientError> {
-        self.call(RpcMethod::ChatAgentStart, params).await
+        self.call_session(RpcMethod::ChatAgentStart, params).await
     }
 
     /// Read one page of a conversation the daemon stores (ADR-0015).
@@ -637,13 +670,13 @@ impl DaemonClient {
         &mut self,
         params: ConversationGetParams,
     ) -> Result<ConversationGetResult, ClientError> {
-        self.call(RpcMethod::ConversationGet, params).await
+        self.call_session(RpcMethod::ConversationGet, params).await
     }
 
     /// List the conversations the daemon keeps for its project, most
     /// recently updated first.
     pub async fn conversation_list(&mut self) -> Result<ConversationListResult, ClientError> {
-        self.call(RpcMethod::ConversationList, serde_json::Value::Null)
+        self.call_session(RpcMethod::ConversationList, serde_json::Value::Null)
             .await
     }
 
@@ -657,7 +690,8 @@ impl DaemonClient {
             conversation_id: conversation_id.to_owned(),
             title: title.to_owned(),
         };
-        self.call(RpcMethod::ConversationRename, params).await
+        self.call_session(RpcMethod::ConversationRename, params)
+            .await
     }
 
     /// Set a stored session's standing permissions; `false` revokes an
@@ -671,7 +705,8 @@ impl DaemonClient {
             conversation_id: conversation_id.to_owned(),
             destructive_allowed,
         };
-        self.call(RpcMethod::ConversationPermissions, params).await
+        self.call_session(RpcMethod::ConversationPermissions, params)
+            .await
     }
 
     /// Delete a stored conversation; `deleted` is `false` when the daemon
@@ -683,7 +718,8 @@ impl DaemonClient {
         let params = ConversationIdParams {
             conversation_id: conversation_id.to_owned(),
         };
-        self.call(RpcMethod::ConversationDelete, params).await
+        self.call_session(RpcMethod::ConversationDelete, params)
+            .await
     }
 
     /// Run a turn on a stored conversation with only its new messages; the
@@ -693,7 +729,7 @@ impl DaemonClient {
         &mut self,
         params: ConversationSendParams,
     ) -> Result<ChatSessionStartResult, ClientError> {
-        self.call(RpcMethod::ConversationSend, params).await
+        self.call_session(RpcMethod::ConversationSend, params).await
     }
 
     /// Summarize a stored conversation's older turns into one message.
@@ -701,7 +737,8 @@ impl DaemonClient {
         &mut self,
         params: ConversationCompactParams,
     ) -> Result<ConversationCompactResult, ClientError> {
-        self.call(RpcMethod::ConversationCompact, params).await
+        self.call_session(RpcMethod::ConversationCompact, params)
+            .await
     }
 
     /// Read a whole stored conversation, page by page.
@@ -758,7 +795,7 @@ impl DaemonClient {
         confirmation_id: impl Into<String>,
         action: ChatConfirmationAction,
     ) -> Result<ChatAgentConfirmResult, ClientError> {
-        self.call(
+        self.call_session(
             RpcMethod::ChatAgentConfirm,
             ChatAgentConfirmParams {
                 session_id: session_id.into(),
@@ -776,7 +813,7 @@ impl DaemonClient {
         call_id: impl Into<String>,
         input: impl Into<String>,
     ) -> Result<ChatAgentInputResult, ClientError> {
-        self.call(
+        self.call_session(
             RpcMethod::ChatAgentInput,
             ChatAgentInputParams {
                 conversation_id: session_id.into(),
@@ -795,7 +832,7 @@ impl DaemonClient {
         conversation_id: impl Into<String>,
         session_id: impl Into<String>,
     ) -> Result<ChatAgentUndoResult, ClientError> {
-        self.call(
+        self.call_session(
             RpcMethod::ChatAgentUndo,
             ChatAgentUndoParams {
                 conversation_id: conversation_id.into(),
@@ -810,7 +847,7 @@ impl DaemonClient {
         &mut self,
         session_id: impl Into<String>,
     ) -> Result<ChatSessionResult, ClientError> {
-        self.call(
+        self.call_session(
             RpcMethod::ChatSessionGet,
             ChatSessionIdParams {
                 session_id: session_id.into(),
@@ -824,7 +861,7 @@ impl DaemonClient {
         &mut self,
         conversation_id: impl Into<String>,
     ) -> Result<ChatSessionResolveResult, ClientError> {
-        self.call(
+        self.call_session(
             RpcMethod::ChatSessionResolve,
             ChatSessionResolveParams {
                 conversation_id: conversation_id.into(),
@@ -887,15 +924,24 @@ impl DaemonClient {
         let session_id = session_id.into();
         let request_id = 1;
         let mut stream = open_socket(&self.endpoint).await?;
-        let request = RequestEnvelope::new(
-            request_id,
-            RpcMethod::ChatSessionAttach.to_string(),
-            serde_json::to_value(ChatSessionAttachParams {
-                session_id: session_id.clone(),
-                cursor: Some(cursor),
-                events: events.iter().map(|name| (*name).to_owned()).collect(),
-            })?,
-        );
+        let params = serde_json::to_value(ChatSessionAttachParams {
+            session_id: session_id.clone(),
+            cursor: Some(cursor),
+            events: events.iter().map(|name| (*name).to_owned()).collect(),
+        })?;
+        // WHY the run is still `session_id` here: this call takes the run id
+        // `chat_agent.start` returned; `session.attach` names it `run_id`.
+        let session_spelling = self
+            .session_methods
+            .then(|| {
+                koteli_protocol::session_wire::request_from_legacy(
+                    RpcMethod::ChatSessionAttach,
+                    params.clone(),
+                )
+            })
+            .flatten();
+        let (method, params) = session_spelling.unwrap_or((RpcMethod::ChatSessionAttach, params));
+        let request = RequestEnvelope::new(request_id, method.to_string(), params);
         connection::send_frame(&mut stream, &request).await?;
         let mut next_cursor = cursor;
 
@@ -903,7 +949,8 @@ impl DaemonClient {
             let Some(value) = connection::recv_frame(&mut stream).await? else {
                 return Err(ClientError::ConnectionClosed);
             };
-            if value.get("session_id").is_some() {
+            if value.get("session_id").is_some() || value.get("run_id").is_some() {
+                let value = koteli_protocol::session_wire::delta_frame_to_legacy(value);
                 let frame =
                     serde_json::from_value::<ChatSessionDeltaFrame>(value).map_err(|_| {
                         ProtocolViolation::UnexpectedFrame {
@@ -937,7 +984,7 @@ impl DaemonClient {
             }
 
             let response = connection::decode_response(value, request_id)?;
-            return connection::response_result(response, RpcMethod::ChatSessionAttach);
+            return connection::response_result(response, method);
         }
     }
 
@@ -946,7 +993,7 @@ impl DaemonClient {
         &mut self,
         conversation_id: impl Into<String>,
     ) -> Result<ChatSessionCancelledResult, ClientError> {
-        self.call(
+        self.call_session(
             RpcMethod::ChatSessionCancel,
             ChatSessionCancelParams {
                 conversation_id: conversation_id.into(),
@@ -1130,6 +1177,134 @@ mod tests {
         connection::send_frame(stream, &ResponseEnvelope::ok(request.id, status_result()))
             .await
             .unwrap();
+    }
+
+    /// A fake daemon that lists `session_methods` when `speaks_session`; it
+    /// answers a list, an undo, and an attach in the spelling it was asked
+    /// in, and reports each method it was asked.
+    async fn session_daemon(
+        speaks_session: bool,
+    ) -> (
+        DaemonEndpoint,
+        tokio::sync::mpsc::Receiver<(String, serde_json::Value)>,
+    ) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
+        let (seen_tx, seen_rx) = tokio::sync::mpsc::channel(8);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let seen_tx = seen_tx.clone();
+                tokio::spawn(async move {
+                    while let Ok(Some(value)) = connection::recv_frame(&mut stream).await {
+                        let request: RequestEnvelope = serde_json::from_value(value).unwrap();
+                        let method = request.method.clone();
+                        if method == RpcMethod::DaemonStatus.as_str() {
+                            let mut status = status_result();
+                            if speaks_session {
+                                status["features"] = serde_json::json!(["session_methods"]);
+                            }
+                            connection::send_frame(
+                                &mut stream,
+                                &ResponseEnvelope::ok(request.id, status),
+                            )
+                            .await
+                            .unwrap();
+                            continue;
+                        }
+                        seen_tx
+                            .send((method.clone(), request.params.clone()))
+                            .await
+                            .unwrap();
+                        let (id_key, list_key, run_key) = if method.starts_with("session.") {
+                            ("session_id", "sessions", "run_id")
+                        } else {
+                            ("conversation_id", "conversations", "session_id")
+                        };
+                        let result = match method.as_str() {
+                            "session.list" | "conversation.list" => serde_json::json!({
+                                list_key: [{id_key: "s1", "created_at": "", "updated_at": "",
+                                    "message_count": 1}]
+                            }),
+                            "session.attach" | "chat_session.attach" => {
+                                let frame = serde_json::json!({
+                                    "request_id": request.id, run_key: "r1", "cursor": 0,
+                                    "content": "hi"
+                                });
+                                connection::send_frame(&mut stream, &frame).await.unwrap();
+                                serde_json::to_value(ChatCompletionResult {
+                                    content: "hi".into(),
+                                    reasoning: String::new(),
+                                    reasoning_signature: None,
+                                    provider_state: None,
+                                    tool_calls: Vec::new(),
+                                    token_usage: 0,
+                                    telemetry: None,
+                                })
+                                .unwrap()
+                            }
+                            _ => serde_json::json!({"reverted": []}),
+                        };
+                        connection::send_frame(
+                            &mut stream,
+                            &ResponseEnvelope::ok(request.id, result),
+                        )
+                        .await
+                        .unwrap();
+                    }
+                });
+            }
+        });
+        (endpoint, seen_rx)
+    }
+
+    /// Against a daemon that lists `session_methods`, the client asks by the
+    /// `session.*` names and reads their answers into today's types.
+    #[tokio::test]
+    async fn a_daemon_that_speaks_session_is_asked_by_session_names() {
+        let (endpoint, mut seen) = session_daemon(true).await;
+        let mut client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
+
+        let listed = client.conversation_list().await.unwrap();
+        client.chat_agent_undo("s1", "r1").await.unwrap();
+        let (deltas_tx, mut deltas) = tokio::sync::mpsc::channel(4);
+        let attached = client
+            .chat_session_attach_sequenced("r1", 0, deltas_tx)
+            .await
+            .unwrap();
+
+        assert_eq!(listed.conversations[0].conversation_id, "s1");
+        assert_eq!(seen.recv().await.unwrap().0, "session.list");
+        let (undo, params) = seen.recv().await.unwrap();
+        assert_eq!(undo, "session.undo");
+        assert_eq!(
+            params,
+            serde_json::json!({"session_id": "s1", "run_id": "r1"})
+        );
+        let (attach, params) = seen.recv().await.unwrap();
+        assert_eq!(attach, "session.attach");
+        assert_eq!(params["run_id"], "r1");
+        assert_eq!(deltas.recv().await.unwrap().session_id, "r1");
+        assert_eq!(attached.content, "hi");
+    }
+
+    /// A daemon that lists no `session_methods` is asked by the names it
+    /// knows, with no failed request first.
+    #[tokio::test]
+    async fn an_older_daemon_is_asked_by_the_names_it_knows() {
+        let (endpoint, mut seen) = session_daemon(false).await;
+        let mut client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
+
+        let listed = client.conversation_list().await.unwrap();
+        let (deltas_tx, mut deltas) = tokio::sync::mpsc::channel(4);
+        client
+            .chat_session_attach_sequenced("r1", 0, deltas_tx)
+            .await
+            .unwrap();
+
+        assert_eq!(listed.conversations[0].conversation_id, "s1");
+        assert_eq!(seen.recv().await.unwrap().0, "conversation.list");
+        assert_eq!(seen.recv().await.unwrap().0, "chat_session.attach");
+        assert_eq!(deltas.recv().await.unwrap().session_id, "r1");
     }
 
     async fn closed_port(host: &str) -> u16 {

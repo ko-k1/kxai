@@ -19,6 +19,7 @@ pub mod method;
 pub mod peer;
 pub mod profile;
 pub mod provider;
+pub mod session_wire;
 pub mod status;
 pub mod subscription;
 pub mod task;
