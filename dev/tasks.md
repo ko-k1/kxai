@@ -1,6 +1,6 @@
 ---
 title: Project Tasks
-last_updated: 2026-11-29
+last_updated: 2026-11-30
 ---
 
 # Project Tasks
@@ -18,7 +18,9 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-339: I-082 S6 — connect a provider
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: infrastructure (credential store, key resolution), cli (`connect`, `disconnect`, linked test), docs (configuration)
+- **Desc**: the user's request (2026-11-30) to connect providers like opencode: `koteli-cli connect <provider> [--key|--key-stdin] [--base-url]` writes `~/.koteli/credentials.json` (0600 on Unix), `connect --list` shows connected providers without keys, `disconnect <provider>` removes one; a provider's key resolves from the flag, then its env vars, then the store ([plan](../.agents/plans/2026-11-30-connect-and-models.md)).
 
 ## Backlog
 
