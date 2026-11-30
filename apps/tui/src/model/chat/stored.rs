@@ -5,13 +5,13 @@
 //! finds the turn only in the daemon's stored conversation.
 
 use koteli_core::tool::ChatMessage;
-use koteli_protocol::ConversationOutcome;
+use koteli_protocol::SessionOutcome;
 
 /// A stored conversation, in the client's message form.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct StoredConversation {
     pub(crate) messages: Vec<ChatMessage>,
-    pub(crate) last_outcome: Option<ConversationOutcome>,
+    pub(crate) last_outcome: Option<SessionOutcome>,
     /// The turn a retry replays, when the daemon offers one: its prompt
     /// messages, and whether replaying it is safe.
     pub(crate) retry: Option<(Vec<ChatMessage>, bool)>,
@@ -45,7 +45,7 @@ pub(crate) fn reconcile_stored(
     has_retry: bool,
     stored: &StoredConversation,
 ) -> StoredReconcile {
-    if stored.last_outcome == Some(ConversationOutcome::Running) {
+    if stored.last_outcome == Some(SessionOutcome::Running) {
         return StoredReconcile::Nothing;
     }
     let extends = stored.messages.len() >= local.len()
@@ -57,17 +57,16 @@ pub(crate) fn reconcile_stored(
         return StoredReconcile::Diverged;
     }
     let tail = stored.messages[local.len()..].to_vec();
-    let retry = match stored.last_outcome {
-        Some(
-            ConversationOutcome::Cancelled
-            | ConversationOutcome::Interrupted
-            | ConversationOutcome::Failed,
-        ) if !has_retry => stored
-            .retry
-            .clone()
-            .filter(|(prompt, _)| !prompt.is_empty()),
-        _ => None,
-    };
+    let retry =
+        match stored.last_outcome {
+            Some(
+                SessionOutcome::Cancelled | SessionOutcome::Interrupted | SessionOutcome::Failed,
+            ) if !has_retry => stored
+                .retry
+                .clone()
+                .filter(|(prompt, _)| !prompt.is_empty()),
+            _ => None,
+        };
     if tail.is_empty() && retry.is_none() {
         return StoredReconcile::Nothing;
     }
@@ -96,7 +95,7 @@ mod tests {
 
     fn stored(
         messages: Vec<ChatMessage>,
-        last_outcome: Option<ConversationOutcome>,
+        last_outcome: Option<SessionOutcome>,
         retry: Option<(Vec<ChatMessage>, bool)>,
     ) -> StoredConversation {
         StoredConversation {
@@ -120,7 +119,7 @@ mod tests {
         let decided = reconcile_stored(
             &earlier(),
             false,
-            &stored(kept, Some(ConversationOutcome::Completed), None),
+            &stored(kept, Some(SessionOutcome::Completed), None),
         );
 
         assert_eq!(
@@ -140,20 +139,20 @@ mod tests {
         let cases = [
             // A running turn is the live observer's.
             (
-                Some(ConversationOutcome::Running),
+                Some(SessionOutcome::Running),
                 false,
                 StoredReconcile::Nothing,
             ),
             // Nothing new and nothing to replay.
             (
-                Some(ConversationOutcome::Completed),
+                Some(SessionOutcome::Completed),
                 false,
                 StoredReconcile::Nothing,
             ),
             (None, false, StoredReconcile::Nothing),
             // An interrupted, cancelled, or failed turn is offered once.
             (
-                Some(ConversationOutcome::Interrupted),
+                Some(SessionOutcome::Interrupted),
                 false,
                 StoredReconcile::Adopt {
                     tail: Vec::new(),
@@ -161,7 +160,7 @@ mod tests {
                 },
             ),
             (
-                Some(ConversationOutcome::Cancelled),
+                Some(SessionOutcome::Cancelled),
                 false,
                 StoredReconcile::Adopt {
                     tail: Vec::new(),
@@ -169,7 +168,7 @@ mod tests {
                 },
             ),
             (
-                Some(ConversationOutcome::Failed),
+                Some(SessionOutcome::Failed),
                 false,
                 StoredReconcile::Adopt {
                     tail: Vec::new(),
@@ -178,7 +177,7 @@ mod tests {
             ),
             // The tab already offers it.
             (
-                Some(ConversationOutcome::Interrupted),
+                Some(SessionOutcome::Interrupted),
                 true,
                 StoredReconcile::Nothing,
             ),
@@ -203,7 +202,7 @@ mod tests {
                 reconcile_stored(
                     &earlier(),
                     false,
-                    &stored(kept, Some(ConversationOutcome::Completed), None)
+                    &stored(kept, Some(SessionOutcome::Completed), None)
                 ),
                 StoredReconcile::Diverged
             );
@@ -219,7 +218,7 @@ mod tests {
         let decided = reconcile_stored(
             &earlier(),
             false,
-            &stored(through_the_wire, Some(ConversationOutcome::Completed), None),
+            &stored(through_the_wire, Some(SessionOutcome::Completed), None),
         );
 
         assert!(

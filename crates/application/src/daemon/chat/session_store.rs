@@ -12,9 +12,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use koteli_protocol::{
-    ChatFailedTurn, ChatMessage, ChatRole, ConversationGetResult, ConversationListResult,
-    ConversationOutcome, ConversationSummary, ConversationUnreadable, ReasoningEffort,
-    UnattendedMode,
+    ChatFailedTurn, ChatMessage, ChatRole, ReasoningEffort, SessionListResult,
+    SessionMessagesResult, SessionOutcome, SessionSummary, SessionUnreadable, UnattendedMode,
 };
 use koteli_shared::context::ContextManifest;
 use serde::{Deserialize, Serialize};
@@ -72,7 +71,7 @@ pub(crate) struct SessionRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_manifest: Option<ContextManifest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_outcome: Option<ConversationOutcome>,
+    pub last_outcome: Option<SessionOutcome>,
     /// The turn a retry replays: a failed one, or the running one, so a
     /// cancel or a daemon stop leaves it replayable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -132,20 +131,16 @@ impl SessionRecord {
     pub fn retry_available(&self) -> bool {
         matches!(
             self.last_outcome,
-            Some(
-                ConversationOutcome::Failed
-                    | ConversationOutcome::Cancelled
-                    | ConversationOutcome::Interrupted
-            )
+            Some(SessionOutcome::Failed | SessionOutcome::Cancelled | SessionOutcome::Interrupted)
         ) && self
             .failed_turn
             .as_ref()
             .is_some_and(|turn| turn.retry_allowed)
     }
 
-    pub fn summary(&self, size_bytes: u64) -> ConversationSummary {
-        ConversationSummary {
-            conversation_id: self.session_id.clone(),
+    pub fn summary(&self, size_bytes: u64) -> SessionSummary {
+        SessionSummary {
+            session_id: self.session_id.clone(),
             title: self.title.clone(),
             created_at: self.created_at.clone(),
             updated_at: self.updated_at.clone(),
@@ -215,7 +210,7 @@ pub(crate) struct TurnStart {
 pub(crate) struct TurnEnd {
     pub messages: Vec<ChatMessage>,
     pub failed_turn: Option<ChatFailedTurn>,
-    pub outcome: ConversationOutcome,
+    pub outcome: SessionOutcome,
     pub previous_manifest: Option<ContextManifest>,
 }
 
@@ -279,7 +274,7 @@ impl SessionStore {
     ) -> Result<NoticePlaced, SessionError> {
         self.locked(|directory| {
             let (mut record, _) = read(directory, id)?;
-            if record.last_outcome == Some(ConversationOutcome::Running) {
+            if record.last_outcome == Some(SessionOutcome::Running) {
                 self.queue().entry(id.to_owned()).or_default().push(notice);
                 return Ok(NoticePlaced::Queued);
             }
@@ -336,20 +331,20 @@ impl SessionStore {
         })
     }
 
-    pub fn list(&self) -> Result<ConversationListResult, SessionError> {
+    pub fn list(&self) -> Result<SessionListResult, SessionError> {
         self.locked(|directory| {
-            let mut listed = ConversationListResult::default();
+            let mut listed = SessionListResult::default();
             for (id, read) in read_all(directory) {
                 match read {
-                    Ok((record, size)) => listed.conversations.push(record.summary(size)),
-                    Err(error) => listed.unreadable.push(ConversationUnreadable {
-                        conversation_id: id,
+                    Ok((record, size)) => listed.sessions.push(record.summary(size)),
+                    Err(error) => listed.unreadable.push(SessionUnreadable {
+                        session_id: id,
                         reason: error.to_string(),
                     }),
                 }
             }
             listed
-                .conversations
+                .sessions
                 .sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
             Ok(listed)
         })
@@ -366,7 +361,7 @@ impl SessionStore {
         id: &str,
         offset: u64,
         limit: Option<u64>,
-    ) -> Result<ConversationGetResult, SessionError> {
+    ) -> Result<SessionMessagesResult, SessionError> {
         let (record, size) = self.load(id)?;
         let limit = limit
             .unwrap_or(koteli_protocol::CONVERSATION_PAGE_MAX)
@@ -377,7 +372,7 @@ impl SessionStore {
         let end = start
             .saturating_add(usize::try_from(limit).unwrap_or(usize::MAX))
             .min(record.messages.len());
-        Ok(ConversationGetResult {
+        Ok(SessionMessagesResult {
             summary: record.summary(size),
             messages: record.messages[start..end].to_vec(),
             offset: len_u64(start),
@@ -452,7 +447,7 @@ impl SessionStore {
             record.model_profile = start.model_profile.or(record.model_profile);
             record.reasoning_effort = start.reasoning_effort.or(record.reasoning_effort);
             record.unattended = start.unattended.or(record.unattended);
-            record.last_outcome = Some(ConversationOutcome::Running);
+            record.last_outcome = Some(SessionOutcome::Running);
             record.failed_turn = Some(start.pending);
             if let Some(turn_id) = start.turn_id {
                 record.turns.push(TurnMark {
@@ -579,18 +574,14 @@ impl SessionStore {
 
     /// Settle a turn that never reached its end (an interrupt) as
     /// `outcome`, keeping its replay; a turn that already ended is left.
-    pub fn settle_running(
-        &self,
-        id: &str,
-        outcome: ConversationOutcome,
-    ) -> Result<(), SessionError> {
+    pub fn settle_running(&self, id: &str, outcome: SessionOutcome) -> Result<(), SessionError> {
         self.locked(|directory| {
             let (mut record, _) = match read(directory, id) {
                 Ok(read) => read,
                 Err(SessionError::NotFound(_)) => return Ok(()),
                 Err(error) => return Err(error),
             };
-            if record.last_outcome != Some(ConversationOutcome::Running) {
+            if record.last_outcome != Some(SessionOutcome::Running) {
                 return Ok(());
             }
             record.last_outcome = Some(outcome);
@@ -666,10 +657,10 @@ impl TurnRecorder {
 fn recover(directory: &Path) {
     for (id, read) in read_all(directory) {
         let Ok((mut record, _)) = read else { continue };
-        if record.last_outcome != Some(ConversationOutcome::Running) {
+        if record.last_outcome != Some(SessionOutcome::Running) {
             continue;
         }
-        record.last_outcome = Some(ConversationOutcome::Interrupted);
+        record.last_outcome = Some(SessionOutcome::Interrupted);
         if let Err(error) = write(directory, &mut record) {
             warn!(session = %id, %error, "could not mark an interrupted turn");
         }
@@ -916,9 +907,9 @@ mod tests {
         store
             .list()
             .unwrap()
-            .conversations
+            .sessions
             .into_iter()
-            .map(|summary| summary.conversation_id)
+            .map(|summary| summary.session_id)
             .collect()
     }
 
@@ -1090,7 +1081,7 @@ mod tests {
 
         assert_eq!(record.revision, 3);
         assert_eq!(record.messages.len(), 2);
-        assert_eq!(record.last_outcome, Some(ConversationOutcome::Interrupted));
+        assert_eq!(record.last_outcome, Some(SessionOutcome::Interrupted));
         assert!(record.retry_available());
         assert_eq!(record.profile.as_deref(), Some("coder"));
     }
@@ -1134,10 +1125,10 @@ mod tests {
 
         let listed = store.list().unwrap();
 
-        assert_eq!(listed.conversations.len(), 1);
-        assert_eq!(listed.conversations[0].conversation_id, kept.session_id);
+        assert_eq!(listed.sessions.len(), 1);
+        assert_eq!(listed.sessions[0].session_id, kept.session_id);
         assert_eq!(listed.unreadable.len(), 1);
-        assert_eq!(listed.unreadable[0].conversation_id, "c-future");
+        assert_eq!(listed.unreadable[0].session_id, "c-future");
         assert_eq!(
             std::fs::read(store.directory.join("c-future.json")).unwrap(),
             future
@@ -1176,7 +1167,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(running.messages, history);
-        assert_eq!(running.last_outcome, Some(ConversationOutcome::Running));
+        assert_eq!(running.last_outcome, Some(SessionOutcome::Running));
         assert_eq!(running.title.as_deref(), Some("first"));
         assert_eq!(running.profile.as_deref(), Some("coder"));
         assert!(!running.retry_available(), "a running turn is not a retry");
@@ -1190,7 +1181,7 @@ mod tests {
                 TurnEnd {
                     messages: finished.clone(),
                     failed_turn: None,
-                    outcome: ConversationOutcome::Completed,
+                    outcome: SessionOutcome::Completed,
                     previous_manifest: None,
                 },
             )
@@ -1198,7 +1189,7 @@ mod tests {
 
         let (ended, _) = store.load("c1").unwrap();
         assert_eq!(ended.messages, finished);
-        assert_eq!(ended.last_outcome, Some(ConversationOutcome::Completed));
+        assert_eq!(ended.last_outcome, Some(SessionOutcome::Completed));
         assert!(ended.failed_turn.is_none());
         assert!(ended.revision > running.revision);
     }
@@ -1248,7 +1239,7 @@ mod tests {
             let turn = vec![ChatMessage::user("first"), ChatMessage::assistant("done")];
             if interrupted {
                 store
-                    .settle_running("c1", ConversationOutcome::Cancelled)
+                    .settle_running("c1", SessionOutcome::Cancelled)
                     .unwrap();
             } else {
                 store
@@ -1257,7 +1248,7 @@ mod tests {
                         TurnEnd {
                             messages: turn.clone(),
                             failed_turn: None,
-                            outcome: ConversationOutcome::Completed,
+                            outcome: SessionOutcome::Completed,
                             previous_manifest: None,
                         },
                     )
@@ -1313,10 +1304,10 @@ mod tests {
     #[test]
     fn an_unfinished_turn_settles_with_its_replay() {
         let cases = [
-            (true, false, ConversationOutcome::Interrupted, true),
-            (true, true, ConversationOutcome::Interrupted, false),
-            (false, false, ConversationOutcome::Cancelled, true),
-            (false, true, ConversationOutcome::Cancelled, false),
+            (true, false, SessionOutcome::Interrupted, true),
+            (true, true, SessionOutcome::Interrupted, false),
+            (false, false, SessionOutcome::Cancelled, true),
+            (false, true, SessionOutcome::Cancelled, false),
         ];
         for (restart, tool_ran, expected, retryable) in cases {
             let (_dir, store) = store();
@@ -1331,7 +1322,7 @@ mod tests {
                 SessionStore::new(store.directory.clone())
             } else {
                 store
-                    .settle_running("c1", ConversationOutcome::Cancelled)
+                    .settle_running("c1", SessionOutcome::Cancelled)
                     .unwrap();
                 store.clone()
             };
@@ -1356,18 +1347,18 @@ mod tests {
                 TurnEnd {
                     messages: vec![ChatMessage::user("now")],
                     failed_turn: None,
-                    outcome: ConversationOutcome::Completed,
+                    outcome: SessionOutcome::Completed,
                     previous_manifest: None,
                 },
             )
             .unwrap();
         store
-            .settle_running("c1", ConversationOutcome::Cancelled)
+            .settle_running("c1", SessionOutcome::Cancelled)
             .unwrap();
         let reopened = SessionStore::new(store.directory.clone());
         assert_eq!(
             reopened.load("c1").unwrap().0.last_outcome,
-            Some(ConversationOutcome::Completed)
+            Some(SessionOutcome::Completed)
         );
     }
 
@@ -1418,7 +1409,7 @@ mod tests {
                     TurnEnd {
                         messages: messages.clone(),
                         failed_turn: None,
-                        outcome: ConversationOutcome::Completed,
+                        outcome: SessionOutcome::Completed,
                         previous_manifest: None,
                     },
                 )

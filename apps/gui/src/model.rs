@@ -345,7 +345,7 @@ impl Thread {
     }
 
     /// A conversation the daemon lists, loaded when opened.
-    fn listed(summary: &koteli_protocol::ConversationSummary) -> Self {
+    fn listed(summary: &koteli_protocol::SessionSummary) -> Self {
         let title = summary.title.as_deref().unwrap_or("Untitled session");
         Self {
             stored: true,
@@ -353,13 +353,13 @@ impl Thread {
             awaiting: summary.awaiting.clone(),
             unattended: summary.unattended,
             updated_at: Some(summary.updated_at.clone()).filter(|at| !at.is_empty()),
-            ..Self::new(summary.conversation_id.clone(), title, None)
+            ..Self::new(summary.session_id.clone(), title, None)
         }
     }
 
     /// Show a stored conversation: its text, and its tool calls as settled
     /// cards with their results.
-    fn load(&mut self, stored: koteli_protocol::ConversationGetResult) {
+    fn load(&mut self, stored: koteli_protocol::SessionMessagesResult) {
         self.items = transcript_items(&stored.messages);
         self.history = stored.messages;
         self.failed_turn = stored
@@ -480,13 +480,13 @@ impl Thread {
         }
         Effect::SendToConversation {
             thread_id: self.id.clone(),
-            params: Box::new(koteli_protocol::ConversationSendParams {
-                conversation_id: self.id.clone(),
+            params: Box::new(koteli_protocol::SessionSendParams {
+                session_id: self.id.clone(),
                 root: ".".into(),
                 messages,
                 profile: self.profile.clone(),
                 unattended: self.unattended_next.take(),
-                ..koteli_protocol::ConversationSendParams::default()
+                ..koteli_protocol::SessionSendParams::default()
             }),
         }
     }
@@ -860,11 +860,11 @@ pub enum Action {
     Steer(SteerRequest),
     SteerFinished(Result<(), String>),
     /// The daemon's conversations, newest first (ADR-0015).
-    ConversationsLoaded(Result<koteli_protocol::ConversationListResult, String>),
+    ConversationsLoaded(Result<koteli_protocol::SessionListResult, String>),
     /// One stored conversation, read for the thread that opened it.
     ConversationLoaded {
         thread_id: ThreadId,
-        result: Result<Box<koteli_protocol::ConversationGetResult>, String>,
+        result: Result<Box<koteli_protocol::SessionMessagesResult>, String>,
     },
 }
 
@@ -927,7 +927,7 @@ pub enum Effect {
     /// Run a turn on a stored conversation with only its new messages.
     SendToConversation {
         thread_id: ThreadId,
-        params: Box<koteli_protocol::ConversationSendParams>,
+        params: Box<koteli_protocol::SessionSendParams>,
     },
     /// Show a turn another client runs on the thread's conversation.
     FollowTurn {
@@ -1533,19 +1533,19 @@ fn reduce_action(model: &mut GuiModel, action: Action) -> Vec<Effect> {
             let mut rest = Vec::new();
             for thread in std::mem::take(&mut model.threads) {
                 let listed_here = listed
-                    .conversations
+                    .sessions
                     .iter()
-                    .any(|summary| summary.conversation_id == thread.id);
+                    .any(|summary| summary.session_id == thread.id);
                 if !thread.stored && !listed_here {
                     ordered.push(thread);
                 } else {
                     rest.push(thread);
                 }
             }
-            for summary in &listed.conversations {
+            for summary in &listed.sessions {
                 let mut thread = match rest
                     .iter()
-                    .position(|thread| thread.id == summary.conversation_id)
+                    .position(|thread| thread.id == summary.session_id)
                 {
                     Some(index) => rest.remove(index),
                     None => Thread::listed(summary),
@@ -1575,7 +1575,7 @@ fn reduce_action(model: &mut GuiModel, action: Action) -> Vec<Effect> {
             match result {
                 Ok(stored) => {
                     let running = stored.summary.last_outcome
-                        == Some(koteli_protocol::ConversationOutcome::Running);
+                        == Some(koteli_protocol::SessionOutcome::Running);
                     thread.load(*stored);
                     if running && !thread.is_busy() {
                         thread.turn = TurnPhase::Starting;
@@ -3893,14 +3893,14 @@ mod tests {
         assert!(split_text_blocks("").is_empty());
     }
 
-    fn summary(id: &str, awaiting: Option<&str>) -> koteli_protocol::ConversationSummary {
-        koteli_protocol::ConversationSummary {
-            conversation_id: id.into(),
+    fn summary(id: &str, awaiting: Option<&str>) -> koteli_protocol::SessionSummary {
+        koteli_protocol::SessionSummary {
+            session_id: id.into(),
             title: Some(format!("{id} title")),
             created_at: String::new(),
             updated_at: String::new(),
             message_count: 4,
-            last_outcome: Some(koteli_protocol::ConversationOutcome::Completed),
+            last_outcome: Some(koteli_protocol::SessionOutcome::Completed),
             retry_available: false,
             unattended: None,
             size_bytes: 0,
@@ -4015,11 +4015,11 @@ mod tests {
         );
     }
 
-    fn listed(model: &mut GuiModel, summaries: Vec<koteli_protocol::ConversationSummary>) {
+    fn listed(model: &mut GuiModel, summaries: Vec<koteli_protocol::SessionSummary>) {
         reduce(
             model,
-            Action::ConversationsLoaded(Ok(koteli_protocol::ConversationListResult {
-                conversations: summaries,
+            Action::ConversationsLoaded(Ok(koteli_protocol::SessionListResult {
+                sessions: summaries,
                 unreadable: Vec::new(),
             })),
         );
@@ -4029,8 +4029,8 @@ mod tests {
     /// result, and the answer.
     fn stored(
         id: &str,
-        outcome: koteli_protocol::ConversationOutcome,
-    ) -> Box<koteli_protocol::ConversationGetResult> {
+        outcome: koteli_protocol::SessionOutcome,
+    ) -> Box<koteli_protocol::SessionMessagesResult> {
         let mut call = ChatMessage::assistant("");
         call.tool_calls = vec![koteli_protocol::ToolCall {
             id: "call-1".into(),
@@ -4042,7 +4042,7 @@ mod tests {
         result.tool_call_id = Some("call-1".into());
         let mut summary = summary(id, None);
         summary.last_outcome = Some(outcome);
-        Box::new(koteli_protocol::ConversationGetResult {
+        Box::new(koteli_protocol::SessionMessagesResult {
             summary,
             messages: vec![
                 ChatMessage::user("first"),
@@ -4062,7 +4062,7 @@ mod tests {
             model,
             Action::ConversationLoaded {
                 thread_id: id.into(),
-                result: Ok(stored(id, koteli_protocol::ConversationOutcome::Completed)),
+                result: Ok(stored(id, koteli_protocol::SessionOutcome::Completed)),
             },
         );
     }
@@ -4090,10 +4090,7 @@ mod tests {
             &mut model,
             Action::ConversationLoaded {
                 thread_id: "c1".into(),
-                result: Ok(stored(
-                    "c1",
-                    koteli_protocol::ConversationOutcome::Completed,
-                )),
+                result: Ok(stored("c1", koteli_protocol::SessionOutcome::Completed)),
             },
         );
         let c1 = model.thread("c1").unwrap();
@@ -4122,7 +4119,7 @@ mod tests {
             panic!("a stored conversation sends, got {effects:?}");
         };
         assert_eq!(thread_id, "c1");
-        assert_eq!(params.conversation_id, "c1");
+        assert_eq!(params.session_id, "c1");
         assert_eq!(params.messages.len(), 1, "the daemon holds the history");
         assert_eq!(params.messages[0].content, "next");
     }
@@ -4517,7 +4514,7 @@ mod tests {
             &mut model,
             Action::ConversationLoaded {
                 thread_id: "c1".into(),
-                result: Ok(stored("c1", koteli_protocol::ConversationOutcome::Running)),
+                result: Ok(stored("c1", koteli_protocol::SessionOutcome::Running)),
             },
         );
 

@@ -7,11 +7,13 @@
 //! `session_id` and `run_id`.
 //!
 //! WHY a translation and not a second set of types: for one migration
-//! release the daemon answers both spellings and a client falls back to the
-//! old one against an older daemon. Today's Rust types keep the old wire
-//! shape, so each `session.*` request is the old method's request with its
-//! keys renamed, and its answer the old answer renamed back. The old names
-//! and this module go once that release is out
+//! release the daemon answers both spellings and a client speaks the old one
+//! to an older daemon. A session's own types (`SessionSummary`,
+//! `SessionSendParams`, …) speak the `session.*` shape; a run's types
+//! (`ChatSession*`, `ChatAgent*`) still speak the old one until the old
+//! names go. [`request_is_session_shaped`] and [`result_is_session_shaped`]
+//! say which, per method, so each side renames only what its types do not
+//! already say. The old names and this module go once that release is out
 //! (`docs/migrations/2026-12-session-namespace.md`).
 //!
 //! The renames are by explicit path, never recursive: messages and provider
@@ -64,6 +66,30 @@ pub const fn is_session_method(method: RpcMethod) -> bool {
             | RpcMethod::SessionUndo
             | RpcMethod::SessionImport
     )
+}
+
+/// Whether the Rust type of `legacy`'s request speaks the `session.*`
+/// shape (a session's own types) rather than the old one (a run's types).
+pub const fn request_is_session_shaped(legacy: RpcMethod) -> bool {
+    matches!(
+        legacy,
+        RpcMethod::ConversationCreate
+            | RpcMethod::ConversationList
+            | RpcMethod::ConversationGet
+            | RpcMethod::ConversationSend
+            | RpcMethod::ConversationCompact
+            | RpcMethod::ConversationRename
+            | RpcMethod::ConversationDelete
+            | RpcMethod::ConversationPermissions
+    )
+}
+
+/// Whether the Rust type of `legacy`'s answer speaks the `session.*` shape.
+///
+/// WHY not [`request_is_session_shaped`]: `conversation.send` takes a
+/// session's params but answers with a started run, a run's type.
+pub const fn result_is_session_shaped(legacy: RpcMethod) -> bool {
+    request_is_session_shaped(legacy) && !matches!(legacy, RpcMethod::ConversationSend)
 }
 
 /// Whether `method` addresses a run, and so takes `run_id` — or a
@@ -259,8 +285,8 @@ mod tests {
 
     use super::*;
     use crate::{
-        ChatAgentConfirmParams, ChatAgentUndoParams, ChatConfirmationAction,
-        ConversationListResult, ConversationSummary,
+        ChatAgentConfirmParams, ChatAgentUndoParams, ChatConfirmationAction, SessionListResult,
+        SessionSummary,
     };
 
     const LEGACY: [RpcMethod; 16] = [
@@ -399,9 +425,9 @@ mod tests {
         );
     }
 
-    fn summary() -> ConversationSummary {
-        ConversationSummary {
-            conversation_id: "s1".into(),
+    fn summary() -> SessionSummary {
+        SessionSummary {
+            session_id: "s1".into(),
             title: Some("t".into()),
             created_at: String::new(),
             updated_at: String::new(),
@@ -415,26 +441,29 @@ mod tests {
         }
     }
 
-    /// A list names `sessions`, each by `session_id`, and decodes back into
-    /// today's type unchanged.
+    /// A list's type speaks the session shape; its legacy shape names
+    /// `conversations`, each by `conversation_id`, and comes back unchanged.
     #[test]
-    fn a_list_names_sessions_and_decodes_back() {
-        let listed = ConversationListResult {
-            conversations: vec![summary()],
-            unreadable: vec![crate::ConversationUnreadable {
-                conversation_id: "bad".into(),
+    fn a_list_speaks_sessions_and_its_legacy_shape_round_trips() {
+        let listed = SessionListResult {
+            sessions: vec![summary()],
+            unreadable: vec![crate::SessionUnreadable {
+                session_id: "bad".into(),
                 reason: "damaged".into(),
             }],
         };
-        let legacy = serde_json::to_value(&listed).unwrap();
+        let current = serde_json::to_value(&listed).unwrap();
 
-        let current = result_from_legacy(RpcMethod::ConversationList, legacy.clone());
+        let legacy = result_to_legacy(RpcMethod::ConversationList, current.clone());
 
+        assert!(result_is_session_shaped(RpcMethod::ConversationList));
         assert_eq!(current["sessions"][0]["session_id"], "s1");
-        assert_eq!(current["unreadable"][0]["session_id"], "bad");
-        assert!(current.get("conversations").is_none());
-        let back: ConversationListResult =
-            serde_json::from_value(result_to_legacy(RpcMethod::ConversationList, current)).unwrap();
+        assert_eq!(legacy["conversations"][0]["conversation_id"], "s1");
+        assert_eq!(legacy["unreadable"][0]["conversation_id"], "bad");
+        assert!(legacy.get("sessions").is_none());
+        let back: SessionListResult =
+            serde_json::from_value(result_from_legacy(RpcMethod::ConversationList, legacy))
+                .unwrap();
         assert_eq!(back, listed);
     }
 
@@ -442,20 +471,51 @@ mod tests {
     /// touched, whatever keys it holds.
     #[test]
     fn a_page_renames_its_summary_and_leaves_messages_alone() {
-        let legacy = json!({
+        let current = json!({
             "summary": serde_json::to_value(summary()).unwrap(),
             "messages": [{"role": "user", "content": "x", "conversation_id": "kept"}],
             "offset": 0
         });
 
-        let current = result_from_legacy(RpcMethod::ConversationGet, legacy.clone());
+        let legacy = result_to_legacy(RpcMethod::ConversationGet, current.clone());
 
-        assert_eq!(current["summary"]["session_id"], "s1");
-        assert_eq!(current["messages"][0]["conversation_id"], "kept");
+        assert_eq!(legacy["summary"]["conversation_id"], "s1");
+        assert_eq!(legacy["messages"][0]["conversation_id"], "kept");
         assert_eq!(
-            result_to_legacy(RpcMethod::ConversationGet, current),
-            legacy
+            result_from_legacy(RpcMethod::ConversationGet, legacy),
+            current
         );
+    }
+
+    /// A session's methods speak the session shape both ways, except a
+    /// send's answer (a started run); a run's methods speak the old shape.
+    #[test]
+    fn each_method_says_which_shape_its_types_speak() {
+        for legacy in LEGACY {
+            let session_family = matches!(
+                session_method(legacy),
+                Some(
+                    RpcMethod::SessionCreate
+                        | RpcMethod::SessionList
+                        | RpcMethod::SessionMessages
+                        | RpcMethod::SessionSend
+                        | RpcMethod::SessionCompact
+                        | RpcMethod::SessionRename
+                        | RpcMethod::SessionDelete
+                        | RpcMethod::SessionPermissions
+                )
+            );
+            assert_eq!(
+                request_is_session_shaped(legacy),
+                session_family,
+                "{legacy}"
+            );
+            assert_eq!(
+                result_is_session_shaped(legacy),
+                session_family && legacy != RpcMethod::ConversationSend,
+                "{legacy}"
+            );
+        }
     }
 
     /// A run's state names the session and the run apart.

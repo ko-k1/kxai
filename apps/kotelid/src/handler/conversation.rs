@@ -2,9 +2,8 @@
 
 use koteli_application::daemon::{ChatService, SessionError};
 use koteli_protocol::{
-    ConversationCreateParams, ConversationGetParams, ConversationIdParams,
-    ConversationPermissionsParams, ConversationRenameParams, ConversationSendParams,
-    ProtocolErrorCode, RequestEnvelope, ResponseEnvelope,
+    ProtocolErrorCode, RequestEnvelope, ResponseEnvelope, SessionCreateParams, SessionIdParams,
+    SessionMessagesParams, SessionPermissionsParams, SessionRenameParams, SessionSendParams,
 };
 
 use super::chat::session_error_response;
@@ -13,7 +12,7 @@ use super::response::{parse_params_or_reply, serialized_response};
 pub(super) async fn create(request: &RequestEnvelope, service: &ChatService) -> ResponseEnvelope {
     // WHY lenient: every field is optional, so `null` params create one too.
     let params = if request.params.is_null() {
-        ConversationCreateParams::default()
+        SessionCreateParams::default()
     } else {
         match parse_params_or_reply(request) {
             Ok(params) => params,
@@ -34,7 +33,7 @@ pub(super) async fn list(request: &RequestEnvelope, service: &ChatService) -> Re
 }
 
 pub(super) async fn get(request: &RequestEnvelope, service: &ChatService) -> ResponseEnvelope {
-    let params: ConversationGetParams = match parse_params_or_reply(request) {
+    let params: SessionMessagesParams = match parse_params_or_reply(request) {
         Ok(params) => params,
         Err(reply) => return *reply,
     };
@@ -49,7 +48,7 @@ pub(super) async fn send(
     service: &ChatService,
     client: &str,
 ) -> ResponseEnvelope {
-    let params: ConversationSendParams = match parse_params_or_reply(request) {
+    let params: SessionSendParams = match parse_params_or_reply(request) {
         Ok(params) => params,
         Err(reply) => return *reply,
     };
@@ -60,7 +59,7 @@ pub(super) async fn send(
 }
 
 pub(super) async fn rename(request: &RequestEnvelope, service: &ChatService) -> ResponseEnvelope {
-    let params: ConversationRenameParams = match parse_params_or_reply(request) {
+    let params: SessionRenameParams = match parse_params_or_reply(request) {
         Ok(params) => params,
         Err(reply) => return *reply,
     };
@@ -74,7 +73,7 @@ pub(super) async fn permissions(
     request: &RequestEnvelope,
     service: &ChatService,
 ) -> ResponseEnvelope {
-    let params: ConversationPermissionsParams = match parse_params_or_reply(request) {
+    let params: SessionPermissionsParams = match parse_params_or_reply(request) {
         Ok(params) => params,
         Err(reply) => return *reply,
     };
@@ -85,7 +84,7 @@ pub(super) async fn permissions(
 }
 
 pub(super) async fn compact(request: &RequestEnvelope, service: &ChatService) -> ResponseEnvelope {
-    let params: koteli_protocol::ConversationCompactParams = match parse_params_or_reply(request) {
+    let params: koteli_protocol::SessionCompactParams = match parse_params_or_reply(request) {
         Ok(params) => params,
         Err(reply) => return *reply,
     };
@@ -96,11 +95,11 @@ pub(super) async fn compact(request: &RequestEnvelope, service: &ChatService) ->
 }
 
 pub(super) async fn delete(request: &RequestEnvelope, service: &ChatService) -> ResponseEnvelope {
-    let params: ConversationIdParams = match parse_params_or_reply(request) {
+    let params: SessionIdParams = match parse_params_or_reply(request) {
         Ok(params) => params,
         Err(reply) => return *reply,
     };
-    match service.delete_conversation(params.conversation_id).await {
+    match service.delete_conversation(params.session_id).await {
         Ok(deleted) => serialized_response(request.id, deleted),
         Err(error) => conversation_error_response(request.id, &error),
     }
@@ -131,8 +130,8 @@ pub(super) fn conversation_error_response(
 #[cfg(test)]
 mod tests {
     use koteli_protocol::{
-        ChatSessionStartResult, ConversationDeletedResult, ConversationGetResult,
-        ConversationListResult, ConversationSummary, RpcMethod,
+        ChatSessionStartResult, RpcMethod, SessionDeletedResult, SessionListResult,
+        SessionMessagesResult, SessionSummary,
     };
     use serde_json::json;
 
@@ -162,15 +161,15 @@ mod tests {
     async fn every_conversation_method_is_served_over_the_wire() {
         let (project, _runtime, application) = test_support::daemon().await;
 
-        let created: ConversationSummary =
+        let created: SessionSummary =
             result(call(&application, RpcMethod::ConversationCreate, json!(null)).await);
-        let id = created.conversation_id.clone();
+        let id = created.session_id.clone();
         let started: ChatSessionStartResult = result(
             call(
                 &application,
                 RpcMethod::ConversationSend,
                 json!({
-                    "conversation_id": id,
+                    "session_id": id,
                     "root": project.path(),
                     "messages": [{"role": "user", "content": "over the wire"}],
                 }),
@@ -183,64 +182,61 @@ mod tests {
             .attach_session(&started.session_id, 0, output)
             .await
             .unwrap();
-        let renamed: ConversationSummary = result(
+        let renamed: SessionSummary = result(
             call(
                 &application,
                 RpcMethod::ConversationRename,
-                json!({"conversation_id": id, "title": "Wire"}),
+                json!({"session_id": id, "title": "Wire"}),
             )
             .await,
         );
-        let permitted: ConversationSummary = result(
+        let permitted: SessionSummary = result(
             call(
                 &application,
                 RpcMethod::ConversationPermissions,
-                json!({"conversation_id": id, "destructive_allowed": true}),
+                json!({"session_id": id, "destructive_allowed": true}),
             )
             .await,
         );
-        let listed: ConversationListResult =
+        let listed: SessionListResult =
             result(call(&application, RpcMethod::ConversationList, json!(null)).await);
-        let page: ConversationGetResult = result(
+        let page: SessionMessagesResult = result(
             call(
                 &application,
                 RpcMethod::ConversationGet,
-                json!({"conversation_id": id, "offset": 1, "limit": 1}),
+                json!({"session_id": id, "offset": 1, "limit": 1}),
             )
             .await,
         );
         // One turn is nothing to compact; a stale count is refused.
-        let compacted: koteli_protocol::ConversationCompactResult = result(
+        let compacted: koteli_protocol::SessionCompactResult = result(
             call(
                 &application,
                 RpcMethod::ConversationCompact,
-                json!({"conversation_id": id, "expected_message_count": 2}),
+                json!({"session_id": id, "expected_message_count": 2}),
             )
             .await,
         );
         let stale = call(
             &application,
             RpcMethod::ConversationCompact,
-            json!({"conversation_id": id, "expected_message_count": 9}),
+            json!({"session_id": id, "expected_message_count": 9}),
         )
         .await;
-        let deleted: ConversationDeletedResult = result(
+        let deleted: SessionDeletedResult = result(
             call(
                 &application,
                 RpcMethod::ConversationDelete,
-                json!({"conversation_id": id}),
+                json!({"session_id": id}),
             )
             .await,
         );
 
         assert_eq!(renamed.title.as_deref(), Some("Wire"));
         assert!(permitted.destructive_allowed);
-        assert_eq!(listed.conversations.len(), 1);
-        assert!(
-            listed.conversations[0].destructive_allowed,
-            "the list shows it"
-        );
-        assert_eq!(listed.conversations[0].message_count, 2);
+        assert_eq!(listed.sessions.len(), 1);
+        assert!(listed.sessions[0].destructive_allowed, "the list shows it");
+        assert_eq!(listed.sessions[0].message_count, 2);
         assert_eq!(page.offset, 1);
         assert_eq!(page.messages.len(), 1);
         assert_eq!(compacted.removed_messages, 0);
@@ -257,7 +253,7 @@ mod tests {
             &application,
             RpcMethod::ConversationSend,
             json!({
-                "conversation_id": "never-created",
+                "session_id": "never-created",
                 "root": project.path(),
                 "messages": [{"role": "user", "content": "hi"}],
             }),
@@ -266,20 +262,20 @@ mod tests {
         let escaping = call(
             &application,
             RpcMethod::ConversationGet,
-            json!({"conversation_id": "../x"}),
+            json!({"session_id": "../x"}),
         )
         .await;
         let missing = call(
             &application,
             RpcMethod::ConversationDelete,
-            json!({"conversation_id": "never-created"}),
+            json!({"session_id": "never-created"}),
         )
         .await;
 
         let unknown_permissions = call(
             &application,
             RpcMethod::ConversationPermissions,
-            json!({"conversation_id": "never-created", "destructive_allowed": false}),
+            json!({"session_id": "never-created", "destructive_allowed": false}),
         )
         .await;
         assert_eq!(
@@ -294,6 +290,6 @@ mod tests {
         );
         assert_eq!(escaping.error_code, Some(ProtocolErrorCode::InvalidRequest));
         // Deleting nothing is not an error: the conversation is gone either way.
-        assert!(!result::<ConversationDeletedResult>(missing).deleted);
+        assert!(!result::<SessionDeletedResult>(missing).deleted);
     }
 }

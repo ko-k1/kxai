@@ -451,7 +451,7 @@ impl App {
         };
         self.chat
             .daemon_conversations
-            .retain(|summary| Uuid::parse_str(&summary.conversation_id).ok() != Some(session_id));
+            .retain(|summary| Uuid::parse_str(&summary.session_id).ok() != Some(session_id));
         let local = self
             .session
             .store
@@ -528,7 +528,7 @@ impl App {
     pub(super) fn finish_session_rename(&mut self, session_id: Uuid, title: &str) {
         let mut found = false;
         for summary in &mut self.chat.daemon_conversations {
-            if Uuid::parse_str(&summary.conversation_id).ok() == Some(session_id) {
+            if Uuid::parse_str(&summary.session_id).ok() == Some(session_id) {
                 summary.title = Some(title.to_owned());
                 found = true;
             }

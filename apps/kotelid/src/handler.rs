@@ -313,6 +313,11 @@ async fn serve_request(
         Ok(method) if koteli_protocol::session_wire::is_session_method(method) => {
             session::respond(method, request, state, writer, client).await
         }
+        // WHY here: these names' handlers now take the `session.*` shape,
+        // so the old shape is renamed in and out around them.
+        Ok(method) if koteli_protocol::session_wire::request_is_session_shaped(method) => {
+            session::respond_legacy(method, request, state, client).await
+        }
         Ok(
             method @ (RpcMethod::ClientTokenIssue
             | RpcMethod::ClientTokenList

@@ -12,8 +12,7 @@ use koteli_core::chat::{
 use koteli_core::tool::{ChatMessage, ToolDef};
 use koteli_protocol::{
     CHAT_AGENT_PURPOSE, ChatAgentStartParams, ChatSessionCancelledResult, ChatSessionDelta,
-    ChatSessionStatus, ConversationGetParams, ConversationSendParams, DaemonEndpoint,
-    ProtocolErrorCode,
+    ChatSessionStatus, DaemonEndpoint, ProtocolErrorCode, SessionMessagesParams, SessionSendParams,
 };
 use koteli_shared::error::{LLMError, ProviderErrorKind};
 use tokio::sync::{mpsc, oneshot};
@@ -220,8 +219,8 @@ async fn start_turn(
     if params.retry.is_none()
         && daemon_holds(client, &params.conversation_id, &params.history).await
     {
-        let send = ConversationSendParams {
-            conversation_id: params.conversation_id.clone(),
+        let send = SessionSendParams {
+            session_id: params.conversation_id.clone(),
             root: params.root.clone(),
             messages: params.messages.clone(),
             retry: false,
@@ -233,7 +232,7 @@ async fn start_turn(
             interactive_input: params.interactive_input,
             unattended: params.unattended,
         };
-        match client.conversation_send(send).await {
+        match client.session_send(send).await {
             Err(ClientError::Daemon {
                 code: Some(ProtocolErrorCode::MethodNotFound),
                 ..
@@ -256,8 +255,8 @@ async fn daemon_holds(
     };
     let len = u64::try_from(history.len()).unwrap_or(u64::MAX);
     let page = client
-        .conversation_get(ConversationGetParams {
-            conversation_id: conversation_id.to_owned(),
+        .session_messages(SessionMessagesParams {
+            session_id: conversation_id.to_owned(),
             offset: len - 1,
             limit: Some(1),
         })
@@ -944,9 +943,9 @@ mod tests {
                             continue;
                         }
                     };
-                    let page = koteli_protocol::ConversationGetResult {
-                        summary: koteli_protocol::ConversationSummary {
-                            conversation_id: "conversation-1".into(),
+                    let page = koteli_protocol::SessionMessagesResult {
+                        summary: koteli_protocol::SessionSummary {
+                            session_id: "conversation-1".into(),
                             title: None,
                             created_at: String::new(),
                             updated_at: String::new(),

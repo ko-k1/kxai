@@ -5,7 +5,7 @@
 use std::io::Write;
 
 use clap::{Args, Subcommand};
-use koteli_protocol::{ConversationListResult, ConversationOutcome};
+use koteli_protocol::{SessionListResult, SessionOutcome};
 
 use crate::error::{CliError, CliResult};
 use crate::gateway::{ConversationGateway, DaemonGateway};
@@ -58,7 +58,7 @@ pub async fn handle_session(
 }
 
 fn print_sessions(
-    listed: &ConversationListResult,
+    listed: &SessionListResult,
     output_format: OutputFormat,
     called_as: CalledAs,
     output: &mut impl Write,
@@ -66,17 +66,16 @@ fn print_sessions(
     match output_format {
         // One object per line, as `audit --json` prints its records.
         OutputFormat::Json => {
-            for summary in &listed.conversations {
+            for summary in &listed.sessions {
                 let mut line = serde_json::to_value(summary).map_err(CliError::internal)?;
-                // WHY renamed here: the summary type keeps its wire name
-                // until the Rust names move (S3d); this output says
-                // `session_id`, and the old command name keeps
-                // `conversation_id`.
-                if called_as == CalledAs::Session
+                // WHY renamed for the old name only: the summary says
+                // `session_id`, and a script on `koteli-cli conversation`
+                // still reads the `conversation_id` it always read.
+                if called_as == CalledAs::OldName
                     && let Some(object) = line.as_object_mut()
-                    && let Some(id) = object.remove("conversation_id")
+                    && let Some(id) = object.remove("session_id")
                 {
-                    object.insert("session_id".into(), id);
+                    object.insert("conversation_id".into(), id);
                 }
                 serde_json::to_writer(&mut *output, &line).map_err(CliError::internal)?;
                 writeln!(output).map_err(CliError::internal)?;
@@ -84,10 +83,10 @@ fn print_sessions(
         }
         OutputFormat::Text => {
             writeln!(output, "Sessions:").map_err(CliError::internal)?;
-            if listed.conversations.is_empty() {
+            if listed.sessions.is_empty() {
                 writeln!(output, "  (none)").map_err(CliError::internal)?;
             }
-            for summary in &listed.conversations {
+            for summary in &listed.sessions {
                 let state = match (&summary.awaiting, summary.last_outcome) {
                     (Some(prompt), _) => format!("awaiting you: {prompt}"),
                     (None, Some(outcome)) => outcome_label(outcome).to_owned(),
@@ -108,7 +107,7 @@ fn print_sessions(
                 writeln!(
                     output,
                     "  {}  {}  ({} messages, {state}{retry}{unattended})",
-                    summary.conversation_id,
+                    summary.session_id,
                     summary.title.as_deref().unwrap_or("(untitled)"),
                     summary.message_count,
                 )
@@ -121,31 +120,31 @@ fn print_sessions(
     for unreadable in &listed.unreadable {
         eprintln!(
             "unreadable session {}: {}",
-            unreadable.conversation_id, unreadable.reason
+            unreadable.session_id, unreadable.reason
         );
     }
     Ok(())
 }
 
-fn outcome_label(outcome: ConversationOutcome) -> &'static str {
+fn outcome_label(outcome: SessionOutcome) -> &'static str {
     match outcome {
-        ConversationOutcome::Running => "running",
-        ConversationOutcome::Completed => "completed",
-        ConversationOutcome::Failed => "failed",
-        ConversationOutcome::Cancelled => "cancelled",
-        ConversationOutcome::Interrupted => "interrupted",
+        SessionOutcome::Running => "running",
+        SessionOutcome::Completed => "completed",
+        SessionOutcome::Failed => "failed",
+        SessionOutcome::Cancelled => "cancelled",
+        SessionOutcome::Interrupted => "interrupted",
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use koteli_protocol::ConversationSummary;
+    use koteli_protocol::SessionSummary;
 
     use super::*;
 
-    fn summary(id: &str, outcome: Option<ConversationOutcome>) -> ConversationSummary {
-        ConversationSummary {
-            conversation_id: id.into(),
+    fn summary(id: &str, outcome: Option<SessionOutcome>) -> SessionSummary {
+        SessionSummary {
+            session_id: id.into(),
             title: Some(format!("{id} title")),
             created_at: String::new(),
             updated_at: String::new(),
@@ -159,15 +158,15 @@ mod tests {
         }
     }
 
-    fn listed() -> ConversationListResult {
-        let mut waiting = summary("c2", Some(ConversationOutcome::Running));
+    fn listed() -> SessionListResult {
+        let mut waiting = summary("c2", Some(SessionOutcome::Running));
         waiting.awaiting = Some("write_file".into());
-        let mut interrupted = summary("c3", Some(ConversationOutcome::Interrupted));
+        let mut interrupted = summary("c3", Some(SessionOutcome::Interrupted));
         interrupted.retry_available = true;
         interrupted.unattended = Some(koteli_protocol::UnattendedMode::Automate);
-        ConversationListResult {
-            conversations: vec![
-                summary("c1", Some(ConversationOutcome::Completed)),
+        SessionListResult {
+            sessions: vec![
+                summary("c1", Some(SessionOutcome::Completed)),
                 waiting,
                 interrupted,
             ],
@@ -223,7 +222,7 @@ mod tests {
     #[test]
     fn an_empty_list_says_so() {
         let mut text = Vec::new();
-        let empty = ConversationListResult::default();
+        let empty = SessionListResult::default();
         print_sessions(&empty, OutputFormat::Text, CalledAs::Session, &mut text).unwrap();
         assert!(String::from_utf8(text).unwrap().contains("(none)"));
     }

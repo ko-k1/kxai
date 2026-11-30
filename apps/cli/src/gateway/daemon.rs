@@ -184,11 +184,11 @@ impl ChatAgentGateway for DaemonChatGateway {
 
 #[async_trait]
 impl super::ConversationGateway for DaemonChatGateway {
-    async fn list_conversations(&self) -> CliResult<koteli_protocol::ConversationListResult> {
+    async fn list_conversations(&self) -> CliResult<koteli_protocol::SessionListResult> {
         self.client
             .lock()
             .await
-            .conversation_list()
+            .session_list()
             .await
             .map_err(map_request_error)
     }
@@ -196,23 +196,23 @@ impl super::ConversationGateway for DaemonChatGateway {
     async fn read_conversation(
         &self,
         conversation_id: &str,
-    ) -> CliResult<koteli_protocol::ConversationGetResult> {
+    ) -> CliResult<koteli_protocol::SessionMessagesResult> {
         self.client
             .lock()
             .await
-            .conversation_read_all(conversation_id)
+            .session_read_all(conversation_id)
             .await
             .map_err(map_request_error)
     }
 
     async fn send_to_conversation(
         &self,
-        params: koteli_protocol::ConversationSendParams,
+        params: koteli_protocol::SessionSendParams,
     ) -> CliResult<ChatSessionStartResult> {
         self.client
             .lock()
             .await
-            .conversation_send(params)
+            .session_send(params)
             .await
             .map_err(map_request_error)
     }

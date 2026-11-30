@@ -323,7 +323,7 @@ pub struct ChatAgentStartParams {
     #[serde(default)]
     pub interactive_input: bool,
     /// Sets the conversation's unattended mode from this turn on, as
-    /// [`crate::ConversationSendParams::unattended`] does; absent, the stored
+    /// [`crate::SessionSendParams::unattended`] does; absent, the stored
     /// choice, then the daemon's default.
     ///
     /// WHY here too: a client's first turn imports its conversation through

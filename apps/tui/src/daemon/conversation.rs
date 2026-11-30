@@ -18,7 +18,7 @@ pub(crate) async fn read_stored_conversation(
     let mut client = DaemonClient::connect_endpoint(endpoint)
         .await
         .map_err(|error| error.to_string())?;
-    let read = match client.conversation_read_all(&conversation_id).await {
+    let read = match client.session_read_all(&conversation_id).await {
         Ok(read) => read,
         Err(ClientError::Daemon {
             code: Some(ProtocolErrorCode::MethodNotFound | ProtocolErrorCode::NotFound),
@@ -53,12 +53,12 @@ pub(crate) async fn read_stored_conversation(
 /// daemon without `conversation.list`.
 pub(crate) async fn list_daemon_conversations(
     endpoint: DaemonEndpoint,
-) -> Result<Option<Vec<koteli_protocol::ConversationSummary>>, String> {
+) -> Result<Option<Vec<koteli_protocol::SessionSummary>>, String> {
     let mut client = DaemonClient::connect_endpoint(endpoint)
         .await
         .map_err(|error| error.to_string())?;
-    match client.conversation_list().await {
-        Ok(listed) => Ok(Some(listed.conversations)),
+    match client.session_list().await {
+        Ok(listed) => Ok(Some(listed.sessions)),
         Err(ClientError::Daemon {
             code: Some(ProtocolErrorCode::MethodNotFound),
             ..
@@ -91,11 +91,11 @@ pub(crate) async fn edit_daemon_conversation(
         .map_err(|error| error.to_string())?;
     let edited = match edit {
         ConversationEdit::Rename(title) => client
-            .conversation_rename(&conversation_id, &title)
+            .session_rename(&conversation_id, &title)
             .await
             .map(|_| true),
         ConversationEdit::Delete => client
-            .conversation_delete(&conversation_id)
+            .session_delete(&conversation_id)
             .await
             .map(|result| result.deleted),
     };
@@ -124,13 +124,11 @@ pub(crate) async fn session_permissions(
         .await
         .map_err(|error| error.to_string())?;
     let summary = if revoke {
-        client
-            .conversation_permissions(&conversation_id, false)
-            .await
+        client.session_permissions(&conversation_id, false).await
     } else {
         client
-            .conversation_get(koteli_protocol::ConversationGetParams {
-                conversation_id: conversation_id.clone(),
+            .session_messages(koteli_protocol::SessionMessagesParams {
+                session_id: conversation_id.clone(),
                 offset: 0,
                 limit: Some(0),
             })
@@ -155,8 +153,8 @@ pub(crate) async fn session_permissions(
 mod tests {
     use koteli_protocol::frame as transport;
     use koteli_protocol::{
-        ChatFailedTurn, ChatMessage, ConversationGetParams, ConversationGetResult,
-        ConversationOutcome, ConversationSummary, RequestEnvelope, ResponseEnvelope, RpcMethod,
+        ChatFailedTurn, ChatMessage, RequestEnvelope, ResponseEnvelope, RpcMethod,
+        SessionMessagesParams, SessionMessagesResult, SessionOutcome, SessionSummary,
     };
     use tokio::net::{TcpListener, TcpStream};
 
@@ -178,9 +176,9 @@ mod tests {
             .unwrap();
     }
 
-    fn summary(count: u64, outcome: ConversationOutcome) -> ConversationSummary {
-        ConversationSummary {
-            conversation_id: "c1".into(),
+    fn summary(count: u64, outcome: SessionOutcome) -> SessionSummary {
+        SessionSummary {
+            session_id: "c1".into(),
             title: None,
             created_at: String::new(),
             updated_at: String::new(),
@@ -205,10 +203,17 @@ mod tests {
             };
             let request: RequestEnvelope = serde_json::from_value(frame).unwrap();
             assert_eq!(request.method, RpcMethod::ConversationGet.as_str());
-            let params: ConversationGetParams = serde_json::from_value(request.params).unwrap();
+            // WHY translated: this daemon predates `session.*`, so it is
+            // asked by the old name, in the old shape.
+            let (_, current) = koteli_protocol::session_wire::request_from_legacy(
+                RpcMethod::ConversationGet,
+                request.params,
+            )
+            .unwrap();
+            let params: SessionMessagesParams = serde_json::from_value(current).unwrap();
             let end = (params.offset + 2).min(total);
-            let page = ConversationGetResult {
-                summary: summary(total, ConversationOutcome::Interrupted),
+            let page = SessionMessagesResult {
+                summary: summary(total, SessionOutcome::Interrupted),
                 messages: (params.offset..end)
                     .map(|n| ChatMessage::user(n.to_string()))
                     .collect(),
@@ -242,7 +247,7 @@ mod tests {
 
         let contents: Vec<_> = stored.messages.iter().map(|m| m.content.as_str()).collect();
         assert_eq!(contents, ["0", "1", "2", "3", "4"]);
-        assert_eq!(stored.last_outcome, Some(ConversationOutcome::Interrupted));
+        assert_eq!(stored.last_outcome, Some(SessionOutcome::Interrupted));
         let (prompt, allowed) = stored.retry.unwrap();
         assert_eq!(prompt[0].content, "again");
         assert!(allowed);

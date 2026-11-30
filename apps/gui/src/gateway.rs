@@ -106,20 +106,18 @@ pub trait DaemonGateway: Send + Sync {
     async fn steer_agent(&self, agent_id: &AgentId, steer: AgentSteer) -> Result<(), ClientError>;
 
     /// The conversations the daemon keeps for its project (ADR-0015).
-    async fn list_conversations(
-        &self,
-    ) -> Result<koteli_protocol::ConversationListResult, ClientError>;
+    async fn list_conversations(&self) -> Result<koteli_protocol::SessionListResult, ClientError>;
 
     /// One stored conversation, whole.
     async fn read_conversation(
         &self,
         conversation_id: &str,
-    ) -> Result<koteli_protocol::ConversationGetResult, ClientError>;
+    ) -> Result<koteli_protocol::SessionMessagesResult, ClientError>;
 
     /// Run a turn on a stored conversation with only its new messages.
     async fn send_to_conversation(
         &self,
-        params: koteli_protocol::ConversationSendParams,
+        params: koteli_protocol::SessionSendParams,
     ) -> Result<ChatSessionStartResult, ClientError>;
 
     /// The newest agent turn of a conversation, and the cursor to follow it
@@ -292,28 +290,26 @@ impl DaemonGateway for ClientDaemonGateway {
         }
     }
 
-    async fn list_conversations(
-        &self,
-    ) -> Result<koteli_protocol::ConversationListResult, ClientError> {
-        self.client.lock().await.conversation_list().await
+    async fn list_conversations(&self) -> Result<koteli_protocol::SessionListResult, ClientError> {
+        self.client.lock().await.session_list().await
     }
 
     async fn read_conversation(
         &self,
         conversation_id: &str,
-    ) -> Result<koteli_protocol::ConversationGetResult, ClientError> {
+    ) -> Result<koteli_protocol::SessionMessagesResult, ClientError> {
         self.client
             .lock()
             .await
-            .conversation_read_all(conversation_id)
+            .session_read_all(conversation_id)
             .await
     }
 
     async fn send_to_conversation(
         &self,
-        params: koteli_protocol::ConversationSendParams,
+        params: koteli_protocol::SessionSendParams,
     ) -> Result<ChatSessionStartResult, ClientError> {
-        self.client.lock().await.conversation_send(params).await
+        self.client.lock().await.session_send(params).await
     }
 
     async fn latest_turn(

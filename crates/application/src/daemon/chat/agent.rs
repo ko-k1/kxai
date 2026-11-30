@@ -431,9 +431,9 @@ pub(super) async fn run_turn(
     // turn end and reads the conversation must find this turn in it.
     if let Some(recorder) = &recorder {
         let outcome = if outcome.is_ok() {
-            koteli_protocol::ConversationOutcome::Completed
+            koteli_protocol::SessionOutcome::Completed
         } else {
-            koteli_protocol::ConversationOutcome::Failed
+            koteli_protocol::SessionOutcome::Failed
         };
         recorder
             .finish(TurnEnd {

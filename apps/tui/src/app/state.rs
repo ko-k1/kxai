@@ -90,7 +90,7 @@ pub struct ChatWorkspaceState {
     /// What to tell the user once the terminal is restored after a quit.
     pub(super) quit_notice: Option<String>,
     /// The daemon's conversations as it last listed them (ADR-0015).
-    pub(super) daemon_conversations: Vec<koteli_protocol::ConversationSummary>,
+    pub(super) daemon_conversations: Vec<koteli_protocol::SessionSummary>,
     pub(super) pending_daemon_list: Option<chat::PendingDaemonList>,
     pub(super) pending_daemon_open: Option<chat::PendingDaemonOpen>,
     /// A rename or delete the daemon applies before this TUI does.

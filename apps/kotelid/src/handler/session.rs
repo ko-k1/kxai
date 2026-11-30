@@ -1,12 +1,15 @@
-//! TCP adaptation for `session.*`: each is answered by the method it
-//! replaces, its request and answer renamed (`koteli_protocol::session_wire`).
+//! TCP adaptation for `session.*` and the names it replaced: both are
+//! answered by one handler, renaming only what its Rust types do not already
+//! say (`koteli_protocol::session_wire`). A session's own types speak
+//! `session.*`; a run's types speak the old shape until the old names go.
 
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 
 use koteli_application::daemon::DaemonApplication;
 use koteli_protocol::session_wire::{
-    addresses_a_run, request_to_legacy, result_from_legacy, session_method,
+    addresses_a_run, request_from_legacy, request_is_session_shaped, request_to_legacy,
+    result_from_legacy, result_is_session_shaped, result_to_legacy, session_method,
 };
 use koteli_protocol::{ProtocolErrorCode, RequestEnvelope, ResponseEnvelope, RpcMethod};
 use serde_json::Value;
@@ -36,21 +39,52 @@ pub(super) async fn respond(
             Err(error) => return session_error_response(request.id, error),
         }
     }
-    let Some((legacy, legacy_params)) = request_to_legacy(method, params) else {
+    let Some((legacy, legacy_params)) = request_to_legacy(method, params.clone()) else {
         return invalid(request, "is not a session request");
     };
     let mut forwarded = request.clone();
     forwarded.method = legacy.to_string();
-    forwarded.params = legacy_params;
+    // WHY the request as sent for a session's own method: its handler's
+    // type speaks the `session.*` shape already.
+    forwarded.params = if request_is_session_shaped(legacy) {
+        params
+    } else {
+        legacy_params
+    };
     let mut response = if legacy == RpcMethod::ChatSessionAttach {
         chat::attach_session(&forwarded, state.chat(), writer, true).await
     } else {
         dispatch::dispatch(&forwarded, state, client).await
     };
-    response.result = response
-        .result
-        .take()
-        .map(|result| result_from_legacy(legacy, result));
+    if !result_is_session_shaped(legacy) {
+        response.result = response
+            .result
+            .take()
+            .map(|result| result_from_legacy(legacy, result));
+    }
+    response
+}
+
+/// Answer `legacy`, a name `session.*` replaced whose handler's types
+/// speak the `session.*` shape: its request is renamed in, and its answer
+/// back out, so a client of that name reads what it always read.
+pub(super) async fn respond_legacy(
+    legacy: RpcMethod,
+    request: &RequestEnvelope,
+    state: &DaemonApplication,
+    client: &str,
+) -> ResponseEnvelope {
+    let mut forwarded = request.clone();
+    if let Some((_, params)) = request_from_legacy(legacy, request.params.clone()) {
+        forwarded.params = params;
+    }
+    let mut response = dispatch::dispatch(&forwarded, state, client).await;
+    if result_is_session_shaped(legacy) {
+        response.result = response
+            .result
+            .take()
+            .map(|result| result_to_legacy(legacy, result));
+    }
     response
 }
 

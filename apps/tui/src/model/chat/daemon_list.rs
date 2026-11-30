@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
-use koteli_protocol::ConversationSummary;
+use koteli_protocol::SessionSummary;
 use uuid::Uuid;
 
 use crate::session::SessionInfo;
@@ -21,11 +21,11 @@ pub(crate) const DAEMON_AGENT: &str = "daemon";
 /// is left out; the daemon's own list still has it.
 pub(crate) fn merge_daemon_conversations(
     local: &[SessionInfo],
-    daemon: &[ConversationSummary],
+    daemon: &[SessionSummary],
 ) -> Vec<SessionInfo> {
     let mut merged = local.to_vec();
     for summary in daemon {
-        let Ok(id) = Uuid::parse_str(&summary.conversation_id) else {
+        let Ok(id) = Uuid::parse_str(&summary.session_id) else {
             continue;
         };
         if local.iter().any(|session| session.id == id) {
@@ -57,31 +57,31 @@ pub(crate) fn merge_daemon_conversations(
 }
 
 /// The prompt each daemon conversation waits on, by id.
-pub(crate) fn awaiting_by_id(daemon: &[ConversationSummary]) -> HashMap<Uuid, String> {
+pub(crate) fn awaiting_by_id(daemon: &[SessionSummary]) -> HashMap<Uuid, String> {
     daemon
         .iter()
         .filter_map(|summary| {
-            let id = Uuid::parse_str(&summary.conversation_id).ok()?;
+            let id = Uuid::parse_str(&summary.session_id).ok()?;
             Some((id, summary.awaiting.clone()?))
         })
         .collect()
 }
 
 /// Whether `id` is a conversation only the daemon has.
-pub(crate) fn daemon_only(local: &[SessionInfo], daemon: &[ConversationSummary], id: Uuid) -> bool {
+pub(crate) fn daemon_only(local: &[SessionInfo], daemon: &[SessionSummary], id: Uuid) -> bool {
     !local.iter().any(|session| session.id == id)
         && daemon
             .iter()
-            .any(|summary| Uuid::parse_str(&summary.conversation_id).ok() == Some(id))
+            .any(|summary| Uuid::parse_str(&summary.session_id).ok() == Some(id))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn summary(id: &str, awaiting: Option<&str>) -> ConversationSummary {
-        ConversationSummary {
-            conversation_id: id.into(),
+    fn summary(id: &str, awaiting: Option<&str>) -> SessionSummary {
+        SessionSummary {
+            session_id: id.into(),
             title: Some(format!("{id} title")),
             created_at: "2026-11-24T01:00:00+00:00".into(),
             updated_at: "2026-11-24T02:00:00+00:00".into(),

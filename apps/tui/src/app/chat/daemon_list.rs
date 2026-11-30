@@ -24,7 +24,7 @@ pub(in crate::app) struct PendingPermissions {
 
 pub(in crate::app) struct PendingDaemonList {
     rx: tokio::sync::oneshot::Receiver<
-        Result<Option<Vec<koteli_protocol::ConversationSummary>>, String>,
+        Result<Option<Vec<koteli_protocol::SessionSummary>>, String>,
     >,
     _task: OwnedTask,
 }
@@ -110,7 +110,7 @@ impl App {
             .chat
             .daemon_conversations
             .iter()
-            .any(|summary| Uuid::parse_str(&summary.conversation_id).ok() == Some(id));
+            .any(|summary| Uuid::parse_str(&summary.session_id).ok() == Some(id));
         let Some(endpoint) = self.connection.chat_daemon_endpoint.current() else {
             if listed {
                 self.notify_focused_chat("Cannot change it: not connected to the daemon.");
@@ -290,7 +290,7 @@ impl App {
             .chat
             .daemon_conversations
             .iter()
-            .find(|summary| Uuid::parse_str(&summary.conversation_id).ok() == Some(id))
+            .find(|summary| Uuid::parse_str(&summary.session_id).ok() == Some(id))
             .and_then(|summary| summary.title.clone())
             .unwrap_or_default();
         let agent = self
@@ -334,14 +334,14 @@ mod tests {
 
     use super::*;
 
-    fn summary(id: Uuid) -> koteli_protocol::ConversationSummary {
-        koteli_protocol::ConversationSummary {
-            conversation_id: id.to_string(),
+    fn summary(id: Uuid) -> koteli_protocol::SessionSummary {
+        koteli_protocol::SessionSummary {
+            session_id: id.to_string(),
             title: Some("started in koteli-cli".into()),
             created_at: String::new(),
             updated_at: String::new(),
             message_count: 2,
-            last_outcome: Some(koteli_protocol::ConversationOutcome::Completed),
+            last_outcome: Some(koteli_protocol::SessionOutcome::Completed),
             retry_available: false,
             unattended: None,
             size_bytes: 0,
@@ -370,7 +370,7 @@ mod tests {
                 serde_json::json!({"conversations": [summary(id)]})
             } else {
                 assert_eq!(request.method, RpcMethod::ConversationGet.as_str());
-                serde_json::to_value(koteli_protocol::ConversationGetResult {
+                serde_json::to_value(koteli_protocol::SessionMessagesResult {
                     summary: summary(id),
                     messages: vec![
                         koteli_protocol::ChatMessage::user("first"),
