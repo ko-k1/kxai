@@ -130,7 +130,7 @@ home directory: `~/.koteli` is the user level, so it is never a project root.
 | `port` | `42137` |
 | `http_port` | `42138` |
 | `workers` | `5` |
-| `llm_provider` | `mock` (deterministic offline backend) |
+| the daemon's model | `--llm-provider`/`--llm-model`, else the model chosen last, else `mock` (deterministic offline backend) |
 | `repository_mode` | `project` |
 | `repo_path` | `.` (resolved against the daemon project root) |
 | `auto_compact` | `true` |
@@ -148,11 +148,12 @@ repository.
 
 Every field is optional:
 
+The model is not chosen here: `koteli-cli login` and `/models` choose it
+([logging in](#logging-in-to-a-provider), [choosing a model](#choosing-a-model)).
+`llm_provider`, `llm_model`, `llm_api_key`, and `llm_base_url` are refused
+with the way to move them (I-082 S10, [migration](../migrations/2026-12-models-leave-koteli-toml.md)).
+
 ```toml
-# llm_provider = "mock"
-# llm_api_key = "sk-..."
-# llm_model = "provider-model"
-# llm_base_url = "https://provider.example/v1"
 # llm_temperature = 0.7
 # context_window = 200000
 
@@ -295,7 +296,6 @@ The accepted top-level fields are exactly:
 
 ```text
 port, http_port, workers, repository_mode, repo_path,
-llm_provider, llm_api_key, llm_model, llm_base_url,
 llm_temperature, context_window, auto_compact, auto_compact_threshold, default_agent,
 sandbox, agent_shell, agent_sandbox, image, command_tool, orchestration,
 allow_destructive, validation, tester, consistency, router, scheduler, node, firecracker, events, prices, telemetry, sessions, conversations, remote
@@ -470,8 +470,8 @@ state.
 
 Agent profiles may select a provider/model, context window, prompt, and tool
 permissions. A profile that names no provider, itself or in `[default]`, runs
-on the daemon's own model: the `llm_provider` of `koteli.toml` or
-`--llm-provider` with its key, and that model, base URL, and temperature for
+on the daemon's own model: `--llm-provider`, else the model chosen last
+(I-082 S10), with its key, and that model, base URL, and temperature for
 whichever of them the profile leaves unset. The seeded `agents.toml` declares
 its roles (`build`, `planner`, `architect`, `code-reviewer`: prompts and
 tools) that way, with providers only as commented examples, so a fresh install
@@ -690,13 +690,15 @@ each shutdown step has a deadline. The running daemon's pid is recorded in
 For the selected provider, credentials are resolved in this order:
 
 1. explicit `--llm-api-key`;
-2. `llm_api_key` in `~/.koteli/koteli.toml`;
-3. provider-specific environment names such as `ANTHROPIC_API_KEY`;
-4. `KOTELI_LLM_API_KEY`;
-5. the provider's login in `~/.koteli/credentials.json` (below).
+2. provider-specific environment names such as `ANTHROPIC_API_KEY`;
+3. `KOTELI_LLM_API_KEY`;
+4. the provider's login in `~/.koteli/credentials.json` (below).
 
 Empty values are ignored. A base URL resolves the same way: `--llm-base-url`,
-then `llm_base_url`, then the login's base URL, then the provider preset's. `mock` needs no key. If a configured real provider
+then the login's base URL, then the provider preset's. With no
+`--llm-provider`, the daemon starts on the model chosen last
+(`~/.koteli/runtime/model.json`, [choosing a model](#choosing-a-model)), its
+key and base URL resolved the same way. `mock` needs no key. If a configured real provider
 is missing a key or has invalid startup settings, the daemon remains available
 for status and reports a typed provider readiness error; provider-backed work
 fails explicitly rather than silently using another backend.

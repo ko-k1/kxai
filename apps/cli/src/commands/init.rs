@@ -111,12 +111,22 @@ mod tests {
     #[test]
     fn cli_uses_the_application_config_precedence_without_a_second_resolver() {
         let root = tempfile::tempdir().unwrap();
+        // WHY a scratch home: the resolver reads (and seeds) `~/.koteli`, and
+        // a developer's own file must neither break nor be written by a test.
+        let home = tempfile::tempdir().unwrap();
+        let saved = ["HOME", "USERPROFILE"].map(|name| (name, std::env::var_os(name)));
+        // SAFETY: no other test in this binary reads or sets the home
+        // variables, and they are restored before this test returns.
+        unsafe {
+            std::env::set_var("HOME", home.path());
+            std::env::set_var("USERPROFILE", home.path());
+        }
         let config_dir = root.path().join(".koteli");
         std::fs::create_dir_all(&config_dir).unwrap();
         // The runtime reads `~/.koteli` alone, so this file must not reach it.
         std::fs::write(
             config_dir.join("koteli.toml"),
-            "workers = 3\nllm_provider = \"openai\"\nllm_model = \"from-project\"\n",
+            "workers = 3\ndefault_agent = \"from-project\"\n",
         )
         .unwrap();
 
@@ -132,7 +142,16 @@ mod tests {
 
         assert_eq!(resolved.workers, 7);
         assert_eq!(resolved.llm_provider, "mock");
-        assert_ne!(resolved.llm_model.as_deref(), Some("from-project"));
+        assert_ne!(resolved.default_agent, "from-project");
+        for (name, value) in saved {
+            // SAFETY: as above.
+            unsafe {
+                match value {
+                    Some(value) => std::env::set_var(name, value),
+                    None => std::env::remove_var(name),
+                }
+            }
+        }
         assert_eq!(resolved.project_root, root.path());
     }
 

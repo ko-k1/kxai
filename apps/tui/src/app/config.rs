@@ -798,7 +798,7 @@ mod tests {
         let dir = test_dir("allow-broken");
         let toml_path = dir.join(config_dir::LOCAL_CONFIG_FILE);
         std::fs::create_dir_all(&dir).unwrap();
-        let broken = "llm_provider = \"openai\"\nthis is not toml\n";
+        let broken = "workers = 2\nthis is not toml\n";
         std::fs::write(&toml_path, broken).unwrap();
 
         let result = set_allow_destructive(&dir);

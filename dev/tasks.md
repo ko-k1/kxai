@@ -28,6 +28,11 @@ None.
 
 ### I-082 S6–S10: log in to a provider, pick any model
 
+#### T-345: I-082 S10 — models leave koteli.toml
+- **Status**: ✅ done | **Priority**: high | **Area**: application (file config, `refuse_moved_keys`, `apply_remembered_model`), infrastructure (seeded `koteli.toml`), cli (`config show`, hermetic tests), docs (configuration, migration guide)
+- **Desc**: the user's choice (2026-11-30): remove, not deprecate. `llm_provider`, `llm_model`, `llm_api_key`, `llm_base_url` are refused at both parse sites with the commands that replace them and the migration guide; with no `--llm-provider` the daemon starts on `~/.koteli/runtime/model.json` (key and base URL from the environment, then the login); the seeded file explains `/models`. Three tests that read the developer's own `~/.koteli` now use a scratch home.
+- **Acceptance passed** (2026-12-01): `cargo test -p koteli-cli --test end_to_end the_daemon_starts_on_the_model_chosen_last_and_refuses_old_model_keys` → `1 passed`: with no model flags, `status` names `stub`/`stub-large` and the fixture answers asked for `stub-large`; `llm_provider`/`llm_model` in the home file fail `config validate` with exit 2 naming `koteli-cli login` and the guide. Seen failing with the kept choice ignored (`the daemon does not run on the kept choice`) and with the refusal disabled (`the refusal does not say how to move the keys`).
+
 #### T-344: I-082 S8c — the GUI chooses any model
 - **Status**: ✅ done | **Priority**: high | **Area**: gui (`list_models` gateway, `LoadModels` effect, `/model` command and completion, thread `model`), docs (conversational agent)
 - **Desc**: the GUI asks for `model.list` at connect and on a bare `/model`; `/model <words>` suggests the `provider/model` ids holding every word (at most 30) and `/model default`; choosing sets the thread's (or the draft's) model, sent as `model` on `chat_agent.start` and `conversation.send`; refused under a running turn, as `/agent` is.

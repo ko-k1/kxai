@@ -2065,6 +2065,10 @@ Highlights since 0.1.0:
   drives; `Agent` was never constructed. Both are removed in a later release.
 
 ### Removed
+- **Breaking: the model keys of `koteli.toml` (I-082 S10)**: `llm_provider`, `llm_model`, `llm_api_key`,
+  and `llm_base_url` are refused with the way to move them; log in with `koteli-cli login` or `/login`,
+  pick a model with `/models` or `ask --model`, and the daemon starts on the model chosen last
+  ([migration](docs/migrations/2026-12-models-leave-koteli-toml.md)).
 - **The `MemoryLayer` memory trait**: `koteli_core::memory::MemoryLayer` and the old
   `MemoryStore` (`store`/`retrieve`/`contains`), an unimplemented prototype nothing called, are
   gone; `MemoryStore` now names the project memory's store (`record`/`list`).

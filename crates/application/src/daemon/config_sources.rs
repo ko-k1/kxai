@@ -278,12 +278,13 @@ fn read_table(path: &Path) -> Result<Option<toml::value::Table>, DaemonConfigErr
             });
         }
     };
-    toml::from_str(&contents)
-        .map(Some)
-        .map_err(|source| DaemonConfigError::Parse {
+    let table: toml::value::Table =
+        toml::from_str(&contents).map_err(|source| DaemonConfigError::Parse {
             path: path.to_path_buf(),
             source: Box::new(source),
-        })
+        })?;
+    super::config::refuse_moved_keys(path, &table)?;
+    Ok(Some(table))
 }
 
 #[cfg(test)]
@@ -337,7 +338,7 @@ mod tests {
     #[test]
     fn each_key_names_the_level_it_came_from_and_project_daemon_keys_do_not_apply() {
         let levels = Levels::new(
-            Some("llm_provider = \"openai\"\nworkers = 2"),
+            Some("default_agent = \"build\"\nworkers = 2"),
             Some("workers = 4"),
             None,
         );
@@ -345,8 +346,8 @@ mod tests {
         let layered = levels.load().unwrap();
 
         assert_eq!(layered.config.workers, Some(4));
-        assert_eq!(layered.config.llm_provider.as_deref(), Some("openai"));
-        assert_eq!(layered.sources["llm_provider"], ConfigLevel::Home);
+        assert_eq!(layered.config.default_agent.as_deref(), Some("build"));
+        assert_eq!(layered.sources["default_agent"], ConfigLevel::Home);
         assert_eq!(layered.sources["workers"], ConfigLevel::Project);
         assert_eq!(
             reasons(&layered),
@@ -471,14 +472,14 @@ mod tests {
     /// setting it does not know is blamed on it.
     #[test]
     fn without_a_project_only_the_home_file_is_read() {
-        let levels = Levels::new(Some("llm_provider = \"openai\"\nworkers = 4"), None, None);
+        let levels = Levels::new(Some("default_agent = \"build\"\nworkers = 4"), None, None);
 
         let layered = load_layered_in(Some(levels.home.path()), None).unwrap();
 
         assert_eq!(layered.files.len(), 1);
         assert_eq!(layered.files[0].level, ConfigLevel::Home);
         assert!(layered.files[0].exists);
-        assert_eq!(layered.config.llm_provider.as_deref(), Some("openai"));
+        assert_eq!(layered.config.default_agent.as_deref(), Some("build"));
         assert_eq!(layered.sources.get("workers"), Some(&ConfigLevel::Home));
         assert!(layered.ignored.is_empty());
 

@@ -219,6 +219,55 @@ fn a_logged_in_provider_answers_with_its_stored_key() {
     assert_eq!(again.code, Some(2), "a second logout succeeded\n{again}");
 }
 
+/// A daemon started with no model flags runs on the model chosen last, and
+/// a `koteli.toml` that still names the model is refused with the way to
+/// move it (I-082 S10).
+#[test]
+fn the_daemon_starts_on_the_model_chosen_last_and_refuses_old_model_keys() {
+    let scenario = Scenario::remembered_model(append_marker);
+
+    let status = scenario.cli(&["--output", "json", "status"], READ_DEADLINE);
+    assert_eq!(status.code, Some(0), "{status}");
+    assert!(
+        status.stdout.contains("\"stub\"") && status.stdout.contains("stub-large"),
+        "the daemon does not run on the kept choice: {}",
+        status.stdout
+    );
+
+    let run = ask(&scenario, "What does add do?");
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert!(
+        run.stdout
+            .contains(&format!("{ANSWER_PREFIX}What does add do?")),
+        "the kept model did not answer\n{run}"
+    );
+    assert_eq!(scenario.model.models_asked(), ["stub-large"]);
+
+    let home_file = scenario.home().join(".koteli/koteli.toml");
+    let mut contents = std::fs::read_to_string(&home_file).expect("seeded koteli.toml");
+    assert!(
+        !contents.contains("llm_provider"),
+        "the seeded file still names the model keys"
+    );
+    contents.push_str("llm_provider = \"kilo\"\nllm_model = \"x\"\n");
+    std::fs::write(&home_file, contents).expect("home koteli.toml");
+    let validate = scenario.cli(&["config", "validate"], READ_DEADLINE);
+    assert_eq!(validate.code, Some(2), "{validate}");
+    assert!(
+        validate.stderr.contains("llm_provider, llm_model")
+            && validate.stderr.contains("koteli-cli login")
+            && validate
+                .stderr
+                .contains("2026-12-models-leave-koteli-toml.md"),
+        "the refusal does not say how to move the keys\n{validate}"
+    );
+}
+
 /// A turn names any model a logged-in provider serves, and the next turn
 /// that names none runs on it too (I-082 S9).
 #[test]

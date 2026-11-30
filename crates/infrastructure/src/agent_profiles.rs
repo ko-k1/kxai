@@ -569,20 +569,10 @@ fn generate_template_in(koteli_dir: &std::path::Path) -> std::io::Result<()> {
 
     let template_path = koteli_dir.join(config_dir::CONFIG_FILE);
     if !template_path.exists() {
-        let contents = r#"# LLM provider: mock, openai, anthropic, gemini, deepseek, groq,
-#   lm-studio, ollama, openrouter, z-ai, 302-ai, opencode-proxy, opencode-zen
-# Defaults to the deterministic offline mock provider.
-# llm_provider = "mock"
-
-# API key — can also be set via {PROVIDER}_API_KEY or KOTELI_LLM_API_KEY.
-# LM Studio authentication is optional unless enabled in LM Studio settings.
-# llm_api_key = "sk-..."
-
-# Model override (providers with a preset default may omit it)
-# llm_model = "claude-sonnet-4-20250514"
-
-# Base URL override (provider-dependent default)
-# llm_base_url = "https://api.anthropic.com"
+        let contents = r#"# The model is not chosen here. Log in to a provider with
+# `koteli-cli login <provider>` (or /login in the TUI), then pick a model with
+# /models or `koteli-cli ask --model <provider>/<model>`; the daemon runs on the
+# last one picked, and on the offline mock provider until one is.
 
 # Optional temperature (omitted unless configured)
 # llm_temperature = 0.7
