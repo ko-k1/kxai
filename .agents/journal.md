@@ -696,3 +696,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-11-30 | task | S2 session.* wire: JSON renames over the old handlers, status feature instead of retry; live: TUI+CLI sent only new names, old conversation.list answered and logged | used: plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-11-30 | task | S3a: client words say session; /sessions picker with /conversations alias; live TUI and CLI checked | used: verify-change | helped: - | misled: - | changed: -
 - 2026-11-30 | task | S3b: koteli-cli session (conversation alias, stderr notice, old JSON) and [sessions] table (old read with warning); live-checked | used: verify-change | helped: - | misled: - | changed: -
+- 2026-11-30 | task | S3c: sessions/ store with one-time backup+move, schema 2 session_id; live with a real pre-S3c build | used: verify-change | helped: - | misled: - | changed: -
