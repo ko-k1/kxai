@@ -443,6 +443,7 @@ impl App {
             ("Ctrl N", "new session"),
             ("Ctrl T", "background tasks"),
             ("/agent", "switch the agent profile"),
+            ("/model", "choose the model (provider/model)"),
             ("/help", "show slash commands"),
         ];
         div()

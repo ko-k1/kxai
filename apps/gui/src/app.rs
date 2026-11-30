@@ -677,6 +677,18 @@ impl App {
                 })
                 .detach();
             }
+            Effect::LoadModels => {
+                cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                    let result = gateway
+                        .list_models()
+                        .await
+                        .map_err(|error| error.to_string());
+                    let _ = this.update(cx, |this, cx| {
+                        this.dispatch(Action::ModelsLoaded(result), cx);
+                    });
+                })
+                .detach();
+            }
             Effect::LoadConversation(thread_id) => {
                 cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                     let result = gateway
@@ -903,6 +915,7 @@ fn lost_connection(effect: Effect) -> Action {
         Effect::CancelTask(_) => Action::CancelFinished(Err(LOST.into())),
         Effect::RetryTask(_) => Action::RetryFinished(Err(LOST.into())),
         Effect::LoadConversations => Action::ConversationsLoaded(Err(LOST.into())),
+        Effect::LoadModels => Action::ModelsLoaded(Err(LOST.into())),
         Effect::LoadConversation(thread_id) => Action::ConversationLoaded {
             thread_id,
             result: Err(LOST.into()),

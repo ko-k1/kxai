@@ -28,6 +28,11 @@ None.
 
 ### I-082 S6–S10: log in to a provider, pick any model
 
+#### T-344: I-082 S8c — the GUI chooses any model
+- **Status**: ✅ done | **Priority**: high | **Area**: gui (`list_models` gateway, `LoadModels` effect, `/model` command and completion, thread `model`), docs (conversational agent)
+- **Desc**: the GUI asks for `model.list` at connect and on a bare `/model`; `/model <words>` suggests the `provider/model` ids holding every word (at most 30) and `/model default`; choosing sets the thread's (or the draft's) model, sent as `model` on `chat_agent.start` and `conversation.send`; refused under a running turn, as `/agent` is.
+- **Acceptance passed** (2026-12-01): `cargo test -p koteli-gui` → `80 passed`; `the_model_command_lists_completes_and_chooses_a_model` seen failing with the model left out of the turn (`left: None`). UNVERIFIED: the GUI window itself (not run on the user's display).
+
 #### T-343: I-082 S8b — log in from the TUI
 - **Status**: ✅ done | **Priority**: high | **Area**: application (`provider_login`: the login rules), cli (login uses them), tui (`/login` and `/logout` panes, `login_dir`), docs (interaction model, configuration)
 - **Desc**: `/login` lists the presets (marked when logged in) and another OpenAI-compatible server, filtered by typing; the form asks a preset's key (shown as `•`), a local server's base URL (default to edit), or a server's name, base URL, and optional key; a refused login stays open with the reason. `/logout` lists logins; `/logout <provider>` forgets one. The rules moved from the CLI to `koteli_application::provider_login`, shared by both. The TUI writes `~/.koteli` (none under `cfg(test)`) and notes that a remote daemon reads its own logins. The GUI picker is S8c.

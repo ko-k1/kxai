@@ -56,6 +56,10 @@ pub const SLASH_COMMANDS: &[SlashCommandSpec] = &[
         description: "Choose this session's agent profile",
     },
     SlashCommandSpec {
+        name: "/model",
+        description: "Choose this session's model (provider/model)",
+    },
+    SlashCommandSpec {
         name: "/new",
         description: "Start a new session",
     },
@@ -81,11 +85,16 @@ pub const SLASH_COMMANDS: &[SlashCommandSpec] = &[
     },
 ];
 
+/// How many models `/model` suggests at once.
+const MODEL_SUGGESTIONS: usize = 30;
+
 /// What a composer line asks for.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SlashCommand {
     Help,
     Agent(Option<String>),
+    /// `/model [provider/model|default]` (I-082 S8c).
+    Model(Option<String>),
     New,
     Tasks,
     Graph,
@@ -121,6 +130,9 @@ pub fn parse_slash_command(input: &str) -> Option<SlashCommand> {
     let command = match (name, rest.is_empty()) {
         ("/help", true) => SlashCommand::Help,
         ("/agent", _) => SlashCommand::Agent((!rest.is_empty()).then(|| rest.to_string())),
+        ("/model" | "/models", _) => {
+            SlashCommand::Model((!rest.is_empty()).then(|| rest.to_string()))
+        }
         ("/new", true) => SlashCommand::New,
         ("/tasks", true) => SlashCommand::Tasks,
         ("/graph", true) => SlashCommand::Graph,
@@ -289,6 +301,9 @@ pub struct Thread {
     /// Daemon agent profile for this thread's next turn; `None` is the
     /// daemon's default.
     pub profile: Option<String>,
+    /// `provider/model` answering this thread's turns (`/model`, I-082
+    /// S8c); `None` keeps the daemon's choice for the conversation.
+    pub model: Option<String>,
     /// Cumulative tokens the latest turn reported.
     pub tokens: u64,
     /// Latest context-window warning, in percent.
@@ -329,6 +344,7 @@ impl Thread {
             items: Vec::new(),
             turn: TurnPhase::Idle,
             profile,
+            model: None,
             tokens: 0,
             context_percent: None,
             history: Vec::new(),
@@ -463,7 +479,7 @@ impl Thread {
                 previous_manifest: self.previous_manifest.clone(),
                 profile: self.profile.clone(),
                 model_profile: None,
-                model: None,
+                model: self.model.clone(),
                 reasoning_effort: None,
                 system_prompt: None,
                 allow_destructive: false,
@@ -486,6 +502,7 @@ impl Thread {
                 root: ".".into(),
                 messages,
                 profile: self.profile.clone(),
+                model: self.model.clone(),
                 unattended: self.unattended_next.take(),
                 ..koteli_protocol::SessionSendParams::default()
             }),
@@ -862,6 +879,8 @@ pub enum Action {
     SteerFinished(Result<(), String>),
     /// The daemon's conversations, newest first (ADR-0015).
     ConversationsLoaded(Result<koteli_protocol::SessionListResult, String>),
+    /// The daemon's models, for `/model` (I-082 S8c).
+    ModelsLoaded(Result<koteli_protocol::ModelListResult, String>),
     /// One stored conversation, read for the thread that opened it.
     ConversationLoaded {
         thread_id: ThreadId,
@@ -938,6 +957,8 @@ pub enum Effect {
     /// Follow the conversation's newest turn, which was running when it
     /// was read.
     FollowLatest(ThreadId),
+    /// Ask for `model.list` (I-082 S8c).
+    LoadModels,
 }
 
 /// Where the task list's refresh stands.
@@ -976,6 +997,10 @@ pub struct GuiModel {
     pub agent_profiles: Vec<AgentProfileEntry>,
     /// The profile a new thread inherits, or the daemon's default.
     pub draft_profile: Option<String>,
+    /// The model `/model` chose before the first message (I-082 S8c).
+    pub draft_model: Option<String>,
+    /// Every `provider/model` the daemon's providers serve, in its order.
+    pub models: Vec<String>,
     /// The unattended mode a new thread's first turn sets.
     pub draft_unattended: Option<UnattendedMode>,
     /// Output from the last slash command, shown above the composer.
@@ -1014,6 +1039,8 @@ impl GuiModel {
             threads: Vec::new(),
             agent_profiles: Vec::new(),
             draft_profile: None,
+            draft_model: None,
+            models: Vec::new(),
             draft_unattended: None,
             composer_notice: None,
             events: VecDeque::with_capacity(EVENT_HISTORY_CAPACITY),
@@ -1333,6 +1360,36 @@ impl GuiModel {
             return Vec::new();
         }
         let trimmed = input.trim_start();
+        if let Some(rest) = trimmed
+            .strip_prefix("/model ")
+            .or_else(|| trimmed.strip_prefix("/models "))
+        {
+            // WHY every word, anywhere: a model is found by part of its
+            // name (`groq 70`), as in the TUI's `/models` pane.
+            let words: Vec<String> = rest.split_whitespace().map(str::to_lowercase).collect();
+            let reset = "default"
+                .starts_with(rest.trim())
+                .then(|| CommandSuggestion {
+                    input: "/model default".into(),
+                    description: "Go back to the daemon's model".into(),
+                });
+            return reset
+                .into_iter()
+                .chain(
+                    self.models
+                        .iter()
+                        .filter(|id| {
+                            let id = id.to_lowercase();
+                            words.iter().all(|word| id.contains(word.as_str()))
+                        })
+                        .take(MODEL_SUGGESTIONS)
+                        .map(|id| CommandSuggestion {
+                            input: format!("/model {id}"),
+                            description: String::new(),
+                        }),
+                )
+                .collect();
+        }
         if let Some(rest) = trimmed.strip_prefix("/agent ") {
             let prefix = rest.trim_start();
             if prefix.contains(char::is_whitespace) {
@@ -1521,7 +1578,7 @@ fn reduce_action(model: &mut GuiModel, action: Action) -> Vec<Effect> {
                 }
             }
             model.showing_manual_dialog = false;
-            vec![Effect::LoadConversations]
+            vec![Effect::LoadConversations, Effect::LoadModels]
         }
         Action::ConversationsLoaded(Ok(listed)) => {
             model.conversations_supported = true;
@@ -1565,6 +1622,22 @@ fn reduce_action(model: &mut GuiModel, action: Action) -> Vec<Effect> {
         }
         // WHY quiet: an older daemon keeps no conversations; threads work as
         // before without them.
+        Action::ModelsLoaded(Ok(listed)) => {
+            model.models = listed
+                .providers
+                .iter()
+                .flat_map(|provider| {
+                    provider
+                        .models
+                        .iter()
+                        .map(move |id| format!("{}/{id}", provider.provider))
+                })
+                .collect();
+            Vec::new()
+        }
+        // WHY quiet: `/model provider/model` still works by name, and an
+        // unreachable daemon is already shown as such.
+        Action::ModelsLoaded(Err(_)) => Vec::new(),
         Action::ConversationsLoaded(Err(_)) => {
             model.conversations_supported = false;
             Vec::new()
@@ -2103,6 +2176,7 @@ fn send_prompt(model: &mut GuiModel, text: String, new_thread_id: ThreadId) -> V
         _ => {
             let profile = model.draft_profile.clone();
             let mut thread = Thread::new(new_thread_id.clone(), &text, profile);
+            thread.model = model.draft_model.clone();
             thread.unattended_next = model.draft_unattended.take();
             thread.unattended = thread.unattended_next;
             model.threads.insert(0, thread);
@@ -2206,6 +2280,7 @@ fn run_command(model: &mut GuiModel, input: &str) -> Vec<Effect> {
             Vec::new()
         }
         SlashCommand::Agent(requested) => select_agent(model, requested),
+        SlashCommand::Model(requested) => select_model(model, requested),
         SlashCommand::New => reduce(model, Action::Navigate(Nav::Chat(None))),
         SlashCommand::Tasks => reduce(model, Action::Navigate(Nav::TaskList)),
         SlashCommand::Graph => graph_command(model),
@@ -2286,6 +2361,50 @@ fn select_agent(model: &mut GuiModel, requested: Option<String>) -> Vec<Effect> 
         );
     } else {
         model.composer_notice = Some(format!("Agent set to {name} for the next session."));
+    }
+    Vec::new()
+}
+
+/// `/model`: show the session's model and ask for the list again;
+/// `/model provider/model` chooses one, `/model default` goes back to the
+/// daemon's (I-082 S8c).
+fn select_model(model: &mut GuiModel, requested: Option<String>) -> Vec<Effect> {
+    let current = model
+        .current_thread()
+        .map_or(model.draft_model.clone(), |thread| thread.model.clone())
+        .unwrap_or_else(|| "the daemon's".into());
+    let Some(name) = requested.map(|name| name.trim().to_owned()) else {
+        model.composer_notice = Some(format!(
+            "Model: {current}. {} models from your providers; type /model and a name to filter, or /model default.",
+            model.models.len()
+        ));
+        return vec![Effect::LoadModels];
+    };
+    if model.current_thread().is_some_and(Thread::is_busy) {
+        model.operation_error = Some("Wait for the current turn to finish or stop it.".into());
+        return Vec::new();
+    }
+    let chosen = if name == "default" {
+        None
+    } else if koteli_protocol::split_model_id(&name).is_some() {
+        Some(name)
+    } else {
+        model.operation_error = Some(format!(
+            "{name} is not provider/model; type /model to list the models you can use."
+        ));
+        return Vec::new();
+    };
+    let said = match &chosen {
+        Some(name) => format!("Model set to {name}"),
+        None => "Model reset to the daemon's".into(),
+    };
+    model.draft_model = chosen.clone();
+    match model.current_thread_mut() {
+        Some(thread) => {
+            thread.model = chosen;
+            thread.push_notice(NoticeTone::Info, format!("{said} for this session."));
+        }
+        None => model.composer_notice = Some(format!("{said} for the next session.")),
     }
     Vec::new()
 }
@@ -2946,6 +3065,125 @@ mod tests {
         assert!(!is_slash_input("/agent planner\nmore"));
         assert!(!is_slash_input("\n/agent"));
         assert_eq!(parse_slash_command("\n/agent"), None);
+    }
+
+    fn listed_models() -> koteli_protocol::ModelListResult {
+        use koteli_protocol::{ModelListOrigin, ProviderModels, ProviderSource};
+        koteli_protocol::ModelListResult {
+            providers: vec![ProviderModels {
+                provider: "groq".into(),
+                source: ProviderSource::Login,
+                default: false,
+                models: vec!["llama-70b".into(), "qwen-32b".into()],
+                origin: ModelListOrigin::Provider,
+                error: None,
+            }],
+        }
+    }
+
+    /// I-082 S8c: a connection asks for the models; `/model` completes from
+    /// them by every word, and the chosen one answers the session's turns.
+    #[test]
+    fn the_model_command_lists_completes_and_chooses_a_model() {
+        let mut model = connected();
+        reduce(&mut model, Action::ModelsLoaded(Ok(listed_models())));
+        assert_eq!(model.models, ["groq/llama-70b", "groq/qwen-32b"]);
+
+        let suggested: Vec<_> = model
+            .command_suggestions("/model groq 70")
+            .into_iter()
+            .map(|suggestion| suggestion.input)
+            .collect();
+        assert_eq!(suggested, ["/model groq/llama-70b"]);
+        assert!(
+            model
+                .command_suggestions("/mo")
+                .iter()
+                .any(|suggestion| suggestion.input == "/model")
+        );
+
+        let effects = reduce(
+            &mut model,
+            Action::RunCommand {
+                input: "/model".into(),
+            },
+        );
+        assert!(
+            matches!(effects.as_slice(), [Effect::LoadModels]),
+            "{effects:?}"
+        );
+        assert!(
+            model
+                .composer_notice
+                .as_deref()
+                .unwrap()
+                .contains("2 models")
+        );
+
+        reduce(
+            &mut model,
+            Action::RunCommand {
+                input: "/model groq/llama-70b".into(),
+            },
+        );
+        let effects = reduce(
+            &mut model,
+            Action::SendPrompt {
+                text: "hello".into(),
+                new_thread_id: "t1".into(),
+            },
+        );
+        let [Effect::StartAgentTurn { params, .. }] = effects.as_slice() else {
+            panic!("expected one agent turn, got {effects:?}");
+        };
+        assert_eq!(params.model.as_deref(), Some("groq/llama-70b"));
+
+        // As `/agent`, never under a running turn.
+        reduce(
+            &mut model,
+            Action::RunCommand {
+                input: "/model default".into(),
+            },
+        );
+        assert!(
+            model
+                .operation_error
+                .as_deref()
+                .unwrap()
+                .contains("Wait for the current turn")
+        );
+        assert_eq!(thread(&model).model.as_deref(), Some("groq/llama-70b"));
+
+        let mut fresh = connected();
+        for input in ["/model groq/qwen-32b", "/model default"] {
+            reduce(
+                &mut fresh,
+                Action::RunCommand {
+                    input: input.into(),
+                },
+            );
+        }
+        assert_eq!(fresh.draft_model, None);
+        assert!(fresh.composer_notice.as_deref().unwrap().contains("reset"));
+    }
+
+    #[test]
+    fn the_model_command_refuses_a_name_without_a_provider() {
+        let mut model = connected();
+        reduce(
+            &mut model,
+            Action::RunCommand {
+                input: "/model llama".into(),
+            },
+        );
+        assert!(
+            model
+                .operation_error
+                .as_deref()
+                .unwrap()
+                .contains("is not provider/model")
+        );
+        assert_eq!(model.draft_model, None);
     }
 
     #[test]
