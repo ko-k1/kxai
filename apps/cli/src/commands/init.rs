@@ -80,7 +80,8 @@ fn map_config_error(error: DaemonConfigError) -> CliError {
     match error {
         DaemonConfigError::Environment { .. }
         | DaemonConfigError::Parse { .. }
-        | DaemonConfigError::Invalid(_) => CliError::InvalidInput(error.to_string()),
+        | DaemonConfigError::Invalid(_)
+        | DaemonConfigError::Credentials(_) => CliError::InvalidInput(error.to_string()),
         DaemonConfigError::Initialize { .. } | DaemonConfigError::Read { .. } => {
             CliError::internal(error)
         }

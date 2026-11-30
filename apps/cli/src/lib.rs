@@ -58,6 +58,12 @@ pub enum Command {
     /// Run runtime in daemon mode
     Start(commands::start::StartCommand),
 
+    /// Log in to a model provider (stores its key or base URL), or list the ones you are in
+    Login(commands::login::LoginCommand),
+
+    /// Forget a provider's stored key and base URL
+    Logout(commands::login::LogoutCommand),
+
     /// Show system status
     Status,
 
@@ -128,6 +134,8 @@ pub async fn run(cli: Cli) -> CliResult<()> {
             output.require_text("start")?;
             commands::start::handle_start(command).await
         }
+        Some(Command::Login(command)) => commands::login::handle_login(command, output),
+        Some(Command::Logout(command)) => commands::login::handle_logout(command, output),
         Some(Command::Status) => commands::status::handle_status(output).await,
         Some(Command::Dashboard) => commands::dashboard::handle_dashboard(output).await,
         Some(Command::Trace(command)) => commands::trace::handle_trace(command, output).await,
@@ -177,6 +185,7 @@ mod tests {
             ["koteli-cli", "conversation"],
             ["koteli-cli", "remote"],
             ["koteli-cli", "clients"],
+            ["koteli-cli", "login"],
         ] {
             assert!(Cli::try_parse_from(args).is_ok(), "{args:?}");
         }
@@ -207,6 +216,8 @@ mod tests {
                 "session",
                 "conversation",
                 "start",
+                "login",
+                "logout",
                 "status",
                 "dashboard",
                 "trace",

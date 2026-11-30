@@ -32,6 +32,7 @@ pub type WorkerEdit = fn(&str, &str) -> String;
 pub struct FixtureModel {
     port: u16,
     seen: Arc<Mutex<Vec<String>>>,
+    keys: Arc<Mutex<Vec<String>>>,
     stop: Arc<AtomicBool>,
     accept: Option<JoinHandle<()>>,
 }
@@ -42,26 +43,28 @@ impl FixtureModel {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind the fixture model");
         let port = listener.local_addr().expect("fixture model address").port();
         let seen = Arc::new(Mutex::new(Vec::new()));
+        let keys = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let accept = {
-            let (seen, stop) = (Arc::clone(&seen), Arc::clone(&stop));
+            let (seen, keys, stop) = (Arc::clone(&seen), Arc::clone(&keys), Arc::clone(&stop));
             std::thread::spawn(move || {
                 for stream in listener.incoming() {
                     if stop.load(Ordering::SeqCst) {
                         break;
                     }
                     let Ok(stream) = stream else { continue };
-                    let seen = Arc::clone(&seen);
+                    let (seen, keys) = (Arc::clone(&seen), Arc::clone(&keys));
                     // WHY a thread per connection: the daemon calls the model
                     // from several tasks at once (chat turn, gateway, worker).
                     // Each handler ends with its one request.
-                    std::thread::spawn(move || serve(stream, edit, &seen));
+                    std::thread::spawn(move || serve(stream, edit, &seen, &keys));
                 }
             })
         };
         Self {
             port,
             seen,
+            keys,
             stop,
             accept: Some(accept),
         }
@@ -78,6 +81,11 @@ impl FixtureModel {
     pub fn seen(&self) -> Vec<String> {
         self.seen.lock().expect("fixture log").clone()
     }
+
+    /// The bearer key of each request, in arrival order (`""` when none).
+    pub fn keys_seen(&self) -> Vec<String> {
+        self.keys.lock().expect("fixture key log").clone()
+    }
 }
 
 impl Drop for FixtureModel {
@@ -91,10 +99,16 @@ impl Drop for FixtureModel {
     }
 }
 
-fn serve(stream: TcpStream, edit: WorkerEdit, seen: &Mutex<Vec<String>>) {
-    let Some(request) = read_request(&stream) else {
+fn serve(
+    stream: TcpStream,
+    edit: WorkerEdit,
+    seen: &Mutex<Vec<String>>,
+    keys: &Mutex<Vec<String>>,
+) {
+    let Some((request, key)) = read_request(&stream) else {
         return;
     };
+    keys.lock().expect("fixture key log").push(key);
     let (answer, line) = decide(&request, edit);
     seen.lock().expect("fixture log").push(line);
     // A broken pipe only means the daemon gave up on this call; the test's
@@ -102,9 +116,11 @@ fn serve(stream: TcpStream, edit: WorkerEdit, seen: &Mutex<Vec<String>>) {
     let _sent = write_answer(stream, &request, &answer);
 }
 
-fn read_request(stream: &TcpStream) -> Option<Value> {
+/// The request's JSON body and its bearer key (`""` without one).
+fn read_request(stream: &TcpStream) -> Option<(Value, String)> {
     let mut reader = BufReader::new(stream);
     let mut length = 0usize;
+    let mut key = String::new();
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line).ok()? == 0 {
@@ -119,10 +135,15 @@ fn read_request(stream: &TcpStream) -> Option<Value> {
         {
             length = value.trim().parse().ok()?;
         }
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("authorization")
+        {
+            key = value.trim().trim_start_matches("Bearer ").to_owned();
+        }
     }
     let mut body = vec![0; length];
     reader.read_exact(&mut body).ok()?;
-    serde_json::from_slice(&body).ok()
+    Some((serde_json::from_slice(&body).ok()?, key))
 }
 
 /// The model's answer: text content and `(tool, arguments)` calls.

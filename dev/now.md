@@ -1,7 +1,7 @@
 ---
 title: Now
 description: The single active development Initiative and its slice queue, or None.
-last_updated: 2026-11-29
+last_updated: 2026-11-30
 ---
 
 # Now
@@ -20,7 +20,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **Outcome**: **alpha hardening: what a user runs works, proven by linked tests**: koteli is exercised as a user runs it (CLI, TUI, the local LM Studio model), each defect found is fixed at its root, and each fix is held by a unit test of the function and a linked test that runs the real `kotelid` and `koteli-cli` together. Full plan and the first run's findings: [I-082 plan](../.agents/plans/2026-11-29-i082-alpha-hardening.md).
 - **Why now**: the user's request (2026-11-29), an [override](../docs/quality/agent-development-flow.md#overrides): the pre-release nears, every row is Partial or Done, and exploratory runs on the stub and on the local LM Studio model found 18 defects, among them a fresh install that cannot answer its first chat turn (F1) and a real model that edits code itself instead of delegating, skipping validation (F13).
 - **Source gaps**: none new; Partial rows move toward Done only where a found defect lives. Owning pages: [testing strategy](../docs/quality/testing-strategy.md), [configuration](../docs/architecture/configuration.md), [release](../docs/operations/release.md).
-- **Scope**: S1 the linked test layer; S2 first run works offline; S3 TUI readability; S4 what a status says; S5 the real-model path, checked live on LM Studio, whose findings queue the next slices.
+- **Scope**: S1 the linked test layer; S2 first run works offline; S3 TUI readability; S4 what a status says; S5 the real-model path, checked live on LM Studio, whose findings queue the next slices; S6–S10 connect a provider and pick any model, the user's request of 2026-11-30 folded in here.
 - **Non-goals**: new systems; cleanup a found defect does not touch; assertions on model output quality.
 - **Decisions to make**: S4's wording (F7, F8, F9); S5's route for a coding request with a real model (F13) and whether a chat turn's targeted test run counts as evidence (F14); where the linked layer lives if not `apps/cli/tests/`.
 - **First Vertical Slice**: S1.
@@ -39,6 +39,11 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S3 | TUI help, task list, and task detail render untruncated at 80 and 140 columns, task detail shows the task's events, and a delegation's approval is not called destructive, seen in the pty check. | to create | pending |
 | S4 | The CLI, TUI, and GUI state an unchecked claim, a merge, and a task's cost in the words the user chose. | to create | pending |
 | S5 | On the local LM Studio model, a plain coding request runs through the worker pipeline as the user chose, and the attempt names the world version it read; each new finding is fixed or deferred with the user. | to create | pending |
+| S6 | `koteli-cli login <provider>` stores a key or base URL in `~/.koteli/credentials.json` (0600), `login --list` and `logout` manage it, and the daemon resolves flag → env → store, held by a linked test ([plan](../.agents/plans/2026-11-30-connect-and-models.md)). | T-339 | done |
+| S7 | `koteli-cli models` lists `provider/model` from each connected provider's `/models` endpoint (preset defaults offline) through new `model.list` and `provider.list` RPCs. | to create | pending |
+| S8 | TUI `/login` pane; `/models` filters every connected model by typing, grouped by provider, recent first; `/model <provider/model>`; seen in the pty check. | to create | pending |
+| S9 | The conversation keeps its `provider/model` daemon-side and the last pick is the default; GUI picker; `ask --model provider/model`. | to create | pending |
+| S10 | `llm_*` keys leave `koteli.toml` (the user chose removal), with a migration guide and CHANGELOG entry. | to create | pending |
 
 ## Last closed
 

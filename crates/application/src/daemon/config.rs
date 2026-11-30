@@ -639,6 +639,8 @@ pub enum DaemonConfigError {
     },
     #[error("daemon config is invalid: {0}")]
     Invalid(String),
+    #[error("logged-in providers are unavailable: {0}")]
+    Credentials(#[from] provider::CredentialStoreError),
 }
 
 pub fn load_daemon_config(
@@ -669,7 +671,30 @@ pub fn load_daemon_config(
     }
 
     let file_config = load_user_daemon_file()?;
-    resolve_daemon_config(overrides, file_config, project_root)
+    let mut config = resolve_daemon_config(overrides, file_config, project_root)?;
+    apply_logged_in_provider(&mut config, &provider::CredentialStore::load_user()?);
+    Ok(config)
+}
+
+/// Fill what the daemon's provider still lacks from `koteli-cli login`.
+///
+/// WHY after resolution: a key or base URL from a flag, `koteli.toml`, or the
+/// provider's environment variables was already resolved and wins; the store
+/// only answers what none of them named, so logging in never silently
+/// replaces a key the user set on purpose.
+pub fn apply_logged_in_provider(
+    config: &mut ResolvedDaemonConfig,
+    store: &provider::CredentialStore,
+) {
+    let Some(stored) = store.provider(&config.llm_provider) else {
+        return;
+    };
+    if config.llm_api_key.is_none() {
+        config.llm_api_key = stored.api_key.clone();
+    }
+    if config.llm_base_url.is_none() {
+        config.llm_base_url = stored.base_url.clone();
+    }
 }
 
 /// Read the daemon's `koteli.toml` from `~/.koteli` and nowhere else.
@@ -1181,6 +1206,41 @@ mod tests {
         assert_eq!(resolved.workers, DEFAULT_WORKERS);
         assert_eq!(resolved.repository_mode, RepositoryMode::Project);
         assert_eq!(resolved.repo_path, Some(PathBuf::from("project").join(".")));
+    }
+
+    #[test]
+    fn a_logged_in_provider_fills_only_what_nothing_else_named() {
+        let resolve = |key: Option<&str>| {
+            resolve_daemon_config(
+                DaemonConfigOverrides {
+                    llm_provider: Some("koteli-login-test".into()),
+                    llm_api_key: key.map(str::to_owned),
+                    ..DaemonConfigOverrides::default()
+                },
+                DaemonFileConfig::default(),
+                PathBuf::from("project"),
+            )
+            .unwrap()
+        };
+        let mut store = provider::CredentialStore::default();
+        store.login(
+            "koteli-login-test",
+            Some("stored"),
+            Some("http://127.0.0.1:9/v1"),
+        );
+
+        let mut fresh = resolve(None);
+        apply_logged_in_provider(&mut fresh, &store);
+        assert_eq!(fresh.llm_api_key.as_deref(), Some("stored"));
+        assert_eq!(fresh.llm_base_url.as_deref(), Some("http://127.0.0.1:9/v1"));
+
+        let mut flagged = resolve(Some("flag"));
+        apply_logged_in_provider(&mut flagged, &store);
+        assert_eq!(flagged.llm_api_key.as_deref(), Some("flag"));
+
+        let mut other = resolve(None);
+        apply_logged_in_provider(&mut other, &provider::CredentialStore::default());
+        assert_eq!(other.llm_api_key, None);
     }
 
     #[test]

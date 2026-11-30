@@ -32,6 +32,10 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **`koteli-cli login` and `logout` (I-082 S6)**: log in to a model provider once and koteli keeps its
+  key or base URL in `~/.koteli/credentials.json` (owner-only), used by the daemon and by agent
+  profiles after any key a flag, `koteli.toml`, or the provider's environment variables give;
+  `koteli-cli login` alone lists the logins without their keys.
 - **A chat turn's checks are evidence (I-081 S3)**: when a chat turn runs one of the project's own
   validation commands (`cargo test --quiet`, `cargo check --quiet`, or the clippy check) on what it then
   commits, the run is kept as a passed or failed check about the definitions it changed, shown by

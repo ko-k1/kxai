@@ -14,7 +14,7 @@ mod harness;
 use std::time::Duration;
 
 use fixture_model::ANSWER_PREFIX;
-use harness::{Run, Scenario, UTIL_RS};
+use harness::{LOGIN_KEY, Run, Scenario, UTIL_RS};
 
 /// A chat turn or delegation's own bound inside `ask`.
 const ASK_TIMEOUT_SECS: &str = "150";
@@ -124,6 +124,50 @@ fn config_validate_checks_the_home_file_outside_a_project() {
         Some(2),
         "config show hid the broken home file\n{show}"
     );
+}
+
+/// `koteli-cli login` stores a key and base URL the daemon then calls its
+/// model with: the daemon is told only the provider and model, and every
+/// request reaches the fixture with the stored key (I-082 S6).
+#[test]
+fn a_logged_in_provider_answers_with_its_stored_key() {
+    let scenario = Scenario::logged_in(append_marker);
+
+    let listed = scenario.cli(&["--output", "json", "login"], READ_DEADLINE);
+    assert_eq!(listed.code, Some(0), "{listed}");
+    assert_eq!(listed.json()[0]["provider"], "stub", "{listed}");
+    assert!(
+        !listed.stdout.contains(LOGIN_KEY),
+        "login listed the key\n{listed}"
+    );
+
+    let run = ask(&scenario, "What does add do?");
+
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert!(
+        run.stdout
+            .contains(&format!("{ANSWER_PREFIX}What does add do?")),
+        "the logged-in model did not answer\n{run}"
+    );
+    let keys = scenario.model.keys_seen();
+    assert!(
+        !keys.is_empty() && keys.iter().all(|key| key == LOGIN_KEY),
+        "requests did not carry the stored key: {keys:?}"
+    );
+    assert!(
+        !scenario.daemon_log().contains(LOGIN_KEY),
+        "the daemon logged the stored key"
+    );
+
+    let logout = scenario.cli(&["logout", "stub"], READ_DEADLINE);
+    assert_eq!(logout.code, Some(0), "{logout}");
+    let again = scenario.cli(&["logout", "stub"], READ_DEADLINE);
+    assert_eq!(again.code, Some(2), "a second logout succeeded\n{again}");
 }
 
 #[test]

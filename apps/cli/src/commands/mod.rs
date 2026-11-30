@@ -8,6 +8,7 @@ pub mod dashboard;
 pub mod grant;
 pub(crate) mod ids;
 pub mod init;
+pub mod login;
 pub mod memory;
 pub mod peer;
 pub mod remote;

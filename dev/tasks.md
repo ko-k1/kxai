@@ -1,6 +1,6 @@
 ---
 title: Project Tasks
-last_updated: 2026-11-29
+last_updated: 2026-11-30
 ---
 
 # Project Tasks
@@ -25,6 +25,13 @@ None.
 None.
 
 ## Completed
+
+### I-082 S6–S10: log in to a provider, pick any model
+
+#### T-339: I-082 S6 — connect a provider
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure (credential store, key resolution), cli (`login`, `logout`, linked test), docs (configuration)
+- **Desc**: the user's request (2026-11-30) to connect providers like opencode: `koteli-cli login <provider> [--key|--key-stdin] [--base-url]` writes `~/.koteli/credentials.json` (0600 on Unix), `login --list` shows connected providers without keys, `logout <provider>` removes one; a provider's key resolves from the flag, then its env vars, then the store ([plan](../.agents/plans/2026-11-30-connect-and-models.md)).
+- **Acceptance passed** (2026-11-30): `cargo test -p koteli-cli --test end_to_end a_logged_in_provider_answers_with_its_stored_key` → `test result: ok. 1 passed`; seen failing with the daemon's store fill disabled (`ask` exit 1: `unknown provider 'stub' requires an explicit base URL and model`). The profile fill's unit test seen failing with the lookup sabotaged (`left: ""`, `right: "stored-key"`). Live in a scratch `HOME`: `login openai` with no key → exit 2 `'openai' needs an API key`; a piped key stored; `login` lists `lm-studio  no key  http://127.0.0.1:1234/v1` and `openai  key stored`; `credentials.json` mode `600`; a second `logout openai` → exit 2. Gate: `gate passed: 12 steps`.
 
 ### User override: auto mode by default
 

@@ -131,3 +131,6 @@ or deferred by the user; no blocking finding open.
   and a provider-less profile runs on the daemon's model; F1's root was
   that every client sends `default_agent` (`build`), so an empty roster
   fails too (`agent profile "build" is not configured`). F3 untouched.
+- 2026-11-30 S6–S10 added by the user's request: connect a provider and
+  pick any model ([plan](2026-11-30-connect-and-models.md)); keys in a 0600
+  file, `llm_*` removed from `koteli.toml`.
