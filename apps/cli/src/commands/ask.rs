@@ -269,7 +269,11 @@ pub(crate) async fn run_ask_answering(
     err: &mut (impl Write + Send),
 ) -> CliResult<AskReport> {
     if request.stream {
+        // WHY both lines: scripts read the first stderr line as
+        // `conversation <id>` (documented); it stays first for one migration
+        // release, and `session <id>` follows it under the name that stays.
         writeln!(err, "conversation {}", request.conversation_id).map_err(CliError::internal)?;
+        writeln!(err, "session {}", request.conversation_id).map_err(CliError::internal)?;
     }
     let started = gateway
         .start_agent_turn(ChatAgentStartParams {
@@ -523,7 +527,7 @@ async fn render_turn(
                 if request.stream {
                     writeln!(
                         err,
-                        "{name} waits for an answer from another client (conversation {})",
+                        "{name} waits for an answer from another client (session {})",
                         request.conversation_id
                     )
                 } else {
@@ -834,7 +838,11 @@ mod tests {
             "I will delegate this.\n Done.\n"
         );
         let err = String::from_utf8(err).unwrap();
-        assert!(err.starts_with("conversation 0193-session\n"), "{err}");
+        // The first line is what scripts read; `session <id>` follows it.
+        assert!(
+            err.starts_with("conversation 0193-session\nsession 0193-session\n"),
+            "{err}"
+        );
         assert!(err.contains("⚙ run_coding_task"), "{err}");
         assert_eq!(report.status, "completed");
         assert!(report.denied.is_empty());
@@ -921,7 +929,7 @@ mod tests {
         assert!(report.denied.is_empty());
         let err = String::from_utf8(err).unwrap();
         assert!(
-            err.contains("run_coding_task waits for an answer from another client"),
+            err.contains("run_coding_task waits for an answer from another client (session "),
             "{err}"
         );
 

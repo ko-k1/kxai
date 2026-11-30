@@ -317,7 +317,8 @@ is open``; while disconnected the TUI and GUI say `Not connected to the
 daemon`.
 
 `koteli-cli ask` runs one chat turn in the daemon, in a new session
-(stderr's first line is `conversation <id>`, and that id is the `session` of
+(stderr's first line is `conversation <id>`, kept for one migration release, and
+its second `session <id>`; that id is the `session` of
 every task the turn delegates), and exits when the turn ends; a turn that delegates ends after
 the delegated work. The reply goes to stdout and tool steps to stderr,
 then one stderr line per task the turn delegated (`task <id> <state>:
@@ -335,9 +336,9 @@ from stdin) each prompt is asked on the terminal instead, as the typed
 `Prompt`: a tool with y/N or a message for the agent, the merge gate with
 y/N, a worker's question with a text answer (Enter alone declines it);
 `koteli-cli chat --resume` asks the same way. `--unattended` sets the
-conversation's [unattended mode](conversational-agent.md#current-implementation)
+session's [unattended mode](conversational-agent.md#current-implementation)
 from this turn on: with `wait`, a prompt `ask` would deny is left waiting
-instead (`<prompt> waits for an answer from another client (conversation <id>)`),
+instead (`<prompt> waits for an answer from another client (session <id>)`),
 for a TUI or another client to answer; with `automate`, the daemon answers
 every prompt by policy, so none reaches `ask`. `--timeout` and Ctrl+C cancel the turn in the daemon,
 which cancels the task the turn was waiting on (and its split children), as

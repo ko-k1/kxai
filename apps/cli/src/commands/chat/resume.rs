@@ -401,7 +401,7 @@ mod tests {
         async fn read_conversation(&self, id: &str) -> CliResult<SessionMessagesResult> {
             if !self.known {
                 return Err(CliError::InvalidInput(format!(
-                    "no conversation {id:?} is stored"
+                    "no session {id:?} is stored"
                 )));
             }
             Ok(SessionMessagesResult {
