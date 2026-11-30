@@ -170,7 +170,10 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     slash_command("/status", "Show agent, model, project, and session"),
     slash_command("/preferences", "Configure rendering and status-bar metrics"),
     slash_command("/statusbar", "Compatibility alias for /preferences"),
-    slash_command("/models", "Choose the model and thinking level"),
+    slash_command(
+        "/models",
+        "Choose any model your providers serve, and its thinking level",
+    ),
     slash_command_with_args(
         "/unattended",
         "[wait|automate]",
@@ -218,8 +221,7 @@ pub const SLASH_ALIASES: &[(&str, &str)] = &[
 ];
 
 const OPERATOR_TOOLS: &str = "declare operator tools as [[command_tool]] in ~/.koteli/koteli.toml.";
-const NO_LOGIN: &str =
-    "koteli has no login; set llm_provider and llm_api_key in ~/.koteli/koteli.toml.";
+const NO_LOGIN: &str = "log in to a provider from a shell with `koteli-cli login <provider>` (or `logout`); /models then lists its models.";
 
 /// Names other harnesses give a feature koteli does not have, with where
 /// koteli covers that need instead.

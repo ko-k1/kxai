@@ -200,7 +200,10 @@ two more things (I-043):
 none is declared. A daemon from before I-043 sends no `reasoning` field and
 ignores both start fields, so a client offers the choice only when the field
 is present. The TUI offers the choice through `/models`
-([interaction model](interaction-model.md)); the GUI and `koteli-cli` do not.
+([interaction model](interaction-model.md)), which also offers every model a
+usable provider serves, sent as `model` (`provider/model`, I-082 S8), where
+any level is passed on; `koteli-cli ask --model` names one too, and the GUI
+does not yet.
 
 Each provider adapter sends the level in its own request, and sends nothing
 for `off` or no level (I-043 S2):

@@ -181,7 +181,7 @@ fn agent_start_params(
         previous_manifest: request.previous_manifest,
         profile: Some(profile_name),
         model_profile: request.model_profile,
-        model: None,
+        model: request.model,
         reasoning_effort: request.config.reasoning_effort,
         system_prompt: Some(request.config.system_prompt),
         allow_destructive: request.config.allow_destructive,
@@ -227,7 +227,7 @@ async fn start_turn(
             retry: false,
             profile: params.profile.clone(),
             model_profile: params.model_profile.clone(),
-            model: None,
+            model: params.model.clone(),
             reasoning_effort: params.reasoning_effort,
             system_prompt: params.system_prompt.clone(),
             allow_destructive: params.allow_destructive,
@@ -752,6 +752,7 @@ mod tests {
             previous_manifest: None,
             conversation_id: "conversation-1".into(),
             model_profile: None,
+            model: None,
             unattended: None,
         }
     }
@@ -1073,12 +1074,18 @@ mod tests {
         assert_eq!(params.model_profile.as_deref(), Some("powerful"));
         assert_eq!(params.reasoning_effort, Some(ReasoningEffort::High));
 
+        let mut named = turn_request(TurnInput::Fresh(vec![ChatMessage::user("now")]));
+        named.model = Some("groq/llama-70b".into());
+        let named = agent_start_params("build".into(), "/project".into(), named);
+        assert_eq!(named.model.as_deref(), Some("groq/llama-70b"));
+
         let plain = agent_start_params(
             "build".into(),
             "/project".into(),
             turn_request(TurnInput::Fresh(vec![ChatMessage::user("now")])),
         );
         assert_eq!(plain.model_profile, None);
+        assert_eq!(plain.model, None);
         assert_eq!(plain.reasoning_effort, None);
     }
 

@@ -30,7 +30,9 @@ pub use self::input::{
 #[cfg(test)]
 pub use self::layout::DEFAULT_TERMINAL_ROWS;
 pub use self::layout::{ChatRegion, IdeAreas, IdeLayout, RegionSeparator};
-pub use self::model_picker::{ModelChoice, ModelPicker, picker_rows, restored_choice};
+pub use self::model_picker::{
+    ModelChoice, ModelPicker, ModelRowKind, picker_rows, recent_models, restored_choice,
+};
 pub use self::notifications::ChatNotification;
 pub(crate) use self::turn_launch::{TurnInput, TurnLauncher, TurnRequest, TurnStream};
 pub use self::workspace::{ChatTabId, ChatWorkspace, PaneLayout, SpatialDirection};
@@ -805,6 +807,7 @@ mod tests {
             auto_compact_override: None,
             last_compaction: None,
             model_profile: None,
+            model_id: None,
             reasoning_effort: None,
         }
     }

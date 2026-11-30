@@ -31,6 +31,7 @@ pub fn maintenance_tick(app: &mut App) -> bool {
     app.monitor_focused_live_chat();
     visible_changed |= app.poll_live_chat_observations();
     visible_changed |= app.poll_stored_conversation_reads();
+    visible_changed |= app.poll_model_list();
     visible_changed |= app.poll_daemon_conversations();
     visible_changed |= poll_visible(app, Duration::ZERO, false);
     if let Some(workspace) = app.chat_workspace_mut() {

@@ -611,18 +611,27 @@ confirmation, kept with the session in the daemon — and `/permissions reset`
 revokes it (`session.permissions`), so the next destructive tool asks
 again. `/status` shows the
 chat's agent, model, project, session, daemon connection, and token spend.
-`/models` opens a pane listing the agent's own model, then each daemon
-profile by name with its model and declared thinking levels (I-043):
-`↑`/`↓` (or `k`/`j`) pick the model, `←`/`→` (or `h`/`l`) step the
-selected row's level from `off` through the levels its profile declares,
-Enter applies, and Esc closes. The choice answers this chat's next turns,
-survives an agent switch, and is saved with the session (`model_profile`
-and `reasoning_effort` in the session index); the input title and each turn
-footer show it as `model · level`. The agent's tools and prompt stay the
-role's ([choosing the model and thinking level](conversational-agent.md#choosing-the-model-and-thinking-level)).
+`/models` opens a pane listing, under headings, the agent's own model, the
+models chosen in recent sessions, each daemon profile with its model (I-043),
+and every model the daemon's usable providers serve, grouped by provider, as
+`model.list` reports them (I-082 S8;
+[listing models](../architecture/configuration.md#listing-models)). The list
+arrives while the pane is open; a provider whose own list could not be read
+is named under it with the reason. Typing filters the rows (every word must
+appear in the heading or the model, ignoring case) and Backspace edits the
+filter; `↑`/`↓` pick the model, `←`/`→` step its level from `off` through
+the levels a profile declares, or `low`, `medium`, and `high` for a
+provider's model; Enter applies; Esc clears the filter, then closes.
+`/model provider/model` chooses a model without the pane. The choice answers
+this chat's next turns as `model` (`provider/model`) or `model_profile`,
+survives an agent switch, and is saved with the session (`model_id`,
+`model_profile`, and `reasoning_effort` in the session index); the input
+title and each turn footer show it as `model · level`. The agent's tools and
+prompt stay the role's
+([choosing the model and thinking level](conversational-agent.md#choosing-the-model-and-thinking-level)).
 A reopened session whose profile the daemon no longer declares falls back to
-the agent's model with a notice. A daemon from before I-043 gets a notice
-instead of the pane.
+the agent's model with a notice. A daemon from before I-082 S7 lists no
+providers' models, and the pane says so.
 `/export` hands the whole transcript to `$PAGER` (run through the shell, so
 `PAGER="less -R"` works; `less` when unset, `more` on Windows): the TUI
 releases the terminal, waits for the pager, and takes the terminal back.
@@ -676,7 +685,7 @@ rest take no argument unless one is shown):
 | `/cost` | Show cumulative token spend |
 | `/status` | Show agent, model, project, and session |
 | `/preferences` (alias `/statusbar`) | Configure rendering and status-bar metrics |
-| `/models` | Choose the model and thinking level |
+| `/models` | Choose any model your providers serve, and its thinking level |
 | `/unattended` [`wait`\|`automate`] | Show or set what prompts do while no client answers |
 | `/theme` [*name* \| `create` *name*] | List, select, or create a color theme |
 | `/sessions` | Open the session picker |

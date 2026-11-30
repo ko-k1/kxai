@@ -424,56 +424,80 @@ fn render_about_overlay(f: &mut Frame, area: Rect) {
     );
 }
 
-/// The `/models` pane: one row per model, the selected row's levels beside
-/// it with the chosen one reversed.
+/// The `/models` pane: a filter line, then the matching rows under their
+/// headings (the agent, recent, profiles, each provider), the selected
+/// row's levels beside it with the chosen one reversed, scrolled to keep the
+/// selection in view (I-082 S8).
 fn render_model_picker(
     f: &mut Frame,
     picker: &crate::model::chat::ModelPicker,
     current: &crate::model::chat::ModelChoice,
     area: Rect,
 ) {
+    use crate::model::chat::ModelRowKind;
+
     let accent = Style::default().fg(theme().accent);
     let muted = Style::default().fg(theme().muted);
-    let mut content = vec![
+    let text = Style::default().fg(theme().text);
+    let current_kind = match (&current.model_id, &current.profile) {
+        (Some(id), _) => ModelRowKind::Model(id.clone()),
+        (None, Some(name)) => ModelRowKind::Profile(name.clone()),
+        (None, None) => ModelRowKind::Agent,
+    };
+
+    let mut head = vec![
         Line::from(""),
         Line::from(Span::styled(
             "  Select Model",
             accent.add_modifier(Modifier::BOLD),
         )),
+        Line::from(vec![
+            Span::styled("  Filter: ", muted),
+            if picker.query.is_empty() {
+                Span::styled("type a provider or model name", muted)
+            } else {
+                Span::styled(format!("{}▏", picker.query), text)
+            },
+        ]),
         Line::from(""),
     ];
-    let name_width = picker
-        .rows
-        .iter()
-        .map(|row| row.profile.as_deref().unwrap_or("agent").chars().count())
-        .max()
-        .unwrap_or(5);
-    for (index, row) in picker.rows.iter().enumerate() {
+
+    // Rows with their headings; `selected_line` indexes `body`.
+    let visible = picker.visible();
+    let mut body: Vec<Line> = Vec::new();
+    let mut selected_line = 0;
+    let mut group: Option<&str> = None;
+    for (index, row) in visible.iter().enumerate() {
+        if group != Some(row.group.as_str()) {
+            group = Some(row.group.as_str());
+            body.push(Line::from(Span::styled(
+                format!("  {}", row.group),
+                muted.add_modifier(Modifier::BOLD),
+            )));
+        }
         let selected = index == picker.selection;
-        let name = row.profile.as_deref().unwrap_or("agent");
+        if selected {
+            selected_line = body.len();
+        }
         let mut spans = vec![
             Span::styled(
-                if row.profile == current.profile {
-                    "■ "
+                if row.kind == current_kind {
+                    "  ■ "
                 } else {
-                    "  "
+                    "    "
                 },
                 accent.add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                format!("{name:<name_width$}"),
+                row.label.clone(),
                 if selected {
                     accent.add_modifier(Modifier::BOLD | Modifier::REVERSED)
                 } else {
-                    accent.add_modifier(Modifier::BOLD)
+                    text
                 },
             ),
-            Span::styled(
-                format!("  {}", row.model),
-                Style::default().fg(theme().text),
-            ),
         ];
-        if selected {
+        if selected && !row.levels.is_empty() {
             spans.push(Span::raw("  "));
             for level in picker.offered() {
                 let style = if level == picker.effort {
@@ -483,20 +507,49 @@ fn render_model_picker(
                 };
                 spans.push(Span::styled(format!(" {level} "), style));
             }
-        } else if !row.levels.is_empty() {
-            let levels: Vec<_> = row.levels.iter().map(|level| level.as_str()).collect();
-            spans.push(Span::styled(format!("  ({})", levels.join(", ")), muted));
         }
-        content.push(Line::from(spans));
+        body.push(Line::from(spans));
     }
-    content.push(Line::from(""));
-    content.push(Line::from(Span::styled(
-        "  ↑/↓ model · ←/→ thinking · Enter apply · Esc cancel",
+    if visible.is_empty() {
+        body.push(Line::from(Span::styled(
+            "    no model matches the filter",
+            muted,
+        )));
+    }
+
+    let mut foot = vec![Line::from("")];
+    if picker.loading {
+        foot.push(Line::from(Span::styled(
+            "  listing your providers' models…",
+            muted,
+        )));
+    }
+    for problem in &picker.problems {
+        foot.push(Line::from(Span::styled(format!("  ! {problem}"), muted)));
+    }
+    foot.push(Line::from(Span::styled(
+        "  type to filter · ↑/↓ model · ←/→ thinking · Enter apply · Esc cancel",
         muted,
     )));
 
+    // WHY a window: every provider's models can be hundreds of rows; the
+    // pane keeps its frame and scrolls the rows around the selection.
+    let frame_rows = usize::from(area.height.saturating_sub(4));
+    let room = frame_rows.saturating_sub(head.len() + foot.len()).max(1);
+    let first = selected_line
+        .saturating_sub(room / 2)
+        .min(body.len().saturating_sub(room));
+    let shown: Vec<Line> = body.into_iter().skip(first).take(room).collect();
+
+    let mut content = Vec::new();
+    content.append(&mut head);
+    content.extend(shown);
+    content.append(&mut foot);
+
     let max_content_w = content.iter().map(|line| line.width()).max().unwrap_or(40);
-    let popup_w = (max_content_w as u16 + 4).min(area.width.saturating_sub(2));
+    let popup_w = (max_content_w as u16 + 4)
+        .max(48)
+        .min(area.width.saturating_sub(2));
     let popup_h = (content.len() as u16 + 2).min(area.height.saturating_sub(2));
     let popup_area = Rect {
         x: area.x + (area.width.saturating_sub(popup_w)) / 2,
@@ -1844,54 +1897,82 @@ mod tests {
     #[test]
     fn the_model_pane_lists_models_and_reverses_the_chosen_level() {
         use crate::model::chat::{ModelChoice, ModelPicker, picker_rows};
+        use koteli_protocol::{ModelListOrigin, ModelListResult, ProviderModels, ProviderSource};
         use koteli_shared::reasoning::ReasoningEffort;
         use ratatui::{Terminal, backend::TestBackend};
 
-        let profiles = std::collections::HashMap::from([(
-            "powerful".to_string(),
-            koteli_protocol::AgentProfileEntry {
-                name: "powerful".into(),
-                description: String::new(),
-                provider: "openai".into(),
-                model: "large".into(),
-                context_window: None,
-                tool_permissions: Default::default(),
-                reasoning: Some(vec![ReasoningEffort::Low, ReasoningEffort::High]),
-            },
-        )]);
-        let current = ModelChoice {
-            profile: Some("powerful".into()),
-            model: Some("large".into()),
-            effort: Some(ReasoningEffort::High),
-        };
-        let picker = ModelPicker::new(picker_rows("ask", "small", &profiles).unwrap(), &current);
-
-        let mut terminal = Terminal::new(TestBackend::new(70, 14)).unwrap();
-        let frame = terminal
-            .draw(|frame| render_model_picker(frame, &picker, &current, frame.area()))
-            .unwrap();
-        let buffer = frame.buffer;
-        let rows: Vec<String> = (0..14)
-            .map(|y| (0..70).map(|x| buffer[(x, y)].symbol()).collect())
-            .collect();
-        let text = rows.join("\n");
-
-        assert!(text.contains("Select Model"), "{text}");
-        let agent_row = rows.iter().find(|row| row.contains("small")).expect(&text);
-        assert!(agent_row.contains("agent"), "{agent_row}");
-        let chosen = rows.iter().find(|row| row.contains("large")).expect(&text);
-        assert!(
-            chosen.contains("■ powerful"),
-            "the current choice is marked: {chosen}"
+        let current = ModelChoice::named("groq/llama-70b", Some(ReasoningEffort::High));
+        let rows = picker_rows(
+            "ask",
+            "small",
+            &std::collections::HashMap::new(),
+            &["groq/qwen-32b".to_string()],
         );
-        assert!(chosen.contains(" off ") && chosen.contains(" low ") && chosen.contains(" high "));
-        let y = rows.iter().position(|row| row.contains("large")).unwrap() as u16;
+        let mut picker = ModelPicker::new(rows, &current, true);
+        let render = |picker: &ModelPicker, height: u16| {
+            let mut terminal = Terminal::new(TestBackend::new(80, height)).unwrap();
+            let frame = terminal
+                .draw(|frame| render_model_picker(frame, picker, &current, frame.area()))
+                .unwrap();
+            let buffer = frame.buffer.clone();
+            let rows: Vec<String> = (0..height)
+                .map(|y| (0..80).map(|x| buffer[(x, y)].symbol()).collect())
+                .collect();
+            (buffer, rows)
+        };
+
+        let (_, loading) = render(&picker, 20);
+        let loading = loading.join("\n");
+        assert!(
+            loading.contains("listing your providers' models"),
+            "{loading}"
+        );
+
+        let providers: Vec<ProviderModels> = (0..30)
+            .map(|index| ProviderModels {
+                provider: format!("p{index:02}"),
+                source: ProviderSource::Login,
+                default: false,
+                models: vec!["m".into()],
+                origin: ModelListOrigin::Provider,
+                error: None,
+            })
+            .chain([ProviderModels {
+                provider: "groq".into(),
+                source: ProviderSource::Login,
+                default: false,
+                models: vec!["llama-70b".into()],
+                origin: ModelListOrigin::Provider,
+                error: None,
+            }])
+            .collect();
+        picker.add_catalog(&ModelListResult { providers }, &current);
+        let (buffer, rows) = render(&picker, 20);
+        let text = rows.join("\n");
+        assert!(
+            text.contains("Select Model") && text.contains("Filter:"),
+            "{text}"
+        );
+        assert!(!text.contains("listing your providers"), "{text}");
+        let chosen = rows
+            .iter()
+            .find(|row| row.contains("■ groq/llama-70b"))
+            .unwrap_or_else(|| panic!("the chosen model is scrolled out of view:\n{text}"));
+        assert!(
+            chosen.contains(" off ") && chosen.contains(" high "),
+            "{chosen}"
+        );
+        let y = rows
+            .iter()
+            .position(|row| row.contains("■ groq/llama-70b"))
+            .unwrap() as u16;
         let col = chosen[..chosen.find(" high ").unwrap()].chars().count() as u16 + 1;
         assert!(
             buffer[(col, y)].modifier.contains(Modifier::REVERSED),
             "the chosen level is reversed"
         );
-        assert!(text.contains("←/→ thinking"), "{text}");
+        assert!(text.contains("type to filter"), "{text}");
+        assert!(rows.len() <= 20);
     }
 
     #[test]

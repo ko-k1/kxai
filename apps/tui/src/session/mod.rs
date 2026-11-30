@@ -74,6 +74,11 @@ pub struct SessionInfo {
     /// load with none, and an older TUI ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_profile: Option<String>,
+    /// `provider/model` answering this session's turns (`/models`, I-082
+    /// S8); wins over `model_profile`. Added without a format bump, as
+    /// `model_profile` was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
     /// Thinking level sent with this session's turns (`/models`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<koteli_shared::reasoning::ReasoningEffort>,
@@ -223,6 +228,7 @@ mod tests {
             auto_compact_override: None,
             last_compaction: None,
             model_profile: None,
+            model_id: None,
             reasoning_effort: None,
         }
     }
@@ -756,6 +762,7 @@ mod tests {
             }),
             last_compaction: Some(compaction.clone()),
             model_profile: None,
+            model_id: None,
             reasoning_effort: None,
         };
         std::fs::write(

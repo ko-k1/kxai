@@ -26,6 +26,12 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
         return false;
     }
 
+    // `/model provider/model` arrives here as `/models provider/model`.
+    if let Some(model) = input.strip_prefix("/models ") {
+        super::model_picker::choose_named_model(app, model);
+        return false;
+    }
+
     if input == "/status" {
         let summary = status_summary(app);
         if let Some(chat) = app.chat_model_mut() {
@@ -1602,11 +1608,9 @@ mod tests {
         app.chat_model_mut().unwrap().model_name = "qwen-3".into();
 
         assert!(!run_slash(&mut app, "/status"));
-        assert!(!run_slash(&mut app, "/models"));
 
         let shown = notices(&app);
-        let shown = &shown[shown.len() - 2..];
-        let status = &shown[0];
+        let status = shown.last().unwrap();
         for line in [
             "Agent: ",
             "Model: qwen-3",
@@ -1617,12 +1621,10 @@ mod tests {
         ] {
             assert!(status.contains(line), "missing {line:?} in {status}");
         }
-        assert!(
-            shown[1].starts_with("Model: qwen-3 (agent "),
-            "{}",
-            shown[1]
-        );
-        assert!(shown[1].contains("/agent"), "{}", shown[1]);
+        // I-082 S8: `/models` always opens the pane, on the chat's own model.
+        assert!(!run_slash(&mut app, "/models"));
+        let picker = app.chat_model().unwrap().model_picker.clone().unwrap();
+        assert_eq!(picker.selected().unwrap().label, "qwen-3");
 
         let _ = std::fs::remove_dir_all(root);
     }

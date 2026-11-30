@@ -99,6 +99,7 @@ impl App {
             if let Err(error) = self.session.store.update_model_choice(
                 session_id,
                 job.model_choice.profile.as_deref(),
+                job.model_choice.model_id.as_deref(),
                 job.model_choice.effort,
             ) {
                 write_error.get_or_insert_with(|| error.to_string());

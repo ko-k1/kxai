@@ -50,6 +50,7 @@ pub(crate) fn merge_daemon_conversations(
             auto_compact_override: None,
             last_compaction: None,
             model_profile: None,
+            model_id: None,
             reasoning_effort: None,
         });
     }

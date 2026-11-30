@@ -950,6 +950,7 @@ impl ChatModel {
             previous_manifest: self.last_chat_manifest.clone(),
             conversation_id,
             model_profile: self.model_choice.profile.clone(),
+            model: self.model_choice.model_id.clone(),
             // WHY taken: sent once, so a later switch by another client is
             // not overwritten by this tab's older choice.
             unattended: self.unattended_next.take(),
@@ -3171,6 +3172,7 @@ mod tests {
         chat.model_choice = ModelChoice {
             profile: Some("powerful".into()),
             model: Some("large".into()),
+            model_id: None,
             effort: Some(ReasoningEffort::High),
         };
         // An agent switch rebuilds the config; the choice must survive it.
