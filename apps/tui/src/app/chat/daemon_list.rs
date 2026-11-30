@@ -3,8 +3,17 @@
 //! and opened into a local session the first time.
 
 use super::*;
+use crate::daemon::ConversationEdit;
 use crate::model::chat::daemon_list::{awaiting_by_id, daemon_only, merge_daemon_conversations};
 use crate::model::chat::stored::StoredConversation;
+
+/// A rename or delete the daemon is applying before the TUI does.
+pub(in crate::app) struct PendingDaemonEdit {
+    id: Uuid,
+    edit: ConversationEdit,
+    rx: tokio::sync::oneshot::Receiver<Result<bool, String>>,
+    _task: OwnedTask,
+}
 
 pub(in crate::app) struct PendingDaemonList {
     rx: tokio::sync::oneshot::Receiver<
@@ -83,8 +92,78 @@ impl App {
         true
     }
 
+    /// Send `edit` of `id` to the daemon; `false` when the caller applies it
+    /// locally now, as no daemon keeps a copy this TUI could reach.
+    ///
+    /// WHY refuse a listed conversation while disconnected: changing only the
+    /// local copy is the fault this replaces — the daemon's would come back
+    /// (deleted) or keep its old title (renamed).
+    pub(super) fn send_daemon_edit(&mut self, id: Uuid, edit: ConversationEdit) -> bool {
+        let listed = self
+            .chat
+            .daemon_conversations
+            .iter()
+            .any(|summary| Uuid::parse_str(&summary.conversation_id).ok() == Some(id));
+        let Some(endpoint) = self.connection.chat_daemon_endpoint.current() else {
+            if listed {
+                self.notify_focused_chat("Cannot change it: not connected to the daemon.");
+            }
+            return listed;
+        };
+        if self.chat.pending_daemon_edit.is_some() {
+            self.notify_focused_chat("Wait for the last change to finish.");
+            return true;
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let sent = edit.clone();
+        let task = tokio::spawn(async move {
+            let _ = tx.send(
+                crate::daemon::edit_daemon_conversation(endpoint, id.to_string(), sent).await,
+            );
+        });
+        self.chat.pending_daemon_edit = Some(PendingDaemonEdit {
+            id,
+            edit,
+            rx,
+            _task: OwnedTask::new(task),
+        });
+        true
+    }
+
+    /// Apply a rename or delete the daemon answered.
+    fn poll_daemon_edit(&mut self) -> bool {
+        let answer = match self
+            .chat
+            .pending_daemon_edit
+            .as_mut()
+            .map(|pending| pending.rx.try_recv())
+        {
+            None | Some(Err(tokio::sync::oneshot::error::TryRecvError::Empty)) => return false,
+            Some(answer) => answer,
+        };
+        let Some(pending) = self.chat.pending_daemon_edit.take() else {
+            return false;
+        };
+        match (answer, pending.edit) {
+            (Ok(Ok(_)), ConversationEdit::Delete) => self.finish_session_delete(pending.id),
+            (Ok(Ok(_)), ConversationEdit::Rename(title)) => {
+                self.finish_session_rename(pending.id, &title);
+            }
+            (Ok(Err(error)), ConversationEdit::Delete) => {
+                self.notify_focused_chat(format!("Cannot delete it: {error}"));
+            }
+            (Ok(Err(error)), ConversationEdit::Rename(_)) => {
+                self.notify_focused_chat(format!("Cannot rename it: {error}"));
+            }
+            // WHY nothing: the task ended without answering (the TUI is
+            // shutting down); the conversation stays as it was.
+            (Err(_), _) => {}
+        }
+        true
+    }
+
     pub(crate) fn poll_daemon_conversations(&mut self) -> bool {
-        let mut changed = false;
+        let mut changed = self.poll_daemon_edit();
         if let Some(pending) = self.chat.pending_daemon_list.as_mut() {
             match pending.rx.try_recv() {
                 Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {}
@@ -298,6 +377,256 @@ mod tests {
         let focused = app.chat.workspace.as_ref().unwrap().focused_tab().unwrap();
         assert_eq!(focused.session_id, Some(id));
         assert_eq!(focused.chat.messages.len(), 2);
+        server.abort();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    type Seen = std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>;
+
+    /// A fake daemon that records each rename and delete it is sent and
+    /// applies it, or refuses every one with `refusal`.
+    async fn serve_edits(
+        listener: TcpListener,
+        refusal: Option<koteli_protocol::ProtocolErrorCode>,
+        seen: Seen,
+    ) {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                while let Ok(Some(frame)) = transport::recv_frame(&mut stream).await {
+                    let request: RequestEnvelope = serde_json::from_value(frame).unwrap();
+                    let response = if request.method == RpcMethod::DaemonStatus.as_str() {
+                        ResponseEnvelope::ok(
+                            request.id,
+                            serde_json::json!({"running_tasks": 0, "queued_tasks": 0, "total_events": 0, "uptime_secs": 0}),
+                        )
+                    } else {
+                        seen.lock()
+                            .unwrap()
+                            .push((request.method.clone(), request.params.clone()));
+                        match refusal {
+                            Some(code) => ResponseEnvelope::coded_err(
+                                request.id,
+                                code,
+                                "a turn is running in it",
+                            ),
+                            None if request.method == RpcMethod::ConversationDelete.as_str() => {
+                                ResponseEnvelope::ok(
+                                    request.id,
+                                    serde_json::json!({"deleted": true}),
+                                )
+                            }
+                            None => {
+                                let id = request.params["conversation_id"].as_str().unwrap();
+                                let mut renamed = summary(Uuid::parse_str(id).unwrap());
+                                renamed.title = request.params["title"].as_str().map(str::to_owned);
+                                ResponseEnvelope::ok(
+                                    request.id,
+                                    serde_json::to_value(renamed).unwrap(),
+                                )
+                            }
+                        }
+                    };
+                    transport::send_frame(&mut stream, &response).await.unwrap();
+                }
+            });
+        }
+    }
+
+    /// An app whose picker lists `id` as a conversation only the daemon has,
+    /// connected to a fake daemon that applies edits or refuses them.
+    async fn editing_app(
+        refusal: Option<koteli_protocol::ProtocolErrorCode>,
+    ) -> (
+        App,
+        Uuid,
+        Seen,
+        tokio::task::JoinHandle<()>,
+        std::path::PathBuf,
+    ) {
+        let root = std::env::temp_dir().join(format!("koteli-daemon-edit-{}", Uuid::now_v7()));
+        let mut app = App::new_disconnected();
+        app.session.store = SessionStore::new(&root);
+        app.create_blank_chat_tab();
+        let id = Uuid::now_v7();
+        app.chat.daemon_conversations = vec![summary(id)];
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint =
+            koteli_protocol::DaemonEndpoint::loopback(listener.local_addr().unwrap().port());
+        app.connection.chat_daemon_endpoint.replace(Some(endpoint));
+        let seen = Seen::default();
+        let server = tokio::spawn(serve_edits(listener, refusal, seen.clone()));
+        (app, id, seen, server, root)
+    }
+
+    async fn settle_edit(app: &mut App) {
+        for _ in 0..500 {
+            if app.chat.pending_daemon_edit.is_none() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            app.poll_daemon_conversations();
+        }
+        panic!("the daemon's answer never arrived");
+    }
+
+    fn listed(app: &App, id: Uuid) -> Option<String> {
+        app.picker_sessions()
+            .into_iter()
+            .find(|session| session.id == id)
+            .map(|session| session.title)
+    }
+
+    fn notified(app: &App, text: &str) -> bool {
+        app.chat_model()
+            .is_some_and(|chat| chat.notifications.iter().any(|n| n.text.contains(text)))
+    }
+
+    fn sent(seen: &Seen) -> Vec<(String, serde_json::Value)> {
+        seen.lock().unwrap().clone()
+    }
+
+    /// Deleting a conversation only the daemon has deletes it there, so it
+    /// leaves the picker instead of failing as "no longer exists".
+    #[tokio::test]
+    async fn a_conversation_only_the_daemon_has_is_deleted_there() {
+        let (mut app, id, seen, server, root) = editing_app(None).await;
+
+        app.delete_chat_session(id);
+        assert!(app.chat.pending_daemon_edit.is_some(), "sent to the daemon");
+        settle_edit(&mut app).await;
+
+        assert_eq!(
+            sent(&seen),
+            vec![(
+                RpcMethod::ConversationDelete.as_str().to_owned(),
+                serde_json::json!({"conversation_id": id.to_string()})
+            )]
+        );
+        assert_eq!(listed(&app, id), None, "gone from the picker");
+        assert!(!notified(&app, "no longer exists"));
+        server.abort();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A delete the daemon refuses (a turn runs in it) keeps the
+    /// conversation, here and there, and says why.
+    #[tokio::test]
+    async fn a_delete_the_daemon_refuses_keeps_the_conversation() {
+        let (mut app, id, seen, server, root) =
+            editing_app(Some(koteli_protocol::ProtocolErrorCode::Conflict)).await;
+
+        app.delete_chat_session(id);
+        settle_edit(&mut app).await;
+
+        assert_eq!(sent(&seen).len(), 1);
+        assert!(listed(&app, id).is_some(), "still listed");
+        assert!(notified(&app, "Cannot delete it"), "the reason is shown");
+        server.abort();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Deleting a session this TUI also keeps deletes the daemon's copy
+    /// first, so the next listing does not bring it back.
+    #[tokio::test]
+    async fn deleting_a_local_session_deletes_the_daemons_copy_too() {
+        let (mut app, id, seen, server, root) = editing_app(None).await;
+        app.session
+            .store
+            .try_create_session_with_id(id, "Build", "mock", "kept here too")
+            .unwrap();
+
+        app.delete_chat_session(id);
+        settle_edit(&mut app).await;
+
+        assert_eq!(sent(&seen).len(), 1, "the daemon was asked");
+        assert!(SessionStore::new(&root).sessions.iter().all(|s| s.id != id));
+        assert_eq!(listed(&app, id), None);
+        server.abort();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Without a daemon, a conversation it listed is not deleted only here,
+    /// where the daemon's copy would come back.
+    #[tokio::test]
+    async fn a_listed_conversation_is_not_deleted_while_disconnected() {
+        let (mut app, id, seen, server, root) = editing_app(None).await;
+        app.session
+            .store
+            .try_create_session_with_id(id, "Build", "mock", "kept here too")
+            .unwrap();
+        app.connection.chat_daemon_endpoint.replace(None);
+
+        app.delete_chat_session(id);
+
+        assert!(app.chat.pending_daemon_edit.is_none());
+        assert!(sent(&seen).is_empty());
+        assert!(SessionStore::new(&root).sessions.iter().any(|s| s.id == id));
+        assert!(notified(&app, "not connected"));
+        server.abort();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Renaming a conversation only the daemon has renames it there and
+    /// shows the new title.
+    #[tokio::test]
+    async fn a_conversation_only_the_daemon_has_is_renamed_there() {
+        let (mut app, id, seen, server, root) = editing_app(None).await;
+
+        app.rename_chat_session(id, "  From   the TUI ");
+        settle_edit(&mut app).await;
+
+        assert_eq!(
+            sent(&seen),
+            vec![(
+                RpcMethod::ConversationRename.as_str().to_owned(),
+                serde_json::json!({"conversation_id": id.to_string(), "title": "From the TUI"})
+            )]
+        );
+        assert_eq!(listed(&app, id).as_deref(), Some("From the TUI"));
+        server.abort();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A rename the daemon refuses keeps the old title and says why.
+    #[tokio::test]
+    async fn a_rename_the_daemon_refuses_keeps_the_old_title() {
+        let (mut app, id, _seen, server, root) =
+            editing_app(Some(koteli_protocol::ProtocolErrorCode::Conflict)).await;
+
+        app.rename_chat_session(id, "Never");
+        settle_edit(&mut app).await;
+
+        assert_eq!(listed(&app, id).as_deref(), Some("started in koteli-cli"));
+        assert!(notified(&app, "Cannot rename it"));
+        server.abort();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// An older daemon without the methods: the local session is renamed,
+    /// as before.
+    #[tokio::test]
+    async fn an_older_daemon_leaves_the_rename_to_the_local_session() {
+        let (mut app, id, seen, server, root) =
+            editing_app(Some(koteli_protocol::ProtocolErrorCode::MethodNotFound)).await;
+        app.chat.daemon_conversations.clear();
+        app.session
+            .store
+            .try_create_session_with_id(id, "Build", "mock", "old")
+            .unwrap();
+
+        app.rename_chat_session(id, "Local only");
+        settle_edit(&mut app).await;
+
+        assert_eq!(sent(&seen).len(), 1, "the daemon was asked first");
+        let kept = SessionStore::new(&root);
+        assert_eq!(
+            kept.sessions
+                .iter()
+                .find(|s| s.id == id)
+                .map(|s| s.title.as_str()),
+            Some("Local only")
+        );
         server.abort();
         let _ = std::fs::remove_dir_all(root);
     }

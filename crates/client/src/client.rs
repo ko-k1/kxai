@@ -12,7 +12,8 @@ use koteli_protocol::{
     ChatSessionCancelledResult, ChatSessionDeltaFrame, ChatSessionIdParams,
     ChatSessionResolveParams, ChatSessionResolveResult, ChatSessionResult, ChatSessionStartResult,
     ChatStreamDelta, ClientToken, ConversationCompactParams, ConversationCompactResult,
-    ConversationGetParams, ConversationGetResult, ConversationListResult, ConversationSendParams,
+    ConversationDeletedResult, ConversationGetParams, ConversationGetResult, ConversationIdParams,
+    ConversationListResult, ConversationRenameParams, ConversationSendParams, ConversationSummary,
     DaemonEndpoint, DaemonStatusResult, GraphNodeDetail, GraphNodeParams, GraphSnapshotResult,
     ProtocolErrorCode, RequestEnvelope, RetryTaskParams, RpcMethod, SubscribeFilter,
     SubscribeParams, SubscribeResult, TaskApprovedResult, TaskCancelledResult, TaskIdParams,
@@ -643,6 +644,31 @@ impl DaemonClient {
     pub async fn conversation_list(&mut self) -> Result<ConversationListResult, ClientError> {
         self.call(RpcMethod::ConversationList, serde_json::Value::Null)
             .await
+    }
+
+    /// Retitle a stored conversation; a blank title clears it.
+    pub async fn conversation_rename(
+        &mut self,
+        conversation_id: &str,
+        title: &str,
+    ) -> Result<ConversationSummary, ClientError> {
+        let params = ConversationRenameParams {
+            conversation_id: conversation_id.to_owned(),
+            title: title.to_owned(),
+        };
+        self.call(RpcMethod::ConversationRename, params).await
+    }
+
+    /// Delete a stored conversation; `deleted` is `false` when the daemon
+    /// kept none. Refused while one of its turns runs.
+    pub async fn conversation_delete(
+        &mut self,
+        conversation_id: &str,
+    ) -> Result<ConversationDeletedResult, ClientError> {
+        let params = ConversationIdParams {
+            conversation_id: conversation_id.to_owned(),
+        };
+        self.call(RpcMethod::ConversationDelete, params).await
     }
 
     /// Run a turn on a stored conversation with only its new messages; the

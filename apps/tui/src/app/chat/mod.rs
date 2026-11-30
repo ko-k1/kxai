@@ -80,7 +80,7 @@ pub(super) struct PendingUndo {
     _task: OwnedTask,
 }
 
-pub(super) use daemon_list::{PendingDaemonList, PendingDaemonOpen};
+pub(super) use daemon_list::{PendingDaemonEdit, PendingDaemonList, PendingDaemonOpen};
 pub(super) use stored::PendingStoredRead;
 
 pub(super) struct PendingLiveObservation {

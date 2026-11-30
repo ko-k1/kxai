@@ -393,7 +393,10 @@ failures and backpressure.
   opens; such a row's agent column reads `daemon`), and marks a row
   `awaiting you: <prompt>` while its turn waits; opening a conversation only
   the daemon has reads it (`conversation.get`) into a new local session under
-  the same id and follows a running turn. `/unattended` shows the
+  the same id and follows a running turn. Rename (F2) and delete (Ctrl+D)
+  change the daemon's record first (`conversation.rename`,
+  `conversation.delete`); a running turn refuses the delete, and while
+  disconnected a row the daemon listed is left as it is. `/unattended` shows the
   conversation's unattended mode (as the daemon last said it, or the
   daemon's default when it chose none), and `/unattended wait|automate`
   sets it, sent once with the next turn; `/status` shows it too. It is
