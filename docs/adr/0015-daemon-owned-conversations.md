@@ -30,6 +30,13 @@ It supersedes the client-held transcript of
 the full conversation", Amendment item 2) and nothing else of it; clients
 still send the transcript until they move to `conversation.send`.
 
+Since 2026-11-30 the wire names what this ADR calls a conversation a
+**session** — the unit of work — and keeps "conversation" for the chat
+inside it: the `conversation.*` methods are `session.*`, the session is
+`session_id`, and a turn's run is `run_id`
+([session namespace migration](../migrations/2026-12-session-namespace.md));
+the old names are answered for one release.
+
 **Date:** 2026-11-20
 
 ## The user's intent

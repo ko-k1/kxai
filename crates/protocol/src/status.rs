@@ -186,7 +186,17 @@ pub struct DaemonStatusResult {
     /// auto mode send `build` when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_agent: Option<String>,
+    /// Protocol features this daemon speaks beyond the base methods, by
+    /// name ([`SESSION_METHODS`]). A client uses a feature only when it is
+    /// listed, so an older daemon, which lists none, is spoken to as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
 }
+
+/// The daemon answers the `session.*` methods
+/// ([`crate::session_wire`]); without it a client uses the names they
+/// replace.
+pub const SESSION_METHODS: &str = "session_methods";
 
 #[cfg(test)]
 mod tests {

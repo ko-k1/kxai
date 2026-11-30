@@ -140,11 +140,28 @@ pub(super) async fn dispatch(
         Ok(RpcMethod::WorkspaceCall) => workspace_call(request, state).await,
         Ok(RpcMethod::WorkspaceCommit) => workspace_commit(request, state).await,
         Ok(RpcMethod::WorkspaceRollback) => workspace_rollback(request, state).await,
+        // WHY routed before dispatch: `session.*` answers through the method
+        // it replaces, and `session.attach` streams on the connection.
         Ok(
             RpcMethod::Subscribe
             | RpcMethod::Unsubscribe
             | RpcMethod::ChatCompletionStream
-            | RpcMethod::ChatSessionAttach,
+            | RpcMethod::ChatSessionAttach
+            | RpcMethod::SessionCreate
+            | RpcMethod::SessionList
+            | RpcMethod::SessionMessages
+            | RpcMethod::SessionSend
+            | RpcMethod::SessionCompact
+            | RpcMethod::SessionRename
+            | RpcMethod::SessionDelete
+            | RpcMethod::SessionPermissions
+            | RpcMethod::SessionAttach
+            | RpcMethod::SessionCancel
+            | RpcMethod::SessionRun
+            | RpcMethod::SessionConfirm
+            | RpcMethod::SessionInput
+            | RpcMethod::SessionUndo
+            | RpcMethod::SessionImport,
         ) => ResponseEnvelope::coded_err(
             request.id,
             koteli_protocol::ProtocolErrorCode::Internal,

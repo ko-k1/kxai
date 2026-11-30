@@ -488,6 +488,7 @@ impl DaemonApplication {
             auto_compact: self.status.auto_compact,
             auto_compact_threshold: Some(self.status.auto_compact_threshold),
             default_agent: Some(self.status.default_agent.clone()),
+            features: vec![koteli_protocol::SESSION_METHODS.to_owned()],
         })
     }
 

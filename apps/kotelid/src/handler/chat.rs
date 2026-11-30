@@ -173,10 +173,13 @@ pub(super) async fn resolve_session(
     }
 }
 
+/// Stream a run's deltas to `writer`; `run_id_frames` names the run
+/// `run_id` in each frame, as `session.attach` does.
 pub(super) async fn attach_session(
     request: &RequestEnvelope,
     service: &ChatService,
     writer: &SharedWriter,
+    run_id_frames: bool,
 ) -> ResponseEnvelope {
     let params: ChatSessionAttachParams = match parse_params_or_reply(request) {
         Ok(params) => params,
@@ -195,7 +198,21 @@ pub(super) async fn attach_session(
                 request_id: request.id,
                 delta,
             };
-            if let Err(error) = send_message(writer, &frame).await {
+            let sent = if run_id_frames {
+                match serde_json::to_value(&frame) {
+                    Ok(frame) => {
+                        let frame = koteli_protocol::session_wire::delta_frame_from_legacy(frame);
+                        send_message(writer, &frame).await
+                    }
+                    Err(error) => {
+                        warn!(request_id = request.id, %error, "could not encode a delta");
+                        break;
+                    }
+                }
+            } else {
+                send_message(writer, &frame).await
+            };
+            if let Err(error) = sent {
                 warn!(
                     request_id = request.id,
                     %error,
