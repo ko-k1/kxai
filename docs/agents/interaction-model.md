@@ -259,7 +259,7 @@ Task Management (tasks come from agents; `task create` was removed):
   koteli-cli pair --name <n> --peer    # a token for a peer daemon, with this node's id and key
   koteli-cli peer add|list|run         # pair with peers (`add … [--fingerprint sha256:…]` for one off this machine); ask one to run a task (`run <peer> --target … [--idempotency-key k] -- <description>`)
   koteli-cli peer task|events <peer>   # read a task it ran for this node, or its events from `--cursor` (`--follow [--timeout s]` keeps reading every 2 s)
-  koteli-cli task cost | koteli-cli task stats
+  koteli-cli task cost [<id>] | koteli-cli task stats   # cost over the usage log, or one task's cost
 
 Agent Management:
   koteli-cli agent list | koteli-cli agent kill <agent-id>

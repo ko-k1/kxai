@@ -394,8 +394,9 @@ when the turn already changed that path or anything under it. The call waits —
 streaming the task's thinking steps, tool calls, and outputs into the
 conversation as display-only progress lines (check results come with the
 outcome: no build or test event is published yet; sampled at 1 Hz
-with a count of folded lines; failures and rejections at once as
-`critical: …`; never into history; resynced at the oldest retained event when
+with a count of folded lines; each step — an agent's lifecycle change, a
+commit or check kept as evidence, the task's completion — at once, never
+folded; failures and rejections at once as `critical: …`; never into history; resynced at the oldest retained event when
 the journal gaps; [state deltas](../core/adaptive-orchestration.md#what-exists-today)) — cancels the task 30 s
 past its budget, when the turn is interrupted, or when
 it loses sight of the task, and returns the outcome: the plan the system

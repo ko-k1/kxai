@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-082 S4: what a status says
+
+#### T-348: I-082 S4 — a status in the words the user chose
+- **Status**: ✅ done | **Priority**: medium | **Area**: protocol (`TaskCheck::line`, `TaskAttempt::line`), application (delegation report, delegation progress), cli (`task cost <id>`, `ask` stream, linked tests `status_words.rs`), tui (check counts), docs
+- **Desc**: findings F7, F8, F9, F10, F16, in the words the user chose 2026-12-01: a claims check reads `recorded (<counts>): …`; a merged attempt reads `applied to the working tree`, the wire keeping `committed`; `task cost` takes an optional task id; a delegation's lifecycle changes, evidence, and completion are never folded; a tool marker starts its own line.
+- **Acceptance passed** (2026-12-01): unit tests for each, each seen failing under its sabotage (the claims check as passed, `committed` shown, no per-task timing rows, no unpriced Cost row, steps folded, the marker after unterminated text). Linked on the real binaries (`cargo test -p koteli-cli --test end_to_end status_words`, 3 scenarios), each seen failing under sabotage. Live on a scratch daemon and the stub: `ask` showed `created -> ready`, `ready -> running`, `running -> completed (+13 folded)`, `Commit accepted`, `Task completed`; `task status` showed `Check Claims | recorded (1 unchecked): …` and `Attempt 1 | applied to the working tree; …`; `task cost <id>` exit 0 with the attempt row, an unknown id `error: task … not found` exit 2; the TUI (pty, pyte) showed `Claims: recorded (1 unchecked): …` at 140x40 and `Checks: 3 passed, 3 skipped, 1 recorded` at 80x24. UNVERIFIED: the GUI's rendering (it calls the same `line()` methods; compiled, not run).
+
 ### I-082 S3: TUI readability
 
 #### T-347: I-082 S3 — the TUI reads whole at 80 and 140 columns

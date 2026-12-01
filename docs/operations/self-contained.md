@@ -51,7 +51,7 @@ packages.
 | Database | None; runtime task state is in memory, and what `kotelid` keeps between runs is local files ([local state](#local-state)) |
 | Message broker | None; commands, outcomes, and notifications are in-process bounded channels |
 | Remote LLM | Optional; the `mock` selector uses deterministic `OfflineBackend` |
-| Daemon | Needed by the TUI, the GUI, and the `koteli-cli` commands that watch or steer work; `chat` builds a runtime in its own process, and `config` and `task cost` read local files |
+| Daemon | Needed by the TUI, the GUI, and the `koteli-cli` commands that watch or steer work; `chat` builds a runtime in its own process, and `config` and `task cost` without a task id read local files |
 | Host processes | Optional; authorized shell tools and configured validation may run Cargo/Git/rustc |
 | API keys | Required only by the selected real provider |
 
