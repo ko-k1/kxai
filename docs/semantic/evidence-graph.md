@@ -232,7 +232,10 @@ kept`.
 
 - How often a chat turn runs the project's exact validation command: a
   model often runs a narrower one. On the stub every scripted run was the
-  exact command; a real model's habit needs a real run.
+  exact command; on LM Studio (I-082 F14) the model ran
+  `cargo test --lib util::tests`. The user kept C1 (exact command only);
+  since I-082 S5 a narrower run (same program and subcommand, other
+  arguments) is told in its output that it is not kept.
 - A run of a project whose checks are not Cargo's: validation runs only
   Cargo commands, so such a project's chat turns keep no checks.
 

@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-082 S5a: routed changes reach the pipeline
+
+#### T-349: I-082 S5a — `decide` by default, a narrowed validation run told
+- **Status**: ✅ done | **Priority**: high | **Area**: application (`RouterMode` default), core (`TurnChecks::narrowed_note`), infrastructure (workspace bash), cli (linked tests, harness `Scenario::configured`), docs
+- **Desc**: F13 and F14 as the user decided 2026-12-01: `[router] mode` defaults to `decide` for every turn, so a change naming project files is delegated with no chat model call whatever agent the client names; `advise` keeps the old behavior. A chat turn's run of a validation command with the same program and subcommand but other arguments gets a note in its output that it is not kept as evidence.
+- **Acceptance passed** (2026-12-01): `cargo test -p koteli-cli --test end_to_end` → 18 passed; `a_named_agent_delegates_a_routed_change_without_a_model_call` failed with the default put back to `advise`; `under_advise_a_named_agent_runs_the_turn_on_its_model` passes only because the home `koteli.toml` is read; the Semantic World chat-write scenario now opts in to `advise`. Unit: `the_router_decides_unless_set_and_a_bad_mode_is_refused`, `a_narrowed_validation_command_is_told_it_is_not_kept` and `a_narrowed_validation_run_is_told_it_is_not_kept`, each seen failing under sabotage. UNVERIFIED: a real model's turn under the new default (S5's live run on LM Studio).
+
 ### I-082 S4: what a status says
 
 #### T-348: I-082 S4 — a status in the words the user chose

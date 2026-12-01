@@ -139,3 +139,7 @@ or deferred by the user; no blocking finding open.
   `task cost` takes an optional id. Wire values kept (`passed`,
   `committed`). F10's root: routine progress folded every line inside
   1 s and never flushed the last fold; steps now go out at once.
+- 2026-12-01 S5a done (T-349). The user chose `decide` as the default for
+  every turn (F13): every client sends `default_agent`, so auto mode's
+  `decide` never applied to the F13 run. F14: exact command only, and a
+  narrower run is told so. Left for S5: F17, F18, the live LM Studio run.

@@ -22,7 +22,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **Source gaps**: none new; Partial rows move toward Done only where a found defect lives. Owning pages: [testing strategy](../docs/quality/testing-strategy.md), [configuration](../docs/architecture/configuration.md), [release](../docs/operations/release.md).
 - **Scope**: S1 the linked test layer; S2 first run works offline; S3 TUI readability; S4 what a status says; S5 the real-model path, checked live on LM Studio, whose findings queue the next slices; S6–S10 connect a provider and pick any model, the user's request of 2026-11-30 folded in here; S11 linked scenarios grouped per Adaptive Orchestration part, Semantic World first (the user's approval of 2026-12-01).
 - **Non-goals**: new systems; cleanup a found defect does not touch; assertions on model output quality.
-- **Decisions to make**: S5's route for a coding request with a real model (F13) and whether a chat turn's targeted test run counts as evidence (F14); where the linked layer lives if not `apps/cli/tests/`.
+- **Decisions to make**: where the linked layer lives if not `apps/cli/tests/`. Decided 2026-12-01: F13, `decide` the default for every turn, a named agent included; F14, only the exact validation command is evidence.
 - **First Vertical Slice**: S1.
 - **Dependencies**: S5's live run needs LM Studio at `192.168.0.200:1234` (reachable since 2026-11-29).
 - **Verification**: unit and linked tests, each seen failing first; the pty TUI check; the gate.
@@ -38,7 +38,8 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S2 | With a fresh `HOME` and no flags, the first question is answered by `mock`; a home `koteli.toml` typo fails `config validate`, held by a linked test. | T-337 | done |
 | S3 | TUI help, task list, and task detail render untruncated at 80 and 140 columns, task detail shows the task's events, and a delegation's approval is not called destructive, seen in the pty check. | T-347 | done |
 | S4 | The CLI, TUI, and GUI state an unchecked claim, a merge, and a task's cost in the words the user chose. | T-348 | done |
-| S5 | On the local LM Studio model, a plain coding request runs through the worker pipeline as the user chose, and the attempt names the world version it read; each new finding is fixed or deferred with the user. | to create | pending |
+| S5a | A routed change from any named agent runs through the worker pipeline (`[router] mode` defaults to `decide`, the user's choice for F13), and a chat turn's narrower validation run is told it is not kept (F14, exact command only), held by linked tests. | T-349 | done |
+| S5 | On the local LM Studio model, a plain coding request runs through the worker pipeline as S5a made it, and the attempt names the world version it read (F17, F18); each new finding is fixed or deferred with the user. | to create | pending |
 | S6 | `koteli-cli login <provider>` stores a key or base URL in `~/.koteli/credentials.json` (0600), `login --list` and `logout` manage it, and the daemon resolves flag → env → store, held by a linked test ([plan](../.agents/plans/2026-11-30-connect-and-models.md)). | T-339 | done |
 | S7 | `koteli-cli models` lists `provider/model` from each usable provider's `/models` endpoint (known models when it cannot be asked) through the new `model.list` request. | T-340 | done |
 | S9 | A turn runs on any `provider/model` a usable provider serves, the conversation keeps it daemon-side, the last pick is the default in auto mode; `ask --model provider/model`. Done before S8, which needs it. | T-341 | done |

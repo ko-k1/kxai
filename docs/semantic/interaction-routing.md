@@ -289,7 +289,9 @@ it names (from the Semantic World's entities), a change word, or a question
 (a trailing `?` or a leading how/what/why/explain/show/where/which). It
 classes the turn `new_task` (a change naming files or definitions; targets
 are those files), `answer`, or `control` (`/…`), with a reason. Under
-`[router] mode = "advise"` (the default) a `Routing: …` note goes ahead of the
+`[router] mode = "advise"` (the default until I-082 S5, when a real model
+told a change was a new task edited the file itself; `decide` is the
+default since) a `Routing: …` note goes ahead of the
 conversation on the turn's model calls (untrusted data, source `router`,
 after the project instructions, never stored), and once a `new_task` turn
 ends the conversation gets a notice with the same line (an `answer` or
