@@ -140,7 +140,7 @@ fn info_lines<'a>(task: &'a TaskSummary, timing: Vec<Line<'a>>, compact: bool) -
         return info;
     }
     info.extend(task.checks.iter().take(MAX_CHECK_LINES).map(|check| {
-        let color = match check.status.as_str() {
+        let color = match check.status_word() {
             "passed" => theme().success,
             "failed" => theme().error,
             _ => theme().muted,
@@ -185,17 +185,17 @@ fn compact_fields(info: &mut Vec<Line<'_>>, task: &TaskSummary) {
     }
 }
 
-/// `Checks: 4 passed, 3 skipped`, counted by status in the order first
-/// seen, with a failure in the error colour.
+/// `Checks: 3 passed, 3 skipped, 1 recorded`, counted by the shown status
+/// in the order first seen, with a failure in the error colour.
 fn check_counts_line(task: &TaskSummary) -> Line<'static> {
     let mut counts: Vec<(&str, usize)> = Vec::new();
     for check in &task.checks {
-        match counts
-            .iter_mut()
-            .find(|(status, _)| *status == check.status)
-        {
+        // WHY the shown word: a claims check is stored as passed but judges
+        // nothing, so it is counted as recorded (I-082 F7).
+        let word = check.status_word();
+        match counts.iter_mut().find(|(status, _)| *status == word) {
             Some((_, count)) => *count += 1,
-            None => counts.push((check.status.as_str(), 1)),
+            None => counts.push((word, 1)),
         }
     }
     let failed = counts.iter().any(|(status, _)| *status == "failed");
@@ -626,7 +626,11 @@ mod tests {
             })
             .collect();
 
-        assert!(text.contains("Checks: 4 passed, 3 skipped"), "{text}");
+        // WHY recorded: the claims check judges nothing (I-082 F7).
+        assert!(
+            text.contains("Checks: 3 passed, 3 skipped, 1 recorded"),
+            "{text}"
+        );
         assert!(text.contains("Created: 2026-12-01T00:58"), "{text}");
         assert!(!text.contains("Routed: -"), "{text}");
         assert!(text.contains("read at world v0"), "{text}");
