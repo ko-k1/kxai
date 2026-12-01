@@ -2563,6 +2563,67 @@ async fn routine_lines_inside_the_interval_are_folded_into_the_next() {
     );
 }
 
+/// F10: inside the interval, routine lines fold but each step — a
+/// lifecycle change, a check kept as evidence, the task's completion — is
+/// heard.
+#[tokio::test]
+async fn every_step_is_heard_inside_the_interval_while_routine_lines_fold() {
+    use koteli_shared::lifecycle::LifecycleState;
+
+    let bus = Arc::new(EventBus::with_retention(64));
+    let events = EventService::new(bus.clone());
+    let (sender, mut receiver) = mpsc::channel(16);
+    let sink = ProgressSink::default();
+    sink.set(sender).await;
+    let task_id = TaskId::new();
+    let agent = AgentId::new();
+    let start = events.next_cursor().await;
+    let mut follower = DeltaFollower::open(&events, task_id, start, &sink).await;
+    follower.interval = Duration::from_secs(60);
+    let lifecycle = |from, to| Event::AgentLifecycleChanged {
+        id: agent,
+        task_id,
+        from,
+        to,
+    };
+    let thinking = |step: &str| Event::AgentNodeThinking {
+        id: agent,
+        task_id,
+        step: step.into(),
+    };
+
+    for event in [
+        lifecycle(LifecycleState::Created, LifecycleState::Ready),
+        thinking("plan"),
+        lifecycle(LifecycleState::Ready, LifecycleState::Running),
+        thinking("edit"),
+        Event::TestPassed("Tests".into()),
+        Event::TaskCompleted(task_id, Ok(())),
+    ] {
+        bus.publish(event, Some(agent), None, None).await.unwrap();
+        let frame = follower.recv().await;
+        follower.on_frame(frame, &events, &sink).await;
+    }
+
+    let lines: Vec<String> = drain_progress(&mut receiver)
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect();
+    assert_eq!(lines.len(), 4, "{lines:?}");
+    assert!(lines[0].contains("created -> ready"), "{lines:?}");
+    assert!(
+        lines[1].contains("ready -> running") && lines[1].ends_with("(+1 folded)"),
+        "{lines:?}"
+    );
+    assert!(lines[2].contains("Tests"), "{lines:?}");
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.contains("plan") || line.contains("edit")),
+        "routine lines still fold: {lines:?}"
+    );
+}
+
 #[test]
 fn a_delegation_hears_its_tasks_and_their_agents_only() {
     use chrono::Utc;

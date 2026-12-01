@@ -1001,7 +1001,10 @@ impl Relevance {
 /// WHY: the turn is the delegation's root. Routine progress is sampled at
 /// [`PROGRESS_MIN_INTERVAL`] and says how many lines it folded; a critical
 /// delta — a failure, rejection, rollback, conflict, or denial — goes out at
-/// once, so a failed attempt that is retried is still heard. A retention gap
+/// once, so a failed attempt that is retried is still heard. A step — an
+/// agent's lifecycle change, a check or commit kept as evidence, the task's
+/// completion — also goes out at once, since folding them left a client
+/// only the first step of a delegation (I-082 F10). A retention gap
 /// reopens the stream at the oldest retained event and says what was missed.
 struct DeltaFollower {
     task_id: TaskId,
@@ -1111,9 +1114,10 @@ impl DeltaFollower {
                 .await;
             return;
         }
-        let due = self
-            .last_progress
-            .is_none_or(|sent| sent.elapsed() >= self.interval);
+        let due = is_step(&event.record.event, delta.kind)
+            || self
+                .last_progress
+                .is_none_or(|sent| sent.elapsed() >= self.interval);
         if !due {
             self.folded += 1;
             return;
@@ -1185,6 +1189,16 @@ impl DeltaFollower {
 /// WHY: per-token and telemetry events would flood the turn at dozens per
 /// second. What remains — thinking steps, tool calls, outputs, commits,
 /// build and test results, terminal states — is what a watcher wants to see.
+/// Whether a delta is a step of the delegation a client must see, never
+/// folded: an agent's lifecycle change, evidence, or the task's completion.
+fn is_step(event: &Event, kind: DeltaKind) -> bool {
+    kind == DeltaKind::Evidence
+        || matches!(
+            event,
+            Event::AgentLifecycleChanged { .. } | Event::TaskCompleted(..)
+        )
+}
+
 fn progress_line(record: &EventRecord) -> Option<String> {
     koteli_core::state_delta::classify(&record.event)?;
     let line = truncate_chars(&record.event.format_readable(), PROGRESS_LINE_CHARS);
