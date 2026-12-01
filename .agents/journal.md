@@ -710,3 +710,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-01 | task | I-082 S11: Semantic World linked scenarios (4) on the real binaries, each seen failing under sabotage; tests only | used: plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-12-01 | curate | curation: no proposals; no lessons, nothing misled, reproduce-provider-error unused but under 30 days old | used: - | helped: - | misled: - | changed: -
 - 2026-12-01 | task | I-082 S3: TUI help, task list, task detail (kept events), status bar, and delegation prompt read whole at 80 and 140 columns | used: live-check-delegation, plan-change, rules/clients, rules/rust, verify-change | helped: live-check-delegation | misled: - | changed: P46
+- 2026-12-01 | review | approve change P46, applied by hand | used: - | helped: - | misled: - | changed: P46, rules/clients

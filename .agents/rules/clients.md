@@ -23,5 +23,6 @@ What each client must not import or own: [architecture](architecture.md). The ru
 
 - TUI: reducer tests dispatch `Action -> state + Effect` without a terminal or daemon; view tests render into ratatui test buffers. Bounded chat tests produce and receive concurrently (never fill a full turn before receiving). Test a terminal-output change by replaying frame diffs against a non-blank previous frame on both the per-cluster and the per-code-point terminal model (`runtime/terminal_model.rs`): a diff from a blank screen hides trailing-cell bugs.
 - TUI: replay test frames from the buffer `Terminal::draw` returns, not `TestBackend::buffer()`. Reason: the backend keeps stale symbols under wide glyphs that a real diff would resend.
+- TUI: render a view test at 80x24 as well as wide, and with the fields a real task carries. Reason: a 40-row buffer hid a task detail that overflowed a 24-row screen until the pty check.
 - GUI: test key routing with small pure helpers. Reason: instantiating `App` under `cfg(test)` overflows rustc's stack even after raising `recursion_limit`.
 - Client fixtures: build each from its source's real wire form. Graph cards send `AgentId` as `Display` (`agent-<uuid>`) but events send its serde form (a bare uuid); one id on both sides hid a dashboard that dropped every live event.
