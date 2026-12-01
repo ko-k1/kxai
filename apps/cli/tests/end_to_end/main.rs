@@ -11,6 +11,7 @@
 mod fixture_model;
 mod harness;
 mod semantic_world;
+mod status_words;
 
 use std::time::Duration;
 
