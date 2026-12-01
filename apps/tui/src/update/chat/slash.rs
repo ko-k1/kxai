@@ -349,6 +349,7 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
     match input {
         "/help" => {
             chat.show_help = true;
+            chat.help_scroll = 0;
             chat.show_session_picker = false;
             chat.show_agent_picker = false;
             chat.show_theme_picker = false;

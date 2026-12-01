@@ -18,6 +18,11 @@ mod transcript_mode;
 use std::time::{Duration, Instant};
 
 use crate::app::{App, TuiPreferences, persist_tui_preferences};
+
+/// Rows PgUp and PgDn move the help pane.
+const HELP_PAGE: usize = 10;
+/// A bound past any help's length; the view clamps to the real end.
+const MAX_HELP_SCROLL: usize = 1_000;
 use crate::model::Mode;
 use crate::model::chat::{SpatialDirection, matching_slash_commands, slash_command_to_run};
 
@@ -200,6 +205,7 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     match key.code {
         KeyCode::F(1) => {
             chat.show_help = !chat.show_help;
+            chat.help_scroll = 0;
             chat.show_session_picker = false;
             chat.show_agent_picker = false;
             chat.model_picker = None;
@@ -210,6 +216,24 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         }
         KeyCode::Esc if chat.show_help => {
             chat.show_help = false;
+            false
+        }
+        // WHY here: an open help pane owns scrolling; the view clamps the
+        // row, so these only need a bound against overflow.
+        KeyCode::Up if chat.show_help => {
+            chat.help_scroll = chat.help_scroll.saturating_sub(1);
+            false
+        }
+        KeyCode::Down if chat.show_help => {
+            chat.help_scroll = (chat.help_scroll + 1).min(MAX_HELP_SCROLL);
+            false
+        }
+        KeyCode::PageUp if chat.show_help => {
+            chat.help_scroll = chat.help_scroll.saturating_sub(HELP_PAGE);
+            false
+        }
+        KeyCode::PageDown if chat.show_help => {
+            chat.help_scroll = (chat.help_scroll + HELP_PAGE).min(MAX_HELP_SCROLL);
             false
         }
         KeyCode::Esc if is_mention => {

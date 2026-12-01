@@ -84,6 +84,9 @@ pub struct ChatModel {
     pub mention_selection: usize,
     pub(crate) mention_trigger: Option<usize>,
     pub show_help: bool,
+    /// The help pane's first shown row; the view clamps it to the last
+    /// screenful.
+    pub help_scroll: usize,
     /// The About pane the new-session page's version label opens.
     pub show_about: bool,
     pub show_agent_picker: bool,
@@ -538,6 +541,7 @@ impl ChatModel {
             mention_selection: 0,
             mention_trigger: None,
             show_help: false,
+            help_scroll: 0,
             show_about: false,
             show_agent_picker: false,
             current_agent: AgentType::Auto,
