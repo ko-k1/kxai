@@ -57,16 +57,33 @@ fn unwrapped(content: &str) -> String {
 }
 
 /// The routed turn's reply to the tool's `result`: a task's report as it
-/// is; a refusal (the task never ran) said to the user, who can rephrase.
+/// is, whether it merged, failed, or was cancelled; a refusal (the task
+/// never ran) said to the user with what to do about that refusal.
+///
+/// WHY each case its own advice: one line asking for acceptance criteria
+/// after every non-merge told a user who refused, cancelled, or watched a
+/// task fail to fix something unrelated (I-082 F20).
 fn reply(result: &str) -> String {
-    // WHY by its opening: every delegation report starts so, and a refusal
-    // is the pipeline's message to whoever called the tool.
+    // WHY by its opening: every delegation report starts so, a failed or
+    // cancelled one behind the tool error's `error: `.
+    let result = result.strip_prefix("error: ").unwrap_or(result);
     if result.starts_with("Coding task ") {
         return result.to_owned();
     }
+    let routed = "This turn delegated your message directly (`[router] mode = \"decide\"`)";
+    if result.ends_with(koteli_core::chat::NOT_ALLOWED) {
+        return format!(
+            "The routed task did not run: you did not allow it. {routed}; allow it when asked \
+             (`koteli-cli ask --yes` allows it up front), or ask without a change verb to talk it through."
+        );
+    }
+    let fix = if result.contains("acceptance_criteria") {
+        "send it again with what must hold when it is done (acceptance criteria)"
+    } else {
+        "send it again rephrased"
+    };
     format!(
-        "The routed task did not run: {result}\n\nThis turn delegated your message directly (`[router] mode = \"decide\"`); \
-         send it again with what must hold when it is done (acceptance criteria), or ask without a change verb to talk it through."
+        "The routed task did not run: {result}\n\n{routed}; {fix}, or ask without a change verb to talk it through."
     )
 }
 
@@ -116,6 +133,32 @@ mod tests {
             "{refused}"
         );
         assert!(refused.contains("acceptance criteria"));
+    }
+
+    /// F20: a task that ran and failed or was cancelled is its report,
+    /// not "did not run"; a refusal by the user says how to allow it; no
+    /// reply asks for acceptance criteria a refusal did not ask for.
+    #[test]
+    fn each_way_a_routed_task_ends_gets_its_own_reply() {
+        let failed = "error: Coding task task-1 failed after its retries: no file was written";
+        assert_eq!(
+            reply(failed),
+            "Coding task task-1 failed after its retries: no file was written"
+        );
+        let cancelled = reply("error: Coding task task-2 was cancelled");
+        assert!(cancelled.starts_with("Coding task task-2"), "{cancelled}");
+
+        let denied = reply(&format!(
+            "error: run_coding_task was not run: {}",
+            koteli_core::chat::NOT_ALLOWED
+        ));
+        assert!(denied.contains("you did not allow it"), "{denied}");
+        assert!(denied.contains("--yes"), "{denied}");
+        assert!(!denied.contains("acceptance criteria"), "{denied}");
+
+        let other = reply("the targets do not exist");
+        assert!(other.contains("send it again rephrased"), "{other}");
+        assert!(!other.contains("acceptance criteria"), "{other}");
     }
 
     fn conversation(messages: Vec<Message>) -> Conversation {

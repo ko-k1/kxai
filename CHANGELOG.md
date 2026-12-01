@@ -2112,6 +2112,11 @@ Highlights since 0.1.0:
   retries now run on the turn's model, kept on the task record as an optional `model`; a declared
   risk, tier, escalation, or cost profile still routes it, and a model no provider serves fails
   the attempt with that reason. Older task records read as before.
+- **A stopped delegation says why** (I-082 F19, F20, F22): a delegation you did not allow is no
+  longer called `destructive tool blocked by user`; `ask` exits 5 naming `--yes` instead of 0, and
+  the reply says you did not allow it. A failed or cancelled routed task replies with its report
+  instead of "did not run" and advice to add acceptance criteria, which is now given only when the
+  refusal asked for them; the report is printed once, the stream showing its first line.
 - **The world credits only what a commit changed** (I-082 F18): the first koteli commit of a file
   named its task or chat turn as the maker of every definition in it (`helper v1 by task-…` for a
   task that only added `sub`); definitions already there now read `v0`, credited to no one.

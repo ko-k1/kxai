@@ -238,12 +238,37 @@ pub async fn handle_ask(command: AskCommand, output: OutputFormat) -> CliResult<
     outcome(&report)
 }
 
-/// The command's result: the turn's failure first, then its tasks'.
+/// What the stream shows of a tool's error: a delegation's first line only.
+///
+/// WHY: a failed delegation's error is the task's whole report, which the
+/// turn's reply carries too; printed in full here it showed twice (I-082
+/// F22). Any other tool's error is shown whole.
+fn tool_error_line<'a>(name: &str, error: &'a str) -> &'a str {
+    if name == DELEGATION_TOOL {
+        error.lines().next().unwrap_or(error)
+    } else {
+        error
+    }
+}
+
+/// The tool a turn delegates work with.
+const DELEGATION_TOOL: &str = "run_coding_task";
+
+/// The command's result: the turn's failure first, then a delegation it
+/// was not allowed to make, then its tasks'.
+///
+/// WHY a refused delegation fails: the change asked for was not made, and
+/// a script must not read success (I-082 F20).
 fn outcome(report: &AskReport) -> CliResult<()> {
     if let Some(error) = &report.error {
         return Err(CliError::OperationFailed(format!(
             "the turn failed: {error}"
         )));
+    }
+    if report.denied.iter().any(|name| name == DELEGATION_TOOL) {
+        return Err(CliError::OperationFailed(
+            "the turn's delegation was not allowed; rerun with --yes to allow it".into(),
+        ));
     }
     let failed = report.failed_tasks();
     if failed.is_empty() {
@@ -447,8 +472,19 @@ async fn render_turn(
                 };
                 ended.and_then(|()| writeln!(err, "⚙ {name}"))
             }
+            // WHY skipped for a refusal: the `denied` line said it already.
+            ChatAgentEvent::ToolError { error, .. }
+                if request.stream
+                    && error.to_string().ends_with(koteli_core::chat::NOT_ALLOWED) =>
+            {
+                Ok(())
+            }
             ChatAgentEvent::ToolError { name, error, .. } if request.stream => {
-                writeln!(err, "✗ {name}: {error}")
+                writeln!(
+                    err,
+                    "✗ {name}: {}",
+                    tool_error_line(&name, &error.to_string())
+                )
             }
             // WHY shown: a turn waiting out a provider outage can sit for
             // minutes, and silence reads as a hang.
@@ -1043,6 +1079,37 @@ mod tests {
         assert_eq!(json["denied"], serde_json::json!(["run_coding_task"]));
         assert_eq!(json["tasks"], serde_json::json!([]));
         assert!(json.get("error").is_none());
+    }
+
+    /// F20: a refused delegation fails the command, naming `--yes`; a
+    /// refused tool the turn did without does not.
+    #[test]
+    fn a_refused_delegation_fails_the_command() {
+        let refused = AskReport {
+            denied: vec!["run_coding_task".into()],
+            ..AskReport::default()
+        };
+        let error = outcome(&refused).unwrap_err();
+        assert_eq!(error.exit_status(), 5);
+        assert!(error.to_string().contains("--yes"), "{error}");
+
+        let other = AskReport {
+            denied: vec!["bash".into()],
+            ..AskReport::default()
+        };
+        assert!(outcome(&other).is_ok());
+    }
+
+    /// F22: a failed delegation's report, which the reply carries, shows
+    /// one line in the stream; another tool's error shows whole.
+    #[test]
+    fn a_delegation_error_streams_its_first_line_only() {
+        let report = "Coding task task-1 failed after its retries\nTargets: src/util.rs\nNothing was applied.";
+        assert_eq!(
+            tool_error_line("run_coding_task", report),
+            "Coding task task-1 failed after its retries"
+        );
+        assert_eq!(tool_error_line("bash", "line 1\nline 2"), "line 1\nline 2");
     }
 
     #[tokio::test]

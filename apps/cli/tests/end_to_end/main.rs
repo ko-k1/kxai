@@ -390,6 +390,36 @@ fn a_delegated_change_runs_on_the_model_its_turn_chose() {
     );
 }
 
+/// A routed change the user does not allow fails the command and says how
+/// to allow it, not "destructive" and not to add acceptance criteria
+/// (I-082 F19, F20).
+#[test]
+fn a_refused_delegation_fails_and_says_how_to_allow_it() {
+    let scenario = Scenario::start(append_marker);
+
+    let run = scenario.cli(
+        &[
+            "ask",
+            "--timeout",
+            ASK_TIMEOUT_SECS,
+            "Add a comment to src/util.rs",
+        ],
+        ASK_DEADLINE,
+    );
+
+    assert_eq!(run.code, Some(5), "{run}");
+    assert!(run.stdout.contains("you did not allow it"), "{run}");
+    assert!(run.stderr.contains("--yes"), "{run}");
+    let all = format!("{}{}", run.stdout, run.stderr);
+    assert!(!all.contains("destructive"), "{run}");
+    assert!(!all.contains("acceptance criteria"), "{run}");
+    assert_eq!(
+        std::fs::read_to_string(scenario.project().join("src/util.rs")).unwrap(),
+        UTIL_RS,
+        "a refused delegation changed the file"
+    );
+}
+
 #[test]
 fn a_question_is_answered_by_the_configured_model() {
     let scenario = Scenario::start(append_marker);
