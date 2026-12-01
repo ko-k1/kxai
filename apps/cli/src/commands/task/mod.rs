@@ -25,23 +25,23 @@ pub enum TaskAction {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
         args: Vec<String>,
     },
+    /// The tasks the daemon keeps for this project: state, verification, and
+    /// the conversation that delegated each.
     List,
-    Status {
-        task_id: String,
-    },
+    /// One task's attempts, checks, plan, cost, and what each attempt read.
+    Status { task_id: String },
     /// Cost over the usage kotelid logged for this project, at the prices
     /// in ~/.koteli/koteli.toml; given a task id, that task's cost and where
     /// its time went.
-    Cost {
-        task_id: Option<String>,
-    },
+    Cost { task_id: Option<String> },
     /// Statistics over the tasks the daemon keeps for this project: modes,
     /// attempts and why they failed, split tasks and re-plans, parents that
     /// failed after a sub-task passed, time, and cost.
     Stats,
-    Cancel {
-        task_id: String,
-    },
+    /// Stop a queued or running task; nothing it did is applied.
+    Cancel { task_id: String },
+    /// Run a finished task again as a new task, resuming an interrupted
+    /// attempt from its checkpoint when one exists; prints the new id.
     Retry {
         task_id: String,
         /// Start over even when an interrupted attempt could resume from

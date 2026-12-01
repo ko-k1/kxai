@@ -16,13 +16,12 @@ pub struct AgentCommand {
 
 #[derive(clap::Subcommand)]
 pub enum AgentAction {
+    /// The ids of the agents running now.
     List,
-    Inspect {
-        agent_id: String,
-    },
-    Kill {
-        agent_id: String,
-    },
+    /// One agent: its task, session, parent, state, and model calls.
+    Inspect { agent_id: String },
+    /// Stop a running agent by cancelling the task it works on.
+    Kill { agent_id: String },
     /// Steer a running worker; it acts at its next model turn or tool call.
     Steer {
         agent_id: String,

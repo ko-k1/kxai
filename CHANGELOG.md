@@ -2112,6 +2112,8 @@ Highlights since 0.1.0:
   retries now run on the turn's model, kept on the task record as an optional `model`; a declared
   risk, tier, escalation, or cost profile still routes it, and a model no provider serves fails
   the attempt with that reason. Older task records read as before.
+- **Every command has help** (I-082 F23): `task list`, `status`, `cancel`, `retry` and `agent list`,
+  `inspect`, `kill` say what they do in `--help`; a test now holds every visible command to it.
 - **A status says what happened** (I-082 S4): the CLI, TUI, and GUI show a task's `Claims` check as
   `recorded (1 proven, 1 unchecked): …` instead of `passed`, since it judges nothing, and a merged
   attempt as `applied to the working tree` instead of `committed`, since a merge makes no git
