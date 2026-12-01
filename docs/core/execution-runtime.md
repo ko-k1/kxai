@@ -172,6 +172,12 @@ untaken asks. An ask already in a checkpointed turn is not given twice; one
 read after the last checkpoint, or never read, is. The file goes with the
 checkpoint.
 
+A retry after a change failed validation starts over, so the asks the
+rejected attempt took went with its conversation; the runtime now adds
+them to that attempt's retry feedback ("While it ran, the human asked (this
+still applies): …"), in the same entry as the failed checks, so escalation
+still counts one entry per rejected attempt (I-082 F25).
+
 A human's control survives a restart too (I-072 S3): `agent steer <id>
 interrupt` or `take-control` first keeps the request in
 `checkpoints/task-<uuid>.control.json` (`{"format": 1, "control":

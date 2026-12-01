@@ -5367,6 +5367,90 @@ mod tests {
         }
     }
 
+    /// A slow behavior that keeps each attempt's retry feedback.
+    struct FeedbackFactory(Arc<StdMutex<Vec<Vec<String>>>>);
+
+    #[async_trait]
+    impl BehaviorFactory for FeedbackFactory {
+        async fn create_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            self.0.lock().unwrap().push(task.retry_feedback.clone());
+            Ok(Box::new(SlowCompletingBehavior {
+                task_id: task.id,
+                agent_id,
+                delay: Duration::from_millis(400),
+            }))
+        }
+    }
+
+    /// F25: what the human asked a rejected attempt reaches its retry, in
+    /// the one feedback entry that attempt adds.
+    #[tokio::test]
+    async fn a_steer_to_a_rejected_attempt_reaches_its_retry() {
+        let workflow = Arc::new(ScriptedWorkflow::with_results(vec![
+            Ok(WorkflowResult::ValidationFailed {
+                results: vec![ValidationResult {
+                    check_name: "Lint".into(),
+                    status: ValidationStatus::Failed,
+                    is_hard: false,
+                    message: Some("manual checked division".into()),
+                    run: None,
+                }],
+                is_fatal: false,
+                raised_risk: None,
+            }),
+            Ok(WorkflowResult::Committed {
+                commit: CommitId::new(),
+                checks: Vec::new(),
+                rebased: Vec::new(),
+            }),
+        ]));
+        let seen = Arc::new(StdMutex::new(Vec::new()));
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            workflow,
+            Arc::new(FeedbackFactory(seen.clone())),
+        );
+        let api = runtime.handle();
+        let task = task();
+        let task_id = task.id;
+        let handle = tokio::spawn(async move { runtime.run().await });
+        api.submit_task(task).await.unwrap();
+
+        let agent = loop {
+            let snapshot = api.snapshot().await.unwrap();
+            if let Some((agent, _)) = snapshot
+                .running_agents()
+                .iter()
+                .find(|(_, running)| **running == task_id)
+            {
+                break *agent;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        api.send_to_agent(
+            agent,
+            Message::Steer(koteli_shared::message::AgentSteer::Ask {
+                text: "add a STEERED doc comment".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        wait_for_state(&api, task_id, TaskState::Merged).await;
+
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 2, "one retry: {seen:?}");
+        assert_eq!(seen[1].len(), 1, "one entry per rejected attempt");
+        let feedback = &seen[1][0];
+        assert!(feedback.contains("manual checked division"), "{feedback}");
+        assert!(feedback.contains("add a STEERED doc comment"), "{feedback}");
+        stop_runtime(&api, handle).await;
+    }
+
     fn slow_runtime(delay: Duration) -> (Arc<EventBus>, Runtime) {
         let event_bus = Arc::new(EventBus::new());
         let runtime = Runtime::new(

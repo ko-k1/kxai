@@ -994,6 +994,7 @@ impl Runtime {
                 "retrying task after validation failure"
             );
             self.retry_counts.write().await.insert(task_id, attempt);
+            let asked = self.asked_during_last_attempt(task_id).await;
             let queued_task = {
                 let mut tasks = self.tasks.write().await;
                 let task = tasks.get_mut(&task_id).ok_or_else(|| {
@@ -1002,9 +1003,14 @@ impl Runtime {
                 if let SystemError::Task(TaskError::ValidationFailed { reasons, .. }) = &failure
                     && !reasons.is_empty()
                 {
+                    // WHY in the same entry: escalation counts one entry
+                    // per rejected attempt, and a continued attempt reads
+                    // only the last; a human's steer must reach the retry
+                    // either way (I-082 F25).
                     task.retry_feedback.push(format!(
-                        "Your previous attempt failed validation:\n- {}\nFix the code and try again.",
-                        reasons.join("\n- ")
+                        "Your previous attempt failed validation:\n- {}\nFix the code and try again.{}",
+                        reasons.join("\n- "),
+                        asked
                     ));
                 }
                 TaskStateMachine::transition(task, TaskState::Retry).map_err(SystemError::Task)?;
@@ -1022,6 +1028,32 @@ impl Runtime {
         }
 
         self.fail_now(task_id, agent_id, failure, kind).await
+    }
+
+    /// What the human asked the attempt of `task_id` that just ended (its
+    /// `ask` steers), as a paragraph for the retry's feedback; empty when
+    /// nothing was asked.
+    async fn asked_during_last_attempt(&self, task_id: TaskId) -> String {
+        let timing = self.task_timing.read().await;
+        let asked: Vec<&str> = timing
+            .get(&task_id)
+            .and_then(|timing| timing.attempts.last())
+            .map(|attempt| {
+                attempt
+                    .steers
+                    .iter()
+                    .filter(|steer| steer.action == "ask")
+                    .filter_map(|steer| steer.text.as_deref())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if asked.is_empty() {
+            return String::new();
+        }
+        format!(
+            "\nWhile it ran, the human asked (this still applies):\n- {}",
+            asked.join("\n- ")
+        )
     }
 
     /// Fail `task_id` for `failure` without a retry.
