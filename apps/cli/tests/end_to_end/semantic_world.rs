@@ -71,7 +71,9 @@ fn a_merged_task_is_the_recorded_cause_of_its_file() {
 
 #[test]
 fn a_chat_turns_own_write_is_recorded_as_the_chats() {
-    let scenario = Scenario::start(append_marker);
+    // WHY `advise`: under the default `decide` a turn naming a project file
+    // is delegated, so only `advise` lets the chat turn write it itself.
+    let scenario = Scenario::configured(append_marker, "[router]\nmode = \"advise\"\n");
 
     let run = scenario.cli(
         &[

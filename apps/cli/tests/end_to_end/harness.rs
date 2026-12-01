@@ -98,25 +98,30 @@ enum Wiring {
 impl Scenario {
     /// Start a daemon whose workers rewrite each target with `edit`.
     pub fn start(edit: WorkerEdit) -> Self {
-        Self::launch(edit, Wiring::Flags)
+        Self::launch(edit, Wiring::Flags, None)
+    }
+
+    /// As [`Self::start`], with `koteli_toml` as the home `koteli.toml`.
+    pub fn configured(edit: WorkerEdit, koteli_toml: &str) -> Self {
+        Self::launch(edit, Wiring::Flags, Some(koteli_toml))
     }
 
     /// Start a daemon after `koteli-cli login stub --key - --base-url
     /// <fixture>` ran in its home with [`LOGIN_KEY`]; the daemon's command
     /// line names only the provider and model.
     pub fn logged_in(edit: WorkerEdit) -> Self {
-        Self::launch(edit, Wiring::Login)
+        Self::launch(edit, Wiring::Login, None)
     }
 
     /// The daemon starts with no model flags after a login and a kept
     /// choice of `stub/stub-large`, as a user's daemon restarts.
     pub fn remembered_model(edit: WorkerEdit) -> Self {
-        Self::launch(edit, Wiring::Remembered)
+        Self::launch(edit, Wiring::Remembered, None)
     }
 
     /// As [`Self::logged_in`], with the daemon left on `mock`.
     pub fn logged_in_on_mock(edit: WorkerEdit) -> Self {
-        Self::launch(edit, Wiring::LoginOnMock)
+        Self::launch(edit, Wiring::LoginOnMock, None)
     }
 
     /// Start a daemon as a user's first run does: an empty home, no
@@ -127,10 +132,10 @@ impl Scenario {
         fn unchanged(_path: &str, content: &str) -> String {
             content.to_owned()
         }
-        Self::launch(unchanged, Wiring::None)
+        Self::launch(unchanged, Wiring::None, None)
     }
 
-    fn launch(edit: WorkerEdit, wiring: Wiring) -> Self {
+    fn launch(edit: WorkerEdit, wiring: Wiring, koteli_toml: Option<&str>) -> Self {
         let root = TempDir::new().expect("scenario directory");
         let home = root.path().join("home");
         let project = home.join("project");
@@ -144,6 +149,9 @@ impl Scenario {
             std::fs::write(project.join(path), contents).expect("fixture file");
         }
 
+        if let Some(config) = koteli_toml {
+            std::fs::write(home.join(".koteli/koteli.toml"), config).expect("koteli.toml");
+        }
         let model = FixtureModel::start(edit);
         // WHY written before the daemon starts: it seeds `agents.toml` only
         // when the file is missing. A wired scenario declares the one role
