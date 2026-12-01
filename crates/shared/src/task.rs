@@ -337,6 +337,12 @@ pub struct Task {
     pub created_at: DateTime<Utc>,
     pub deadline: Option<DateTime<Utc>>,
     pub agent_profile: Option<String>,
+    /// The model (`provider/model`) the delegating chat turn ran on, which
+    /// the task's workers run on unless a declared risk, tier, or cost
+    /// profile routes them elsewhere; `None` runs the profile's model.
+    /// A child task and a retry inherit it (I-082 F21).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     #[serde(default)]
     pub tool_permissions: ToolPermissions,
     #[serde(default, skip_serializing)]
@@ -488,6 +494,7 @@ mod tests {
             created_at: chrono::Utc::now(),
             deadline: None,
             agent_profile: None,
+            model: None,
             tool_permissions: super::ToolPermissions::default(),
             retry_feedback: Vec::new(),
             session: None,

@@ -294,6 +294,7 @@ mod tests {
             created_at: chrono::Utc::now(),
             deadline: None,
             agent_profile: None,
+            model: None,
             tool_permissions: ToolPermissions::default(),
             retry_feedback: Vec::new(),
             session: None,

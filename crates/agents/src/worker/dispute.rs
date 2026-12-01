@@ -127,6 +127,7 @@ mod tests {
             created_at: Utc::now(),
             deadline: None,
             agent_profile: None,
+            model: None,
             tool_permissions: ToolPermissions {
                 write: true,
                 ..ToolPermissions::default()

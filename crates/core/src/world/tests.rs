@@ -111,6 +111,7 @@ mod evidence {
             created_at: Utc::now(),
             deadline: None,
             agent_profile: None,
+            model: None,
             tool_permissions: Default::default(),
             retry_feedback: Vec::new(),
             brief: Default::default(),

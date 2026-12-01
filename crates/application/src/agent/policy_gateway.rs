@@ -281,6 +281,7 @@ pub(super) mod tests {
             created_at: Utc::now(),
             deadline: None,
             agent_profile: None,
+            model: None,
             tool_permissions: ToolPermissions {
                 read,
                 ..ToolPermissions::default()

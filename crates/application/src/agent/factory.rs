@@ -259,6 +259,10 @@ pub struct ApplicationBehaviorFactory {
     /// The rejected attempts, by count, after which each task's retry moved
     /// one more link up its escalation chain for what it spent (I-053 S4).
     spend_escalations: Arc<std::sync::Mutex<HashMap<TaskId, BTreeSet<usize>>>>,
+    /// The providers a task's own `model` is called through, the ones a
+    /// chat turn naming `provider/model` uses; none runs every task on its
+    /// profile's model.
+    models: Option<Arc<crate::daemon::ModelCatalogService>>,
 }
 
 impl ApplicationBehaviorFactory {
@@ -344,6 +348,7 @@ impl ApplicationBehaviorFactory {
             instructions_root: None,
             asker: None,
             questions_asked: Arc::default(),
+            models: None,
         }
     }
 
@@ -435,6 +440,13 @@ impl ApplicationBehaviorFactory {
 
     /// The world workers' compiled context states the version of and
     /// lists the target definitions' evidence from (I-060 S2, S3).
+    /// Run a task that names a `model` on it, through the providers
+    /// `catalog` reads (I-082 F21).
+    pub fn with_models(mut self, catalog: Arc<crate::daemon::ModelCatalogService>) -> Self {
+        self.models = Some(catalog);
+        self
+    }
+
     pub fn with_world(mut self, world: crate::world::WorldService) -> Self {
         self.world_clock = Some(Arc::new(world.clone()));
         self.world = Some(world);
@@ -666,6 +678,35 @@ impl ApplicationBehaviorFactory {
         self.resolve_attempt_backend(task, None).await
     }
 
+    /// `task`'s own `model` (`provider/model`), prompt and tools staying its
+    /// profile's.
+    ///
+    /// WHY an error and never the profile's model: a task delegated from a
+    /// turn on a chosen model that quietly ran on the daemon's startup
+    /// model (`mock`) failed for a reason the user could not see (F21).
+    async fn resolve_on_task_model(
+        &self,
+        task: &Task,
+        model: &str,
+    ) -> Result<ResolvedChatBackend, ChatBackendResolutionError> {
+        let failed = |message: String| ChatBackendResolutionError::Model {
+            model: model.to_owned(),
+            message,
+        };
+        let (provider, model_id) = koteli_protocol::split_model_id(model)
+            .ok_or_else(|| failed("it is not provider/model".to_owned()))?;
+        let catalog = self
+            .models
+            .as_ref()
+            .ok_or_else(|| failed("this daemon runs tasks on their profiles only".to_owned()))?;
+        let endpoint = catalog.endpoint(provider).map_err(failed)?;
+        let resolved = self
+            .resolve_chat_backend_on_model(task.agent_profile.as_deref(), &endpoint, model_id)
+            .await?;
+        info!(task = %task.id, model, "task runs on the model its turn chose");
+        Ok(resolved)
+    }
+
     /// The model an attempt of `task` runs on: the cheaper profile `cost`
     /// names when its spend budget routed it down, else
     /// [`resolve_task_backend`](Self::resolve_task_backend)'s.
@@ -677,13 +718,20 @@ impl ApplicationBehaviorFactory {
         task: &Task,
         cost: Option<&StoredRoute>,
     ) -> Result<ResolvedChatBackend, ChatBackendResolutionError> {
-        let mut resolved = self
-            .resolve_chat_backend(task.agent_profile.as_deref())
-            .await?;
-        let Some(routed) = cost
+        let routed = cost
             .map(|route| route.profile.as_str())
-            .or_else(|| self.model_profile(task))
-        else {
+            .or_else(|| self.model_profile(task));
+        let mut resolved = match (routed, task.model.as_deref()) {
+            // WHY only when no declared profile routes it: risk, tier,
+            // escalation, and cost profiles are the user's standing choice
+            // for such work and win over the turn's model.
+            (None, Some(model)) => return self.resolve_on_task_model(task, model).await,
+            _ => {
+                self.resolve_chat_backend(task.agent_profile.as_deref())
+                    .await?
+            }
+        };
+        let Some(routed) = routed else {
             return Ok(resolved);
         };
         let profile = self.profiles.resolve(Some(routed))?;
@@ -2895,6 +2943,7 @@ mod tests {
             created_at: Utc::now(),
             deadline: None,
             agent_profile: None,
+            model: None,
             tool_permissions: ToolPermissions::default(),
             retry_feedback: Vec::new(),
             brief: Default::default(),
@@ -5831,6 +5880,77 @@ fn helper() {}
             "no low-risk profile: the task's own"
         );
         assert_eq!(own.context_window, Some(32_000));
+    }
+
+    /// F21: a task delegated from a turn on a chosen model runs on it, a
+    /// declared risk profile still wins, and a model no provider serves
+    /// fails the attempt instead of running on the daemon's model.
+    #[tokio::test]
+    async fn a_task_runs_on_the_model_its_turn_chose_unless_a_declared_profile_routes_it() {
+        let profiles = HashMap::from([
+            (
+                "build".into(),
+                openai_profile("build", "build prompt", None),
+            ),
+            (
+                risk_profile(RiskLevel::High).into(),
+                openai_profile("high-risk", "", None),
+            ),
+        ]);
+        let catalog = Arc::new(crate::daemon::ModelCatalogService::new(
+            crate::daemon::DaemonProvider {
+                provider: "lm-studio".into(),
+                model: None,
+                api_key: None,
+                base_url: Some("http://127.0.0.1:9/v1".into()),
+            },
+            None,
+        ));
+        let without_catalog = factory(Arc::new(InMemoryRepository::new()), profiles.clone());
+        let factory = ApplicationBehaviorFactory::with_profiles_and_context(
+            Arc::new(OfflineBackend),
+            Arc::new(InMemoryRepository::new()),
+            "offline".into(),
+            "mock".into(),
+            None,
+            Some(32_000),
+            profiles,
+        )
+        .with_models(catalog);
+
+        let mut low = assessed(&["src/lib.rs"], "build");
+        low.model = Some("lm-studio/qwen".into());
+        let own = factory.resolve_task_backend(&low).await.unwrap();
+        assert_eq!(own.model, "qwen", "the turn's model answers the task");
+        assert_eq!(
+            own.prompt.as_deref(),
+            Some("build prompt"),
+            "the prompt stays the task profile's"
+        );
+
+        let mut high = assessed(&["src/auth/session.rs"], "build");
+        high.model = Some("lm-studio/qwen".into());
+        assert_eq!(high.brief.risk.level, RiskLevel::High);
+        let routed = factory.resolve_task_backend(&high).await.unwrap();
+        assert_eq!(
+            routed.model, "high-risk-model",
+            "a declared risk profile wins"
+        );
+
+        let mut unserved = assessed(&["src/lib.rs"], "build");
+        unserved.model = Some("nowhere/model".into());
+        let Err(error) = factory.resolve_task_backend(&unserved).await else {
+            panic!("a model no provider serves resolved");
+        };
+        assert!(
+            error.to_string().contains("nowhere"),
+            "the failure names the provider: {error}"
+        );
+
+        assert!(
+            without_catalog.resolve_task_backend(&low).await.is_err(),
+            "no catalog: an error, never the profile's model"
+        );
     }
 
     #[tokio::test]

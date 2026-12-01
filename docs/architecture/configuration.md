@@ -776,6 +776,13 @@ other way round. A client's explicit choice is also kept as the default in
 model and no model profile runs on it, while a named agent keeps its own
 model. An unreadable default is logged and the daemon's model answers.
 
+A coding task the turn delegates runs on the turn's model too, kept on the
+task as `model` (I-082 F21): its workers, its split steps, and its retries
+call that provider at each attempt, again with the key found then. A
+declared risk, tier, escalation, or cost profile that routes the task still
+wins. A task whose model no usable provider serves fails its attempt with
+that reason instead of running on another model.
+
 ## Validation
 
 Configuration resolution rejects:

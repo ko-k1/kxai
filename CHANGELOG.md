@@ -2106,6 +2106,12 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A delegated change runs on the model you picked** (I-082 F21): a coding task delegated from a
+  turn on `ask --model` or `/model` ran on the model the daemon started with (`mock` on a fresh
+  install) until a restart, so it failed with no file written. Its workers, split steps, and
+  retries now run on the turn's model, kept on the task record as an optional `model`; a declared
+  risk, tier, escalation, or cost profile still routes it, and a model no provider serves fails
+  the attempt with that reason. Older task records read as before.
 - **A status says what happened** (I-082 S4): the CLI, TUI, and GUI show a task's `Claims` check as
   `recorded (1 proven, 1 unchecked): …` instead of `passed`, since it judges nothing, and a merged
   attempt as `applied to the working tree` instead of `committed`, since a merge makes no git

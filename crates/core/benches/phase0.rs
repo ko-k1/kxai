@@ -20,6 +20,7 @@ fn queued_task() -> Task {
         created_at: Utc::now(),
         deadline: None,
         agent_profile: None,
+        model: None,
         tool_permissions: ToolPermissions::default(),
         retry_feedback: Vec::new(),
         brief: Default::default(),

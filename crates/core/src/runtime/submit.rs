@@ -122,6 +122,11 @@ impl Runtime {
             let parent = self.tasks.read().await.get(&parent_task).cloned();
             if let Some(parent) = parent {
                 task.session = parent.session.clone();
+                // WHY: a split task's steps run on the model the turn that
+                // delegated it chose, not the daemon's startup model (F21).
+                if task.model.is_none() {
+                    task.model = parent.model.clone();
+                }
                 // WHY the parent's end: a child started late in its parent's
                 // run would otherwise get a whole budget of its own and run
                 // until the parent's timeout cancels it.
