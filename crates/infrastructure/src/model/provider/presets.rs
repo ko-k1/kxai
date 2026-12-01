@@ -122,11 +122,17 @@ pub fn provider_default_model(provider: &str) -> Option<&'static str> {
     provider_defaults(provider).and_then(|defaults| defaults.model)
 }
 
+/// Whether `provider` cannot be called without an API key.
+///
+/// WHY false for a provider with no preset: it is reached at the base URL
+/// it was given, as a login stores it, and such a gateway may serve with no
+/// key (Kilo's free models); one that needs a key answers 401 (I-083 R6).
+/// Anthropic and Gemini have their own backends, not presets, and always
+/// need one.
 pub fn provider_needs_api_key(provider: &str) -> bool {
-    if provider == "mock" {
-        return false;
+    match provider {
+        "mock" => false,
+        "anthropic" | "gemini" => true,
+        _ => provider_defaults(provider).is_some_and(|defaults| defaults.needs_key),
     }
-    provider_defaults(provider)
-        .map(|defaults| defaults.needs_key)
-        .unwrap_or(true)
 }

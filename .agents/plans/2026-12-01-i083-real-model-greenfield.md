@@ -128,3 +128,19 @@ named file present. Model quality stays UNVERIFIED beyond those runs.
 - 2026-12-01 — S3 as planned already exists (the factory refuses a retry
   the budget cannot cover). Stopped S3; the changed decision goes to the
   user: how a greenfield task gets a second attempt.
+- 2026-12-01 — the user chose A (each attempt gets the whole token budget),
+  "yes" to retryable warnings on a new project, and S2/S4 meanwhile.
+- 2026-12-02 — S3 done (`af68a52c`). On "warnings": Lint is already soft;
+  run G's task 1 ended for hard TypeCheck and SourcePolicy failures, and its
+  TypeCheck message showed only a warning because `failure_message` kept the
+  first lines, warnings before errors. Fixed that (`ab484388`). Whether a
+  failed hard check (a compile error) may be retried is a separate design
+  question, left for the user.
+- 2026-12-02 — S2 done: R3 (`ac30675a`) and R4 (`3a5a9471`). R4 narrower
+  than planned: a new extensionless target becomes the directory only when
+  its description names paths under it, instead of granting file and
+  directory (two targets would split into two workers); a script `jump`
+  stays a file.
+- 2026-12-02 — S4 done: R6 and R7, held by unit tests and a linked test
+  seen failing under sabotage with the live error. Gate steps 1–10 passed;
+  step 11 caught done tasks under Active, fixed.

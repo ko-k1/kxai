@@ -550,6 +550,45 @@ fn a_refused_delegation_fails_and_says_how_to_allow_it() {
     );
 }
 
+/// A provider logged in with only its base URL answers with no key sent
+/// (I-083 R6: `login kilo` with no key succeeded, then every model was
+/// refused "API key required", though the gateway serves free models
+/// without one).
+#[test]
+fn a_provider_logged_in_without_a_key_answers_without_one() {
+    let scenario = Scenario::keyless_login(append_marker);
+    let model = format!("{}/stub", harness::KEYLESS_PROVIDER);
+
+    let run = scenario.cli(
+        &[
+            "ask",
+            "--timeout",
+            ASK_TIMEOUT_SECS,
+            "--model",
+            &model,
+            "What does add do?",
+        ],
+        ASK_DEADLINE,
+    );
+
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert!(
+        run.stdout
+            .contains(&format!("{ANSWER_PREFIX}What does add do?")),
+        "the keyless provider did not answer\n{run}"
+    );
+    let keys = scenario.model.keys_seen();
+    assert!(
+        !keys.is_empty() && keys.iter().all(String::is_empty),
+        "a key was sent: {keys:?}"
+    );
+}
+
 #[test]
 fn a_question_is_answered_by_the_configured_model() {
     let scenario = Scenario::start(append_marker);

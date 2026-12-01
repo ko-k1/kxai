@@ -113,7 +113,10 @@ pub fn create_backend_with_retries(
         .or_else(|| preset.map(|preset| preset.base_url))
         .ok_or_else(|| anyhow::anyhow!("provider '{provider}' requires an explicit base URL"))?
         .to_string();
-    let needs_key = preset.map(|preset| preset.needs_key).unwrap_or(true);
+    // WHY no key for a provider with no preset: it always names its base
+    // URL (refused above otherwise), as a login does, and such a gateway may
+    // serve with no key; one that needs a key answers 401 (I-083 R6).
+    let needs_key = preset.is_some_and(|preset| preset.needs_key);
     let resolved_key = if needs_key {
         resolve_api_key(provider, api_key).ok_or_else(|| {
             let var_names = provider_env_var_names(provider).join(", ");

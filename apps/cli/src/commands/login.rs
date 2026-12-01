@@ -66,11 +66,19 @@ pub fn handle_login(command: LoginCommand, output: OutputFormat) -> CliResult<()
         .into_iter()
         .find(|entry| entry.provider == provider.trim())
         .ok_or_else(|| CliError::internal(anyhow::anyhow!("the login was not stored")))?;
+    // WHY say so: the URL the user typed is not the one stored (I-083 R7).
+    let given = command.base_url.as_deref().map(str::trim);
+    let stored_as = match (&entry.base_url, given) {
+        (Some(stored), Some(given)) if stored != given => {
+            format!(" Its server is stored as {stored}, where its API is.")
+        }
+        _ => String::new(),
+    };
     match output {
         OutputFormat::Json => write_json(&entry, &mut stdout),
         OutputFormat::Text => writeln!(
             stdout,
-            "Logged in to {}. `koteli-cli models` lists its models, and `ask --model` uses one now.",
+            "Logged in to {}.{stored_as} `koteli-cli models` lists its models, and `ask --model` uses one now.",
             entry.provider
         )
         .map_err(CliError::internal),

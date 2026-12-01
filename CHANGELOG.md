@@ -2119,6 +2119,13 @@ Highlights since 0.1.0:
   `model_profile` and its workers, split steps, and retries run on that profile's model, with the
   worker's own role and tools; a declared risk, tier, escalation, or cost profile still routes it.
   Older task records read as before.
+- **A provider logged in without a key works without one** (I-083 R6): `koteli-cli login kilo
+  --base-url …` with no key succeeded, then every model was refused "API key required for
+  'kilo'", though Kilo serves its free models with no key. A provider koteli has no preset for is
+  now called with its key when one was given and with none otherwise.
+- **A server URL without `/v1` is stored with it** (I-083 R7): `login lm-studio --base-url
+  http://host:1234` was stored as given, and `models` then listed no models with no error. A URL
+  naming only a server is stored with `/v1`, and `login` says so.
 - **A new directory target without its `/` grants the directory** (I-083 R4): a model that
   delegated a new project as `jump` while describing `jump/Cargo.toml` had every write refused
   until the budget ran out. Such a target (no extension, not on disk, with paths under it in the

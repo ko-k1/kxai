@@ -33,9 +33,9 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | A delegation from a turn on a profile runs its workers on that profile's model (linked, today `mock-backend`); `[td/Cargo.toml, td/src/main.rs]` plans Single and a new crate merges and builds on the stub. | T-352 | done |
-| S2 | "create src/stats.rs …" routes with `src/stats.rs` as a target; target `jump` lets a worker write `jump/Cargo.toml`; a refusal names the writable paths. | T-353 | pending |
-| S3 | Rewritten 2026-12-01: the factory already refuses an uncoverable retry; how a greenfield task gets a second attempt waits on the user (plan progress log). | T-354 | blocked |
-| S4 | `login kilo --base-url …` with no key reaches the provider with no `Authorization`; `login lm-studio --base-url http://h:1234` stores `/v1`. | T-355 | pending |
+| S2 | "create src/stats.rs …" routes with `src/stats.rs` as a target; target `jump` lets a worker write `jump/Cargo.toml`; a refusal names the writable paths. | T-353 | done |
+| S3 | Each attempt gets the whole token budget (the user's choice A); a failed compile names its error before its warnings. | T-354 | done |
+| S4 | `login kilo --base-url …` with no key reaches the provider with no `Authorization`; `login lm-studio --base-url http://h:1234` stores `/v1`. | T-355 | done |
 
 ## Last closed
 

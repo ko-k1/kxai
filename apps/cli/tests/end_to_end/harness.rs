@@ -99,7 +99,13 @@ enum Wiring {
     /// `agents.toml` declares [`PICKED_PROFILE`] on the fixture model; the
     /// daemon runs on `mock` (I-083 R1).
     ProfileOnMock,
+    /// `koteli-cli login` of [`KEYLESS_PROVIDER`] with no key; the daemon
+    /// runs on `mock` (I-083 R6).
+    KeylessOnMock,
 }
+
+/// The provider [`Scenario::keyless_login`] logs in to: one with no preset.
+pub const KEYLESS_PROVIDER: &str = "kilo";
 
 /// The `agents.toml` profile [`Scenario::profile_on_mock`] declares.
 pub const PICKED_PROFILE: &str = "architect";
@@ -152,6 +158,13 @@ impl Scenario {
     /// is when they pick an `agents.toml` profile as the model in the TUI.
     pub fn profile_on_mock(edit: WorkerEdit) -> Self {
         Self::launch(edit, Wiring::ProfileOnMock, None)
+    }
+
+    /// A daemon on `mock` in a home logged in, with no key, to a provider
+    /// koteli has no preset for ([`KEYLESS_PROVIDER`]) at the fixture model,
+    /// as `koteli-cli login kilo --base-url …` leaves it (I-083 R6).
+    pub fn keyless_login(edit: WorkerEdit) -> Self {
+        Self::launch(edit, Wiring::KeylessOnMock, None)
     }
 
     /// A daemon on `mock` in a home logged in to the live model's server
@@ -232,6 +245,9 @@ impl Scenario {
         }
         if wiring == Wiring::Live {
             login_to(&home, "lm-studio", &live_base_url(), None);
+        }
+        if wiring == Wiring::KeylessOnMock {
+            login_to(&home, KEYLESS_PROVIDER, &model.base_url(), None);
         }
         if wiring == Wiring::Remembered {
             let runtime = home.join(".koteli").join("runtime");
@@ -442,7 +458,8 @@ fn daemon_model_args(wiring: Wiring, model: &FixtureModel) -> Vec<String> {
         | Wiring::LoginOnMock
         | Wiring::Remembered
         | Wiring::Live
-        | Wiring::ProfileOnMock => Vec::new(),
+        | Wiring::ProfileOnMock
+        | Wiring::KeylessOnMock => Vec::new(),
     }
 }
 
