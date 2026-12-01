@@ -2119,6 +2119,11 @@ Highlights since 0.1.0:
   `model_profile` and its workers, split steps, and retries run on that profile's model, with the
   worker's own role and tools; a declared risk, tier, escalation, or cost profile still routes it.
   Older task records read as before.
+- **A new directory target without its `/` grants the directory** (I-083 R4): a model that
+  delegated a new project as `jump` while describing `jump/Cargo.toml` had every write refused
+  until the budget ran out. Such a target (no extension, not on disk, with paths under it in the
+  description) is now the directory `jump/`; a refused write also names the paths the task may
+  write.
 - **A change keeps the new files it names** (I-083 R3): "create a new module src/stats.rs and
   declare it in src/lib.rs" was delegated with only the files that already existed, so the worker
   could not create `src/stats.rs` and put the module elsewhere. A path with a `/` (or a name in

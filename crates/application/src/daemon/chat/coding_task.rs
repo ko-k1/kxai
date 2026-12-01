@@ -1298,7 +1298,10 @@ impl RunCodingTask {
 
     async fn delegate_with(&self, args: &Value, progress: &ProgressSink) -> Result<String, String> {
         let args = CodingTaskArgs::parse(args)?;
-        let targets = without_covered(self.with_directory_form(args.targets.clone()).await);
+        let targets = without_covered(
+            self.with_directory_form(args.targets.clone(), &args.description)
+                .await,
+        );
         self.refuse_staged(&targets)?;
         let mut task = self.task_for(&args, &targets)?;
         self.refuse_spent_domain(&task).await?;
@@ -1454,16 +1457,25 @@ impl RunCodingTask {
         Ok((task_id, settled, story))
     }
 
-    /// Give an existing directory named without `/` its directory form, so
-    /// the task grants what the model meant rather than a file of that name.
-    async fn with_directory_form(&self, targets: Vec<String>) -> Vec<String> {
+    /// Give a directory named without `/` its directory form, so the task
+    /// grants what the model meant rather than a file of that name: an
+    /// existing directory, or a target that does not exist, has no file
+    /// extension, and whose `description` names paths under it.
+    ///
+    /// WHY the new one (I-083 R4): a model delegated a new project as
+    /// `jump` while its description named `jump/Cargo.toml`, and every write
+    /// under it was refused until the attempt's budget ran out. A script
+    /// named `jump` stays a file: its description names nothing under it.
+    async fn with_directory_form(&self, targets: Vec<String>, description: &str) -> Vec<String> {
         let mut resolved = Vec::with_capacity(targets.len());
         for target in targets {
+            let metadata = tokio::fs::metadata(self.root.join(&target)).await;
+            let new_directory = metadata.is_err()
+                && !target.rsplit('/').next().unwrap_or(&target).contains('.')
+                && description.contains(&format!("{target}/"));
             let names_directory = target != "."
                 && !target.ends_with('/')
-                && tokio::fs::metadata(self.root.join(&target))
-                    .await
-                    .is_ok_and(|metadata| metadata.is_dir());
+                && (metadata.is_ok_and(|metadata| metadata.is_dir()) || new_directory);
             resolved.push(if names_directory {
                 format!("{target}/")
             } else {

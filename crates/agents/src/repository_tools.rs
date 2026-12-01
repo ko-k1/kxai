@@ -69,7 +69,15 @@ pub fn code_repository_tools_recorded(
 /// WHY here: these tools check the scope before the repository sees the
 /// write, so a worker's out-of-scope write never reaches the capability
 /// enforcer behind them.
-async fn refuse_unwritable(recorder: Option<&DecisionRecorder>, path: &Path) -> ToolResult {
+///
+/// WHY the writable paths in the answer (I-083 R4): told only "not in
+/// scope", a worker guessed path after path until its budget ran out.
+async fn refuse_unwritable(
+    recorder: Option<&DecisionRecorder>,
+    path: &Path,
+    writable: &[PathBuf],
+) -> ToolResult {
+    const LISTED: usize = 8;
     let reason = "not in the writable scope of this task";
     if let Some(recorder) = recorder {
         let decision = SecurityDecision::new(
@@ -82,7 +90,19 @@ async fn refuse_unwritable(recorder: Option<&DecisionRecorder>, path: &Path) -> 
         .with_reason(reason);
         recorder.record(decision).await;
     }
-    ToolResult::Error(format!("path '{}' is {reason}", path.display()))
+    let mut listed: Vec<String> = writable
+        .iter()
+        .take(LISTED)
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
+        .collect();
+    if writable.len() > LISTED {
+        listed.push(format!("and {} more", writable.len() - LISTED));
+    }
+    ToolResult::Error(format!(
+        "path '{}' is {reason}; this task may write: {}",
+        path.display(),
+        listed.join(", ")
+    ))
 }
 
 /// The answer to a path that is not a project path (absolute, traversing
@@ -280,7 +300,7 @@ impl Tool for RepositoryEditFile {
             .unwrap_or(false);
 
         if !path_is_writable(&self.writable_paths, &path) {
-            return refuse_unwritable(self.recorder.as_ref(), &path).await;
+            return refuse_unwritable(self.recorder.as_ref(), &path, &self.writable_paths).await;
         }
 
         let data = match self.repo.read_file(&path).await {
@@ -438,7 +458,7 @@ impl Tool for RepositoryWriteFile {
         }
 
         if !path_is_writable(&self.writable_paths, &path) {
-            return refuse_unwritable(self.recorder.as_ref(), &path).await;
+            return refuse_unwritable(self.recorder.as_ref(), &path, &self.writable_paths).await;
         }
 
         match self.repo.write_file(&path, content.as_bytes()).await {
@@ -1714,6 +1734,15 @@ mod tests {
             .call(serde_json::json!({ "path": "src/a.rs", "content": "ok" }))
             .await;
 
+        // I-083 R4: a worker told only "not in scope" guessed paths until its
+        // budget ran out; the refusal names what it may write.
+        let ToolResult::Error(message) = &written else {
+            panic!("refused");
+        };
+        assert!(
+            message.ends_with("; this task may write: src/a.rs"),
+            "{message}"
+        );
         assert!(
             matches!(written, ToolResult::Error(message) if message.contains("writable scope"))
         );

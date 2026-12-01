@@ -295,6 +295,41 @@ async fn eventually<T>(mut probe: impl FnMut() -> Option<T>) -> T {
     .expect("the condition never held")
 }
 
+/// I-083 R4: a model delegated a new project as target `jump` while its
+/// description named `jump/Cargo.toml`, so every write was refused until
+/// the budget ran out. Such a target is a directory; one the description
+/// names only as itself stays a file.
+#[tokio::test]
+async fn a_new_target_whose_description_names_files_under_it_is_a_directory() {
+    for (description, granted) in [
+        (
+            "Create the Rust CLI jump: write jump/Cargo.toml and jump/src/main.rs.",
+            "jump/",
+        ),
+        (
+            "Write the shell script jump that cds to a bookmark.",
+            "jump",
+        ),
+    ] {
+        let harness = harness(vec![reading(TaskState::Merged)], |task_id| {
+            vec![(Event::TaskCompleted(task_id, Ok(())), None)]
+        });
+
+        harness
+            .tool
+            .call(json!({ "description": description, "targets": ["jump"] }))
+            .await;
+
+        let submitted = harness.runtime.submitted.lock().unwrap();
+        let targets: Vec<_> = submitted[0]
+            .context_refs
+            .iter()
+            .map(|context| context.id.as_str())
+            .collect();
+        assert_eq!(targets, [granted], "{description}");
+    }
+}
+
 #[tokio::test]
 async fn a_delegated_task_belongs_to_the_turns_conversation() {
     let harness = harness(vec![reading(TaskState::Merged)], |task_id| {
