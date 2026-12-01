@@ -1,0 +1,112 @@
+# I-083 A real model builds a new tool from one sentence
+
+Status: draft — 2026-12-01
+
+## Goal
+
+The user's own prompt, "create some useful cli for linux terminal qol", in an
+empty, non-git directory, ends with a tool that builds and runs, on LM Studio
+(qwen3.6-35b-a3b) and on Kilo `nvidia/nemotron-3.5-super-vl:free`, with the
+model the user picked doing the work. Judged by the result (it builds, it
+runs, the files the request named exist), not by whether the system's
+records agree.
+
+## Evidence (live runs of 2026-12-01)
+
+Scratch homes, the real `kotelid` and `koteli-cli` built from `d913eed4`.
+
+| Run | Outcome |
+|---|---|
+| The user's TUI run (their records) | chat on Kilo through the `architect` profile; both workers on `mock-backend`, 0 tokens; `files_written` failed; nothing built |
+| LM Studio, the prompt, empty dir | 28 min, cancelled, **no file**; each new crate split into per-file children |
+| Kilo, placeholder key | 3 Rust tasks with target `jump` (a directory without `/`), every write refused until Budget; then a Python CLI that works, README example wrong |
+| Kilo, the user's key | 5 tasks; every `Cargo.toml` child fails "no targets specified in the manifest"; combined child fails clippy, its retry fails Budget with 0 tool calls; the 5th task merges a working minimal notes CLI after 22 min; exit 5 |
+| LM Studio, per feature | Q&A, single-file worker, world records pass; multi-file AO drops the named new file `src/stats.rs`; the chat states a world fact that is false; failures teach the project memory nothing |
+
+## Root causes and slices
+
+| Slice | Root cause (where) | Fix |
+|---|---|---|
+| S1 | R1: a turn on a `model_profile` (TUI profile pick) delegates with no profile and no model, so workers resolve the daemon's startup backend, `mock` (`daemon/chat.rs` turn start, `factory.rs` `resolve_attempt_backend`) | the turn's `model_profile` travels with the delegation as a new optional `Task.model_profile`, inherited by children and retries; a worker answers on that profile's backend while its permissions stay the worker's |
+| S1 | R2: AO groups targets only by Rust call edges; a manifest has none and a new file has none, so a new crate splits into children that cannot build alone (`core/src/task_policy.rs` `target_groups`) | a build manifest target (`Cargo.toml`, `package.json`, `pyproject.toml`, `go.mod`, `pom.xml`, `build.gradle(.kts)`) joins every target under its directory into one group |
+| S2 | R3: the router keeps only existing files as targets and delegates without a model call (`application/src/router.rs` `scan`) | in a change request, a path-shaped word (a `/`, a file extension, no `://`) that does not exist yet and the path policy lets a task write is a target |
+| S2 | R4: a target written without its trailing `/` grants one file; refusals do not say what is writable (`chat_tools/coding_task.rs` `normalize_target`, `agents/src/repository_tools.rs` `refuse_unwritable`) | an extensionless target that is not an existing file grants that path and its directory; the refusal lists the task's writable paths (up to 8) |
+| S3 | R5: a retry runs on what the first attempt left of the 200 000-token budget, which can be nothing; it fails Budget with 0 calls and the report hides the real failure (`factory.rs` `charged`, runtime retry) | no retry is scheduled when what remains cannot pay one model call; the task fails with the last attempt's failed checks named, so the chat can act |
+| S4 | R6: `login kilo` without a key succeeds, then every model is refused "API key required" (`presets.rs` `provider_needs_api_key`: an unknown provider needs a key) | a provider logged in with a base URL and no key is keyless: calls go without `Authorization` |
+| S4 | R7: `login lm-studio --base-url http://host:1234` (no `/v1`) is stored as is; `models` then shows "no models known" with no error | `login` of an OpenAI-compatible provider whose URL has no path stores `<url>/v1` and says so |
+
+## Scope
+
+- In: `crates/shared/src/task.rs`, `crates/core/src/task_policy.rs`,
+  `crates/application/src/{router.rs, agent/factory.rs, daemon/chat.rs,
+  daemon/chat/coding_task.rs, chat_tools/coding_task.rs, provider_login.rs}`,
+  `crates/agents/src/repository_tools.rs`,
+  `crates/infrastructure/src/model/provider/{presets.rs, credential_store.rs}`,
+  their tests, `apps/cli/tests/end_to_end/` linked tests, the owning `docs/`
+  pages (adaptive orchestration, interaction routing, configuration),
+  `CHANGELOG.md`, `dev/now.md`.
+- Out (found, deferred unless the user pulls them in): the project memory
+  keeping failures; the chat stating a task's request as what happened
+  (world answer); child tasks shown Merged when their parent failed and
+  nothing reached disk; `--yes` answering a worker's question with
+  "approved"; exit 5 when a later task of the turn merged; checks for
+  non-Cargo projects (Python merged unrun); clippy warnings failing a new
+  project; `[default]` in `agents.toml` not choosing auto mode's model.
+
+## Behavior and compatibility
+
+- Persisted: `Task.model_profile: Option<String>`, `#[serde(default,
+  skip_serializing_if = "Option::is_none")]`; older records read as `None`;
+  an older daemon ignores the field (`Task` has no `deny_unknown_fields`;
+  checked 2026-12-01). Same shape as F21's `Task.model`, which children and
+  retries already inherit.
+- Plans: a task naming a manifest and sources in its directory runs Single
+  (`reasons=a build manifest and the sources it builds`); no other split
+  changes.
+- Router: a change naming a new path delegates with it as a target.
+- Credentials: a keyless login sends no `Authorization` header to that
+  provider; a login with a key is unchanged.
+- CLI: `login` may store a URL with `/v1` appended and prints that it did.
+
+## Tests
+
+| Behavior | Boundary | Success / failure check |
+|---|---|---|
+| a delegation from a turn on profile P runs its workers on P's backend | linked (`end_to_end`, stub model behind a profile) | the task's attempt names P's model / fails today with `mock-backend` |
+| `[td/Cargo.toml, td/src/main.rs]` plans Single; `[src/a.rs, tests/b.rs]` with no edges still splits | unit (`task_policy`) | both assertions; the first fails today |
+| a new crate delegated on the stub merges and builds | linked | `cargo build` in the scratch project passes / fails today |
+| "create src/stats.rs and …" routes with `src/stats.rs` as a target | unit (`router`) | fails today |
+| target `jump` lets a worker write `jump/Cargo.toml`; the refusal of `x/y.rs` names the writable paths | unit (`repository_tools`, `coding_task`) | both fail today |
+| an attempt that leaves no budget is not retried and its failure names the failed check | unit (`factory`) + linked | fails today with a 0-call retry |
+| `login kilo --base-url …` with no key lets `ask --model kilo/…` reach the stub with no `Authorization` | linked (stub records headers) | fails today with "API key required" |
+| `login lm-studio --base-url http://h:1234` stores `http://h:1234/v1` | unit (`provider_login`) | fails today |
+
+## Verification
+
+Focused `cargo test -p` per crate, the linked suite, then the gate
+(`python .agents/skills/verify-change/scripts/gate.py`). Then, per slice, the
+live outcome runs that found the defects, judged by the result: the user's
+prompt in an empty dir on LM Studio and on Kilo nemotron (the CLI is built
+and run by hand), and the multi-file AO run with its hidden test and the
+named file present. Model quality stays UNVERIFIED beyond those runs.
+
+## Risks and rollback
+
+- Manifest grouping makes some multi-crate tasks Single (one worker, more
+  context): acceptable, the split could not build. Reverting is one
+  function.
+- New-path routing could take a stray `a/b.c` word as a target: limited to
+  change requests, path policy, and the 8-target cap.
+- Keyless login: a provider that needs a key fails at its first call with
+  its own 401 instead of at login.
+
+## Approvals needed
+
+- Persisted schema: `Task.model_profile` (S1).
+- Security boundary: write scope widened for an extensionless target to its
+  directory (S2); keyless provider calls (S4).
+- A new Initiative in `dev/now.md` (I-083), replacing None.
+
+## Progress log
+
+- 2026-12-01 — drafted from the live runs above; waiting for agreement.
