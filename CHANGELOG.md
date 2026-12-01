@@ -2112,6 +2112,9 @@ Highlights since 0.1.0:
   retries now run on the turn's model, kept on the task record as an optional `model`; a declared
   risk, tier, escalation, or cost profile still routes it, and a model no provider serves fails
   the attempt with that reason. Older task records read as before.
+- **TUI task ids tell tasks apart** (I-082 F26): the task list showed the first 8 digits of each
+  UUIDv7 id, its creation time, so a task and its retry read alike (`01a23026` twice); it shows
+  `…` and the last 8, as `ask`'s progress lines do.
 - **A steer survives a rejected attempt** (I-082 F25): `agent steer <id> ask "…"` reached the
   running worker, but when its change then failed validation the retry started without it, so the
   merged change lacked what the human asked; the retry's feedback now carries it.
