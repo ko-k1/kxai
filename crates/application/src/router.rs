@@ -124,6 +124,36 @@ pub fn route(
     is_file: impl Fn(&str) -> bool,
     files_of: impl Fn(&str) -> Vec<String>,
 ) -> Route {
+    route_with_new_files(message, is_file, |_| false, files_of)
+}
+
+/// [`route`], where a change may also name files that do not exist yet:
+/// `may_create` says whether a project-relative path is one a task may
+/// create (through the path policy). A word names a new file when it is a
+/// path with a `/`, or written in backticks, and ends in a file extension
+/// ([`new_file_shaped`]).
+///
+/// WHY (I-083 R3): a change is delegated with the router's targets and no
+/// model call, so a new file it named and the router dropped was one its
+/// worker could not write: "create src/stats.rs" ran with only the
+/// existing files, and the worker put the module somewhere else.
+pub fn route_with_new_files(
+    message: &str,
+    is_file: impl Fn(&str) -> bool,
+    may_create: impl Fn(&str) -> bool,
+    files_of: impl Fn(&str) -> Vec<String>,
+) -> Route {
+    let is_file = |path: &str| is_file(path);
+    let may_create = |path: &str| may_create(path);
+    route_scanned(message, &is_file, &may_create, &files_of)
+}
+
+fn route_scanned(
+    message: &str,
+    is_file: &impl Fn(&str) -> bool,
+    may_create: &impl Fn(&str) -> bool,
+    files_of: &impl Fn(&str) -> Vec<String>,
+) -> Route {
     let text = message.trim();
     if text.starts_with('/') {
         return Route {
@@ -133,14 +163,22 @@ pub fn route(
             scope: Scope::Conversation,
         };
     }
-    let scanned = scan(text, &is_file, &files_of);
+    let scanned = scan(text, is_file, files_of);
     let question = text.ends_with('?')
         || scanned
             .lower
             .first()
             .is_some_and(|first| QUESTION_WORDS.contains(&first.as_str()));
     let change = scanned.verb_at.map(|at| scanned.lower[at].clone());
-    let (files, named) = (scanned.files, scanned.named);
+    let (mut files, mut named) = (scanned.files, scanned.named);
+    // WHY only for a change: a question or a request for no change makes
+    // no file, and naming a file that is not there is about nothing yet.
+    if !question && change.is_some() {
+        for path in new_files(text, is_file, may_create) {
+            named.push(path.clone());
+            files.insert(path);
+        }
+    }
     // WHY the files: a question about a named file is about the project,
     // and a later turn on that file may need its answer.
     let scope = if files.is_empty() {
@@ -205,6 +243,62 @@ pub fn named_files(
         .into_iter()
         .take(NAMED_FILES)
         .collect()
+}
+
+/// The files `text` names that do not exist yet and `may_create` allows,
+/// in the order named: words shaped as files ([`new_file_shaped`]).
+fn new_files(
+    text: &str,
+    is_file: &impl Fn(&str) -> bool,
+    may_create: &impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for raw in text.split(char::is_whitespace) {
+        let quoted = raw.contains('`');
+        let word = raw
+            .trim_matches(|c: char| {
+                matches!(
+                    c,
+                    '`' | '\'' | '"' | ',' | '.' | ';' | ':' | '(' | ')' | '?' | '!'
+                )
+            })
+            .replace('\\', "/");
+        if new_file_shaped(&word, quoted)
+            && !is_file(&word)
+            && may_create(&word)
+            && !found.contains(&word)
+        {
+            found.push(word);
+        }
+    }
+    found
+}
+
+/// Whether `word` reads as a file a change could create: a relative path
+/// with a `/`, or any name written in backticks (`quoted`), whose last part
+/// ends in an extension that starts with a letter; never a URL, an
+/// absolute path, or a path that climbs out.
+///
+/// WHY backticks for a bare name: prose names libraries the same way
+/// (`Node.js`, `Next.js`), and taking those as files would delegate them.
+fn new_file_shaped(word: &str, quoted: bool) -> bool {
+    if word.contains("://") || word.starts_with('/') || word.split('/').any(|part| part == "..") {
+        return false;
+    }
+    if !word.contains('/') && !quoted {
+        return false;
+    }
+    let file = word.rsplit('/').next().unwrap_or(word);
+    let Some((stem, extension)) = file.rsplit_once('.') else {
+        return false;
+    };
+    !stem.is_empty()
+        && extension.chars().next().is_some_and(char::is_alphabetic)
+        && extension.chars().all(char::is_alphanumeric)
+        && extension.len() <= 10
+        && word
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '/' | '.' | '_' | '-'))
 }
 
 /// What a message's words name.
@@ -409,6 +503,50 @@ mod tests {
         assert_eq!(
             by_definition.line(),
             "Routing: new_task with targets src/math.rs (names add and asks to rename; scope project)"
+        );
+    }
+
+    /// I-083 R3: a change naming a file that does not exist yet keeps it as
+    /// a target (the live run dropped `src/stats.rs`, and its worker inlined
+    /// the module instead); prose that only looks like a file does not.
+    #[test]
+    fn a_change_naming_a_new_file_keeps_it_as_a_target() {
+        let existing = ["src/lib.rs", "src/util.rs"];
+        let routed = |message: &str| {
+            route_with_new_files(
+                message,
+                |path| existing.contains(&path),
+                |path| !existing.contains(&path) && !path.starts_with("../"),
+                |_| Vec::new(),
+            )
+        };
+
+        let new_module = routed(
+            "Create a new module src/stats.rs, declare it in src/lib.rs, and add title_case to src/util.rs.",
+        );
+        assert_eq!(new_module.class, RouteClass::NewTask);
+        assert_eq!(
+            new_module.targets,
+            ["src/lib.rs", "src/stats.rs", "src/util.rs"]
+        );
+
+        let in_backticks = routed("Add `Cargo.toml` and `src/main.rs` for a todo CLI.");
+        assert_eq!(in_backticks.targets, ["Cargo.toml", "src/main.rs"]);
+
+        for prose in [
+            "Rewrite the Node.js docs, e.g. at https://example.com/a/b.html",
+            "Create a CLI like Next.js does",
+            "Add ../outside/x.rs",
+            "Change 1/2.5 to a third",
+        ] {
+            let route = routed(prose);
+            assert!(route.targets.is_empty(), "{prose}: {:?}", route.targets);
+        }
+        assert!(
+            route("Create src/stats.rs", |_| false, |_| Vec::new())
+                .targets
+                .is_empty(),
+            "the plain router keeps existing files only"
         );
     }
 

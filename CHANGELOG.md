@@ -2119,6 +2119,10 @@ Highlights since 0.1.0:
   `model_profile` and its workers, split steps, and retries run on that profile's model, with the
   worker's own role and tools; a declared risk, tier, escalation, or cost profile still routes it.
   Older task records read as before.
+- **A change keeps the new files it names** (I-083 R3): "create a new module src/stats.rs and
+  declare it in src/lib.rs" was delegated with only the files that already existed, so the worker
+  could not create `src/stats.rs` and put the module elsewhere. A path with a `/` (or a name in
+  backticks) ending in a file extension, which a task may write, is now a target too.
 - **A failed compile names its error, not a warning** (I-083): a check's message kept the first
   lines of the compiler's output, where warnings come before errors, so a change that did not
   compile was reported (to the retry, the chat, and you) as "unused import". The warnings are left

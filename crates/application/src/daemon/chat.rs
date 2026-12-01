@@ -710,9 +710,16 @@ impl ChatService {
         };
         // WHY the path policy: a path a message names is the user's text and
         // must not reach outside the project.
-        let route = crate::router::route(
+        // A new file a change names must be one the path policy lets a task
+        // write, and not there yet (I-083 R3).
+        let route = crate::router::route_with_new_files(
             &message.content,
             |path| resolver.resolve_file(path).is_ok_and(|file| file.is_file()),
+            |path| {
+                resolver
+                    .resolve_write(path)
+                    .is_ok_and(|file| !file.exists())
+            },
             |name| definitions.get(name).cloned().unwrap_or_default(),
         );
         tracing::info!(conversation = %params.conversation_id, route = %route.line(), "the turn was routed");

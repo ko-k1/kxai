@@ -57,6 +57,18 @@ fn only_task(scenario: &Scenario) -> serde_json::Value {
     tasks[0].clone()
 }
 
+/// The task the turn delegated, when its plan made steps (and a Tester
+/// step) tasks of their own.
+fn root_task(scenario: &Scenario) -> serde_json::Value {
+    let list = scenario
+        .cli(&["--output", "json", "task", "list"], READ_DEADLINE)
+        .json();
+    list.as_array()
+        .and_then(|tasks| tasks.iter().find(|task| task["parent_id"].is_null()))
+        .unwrap_or_else(|| panic!("no delegated task: {list:#}"))
+        .clone()
+}
+
 fn task_status(scenario: &Scenario, id: &str) -> serde_json::Value {
     let run = scenario.cli(&["--output", "json", "task", "status", id], READ_DEADLINE);
     assert_eq!(run.code, Some(0), "task status failed\n{run}");
@@ -458,15 +470,7 @@ fn a_new_binary_and_its_manifest_change_merge_together() {
 
     let run = ask(&scenario, "TARGETS: Cargo.toml src/bin/qol.rs");
 
-    // WHY the root: a build change also gets a Tester step, its own task.
-    let list = scenario
-        .cli(&["--output", "json", "task", "list"], READ_DEADLINE)
-        .json();
-    let task = list
-        .as_array()
-        .and_then(|tasks| tasks.iter().find(|task| task["parent_id"].is_null()))
-        .unwrap_or_else(|| panic!("no delegated task: {list:#}"))
-        .clone();
+    let task = root_task(&scenario);
     assert_eq!(
         task["state"],
         "Merged",
@@ -706,6 +710,58 @@ fn with_no_agent_named_a_change_is_delegated_without_a_chat_model_call() {
     assert!(
         chat_calls(&scenario).is_empty(),
         "auto mode asked the chat model: {:?}",
+        scenario.model.seen()
+    );
+}
+
+/// The fixture worker's edit for a new module and the file declaring it.
+fn add_module(path: &str, content: &str) -> String {
+    match path {
+        "src/lib.rs" => format!("{content}pub mod stats;\n"),
+        "src/stats.rs" => "pub fn count(items: &[u32]) -> usize {\n    items.len()\n}\n".into(),
+        _ => content.to_owned(),
+    }
+}
+
+/// A change naming a file that does not exist yet is routed with it as a
+/// target, so its worker creates it where the user asked (I-083 R3: the
+/// live run dropped `src/stats.rs`, and the worker inlined the module).
+#[test]
+fn a_routed_change_creates_the_new_file_it_names() {
+    let scenario = Scenario::start(add_module);
+
+    let run = ask(
+        &scenario,
+        "create a new module src/stats.rs and declare it in src/lib.rs",
+    );
+
+    let task = root_task(&scenario);
+    assert_eq!(
+        task["plan"]["steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|step| step.as_array().cloned().unwrap_or_default())
+            .filter(|target| target == "src/stats.rs")
+            .count(),
+        1,
+        "the new file is not a target: {:#}",
+        task["plan"]
+    );
+    assert_eq!(
+        task["state"],
+        "Merged",
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert_eq!(
+        std::fs::read_to_string(scenario.project().join("src/stats.rs")).unwrap_or_default(),
+        add_module("src/stats.rs", ""),
+        "the new file is not where the user named it"
+    );
+    assert!(
+        chat_calls(&scenario).is_empty(),
+        "the router left it to the chat model: {:?}",
         scenario.model.seen()
     );
 }
