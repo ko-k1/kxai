@@ -1555,6 +1555,12 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **Each attempt of a task gets its whole token budget** (I-083 S3): a retry used to run on what
+  earlier attempts and reviews left of the task's tokens, and was refused when that could not cover
+  its cheapest attempt; one attempt on a real model often spent most of the 200 000 tokens of a
+  delegated task, so a task that failed a check never got a second try. A task may now spend up
+  to its budget per attempt. A profile's `budget-usd` still counts every attempt, and the time
+  budget still refuses a retry that cannot finish in time.
 - **A change naming project files goes to the task pipeline by default** (I-082 S5): `[router]
   mode` now defaults to `decide`, so such a turn is delegated to a validated coding task with no
   chat model call, whatever agent the client names; before, under `advise`, a real model often
@@ -2113,6 +2119,10 @@ Highlights since 0.1.0:
   `model_profile` and its workers, split steps, and retries run on that profile's model, with the
   worker's own role and tools; a declared risk, tier, escalation, or cost profile still routes it.
   Older task records read as before.
+- **A failed compile names its error, not a warning** (I-083): a check's message kept the first
+  lines of the compiler's output, where warnings come before errors, so a change that did not
+  compile was reported (to the retry, the chat, and you) as "unused import". The warnings are left
+  out when the output holds an error.
 - **A new crate is built on one worker** (I-083 R2): a delegation naming a build manifest
   (`Cargo.toml`, `package.json`, `pyproject.toml`, `go.mod`, …) and files under its directory
   split them into steps that could not build alone ("can't find bin", "no targets specified in

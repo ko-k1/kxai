@@ -1180,6 +1180,36 @@ fn first_lines(text: &str, max: usize) -> String {
     text.lines().take(max).collect::<Vec<_>>().join("\n")
 }
 
+/// `stderr` without its `warning` diagnostics when it holds an `error` one;
+/// a diagnostic runs from a line that starts with `warning` or `error` to
+/// the next such line.
+///
+/// WHY: rustc and cargo print warnings before errors, so the first lines of
+/// a failed compile held only a warning, and the retry's feedback, the
+/// chat, and the user never saw why it failed (I-083, seen live).
+fn without_warnings_when_errors(stderr: &str) -> String {
+    let starts = |line: &str, word: &str| {
+        line.strip_prefix(word)
+            .is_some_and(|rest| rest.starts_with(':') || rest.starts_with('['))
+    };
+    if !stderr.lines().any(|line| starts(line, "error")) {
+        return stderr.to_owned();
+    }
+    let mut kept = Vec::new();
+    let mut in_warning = false;
+    for line in stderr.lines() {
+        if starts(line, "warning") {
+            in_warning = true;
+        } else if starts(line, "error") {
+            in_warning = false;
+        }
+        if !in_warning {
+            kept.push(line);
+        }
+    }
+    kept.join("\n")
+}
+
 /// A failed command's message: its stderr's first `max` lines, else its
 /// stdout's; when stdout holds a test harness's `failures:` section, that
 /// section's lines (at most `max`) come first.
@@ -1191,7 +1221,7 @@ fn failure_message(stderr: &str, stdout: &str, max: usize) -> String {
     let base = if stderr.trim().is_empty() {
         first_lines(stdout, max)
     } else {
-        first_lines(stderr, max)
+        first_lines(&without_warnings_when_errors(stderr), max)
     };
     let failures: Vec<&str> = stdout
         .lines()
@@ -1721,6 +1751,33 @@ mod tests {
         assert_eq!(
             super::failure_message("", "lint: 2 problems\n", 20),
             "lint: 2 problems"
+        );
+    }
+
+    /// I-083: `cargo check` prints warnings before errors, and the first
+    /// lines held only a warning, so the worker's retry, the chat, and the
+    /// user saw "unused import" for a change that did not compile.
+    #[test]
+    fn a_compile_failure_shows_its_errors_before_its_warnings() {
+        let stderr = "warning: unused import: `std::str::Bytes`\n --> src/calc.rs:1:5\n  |\n\
+            1 | use std::str::Bytes;\n  |     ^^^^^^^^^^^^^^^\n  |\n  = note: on by default\n\n\
+            error[E0425]: cannot find value `hostname` in this scope\n --> src/ip.rs:9:5\n  |\n\
+            9 |     hostname\n  |     ^^^^^^^^ not found in this scope\n\n\
+            warning: `tq` (bin \"tq\") generated 1 warning\n\
+            error: could not compile `tq` (bin \"tq\") due to 1 previous error; 1 warning emitted\n";
+
+        let message = super::failure_message(stderr, "", 8);
+
+        assert!(
+            message.starts_with("error[E0425]: cannot find value `hostname`"),
+            "{message}"
+        );
+        assert!(!message.contains("unused import"), "{message}");
+        assert!(message.lines().count() <= 8, "bounded: {message}");
+        assert_eq!(
+            super::failure_message("warning: unused import\n --> a.rs:1:1\n", "", 8),
+            "warning: unused import\n --> a.rs:1:1",
+            "warnings alone are kept"
         );
     }
 
