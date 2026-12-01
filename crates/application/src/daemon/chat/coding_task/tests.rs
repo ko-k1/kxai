@@ -353,7 +353,10 @@ async fn a_merged_task_reports_its_commit_usage_and_agent_report() {
     let ToolResult::Text(text) = result else {
         panic!("a merged task is a success: {result:?}");
     };
-    assert!(text.contains("merged: its change is committed"), "{text}");
+    assert!(
+        text.contains("merged: its change is applied to the working tree"),
+        "{text}"
+    );
     assert!(text.contains("Targets: src/lib.rs"), "{text}");
     assert!(
         text.contains("Usage: 1 model turn, 1 tool call, 1200 tokens"),
@@ -390,7 +393,7 @@ async fn a_failed_task_is_an_error_carrying_its_reason_and_committing_nothing() 
     };
     assert!(text.contains("failed: "), "{text}");
     assert!(text.contains("mismatched types"), "{text}");
-    assert!(text.contains("Nothing was committed."), "{text}");
+    assert!(text.contains("Nothing was applied."), "{text}");
     assert!(!harness.delegated.committed());
 }
 
@@ -690,11 +693,11 @@ async fn a_failed_task_whose_merged_sub_task_was_staged_says_nothing_landed() {
     let ToolResult::Error(text) = result else {
         panic!("a failed task is an error: {result:?}");
     };
-    assert!(!text.contains("Committed by sub-tasks"), "{text}");
+    assert!(!text.contains("Applied by sub-tasks"), "{text}");
     assert!(
         text.contains(
             "Sub-tasks' changes were staged in this task's work and discarded with it, \
-             so nothing was committed."
+             so nothing was applied."
         ),
         "{text}"
     );
@@ -780,7 +783,7 @@ async fn a_failed_split_task_names_the_sub_tasks_that_merged_with_all_their_targ
     assert!(text.contains("b: tests failed"), "{text}");
     assert!(
         text.contains(
-            "Committed by sub-tasks: src/a.rs, src/c.rs; nothing else of this task landed."
+            "Applied by sub-tasks: src/a.rs, src/c.rs; nothing else of this task landed."
         ),
         "a failed task names the files its sub-tasks committed: {text}"
     );
@@ -876,7 +879,7 @@ async fn a_re_planned_task_reads_merged_with_its_superseded_sub_tasks_marked() {
         panic!("the re-planned task merged: {result:?}");
     };
     assert!(
-        text.contains("merged: its change is committed (verification VERIFIED)"),
+        text.contains("merged: its change is applied to the working tree (verification VERIFIED)"),
         "the superseded failure does not weaken the outcome: {text}"
     );
     assert!(
@@ -930,7 +933,7 @@ async fn a_merged_report_says_which_checks_ran_and_which_were_skipped() {
         "{text}"
     );
     assert!(
-        text.contains("merged: its change is committed (verification PARTIAL)."),
+        text.contains("merged: its change is applied to the working tree (verification PARTIAL)."),
         "{text}"
     );
     assert!(
@@ -1001,7 +1004,7 @@ async fn a_failed_task_whose_sub_tasks_merged_nothing_says_nothing_landed() {
         panic!("a failed task is an error: {result:?}");
     };
     assert!(
-        text.contains("No sub-task merged, so nothing was committed."),
+        text.contains("No sub-task merged, so nothing was applied."),
         "{text}"
     );
 }
@@ -1484,7 +1487,7 @@ async fn a_task_past_its_deadline_is_cancelled_and_reported() {
         panic!("a task past its deadline is an error: {result:?}");
     };
     assert!(text.contains("so it was cancelled"), "{text}");
-    assert!(text.contains("Nothing was committed."), "{text}");
+    assert!(text.contains("Nothing was applied."), "{text}");
     assert_eq!(
         *harness.runtime.cancelled.lock().unwrap(),
         submitted_ids(&harness.runtime)
@@ -1683,7 +1686,10 @@ async fn a_delegated_task_runs_through_the_runtime_to_a_merge() {
     let ToolResult::Text(text) = result else {
         panic!("both sub-tasks write their targets once pushed back: {result:?}");
     };
-    assert!(text.contains("merged: its change is committed"), "{text}");
+    assert!(
+        text.contains("merged: its change is applied to the working tree"),
+        "{text}"
+    );
     assert!(
         text.contains("src/a.rs merged") && text.contains("src/b.rs merged"),
         "{text}"
@@ -1700,7 +1706,10 @@ async fn a_delegated_task_whose_worker_writes_no_file_is_not_reported_merged() {
     let ToolResult::Error(text) = result else {
         panic!("a task that wrote no file did not merge: {result:?}");
     };
-    assert!(!text.contains("merged: its change is committed"), "{text}");
+    assert!(
+        !text.contains("merged: its change is applied to the working tree"),
+        "{text}"
+    );
     assert!(
         text.contains("`files_written` failed (no file was written"),
         "{text}"
@@ -1723,7 +1732,7 @@ async fn a_split_task_does_not_merge_when_a_step_writes_no_file() {
             && text.contains("[src/b.rs] `files_written` failed"),
         "{text}"
     );
-    assert!(text.contains("nothing was committed"), "{text}");
+    assert!(text.contains("nothing was applied"), "{text}");
     assert!(!committed);
 }
 
@@ -1859,7 +1868,10 @@ async fn a_split_task_a_provider_outage_failed_is_resumed_and_lands_once() {
         text.contains("Resumed by the system after the model provider was unavailable once: task-"),
         "{text}"
     );
-    assert!(text.contains("merged: its change is committed"), "{text}");
+    assert!(
+        text.contains("merged: its change is applied to the working tree"),
+        "{text}"
+    );
     assert!(
         text.contains("src/a.rs merged") && text.contains("src/b.rs merged"),
         "the resumed attempt split again: {text}"
@@ -2071,7 +2083,7 @@ async fn a_high_risk_change_below_verified_merges_once_the_human_approves() {
         panic!("the human approved the merge: {result:?}");
     };
     assert!(
-        text.contains("merged: its change is committed (verification PARTIAL)"),
+        text.contains("merged: its change is applied to the working tree (verification PARTIAL)"),
         "{text}"
     );
     assert!(

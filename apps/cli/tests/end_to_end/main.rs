@@ -420,7 +420,7 @@ fn a_change_that_breaks_a_test_is_rejected_and_left_off_disk() {
 
     // 5: the operation failed (the CLI exit contract).
     assert_eq!(run.code, Some(5), "{run}");
-    assert!(run.stderr.contains("Nothing was committed."), "{run}");
+    assert!(run.stderr.contains("Nothing was applied."), "{run}");
     let task = only_task(&scenario);
     let id = task["id"].as_str().expect("task id").to_owned();
     let status = task_status(&scenario, &id);

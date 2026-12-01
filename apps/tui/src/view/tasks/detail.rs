@@ -794,7 +794,10 @@ mod tests {
             text.contains("Attempt 3: retried (checks); agent 1.2s"),
             "{text}"
         );
-        assert!(text.contains("Attempt 6: committed; agent 2.5s"), "{text}");
+        assert!(
+            text.contains("Attempt 6: applied to the working tree; agent 2.5s"),
+            "{text}"
+        );
         assert!(
             text.contains("Cost: $0.1830 (prices as of 2026-11-01)"),
             "{text}"

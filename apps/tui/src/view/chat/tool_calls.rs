@@ -2601,8 +2601,8 @@ mod tests {
             ),
             (
                 r#"[run_coding_task] {"description":"add a parser","targets":["src/parse.rs"]}"#,
-                "Coding task task-1 merged: its change is committed.\nTargets: src/parse.rs",
-                "Delegated add a parser · merged: its change is committed.",
+                "Coding task task-1 merged: its change is applied to the working tree.\nTargets: src/parse.rs",
+                "Delegated add a parser · merged: its change is applied to the working tree.",
             ),
             (
                 r#"[find_symbol] {"name":"new"}"#,
@@ -2798,7 +2798,7 @@ mod tests {
     #[test]
     fn a_failed_coding_task_summarizes_its_outcome_without_the_task_id() {
         let call = r#"[run_coding_task] {"description":"add a parser","targets":["src/parse.rs"]}"#;
-        let output = "Coding task task-01a0c7df failed: Validation failed\nNothing was committed.";
+        let output = "Coding task task-01a0c7df failed: Validation failed\nNothing was applied.";
 
         let collapsed = render_tool_call_entry(call, 80, Some(&finished(output, false, false)));
 

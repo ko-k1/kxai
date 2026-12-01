@@ -406,7 +406,7 @@ mod tests {
         };
         assert_eq!(
             spent.line(),
-            "committed; deepseek-chat 4 calls: 9.0k in (6.0k cached), 830 out, 1 estimated; \
+            "applied to the working tree; deepseek-chat 4 calls: 9.0k in (6.0k cached), 830 out, 1 estimated; \
              gateway 300; review 1.2M"
         );
         let value = serde_json::to_value(&spent).unwrap();
@@ -483,7 +483,7 @@ mod tests {
         };
         assert_eq!(
             attempt.line(),
-            "committed; deepseek-chat 1 call: 900 in, 10 out; $0.0003"
+            "applied to the working tree; deepseek-chat 1 call: 900 in, 10 out; $0.0003"
         );
         let timing = TaskTiming {
             attempts: vec![attempt],
@@ -622,7 +622,7 @@ mod tests {
         };
         assert_eq!(
             checked.line(),
-            "committed; check_change 3: 1 passed, 2 failed"
+            "applied to the working tree; check_change 3: 1 passed, 2 failed"
         );
         let value = serde_json::to_value(&checked).unwrap();
         assert_eq!(value["change_checks"]["calls"], 3);
@@ -653,6 +653,30 @@ mod tests {
             format!("failed ({}…)", "x".repeat(CHECK_MESSAGE_MAX_CHARS))
         );
         assert_eq!(summary("task-1", None).risk_label(), "low");
+    }
+
+    /// F8: a merged attempt reads as applied to the working tree, since no
+    /// git commit is made; the wire word and every other outcome stay.
+    #[test]
+    fn a_merged_attempt_reads_applied_to_the_working_tree() {
+        let attempt = |outcome: &str| TaskAttempt {
+            outcome: outcome.into(),
+            ..retried_attempt()
+        };
+
+        let merged = attempt("committed");
+        assert_eq!(merged.outcome_words(), "applied to the working tree");
+        assert!(
+            merged.line().starts_with("applied to the working tree"),
+            "{}",
+            merged.line()
+        );
+        assert!(!merged.line().contains("committed"), "{}", merged.line());
+        assert_eq!(
+            serde_json::to_value(&merged).unwrap()["outcome"],
+            "committed"
+        );
+        assert_eq!(attempt("cancelled").outcome_words(), "cancelled");
     }
 
     /// F7: a claims check judges nothing, so it reads as recorded with its
@@ -1807,13 +1831,28 @@ impl TaskScore {
     }
 }
 
+/// The words every client shows for an attempt whose change merged.
+pub const APPLIED_OUTCOME: &str = "applied to the working tree";
+
 impl TaskAttempt {
+    /// The words every client shows for the attempt's outcome.
+    ///
+    /// WHY not the wire word: a merged change is written to the working
+    /// tree, not to a git commit, and "committed" read as one (I-082 F8).
+    /// The wire keeps `committed` for compatibility.
+    pub fn outcome_words(&self) -> &str {
+        match self.outcome.as_str() {
+            "committed" => APPLIED_OUTCOME,
+            other => other,
+        }
+    }
+
     /// How every client shows the attempt: its outcome, then where its time
     /// went, naming each timed check and any that did not pass.
     pub fn line(&self) -> String {
         let mut parts = vec![match &self.failure {
             Some(failure) => format!("{} ({failure})", self.outcome),
-            None => self.outcome.clone(),
+            None => self.outcome_words().to_owned(),
         }];
         if let Some(agent) = self.agent_ms {
             let mut part = format!("agent {}", duration_label(agent));
