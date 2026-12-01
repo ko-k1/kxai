@@ -31,7 +31,7 @@ Scratch homes, the real `kotelid` and `koteli-cli` built from `d913eed4`.
 | S1 | R2: AO groups targets only by Rust call edges; a manifest has none and a new file has none, so a new crate splits into children that cannot build alone (`core/src/task_policy.rs` `target_groups`) | a build manifest target (`Cargo.toml`, `package.json`, `pyproject.toml`, `go.mod`, `pom.xml`, `build.gradle(.kts)`) joins every target under its directory into one group |
 | S2 | R3: the router keeps only existing files as targets and delegates without a model call (`application/src/router.rs` `scan`) | in a change request, a path-shaped word (a `/`, a file extension, no `://`) that does not exist yet and the path policy lets a task write is a target |
 | S2 | R4: a target written without its trailing `/` grants one file; refusals do not say what is writable (`chat_tools/coding_task.rs` `normalize_target`, `agents/src/repository_tools.rs` `refuse_unwritable`) | an extensionless target that is not an existing file grants that path and its directory; the refusal lists the task's writable paths (up to 8) |
-| S3 | R5: a retry runs on what the first attempt left of the 200 000-token budget, which can be nothing; it fails Budget with 0 calls and the report hides the real failure (`factory.rs` `charged`, runtime retry) | no retry is scheduled when what remains cannot pay one model call; the task fails with the last attempt's failed checks named, so the chat can act |
+| S3 | R5 (corrected 2026-12-01 from live run G): the factory already refuses a retry the budget cannot cover (`retry refused: … left=41456 cheapest=158544`); the real limit is that one greenfield attempt on nemotron costs 98–158k of the task's 200 000 tokens for all attempts (`TASK_MAX_TOKENS`), so no retry ever fits, and the report says "Budget", which the chat model read as the cause | **needs the user's decision** (see progress log): per-attempt budget, a larger total, cheaper attempts, or only a clearer report |
 | S4 | R6: `login kilo` without a key succeeds, then every model is refused "API key required" (`presets.rs` `provider_needs_api_key`: an unknown provider needs a key) | a provider logged in with a base URL and no key is keyless: calls go without `Authorization` |
 | S4 | R7: `login lm-studio --base-url http://host:1234` (no `/v1`) is stored as is; `models` then shows "no models known" with no error | `login` of an OpenAI-compatible provider whose URL has no path stores `<url>/v1` and says so |
 
@@ -110,3 +110,21 @@ named file present. Model quality stays UNVERIFIED beyond those runs.
 ## Progress log
 
 - 2026-12-01 — drafted from the live runs above; waiting for agreement.
+- 2026-12-01 — agreed by the user ("approve"), with `Task.model_profile` and
+  both security-boundary changes.
+- 2026-12-01 — S1 done (`3471e5db`): `Task.model_profile` carries a picked
+  profile to delegated work; a build manifest joins its package. Unit tests
+  seen failing first (`"offline"` for `"architect-model"`; the manifest a
+  group of its own); linked tests seen failing under sabotage
+  (`RetryExhausted`/`files_written`; `Failed`); gate passed, 12 steps. Live
+  on Kilo nemotron, the user's prompt in an empty dir (run G): both
+  delegations ran as one task, `Cargo.toml` + `src/` on one worker (before:
+  split per file in 5/5 tasks). Still no tool on disk: task 1 failed
+  TypeCheck/Lint/SourcePolicy/Tests (one unused import under `-D warnings`)
+  with no retry (hard checks); task 2 failed Criteria, then its retry was
+  refused for budget (158 544 of 200 000 spent). LM Studio could not load
+  qwen3.6-35b (llama-server SIGABRT, also on a direct request): the LM
+  Studio run is UNVERIFIED until the host loads the model.
+- 2026-12-01 — S3 as planned already exists (the factory refuses a retry
+  the budget cannot cover). Stopped S3; the changed decision goes to the
+  user: how a greenfield task gets a second attempt.
