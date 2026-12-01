@@ -29,9 +29,12 @@ pub enum TaskAction {
     Status {
         task_id: String,
     },
-    /// Cost per task over the usage kotelid logged for this project, at
-    /// the prices in ~/.koteli/koteli.toml.
-    Cost,
+    /// Cost over the usage kotelid logged for this project, at the prices
+    /// in ~/.koteli/koteli.toml; given a task id, that task's cost and where
+    /// its time went.
+    Cost {
+        task_id: Option<String>,
+    },
     /// Statistics over the tasks the daemon keeps for this project: modes,
     /// attempts and why they failed, split tasks and re-plans, parents that
     /// failed after a sub-task passed, time, and cost.
@@ -80,8 +83,19 @@ pub async fn handle_task(command: TaskCommand, output: OutputFormat) -> CliResul
             print!("{}", query::task_stats(&mut gateway, output).await?);
             Ok(())
         }
-        TaskAction::Cost => {
+        TaskAction::Cost { task_id: None } => {
             print!("{}", cost::task_cost(output).await?);
+            Ok(())
+        }
+        TaskAction::Cost {
+            task_id: Some(task_id),
+        } => {
+            let task_id = parse_task_id(&task_id)?;
+            let mut gateway = DaemonGateway::connect_current_dir().await?;
+            print!(
+                "{}",
+                query::task_cost_of(&mut gateway, &task_id, output).await?
+            );
             Ok(())
         }
         TaskAction::Cancel { task_id } => {

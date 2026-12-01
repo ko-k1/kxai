@@ -406,7 +406,7 @@ mod tests {
         };
         assert_eq!(
             spent.line(),
-            "committed; deepseek-chat 4 calls: 9.0k in (6.0k cached), 830 out, 1 estimated; \
+            "applied to the working tree; deepseek-chat 4 calls: 9.0k in (6.0k cached), 830 out, 1 estimated; \
              gateway 300; review 1.2M"
         );
         let value = serde_json::to_value(&spent).unwrap();
@@ -483,7 +483,7 @@ mod tests {
         };
         assert_eq!(
             attempt.line(),
-            "committed; deepseek-chat 1 call: 900 in, 10 out; $0.0003"
+            "applied to the working tree; deepseek-chat 1 call: 900 in, 10 out; $0.0003"
         );
         let timing = TaskTiming {
             attempts: vec![attempt],
@@ -622,7 +622,7 @@ mod tests {
         };
         assert_eq!(
             checked.line(),
-            "committed; check_change 3: 1 passed, 2 failed"
+            "applied to the working tree; check_change 3: 1 passed, 2 failed"
         );
         let value = serde_json::to_value(&checked).unwrap();
         assert_eq!(value["change_checks"]["calls"], 3);
@@ -653,6 +653,61 @@ mod tests {
             format!("failed ({}…)", "x".repeat(CHECK_MESSAGE_MAX_CHARS))
         );
         assert_eq!(summary("task-1", None).risk_label(), "low");
+    }
+
+    /// F8: a merged attempt reads as applied to the working tree, since no
+    /// git commit is made; the wire word and every other outcome stay.
+    #[test]
+    fn a_merged_attempt_reads_applied_to_the_working_tree() {
+        let attempt = |outcome: &str| TaskAttempt {
+            outcome: outcome.into(),
+            ..retried_attempt()
+        };
+
+        let merged = attempt("committed");
+        assert_eq!(merged.outcome_words(), "applied to the working tree");
+        assert!(
+            merged.line().starts_with("applied to the working tree"),
+            "{}",
+            merged.line()
+        );
+        assert!(!merged.line().contains("committed"), "{}", merged.line());
+        assert_eq!(
+            serde_json::to_value(&merged).unwrap()["outcome"],
+            "committed"
+        );
+        assert_eq!(attempt("cancelled").outcome_words(), "cancelled");
+    }
+
+    /// F7: a claims check judges nothing, so it reads as recorded with its
+    /// claims counted, never as passed; any other check keeps its status.
+    #[test]
+    fn a_claims_check_reads_recorded_with_its_claims_counted() {
+        let claims = TaskCheck {
+            name: CLAIMS_CHECK_NAME.into(),
+            status: "passed".into(),
+            message: Some(
+                "1. proven (src/a.rs::criterion_1_adds): adds sub\n2. unchecked: nothing else changes"
+                    .into(),
+            ),
+        };
+
+        assert_eq!(claims.status_word(), "recorded");
+        assert_eq!(
+            claims.line(),
+            "recorded (1 proven, 1 unchecked): 1. proven (src/a.rs::criterion_1_adds): adds sub; 2. unchecked: nothing else changes"
+        );
+        assert!(!claims.line().contains("passed"), "{}", claims.line());
+        let tests = TaskCheck {
+            name: "Tests".into(),
+            ..claims.clone()
+        };
+        assert_eq!(tests.status_word(), "passed");
+        assert!(
+            tests.line().starts_with("passed (1. proven"),
+            "{}",
+            tests.line()
+        );
     }
 
     #[test]
@@ -1167,18 +1222,90 @@ pub struct TaskCheck {
 /// The longest check message a client shows.
 pub const CHECK_MESSAGE_MAX_CHARS: usize = 200;
 
+/// The check that records a task's claims, one line per acceptance
+/// criterion (`<n>. <state>…`); `koteli_core::claims::CLAIMS_CHECK` names it
+/// on the daemon side.
+pub const CLAIMS_CHECK_NAME: &str = "Claims";
+
+/// The claim states a claims check records, in the order a client counts
+/// them.
+const CLAIM_STATES: [&str; 4] = ["proven", "reviewed", "unchecked", "refuted"];
+
+/// The word a client shows for a claims check that records.
+pub const CLAIMS_RECORDED: &str = "recorded";
+
 impl TaskCheck {
+    /// The word every client shows for the check's status.
+    ///
+    /// WHY not the stored status: a claims check is stored as `passed`
+    /// because it judges nothing, but "passed" read as a pass for claims
+    /// nothing checked (I-082 F7).
+    pub fn status_word(&self) -> &str {
+        if self.records_claims() {
+            CLAIMS_RECORDED
+        } else {
+            &self.status
+        }
+    }
+
+    fn records_claims(&self) -> bool {
+        self.name == CLAIMS_CHECK_NAME && self.status == "passed"
+    }
+
     /// How every client shows the check: its status and, when it has one,
-    /// its message on one line, cut to [`CHECK_MESSAGE_MAX_CHARS`].
+    /// its message on one line, cut to [`CHECK_MESSAGE_MAX_CHARS`]. A
+    /// claims check counts its claims by state first:
+    /// `recorded (1 proven, 1 unchecked): 1. proven …; 2. unchecked …`.
     pub fn line(&self) -> String {
         let Some(message) = self.message.as_deref() else {
-            return self.status.clone();
+            return self.status_word().to_owned();
+        };
+        let (head, message) = if self.records_claims() {
+            (
+                format!("{CLAIMS_RECORDED} ({})", claim_counts(message)),
+                message.lines().collect::<Vec<_>>().join("; "),
+            )
+        } else {
+            (self.status.clone(), message.to_owned())
         };
         let mut cut: String = message.chars().take(CHECK_MESSAGE_MAX_CHARS).collect();
         if cut.len() < message.len() {
             cut.push('…');
         }
-        format!("{} ({})", self.status, cut.replace('\n', " "))
+        let cut = cut.replace('\n', " ");
+        if self.records_claims() {
+            format!("{head}: {cut}")
+        } else {
+            format!("{head} ({cut})")
+        }
+    }
+}
+
+/// `1 proven, 1 unchecked`: how many of a claims check's lines are in each
+/// state; lines it cannot read are left out.
+fn claim_counts(message: &str) -> String {
+    let states: Vec<&str> = message
+        .lines()
+        .filter_map(|line| {
+            let (number, rest) = line.split_once(". ")?;
+            number.parse::<usize>().ok()?;
+            CLAIM_STATES.into_iter().find(|state| {
+                rest.strip_prefix(state)
+                    .is_some_and(|after| !after.starts_with(|c: char| c.is_ascii_lowercase()))
+            })
+        })
+        .collect();
+    let counts: Vec<String> = CLAIM_STATES
+        .into_iter()
+        .filter_map(|state| {
+            let count = states.iter().filter(|seen| **seen == state).count();
+            (count > 0).then(|| format!("{count} {state}"))
+        })
+        .collect();
+    if counts.is_empty() {
+        "no claims read".to_owned()
+    } else {
+        counts.join(", ")
     }
 }
 
@@ -1704,13 +1831,28 @@ impl TaskScore {
     }
 }
 
+/// The words every client shows for an attempt whose change merged.
+pub const APPLIED_OUTCOME: &str = "applied to the working tree";
+
 impl TaskAttempt {
+    /// The words every client shows for the attempt's outcome.
+    ///
+    /// WHY not the wire word: a merged change is written to the working
+    /// tree, not to a git commit, and "committed" read as one (I-082 F8).
+    /// The wire keeps `committed` for compatibility.
+    pub fn outcome_words(&self) -> &str {
+        match self.outcome.as_str() {
+            "committed" => APPLIED_OUTCOME,
+            other => other,
+        }
+    }
+
     /// How every client shows the attempt: its outcome, then where its time
     /// went, naming each timed check and any that did not pass.
     pub fn line(&self) -> String {
         let mut parts = vec![match &self.failure {
             Some(failure) => format!("{} ({failure})", self.outcome),
-            None => self.outcome.clone(),
+            None => self.outcome_words().to_owned(),
         }];
         if let Some(agent) = self.agent_ms {
             let mut part = format!("agent {}", duration_label(agent));

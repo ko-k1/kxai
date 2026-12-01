@@ -32,6 +32,9 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **`koteli-cli task cost <id>` (I-082 S4)**: one task's attempts and cost, from the record `task
+  status` reads; it says so when no prices apply. `task cost` alone reports over the usage log as
+  before.
 - **`/model` in the GUI (I-082 S8c)**: `/model provider/model` chooses the session's model, completing
   from every model your providers serve by any words typed after it; `/model` alone shows the current
   one and refreshes the list, `/model default` goes back to the daemon's.
@@ -2096,6 +2099,13 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A status says what happened** (I-082 S4): the CLI, TUI, and GUI show a task's `Claims` check as
+  `recorded (1 proven, 1 unchecked): …` instead of `passed`, since it judges nothing, and a merged
+  attempt as `applied to the working tree` instead of `committed`, since a merge makes no git
+  commit; the delegation report says `applied` too. `--output json` keeps `passed` and `committed`.
+  The `ask` stream shows each step of a delegation (every lifecycle change, the commit, the task's
+  completion) where it showed `created -> ready` and nothing more, and a tool marker starts its own
+  line instead of joining the reply's text.
 - **The TUI's help, task views, and delegation prompt read whole at 80 and 140 columns** (I-082 S3):
   help keys no longer run into their descriptions (`Ctrl+A / Ctrl+ELine start`), and ↑/↓ and
   PgUp/PgDn scroll the help to its end; the task list sizes Kind and State to their values (no more

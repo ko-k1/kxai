@@ -435,8 +435,17 @@ async fn render_turn(
                     Ok(())
                 }
             }
+            // WHY end the reply's line first: stdout and stderr share a
+            // terminal, and a marker written after unterminated text was
+            // glued to it (I-082 F16).
             ChatAgentEvent::ToolCallMade { name, .. } if request.stream => {
-                writeln!(err, "⚙ {name}")
+                let ended = if report.reply.is_empty() || report.reply.ends_with('\n') {
+                    Ok(())
+                } else {
+                    report.reply.push('\n');
+                    writeln!(out).and_then(|()| out.flush())
+                };
+                ended.and_then(|()| writeln!(err, "⚙ {name}"))
             }
             ChatAgentEvent::ToolError { name, error, .. } if request.stream => {
                 writeln!(err, "✗ {name}: {error}")
@@ -873,6 +882,41 @@ mod tests {
             confirmations[0].action,
             ChatConfirmationAction::AllowOnce
         ));
+    }
+
+    /// stdout and stderr on one terminal, in the order written.
+    #[derive(Clone, Default)]
+    struct Terminal(std::sync::Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Terminal {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// F16: a tool marker starts its own line on a shared terminal, and the
+    /// reply on stdout is unchanged.
+    #[tokio::test]
+    async fn a_tool_marker_starts_its_own_line_after_the_reply_text() {
+        let daemon = ScriptedDaemon::new(delegation());
+        let terminal = Terminal::default();
+        let (mut out, mut err) = (terminal.clone(), terminal.clone());
+
+        let report = run_ask(&daemon, request(true, true), &mut out, &mut err)
+            .await
+            .unwrap();
+
+        let screen = String::from_utf8(terminal.0.lock().unwrap().clone()).unwrap();
+        assert!(
+            screen.contains("I will delegate this.\n⚙ run_coding_task\n"),
+            "{screen}"
+        );
+        assert_eq!(report.reply, "I will delegate this.\n Done.");
     }
 
     #[tokio::test]

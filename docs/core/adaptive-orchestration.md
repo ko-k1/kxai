@@ -1025,7 +1025,9 @@ What a run works on:
   the cursor is the state version, the delegation's start cursor the base —
   and drops duplicates and reordered events. In the chat
   (`daemon/chat/coding_task.rs`) routine progress is sampled at 1 Hz and
-  says how many lines it folded (`(+4 folded)`); a critical delta goes out
+  says how many lines it folded (`(+4 folded)`); a step (an agent's
+  lifecycle change, an evidence delta, the task's completion) goes out at
+  once, never folded, so a client sees each one (I-082 F10); a critical delta goes out
   at once as `critical: …`, waiting up to 1 s for room in a full channel. A
   retention gap reopens the stream at the oldest retained event, at most
   three times, with a `progress resynced` line. The tool result adds
@@ -1108,7 +1110,9 @@ What a run works on:
   (n: its number in the brief, from 1) and `Tests` passed; `refuted` by a
   grounded `unmet` (its quote shown) or an unmet form; `reviewed` when the
   reviewer found it met; else `unchecked`. The check always passes and
-  `verification::assess` ignores it, so the state is unchanged; it becomes
+  `verification::assess` ignores it, so the state is unchanged; every
+  client shows it as `recorded (1 proven, 1 unchecked): …` rather than
+  `passed`, since it judges nothing (I-082 F7); it becomes
   `check` evidence like every recorded check. The report leaves it out of
   the checks line and lists the claims merged across the current
   sub-tasks (a refutation outranks a proof, a proof a review) under

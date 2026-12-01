@@ -236,9 +236,11 @@ pub(super) fn render(
     let merged =
         matches!(settled, Settled::Finished(reading) if reading.state == TaskState::Merged);
     let verification = verification_of(settled, targets);
+    // WHY "applied to the working tree": a merge writes the files and makes
+    // no git commit, and "committed" read as one (I-082 F8).
     let headline = match settled {
         Settled::Finished(reading) if reading.state == TaskState::Merged => format!(
-            "Coding task {task_id} merged: its change is committed (verification {}).",
+            "Coding task {task_id} merged: its change is applied to the working tree (verification {}).",
             verification.state
         ),
         Settled::Finished(reading) => format!(
@@ -330,7 +332,7 @@ pub(super) fn render(
             (Settled::Committing { .. } | Settled::Lost { .. }, _) => {
                 "Read the targets to see what changed.".to_owned()
             }
-            (_, true) => "Nothing was committed.".to_owned(),
+            (_, true) => "Nothing was applied.".to_owned(),
             (_, false) => partial_output_line(children, prefix),
         });
     }
@@ -570,13 +572,13 @@ fn partial_output_line(children: &[ChildReading], prefix: &str) -> String {
         .collect();
     if committed.is_empty() && merged.iter().any(staged) {
         "Sub-tasks' changes were staged in this task's work and discarded with it, \
-         so nothing was committed."
+         so nothing was applied."
             .to_owned()
     } else if committed.is_empty() {
-        "No sub-task merged, so nothing was committed.".to_owned()
+        "No sub-task merged, so nothing was applied.".to_owned()
     } else {
         format!(
-            "Committed by sub-tasks: {}; nothing else of this task landed.",
+            "Applied by sub-tasks: {}; nothing else of this task landed.",
             all_in_turn(prefix, &committed)
         )
     }

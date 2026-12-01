@@ -141,6 +141,52 @@ pub(super) async fn task_status(
     Ok(format::render_table(&["Field", "Value"], &rows))
 }
 
+/// `task cost <id>`: one task's cost and where its time went, from the same
+/// record `task status` reads (I-082 F9).
+pub(super) async fn task_cost_of(
+    gateway: &mut impl TaskGateway,
+    task_id: &TaskId,
+    output: OutputFormat,
+) -> CliResult<String> {
+    let summary = gateway.get_task(task_id).await?;
+    if output == OutputFormat::Json {
+        return format::render_json(&serde_json::json!({
+            "task_id": summary.id,
+            "description": summary.description,
+            "state": summary.state,
+            "timing": summary.timing,
+        }));
+    }
+    let mut rows = vec![
+        vec!["Task ID".into(), summary.id],
+        vec!["Description".into(), summary.description],
+        vec!["State".into(), summary.state],
+    ];
+    match &summary.timing {
+        Some(timing) => {
+            rows.extend(
+                timing
+                    .rows()
+                    .into_iter()
+                    .map(|(field, value)| vec![field, value]),
+            );
+            // WHY said: no Cost row read as a task that cost nothing.
+            if timing.cost.is_none() {
+                rows.push(vec![
+                    "Cost".into(),
+                    "- (no [prices] in ~/.koteli/koteli.toml)".into(),
+                ]);
+            }
+        }
+        // WHY said: an empty table reads as a task that cost nothing.
+        None => rows.push(vec![
+            "Cost".into(),
+            "- (the daemon keeps no timing for this task)".into(),
+        ]),
+    }
+    Ok(format::render_table(&["Field", "Value"], &rows))
+}
+
 pub(super) async fn cancel_task(
     gateway: &mut impl TaskGateway,
     task_id: &TaskId,
@@ -513,6 +559,51 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.exit_status(), 2, "nothing waits: invalid input");
+    }
+
+    #[tokio::test]
+    async fn one_tasks_cost_names_its_attempts_and_cost_and_an_unknown_id_fails() {
+        let task_id = TaskId::new();
+        let mut gateway = fake_gateway(task_id);
+
+        let text = task_cost_of(&mut gateway, &task_id, OutputFormat::Text)
+            .await
+            .unwrap();
+
+        let row = |field: &str| {
+            text.lines()
+                .find(|line| line.trim_start().starts_with(field))
+                .unwrap_or_else(|| panic!("no {field} row: {text}"))
+                .to_owned()
+        };
+        assert!(row("Task ID").contains(&task_id.to_string()), "{text}");
+        assert!(row("Attempt 1").contains("retried; agent 41.2s"), "{text}");
+        assert!(
+            row("Cost ").contains("$0.1830 (prices as of 2026-11-03)"),
+            "{text}"
+        );
+        assert!(row("Cost with sub-tasks").contains("$0.6000"), "{text}");
+        assert!(!text.contains("Check "), "only the cost: {text}");
+        let json = task_cost_of(&mut gateway, &task_id, OutputFormat::Json)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(json["timing"]["cost"]["micro_usd"], 183_000);
+
+        gateway.tasks[0].timing.as_mut().unwrap().cost = None;
+        let unpriced = task_cost_of(&mut gateway, &task_id, OutputFormat::Text)
+            .await
+            .unwrap();
+        assert!(
+            unpriced.contains("- (no [prices] in ~/.koteli/koteli.toml)"),
+            "{unpriced}"
+        );
+
+        let unknown = task_cost_of(&mut gateway, &TaskId::new(), OutputFormat::Text).await;
+        assert!(
+            matches!(unknown, Err(CliError::InvalidInput(_))),
+            "{unknown:?}"
+        );
     }
 
     #[tokio::test]

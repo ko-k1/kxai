@@ -148,7 +148,9 @@ and decides nothing from it:
   spent waiting for a human (steering, or the worker's `ask_human`
   questions, each recorded with its reply and wait), how long the workflow took (validation, the
   completion gate, the commit), each check with its duration and whether it
-  timed out, and how the attempt ended: `committed`, `retried`, `failed`
+  timed out, and how the attempt ended: `committed` (every client shows it
+  as `applied to the working tree`, since a merge makes no git commit),
+  `retried`, `failed`
   (with its kind: `checks`, `deadline`, `budget`, `agent`, `commit`,
   `interrupted`, `provider`, or `internal`, from the error's type), or
   `cancelled`. `provider` means the model provider was unavailable for now;
@@ -174,7 +176,9 @@ also carries its `cost` and the task its total with `prices_as_of`, and
 `task status` shows a `Cost` row. A task with sub-tasks also carries
 `tree_cost`, its own cost and that of every task under it whose agent
 ended, shown as a `Cost with sub-tasks` row. `kotelid` also appends each finished
-task's usage to `usage.jsonl`, and `koteli-cli task cost` reports over it:
+task's usage to `usage.jsonl`, and `koteli-cli task cost` reports over it
+(`task cost <id>` instead shows one task's attempts and cost from the
+daemon's record, with a `Cost` row that says when no prices apply):
 root tasks (sub-tasks roll up into the task they were split from) and solved
 ones, total cost, mean and median cost per task with failures included, cost
 and tokens per solved task, unpriced tokens, the cache hit rate, and the

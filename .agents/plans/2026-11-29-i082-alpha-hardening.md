@@ -134,3 +134,8 @@ or deferred by the user; no blocking finding open.
 - 2026-11-30 S6–S10 added by the user's request: connect a provider and
   pick any model ([plan](2026-11-30-connect-and-models.md)); keys in a 0600
   file, `llm_*` removed from `koteli.toml`.
+- 2026-12-01 S4 done (T-348). The user chose: a claims check reads
+  `recorded (<counts>)`; a merge reads `applied to the working tree`;
+  `task cost` takes an optional id. Wire values kept (`passed`,
+  `committed`). F10's root: routine progress folded every line inside
+  1 s and never flushed the last fold; steps now go out at once.

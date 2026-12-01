@@ -36,7 +36,8 @@ startup, not a plugin), and, when the user's `koteli.toml` sets
 ([remote sessions](../core/security-model.md#remote-sessions-design)). `koteli-cli` commands that need the daemon reach it
 through `DaemonGateway`. Four do not: `chat` runs the same application
 services in its own process through `LocalGateway`, `start` runs a runtime
-with no listener, and `config` and `task cost` read local files.
+with no listener, and `config` and `task cost` (without a task id) read
+local files.
 Chat turns run in the daemon's agent loop for every client
 ([ADR-0005](../adr/0005-daemon-owned-agent-loop.md)); a turn that may write and
 execute can hand a coding task to the pipeline with `run_coding_task`
