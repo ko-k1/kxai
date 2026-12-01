@@ -87,6 +87,14 @@ v2, the merge v3) and F18 (`helper … v1 by task-…` for a task that only adde
 | F22 | `ask` failure report | A failed routed task's whole report (targets, plan, checks, agent report) is printed twice. | low |
 | F23 | `task` help | `list`, `status`, `cancel`, `retry` have no description in `task --help` (F11's fix covered `config` only). | low |
 | F24 | `koteli-cli models` | Lists LM Studio's `text-embedding-nomic-embed-text-v1.5` as a chat model one can pick. | low |
+| F25 | steering | `agent steer <id> ask "…"` reached the worker, which acted on it, but its change then failed Lint and the retry started without the ask: the merged file lacked what the human asked. | medium |
+| F26 | TUI task list | The ID column shows the first 8 digits of the UUIDv7 id, its creation time, so a task and its retry read alike (`01a23026` twice). | low |
+
+Seen and not a defect: an interrupted task that left no checkpoint stays
+`Failed (interrupted)` at restart and `task retry` finishes it; the worker
+dropping a trailing outside-edit comment while rewriting the file it read
+is model output (a non-goal); `/tasks` lists oldest first with the cursor
+on the first row.
 
 F6 refined: `ctx 0/?` shows only when no profile declares a context window;
 with `context-window = 65536` the TUI showed `3309/65.5K`.
@@ -170,3 +178,16 @@ or deferred by the user; no blocking finding open.
   new F19–F24, F21 high (a picked model never reaches delegated workers
   until a restart). Steer, resume, and the TUI not yet run. For the user:
   approve a persisted model field on tasks for F21, and order the fixes.
+- 2026-12-01 S5 done. The user approved F21's task field ("ok") and asked
+  for everything working cleanly, in any order. Fixed, each with a unit test
+  and, on a user path, a linked test, all seen failing first: F21 (a task
+  keeps its turn's `provider/model`, an optional record field), F17 (the
+  attempt's version is read again after the factory observed outside
+  edits), F18 (a file's pre-commit definitions enter at v0), F19/F20/F22
+  (a stopped delegation's wording, a refusal exits 5), F23, F24, F25 (a
+  steer goes into the rejected attempt's retry feedback), F26. Rechecked
+  live on LM Studio from fresh binaries: the change on `--model` with the
+  daemon on `mock` and no restart merged VERIFIED on qwen in 59 s; F17
+  `read at world v2`; F18 `helper v0`; refusal exit 5; steer, cancel,
+  retry, resume from a checkpoint and from none; the TUI's approval, deny,
+  merge, `/models`, and task detail.
