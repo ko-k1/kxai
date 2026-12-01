@@ -65,6 +65,29 @@ correct (5 tests pass).
 | F17 | task status | The attempt says `read at world v1`, though the outside edit observed at its start made v2. | medium |
 | F18 | world attribution | After a fresh world, `helper` is shown `v1 by chat …` though that chat turn only added `sub`: the first version claims every definition it first saw. | medium |
 
+### Live run on LM Studio after S5a (2026-12-01)
+
+Built from `40d7dd48`, same model and scratch setup (git-initialised fixture
+project), the user's path: `koteli-cli login lm-studio --base-url …`, a
+daemon started with no model flags, `ask --model lm-studio/qwen3.6-…`.
+Worked: a question (two `read_file`, correct, 38 s); after a daemon restart a
+plain change request with no tool named was delegated by `decide` and merged
+VERIFIED in 72 s, all six checks passing (F13 fixed live); an outside edit
+kept through the next merge; `task cancel` stops a running task at once with
+nothing applied; `task retry` of it merged VERIFIED in 143 s. Reproduced live:
+F17 (the attempt after an outside edit says `read at world v1`; the edit made
+v2, the merge v3) and F18 (`helper … v1 by task-…` for a task that only added
+`sub`). Not yet run: steer, resume, the TUI.
+
+| # | Where | Seen | Severity |
+|---|---|---|---|
+| F21 | delegation, model choice | A model picked by `ask --model` or `/model` on a running daemon runs the chat turn, but the delegated worker runs the daemon's startup model: the first change request ran on `mock` (`[mock response to: …]`, 0.6 s) and failed `files_written` twice. Root: `DelegatingTurn` and `TaskRequest` carry only the profile, `Task` has no model, and a profile-less worker resolves the startup backend (`agent/factory.rs` `resolve_attempt_backend`, `backend_registry.rs` default). The S10 note "reaches delegated workers only after a restart", seen as a silent wrong-model run. A fix adds a persisted task field. | high |
+| F19 | `ask` delegation approval | Without `--yes` the routed delegation is refused as `destructive tool blocked by user`; S3 stopped calling a delegation destructive in the TUI only. | low |
+| F20 | `ask` after a routed task | After a refused, cancelled, or failed routed task the turn ends with "send it again with what must hold when it is done (acceptance criteria)", advice unrelated to why it stopped; a refused one exits 0. | medium |
+| F22 | `ask` failure report | A failed routed task's whole report (targets, plan, checks, agent report) is printed twice. | low |
+| F23 | `task` help | `list`, `status`, `cancel`, `retry` have no description in `task --help` (F11's fix covered `config` only). | low |
+| F24 | `koteli-cli models` | Lists LM Studio's `text-embedding-nomic-embed-text-v1.5` as a chat model one can pick. | low |
+
 F6 refined: `ctx 0/?` shows only when no profile declares a context window;
 with `context-window = 65536` the TUI showed `3309/65.5K`.
 
@@ -143,3 +166,7 @@ or deferred by the user; no blocking finding open.
   every turn (F13): every client sends `default_agent`, so auto mode's
   `decide` never applied to the F13 run. F14: exact command only, and a
   narrower run is told so. Left for S5: F17, F18, the live LM Studio run.
+- 2026-12-01 S5 live run, CLI half: F13 holds live; F17 and F18 reproduced;
+  new F19–F24, F21 high (a picked model never reaches delegated workers
+  until a restart). Steer, resume, and the TUI not yet run. For the user:
+  approve a persisted model field on tasks for F21, and order the fixes.
