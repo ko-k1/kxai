@@ -2112,6 +2112,9 @@ Highlights since 0.1.0:
   retries now run on the turn's model, kept on the task record as an optional `model`; a declared
   risk, tier, escalation, or cost profile still routes it, and a model no provider serves fails
   the attempt with that reason. Older task records read as before.
+- **`models` offers only chat models** (I-082 F24): embedding, speech, image, moderation, and
+  reranking models a provider lists (LM Studio's `text-embedding-…`) are left out of `koteli-cli
+  models`, the TUI `/models`, and the GUI's `/model`.
 - **A stopped delegation says why** (I-082 F19, F20, F22): a delegation you did not allow is no
   longer called `destructive tool blocked by user`; `ask` exits 5 naming `--yes` instead of 0, and
   the reply says you did not allow it. A failed or cancelled routed task replies with its report

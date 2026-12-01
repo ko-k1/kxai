@@ -757,7 +757,10 @@ answer for 10 minutes unless `--refresh` asks again. A provider that cannot
 be asked still lists the models koteli knows for it (the daemon's configured
 model, the preset's default) with the reason, which never holds a URL or a
 key. Logins are read at each request, so a new login is listed without a
-restart.
+restart. A model whose id names an embedding, speech, image, moderation, or
+reranking model (`embed`, `whisper`, `tts`, `dall-e`, `moderation`,
+`rerank`, `transcribe`) is left out, since no chat turn runs on it (I-082
+F24); `ask --model` still takes any id.
 
 ### Choosing a model
 
