@@ -20,6 +20,29 @@ pub struct DaemonPollResult {
     pub noticed: Vec<String>,
 }
 
+/// An event as a task's Events pane shows it, or `None` for the kinds the
+/// pane leaves out: graph-only agent events, chat turns, streamed thinking,
+/// and conversation notices.
+pub(super) fn event_text(frame: &koteli_protocol::EventFrame) -> Option<String> {
+    match &frame.event.event {
+        Event::AIThinkStarted { .. }
+        | Event::AIThinkToken { .. }
+        | Event::AIThinkCompleted { .. }
+        | Event::AgentNodeSpawned { .. }
+        | Event::AgentNodeThinking { .. }
+        | Event::AgentNodeToolCall { .. }
+        | Event::AgentNodeOutput { .. }
+        | Event::AgentNodeMessage { .. }
+        | Event::AgentNodeControl { .. }
+        | Event::AgentNodeApproval { .. }
+        | Event::ChatTurnStarted { .. }
+        | Event::ChatTurnAwaiting { .. }
+        | Event::ChatTurnEnded { .. }
+        | Event::ConversationNoticeAdded { .. } => None,
+        event => Some(event.format_readable_with_reasoning(frame.event.reasoning.as_deref())),
+    }
+}
+
 impl DaemonHandle {
     pub fn poll_events(
         &mut self,
@@ -51,6 +74,10 @@ impl DaemonHandle {
                 }
                 DaemonServiceEvent::NodeLoaded(detail) => {
                     tasks.graph.load_detail(&detail);
+                    continue;
+                }
+                DaemonServiceEvent::TaskEventsLoaded { task_id, events } => {
+                    tasks.load_task_events(task_id, events);
                     continue;
                 }
                 DaemonServiceEvent::TasksRefreshed(new_tasks) => {
@@ -120,6 +147,9 @@ impl DaemonHandle {
                         .event
                         .format_readable_with_reasoning(frame.event.reasoning.as_deref());
                     tasks.push_event(&s);
+                    if let Some(task_id) = frame.event.event.task_id() {
+                        tasks.record_task_event(task_id, frame.cursor, s);
+                    }
                 }
             }
         }
