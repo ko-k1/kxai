@@ -1679,6 +1679,67 @@ mod tests {
         stop_runtime(&api, handle).await;
     }
 
+    /// A clock the factory moves while it creates the behavior, as its
+    /// observation of an edit made outside koteli does.
+    struct ObservingFactory(Arc<std::sync::atomic::AtomicU64>);
+
+    struct SharedClock(Arc<std::sync::atomic::AtomicU64>);
+
+    impl crate::world::WorldClock for SharedClock {
+        fn version(&self) -> u64 {
+            self.0.load(Ordering::SeqCst)
+        }
+    }
+
+    #[async_trait]
+    impl BehaviorFactory for ObservingFactory {
+        async fn create_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            ImmediateFactory.create_behavior(task, agent_id).await
+        }
+    }
+
+    /// F17: an outside edit observed as the attempt starts made a new world
+    /// version, which the worker read; the attempt names that one and
+    /// proposes with it, not the version before it.
+    #[tokio::test]
+    async fn an_attempt_names_the_world_version_its_behavior_observed() {
+        let workflow = Arc::new(ScriptedWorkflow::with_results(vec![Ok(
+            WorkflowResult::Committed {
+                commit: CommitId::new(),
+                checks: Vec::new(),
+                rebased: Vec::new(),
+            },
+        )]));
+        let version = Arc::new(std::sync::atomic::AtomicU64::new(1));
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            workflow.clone(),
+            Arc::new(ObservingFactory(version.clone())),
+        )
+        .with_world_clock(Arc::new(SharedClock(version)));
+        let api = runtime.handle();
+        let task = task();
+        let task_id = task.id;
+        let handle = tokio::spawn(async move { runtime.run().await });
+
+        api.submit_task(task).await.unwrap();
+        wait_for_state(&api, task_id, TaskState::Merged).await;
+
+        let snapshot = api.snapshot().await.unwrap();
+        assert_eq!(
+            snapshot.timing(task_id).unwrap().attempts[0].world_version,
+            Some(2)
+        );
+        assert_eq!(*workflow.world_versions.lock().unwrap(), [Some(2)]);
+        stop_runtime(&api, handle).await;
+    }
+
     #[tokio::test]
     async fn a_retried_attempt_keeps_its_timed_out_check_and_the_next_one_commits() {
         let timed_out =

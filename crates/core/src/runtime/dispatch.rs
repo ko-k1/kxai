@@ -103,6 +103,8 @@ impl Runtime {
         let agent_reads = self.agent_reads.clone();
         let running_agents = self.running_agents.clone();
         let assumption_world = self.assumption_world.clone();
+        let task_timing = self.task_timing.clone();
+        let world_clock = self.world_clock.clone();
         let remaining = self.remaining_task_time(&task);
         // WHY create inside the agent's task: creation awaits provider
         // resolution and a code-map refresh. Awaited here, it held the
@@ -183,6 +185,20 @@ impl Runtime {
                         if running_agents.read().await.contains_key(&agent_id) {
                             registered.insert(agent_id, reads);
                         }
+                    }
+                    // WHY re-read after creation: the factory observed edits
+                    // made outside koteli to the task's files, each a new
+                    // world version, and the worker reads them; the version
+                    // stamped at dispatch predates them (I-082 F17), and
+                    // the attempt proposes with this one.
+                    if let Some(clock) = &world_clock
+                        && let Some(attempt) = task_timing
+                            .write()
+                            .await
+                            .get_mut(&task_id)
+                            .and_then(TaskTiming::running)
+                    {
+                        attempt.world_version = Some(clock.version());
                     }
                     // WHY after creation: the factory observed edits made
                     // outside koteli to the task's files there, so a kept
