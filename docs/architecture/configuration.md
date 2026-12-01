@@ -219,12 +219,13 @@ auto_compact_threshold = 80
 # [consistency]
 # level = "causal"            # default; or "strong", "eventual"
 
-# How chat turns are routed (I-056 S5): "advise" tells the turn's model the
-# route (new_task with targets, answer, control) and why; under "decide" a
-# new_task turn delegates the message to a coding task with the routed
-# targets itself, without a chat model call (I-066); "off" routes nothing.
+# How chat turns are routed (I-056 S5): under "decide" a new_task turn
+# delegates the message to a coding task with the routed targets itself,
+# without a chat model call (I-066), whatever agent the turn names; "advise"
+# only tells the turn's model the route (new_task with targets, answer,
+# control) and why, so the model may edit files itself; "off" routes nothing.
 # [router]
-# mode = "advise"             # default; or "decide", "off"
+# mode = "decide"             # default since I-082 S5 (was "advise"); or "advise", "off"
 
 # How many tasks of one domain run at once (I-057 S2): a domain is the area
 # of a task's first target (a crate's directory, or "root"). 0 is no limit.

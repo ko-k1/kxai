@@ -239,7 +239,8 @@ Each fresh daemon turn is first classed by the deterministic
 [interaction router](../semantic/interaction-routing.md#what-exists-today)
 (`[router] mode`): its `Routing:` note follows the project instructions on
 the turn's model calls and is never stored, and the conversation gets the
-same line as a notice when a `new_task` turn ends; under `decide` a `new_task` turn
+same line as a notice when a `new_task` turn ends; under `decide` (the
+default since I-082 S5, whatever agent the turn names) a `new_task` turn
 delegates the message to a coding task with the routed targets without a chat
 model call (I-066).
 

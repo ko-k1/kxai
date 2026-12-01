@@ -1555,6 +1555,13 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **A change naming project files goes to the task pipeline by default** (I-082 S5): `[router]
+  mode` now defaults to `decide`, so such a turn is delegated to a validated coding task with no
+  chat model call, whatever agent the client names; before, under `advise`, a real model often
+  edited the file itself and skipped validation, claims, and memory. Set `[router] mode = "advise"`
+  in `koteli.toml` for the old behavior. A chat turn that runs a narrower form of a validation
+  command (`cargo test --lib x` for `cargo test`) is now told in its output that the run is not
+  kept as evidence.
 - **`koteli-cli ask` names the session too**: after its first stderr line, `conversation <id>`
   (kept for one release, as scripts read it), `ask` prints `session <id>`; its wait notice reads
   `(session <id>)`, and the daemon's errors about a session say session (`no session "<id>" is

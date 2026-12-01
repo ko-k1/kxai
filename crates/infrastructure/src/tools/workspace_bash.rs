@@ -279,6 +279,19 @@ impl WorkspaceExecutor {
                     .check_of(&line)
                     .map(|check| (checks.clone(), check.to_owned(), line))
             });
+        let narrowed = self
+            .checks
+            .as_ref()
+            .filter(|_| check.is_none())
+            .and_then(|checks| match &invocation {
+                Invocation::Shell(command) => checks.narrowed_note(command),
+                Invocation::Program { program, args } => checks.narrowed_note(
+                    &std::iter::once(program.as_str())
+                        .chain(args.iter().map(String::as_str))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                ),
+            });
         let materialization = tempfile::tempdir().map_err(|error| error.to_string())?;
         let baseline = self.materialize(materialization.path()).await?;
         // WHY the bytes before the run: they are what it checked; what it
@@ -357,13 +370,21 @@ impl WorkspaceExecutor {
                 }
             }
         };
-        let output = match result {
+        let mut output = match result {
             Ok(output) => output,
             Err(error) => {
                 self.record_refusal(&subject, &error).await;
                 return Err(error.to_string());
             }
         };
+        // WHY in the output: the model reads it with the result it is about.
+        if let Some(note) = narrowed {
+            if !output.stderr.is_empty() && !output.stderr.ends_with(b"\n") {
+                output.stderr.push(b'\n');
+            }
+            output.stderr.extend_from_slice(note.as_bytes());
+            output.stderr.push(b'\n');
+        }
         if let (Some((checks, check, command)), Some(files)) = (check, seen) {
             tracing::info!(%check, exit_code = output.exit_code, "a chat turn ran a validation command");
             checks.record(TurnCheckRun {
@@ -945,6 +966,34 @@ mod tests {
         assert_eq!(kept[0].command, "cat seed.txt");
         assert_eq!(kept[0].exit_code, 0);
         assert_eq!(kept[0].files, ["seed.txt"]);
+    }
+
+    /// F14: a narrower run of a validation command is told, in its output,
+    /// that it is not kept as evidence; the exact command is not.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_narrowed_validation_run_is_told_it_is_not_kept() {
+        let (_root, _workspace, bash) = host_bash();
+        let checks = Arc::new(TurnChecks::new(vec![(
+            "Tests".into(),
+            "cat seed.txt".into(),
+        )]));
+        let bash = bash.with_checks(checks.clone());
+
+        let narrowed = bash.call(json!({ "command": "cat seed.txt -n" })).await;
+        let exact = bash.call(json!({ "command": "cat seed.txt" })).await;
+
+        let ToolResult::Text(narrowed) = narrowed else {
+            panic!("the run succeeds: {narrowed:?}");
+        };
+        assert!(
+            narrowed.contains("is not the project's Tests command (`cat seed.txt`)"),
+            "{narrowed}"
+        );
+        let ToolResult::Text(exact) = exact else {
+            panic!("the run succeeds: {exact:?}");
+        };
+        assert!(!exact.contains("not kept as evidence"), "{exact}");
     }
 
     #[cfg(unix)]

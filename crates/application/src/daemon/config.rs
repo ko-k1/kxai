@@ -1590,17 +1590,17 @@ mod tests {
     }
 
     #[test]
-    fn the_router_advises_unless_set_and_a_bad_mode_is_refused() {
+    fn the_router_decides_unless_set_and_a_bad_mode_is_refused() {
         use crate::router::RouterMode;
         let resolve_with = |section: &str| {
             let file: DaemonFileConfig = toml::from_str(section).map_err(|_| ())?;
             resolve_daemon_config(DaemonConfigOverrides::default(), file, PathBuf::from("/p"))
                 .map_err(|_| ())
         };
-        assert_eq!(resolve_with("").unwrap().router, RouterMode::Advise);
+        assert_eq!(resolve_with("").unwrap().router, RouterMode::Decide);
         assert_eq!(
-            resolve_with("[router]\nmode = \"decide\"").unwrap().router,
-            RouterMode::Decide
+            resolve_with("[router]\nmode = \"advise\"").unwrap().router,
+            RouterMode::Advise
         );
         assert_eq!(
             resolve_with("[router]\nmode = \"off\"").unwrap().router,

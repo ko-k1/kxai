@@ -10,9 +10,14 @@ use std::collections::BTreeSet;
 #[serde(rename_all = "snake_case")]
 pub enum RouterMode {
     /// The turn's model is told the route, and the user sees it.
-    #[default]
     Advise,
-    /// As `advise`, and a `new_task` turn gets no file-writing tools.
+    /// As `advise`, and a `new_task` turn is delegated to a coding task
+    /// without a chat model call (I-066).
+    ///
+    /// WHY the default: under `advise` a real model edited a routed file
+    /// itself, skipping the task pipeline's validation, claims, and memory
+    /// (I-082 F13).
+    #[default]
     Decide,
     /// No route.
     Off,

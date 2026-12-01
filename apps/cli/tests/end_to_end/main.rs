@@ -453,6 +453,22 @@ fn a_change_that_breaks_a_test_is_rejected_and_left_off_disk() {
 
 /// What the fixture model saw of chat turns: their answers and delegations,
 /// not the worker's or the gateway's calls.
+/// `ask --agent build` for a change naming `src/util.rs`.
+fn named_agent_change(scenario: &Scenario) -> Run {
+    scenario.cli(
+        &[
+            "ask",
+            "--yes",
+            "--timeout",
+            ASK_TIMEOUT_SECS,
+            "--agent",
+            "build",
+            "change src/util.rs to add a comment",
+        ],
+        ASK_DEADLINE,
+    )
+}
+
 fn chat_calls(scenario: &Scenario) -> Vec<String> {
     scenario
         .model
@@ -496,21 +512,35 @@ fn with_no_agent_named_a_change_is_delegated_without_a_chat_model_call() {
 /// A named agent keeps today's model-led turn: the same request is handed
 /// to the model, which answers it, and no task starts.
 #[test]
-fn a_named_agent_runs_the_turn_on_its_model_as_before() {
+fn a_named_agent_delegates_a_routed_change_without_a_model_call() {
     let scenario = Scenario::start(append_marker);
 
-    let run = scenario.cli(
-        &[
-            "ask",
-            "--yes",
-            "--timeout",
-            ASK_TIMEOUT_SECS,
-            "--agent",
-            "build",
-            "change src/util.rs to add a comment",
-        ],
-        ASK_DEADLINE,
+    let run = named_agent_change(&scenario);
+
+    // WHY delegated: `[router] mode` defaults to `decide`, so a change
+    // naming project files goes to the task pipeline whatever agent the
+    // client names (I-082 F13).
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
     );
+    let task = only_task(&scenario);
+    let id = task["id"].as_str().expect("task id").to_owned();
+    assert!(run.stderr.contains(&format!("task {id} Merged")), "{run}");
+    assert!(
+        chat_calls(&scenario).is_empty(),
+        "the named agent's model edited the file itself: {:?}",
+        scenario.model.seen()
+    );
+}
+
+#[test]
+fn under_advise_a_named_agent_runs_the_turn_on_its_model() {
+    let scenario = Scenario::configured(append_marker, "[router]\nmode = \"advise\"\n");
+
+    let run = named_agent_change(&scenario);
 
     assert_eq!(run.code, Some(0), "{run}");
     assert!(
