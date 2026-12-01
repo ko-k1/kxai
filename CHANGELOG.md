@@ -1555,6 +1555,11 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **A worker re-sends less of what it already did** (I-083 S5): a file the worker wrote was sent
+  to the model again on every later call, as were reads an edit had made stale; a four-file new
+  crate spent over 200 000 tokens in one attempt. From the call after the next, a written file's
+  content and a stale read are sent as one-line stubs naming the file; the file is one
+  `read_file` away.
 - **Each attempt of a task gets its whole token budget** (I-083 S3): a retry used to run on what
   earlier attempts and reviews left of the task's tokens, and was refused when that could not cover
   its cheapest attempt; one attempt on a real model often spent most of the 200 000 tokens of a

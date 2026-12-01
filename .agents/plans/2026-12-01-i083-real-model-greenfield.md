@@ -156,3 +156,19 @@ named file present. Model quality stays UNVERIFIED beyond those runs.
   cannot load any model (llama-server SIGABRT): UNVERIFIED there. Exit
   criteria not met; next decisions are the user's (per-attempt token size,
   cheaper attempts, hard-check retries, clippy strictness on new projects).
+- 2026-12-02 — the user chose cheaper attempts, and yes to: no clippy
+  failure on a new project, a compile error retried, no `test:` criteria
+  for code that does not exist yet. Added S5 and S6. Measured in run H
+  (task `01a2323c`, 14 calls, 213k tokens): each call re-sends the whole
+  conversation (5.6k → 19.7k input); the four files `write_file` wrote in
+  call 1 (~5k tokens) ride in all 13 later calls (~60k), and reads an
+  edit made stale stay too. The worker already stubs superseded reads
+  (I-029, `worker/superseded.rs`).
+  - S5: from the turn after, a `write_file` call's `content` is sent as a
+    stub naming its path and lines; a `read_file` result whose file a later
+    successful write or edit changed is sent as a stub. Unit tests on the
+    message rewrite; live tokens per attempt compared with run H.
+  - S6: a compile error (TypeCheck) fails softly, so the task retries with
+    it; on a project whose root manifest the task creates, Lint runs
+    without `-D warnings`; a delegation whose targets are all new turns
+    `test:` criteria into plain ones (unchecked), saying so.
