@@ -143,4 +143,16 @@ named file present. Model quality stays UNVERIFIED beyond those runs.
   stays a file.
 - 2026-12-02 — S4 done: R6 and R7, held by unit tests and a linked test
   seen failing under sabotage with the live error. Gate steps 1–10 passed;
-  step 11 caught done tasks under Active, fixed.
+  step 11 caught done tasks under Active, fixed. Gate: `gate passed: 12
+  steps` (`8be964e5`).
+- 2026-12-02 — live run H (Kilo nemotron, the user's prompt, empty dir,
+  all of S1–S4): each delegation ran as one task on one worker with
+  `Cargo.toml`, `src/lib.rs`, `src/main.rs`, `README.md`; retries now run
+  (up to 4 attempts). Still no tool on disk after 6 delegations in 35 min:
+  the model's own failures (clippy nits such as `io::Error::other`, its
+  tests failing, criteria naming tests it never wrote), one retry refused
+  by the time budget (118 s left, 130 s needed), and three attempts that
+  each spent 210–213k tokens, over the 200 000 per attempt. LM Studio still
+  cannot load any model (llama-server SIGABRT): UNVERIFIED there. Exit
+  criteria not met; next decisions are the user's (per-attempt token size,
+  cheaper attempts, hard-check retries, clippy strictness on new projects).
