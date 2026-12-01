@@ -402,14 +402,27 @@ state have separate owners; daemon/shell services are bounded with UI-visible
 failures and backpressure.
 
 - **Task List** — ID, session, description, kind, state, verification
-  state, created timestamp; children sit under their parent
-- **Task Detail** — info pane + scrollable 100-event log
+  state, created timestamp; children sit under their parent. Kind and
+  state are as wide as their longest value, a description that does not
+  fit ends in `…`, and below 110 columns `Created` gives its room to the
+  description
+- **Task Detail** — info pane, wrapped and sized to its lines, and the
+  open task's events, newest first: the ones the daemon keeps for it
+  (a subscription filtered to the task, from cursor 0, up to the first
+  cursor the live stream has not relayed) merged with live ones by cursor,
+  at most 500. On a short screen the checks become one line of counts
+  (`Checks: 4 passed, 3 skipped`), fields reading `-` drop, and the
+  events keep at least five rows
 - **Chat Mode** — conversation + input panes + collapsible tool-call sidebar.
   Quitting leaves a turn this TUI started in the daemon running and prints,
   once the terminal is restored, which turns keep running and that `Esc`
   twice in a reopened TUI stops them; an in-process turn is interrupted
   instead. A tool prompt offers allow once, per session, on this directory,
-  a message for the agent, and deny. A worker's question (`ask_human`)
+  a message for the agent, and deny. A `run_coding_task` prompt is titled
+  ` Approval required ` and asks to hand the change to a validated worker;
+  other destructive tools keep ` Destructive command required `. While a
+  prompt waits, the call's heading and the composer say `waiting for your
+  answer`, and the wait is left out of the call's time. A worker's question (`ask_human`)
   opens as a question instead (` A worker asks `): the question, then an
   answer box; Enter sends the typed answer, and Enter alone or `Esc`
   declines it. `Ctrl+Q` quits while any prompt is open, as quitting mid-turn
