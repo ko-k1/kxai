@@ -116,6 +116,26 @@ outside-edit observation left out of the world, and the `Tests` check
 skipped. The gate's
 `cargo test --workspace --all-targets` runs them, about 20 s on a warm build.
 
+#### Live linked scenarios
+
+`live_model.rs` runs the same harness against a real model on an
+OpenAI-compatible server: the home logs in to `lm-studio` at
+`KOTELI_LIVE_BASE_URL`, the daemon stays on `mock`, and each turn picks
+`lm-studio/<KOTELI_LIVE_MODEL>` with `ask --model`, as a user does. They are
+`#[ignore]`, so the gate never needs the server; run them with
+`cargo test -p koteli-cli --test end_to_end live_ -- --ignored --test-threads 1`
+(about 2 minutes on LM Studio's qwen3.6-35b). They assert what the system
+does with whatever the model answers, never the quality of its code.
+
+| Live scenario | Proves |
+|---|---|
+| a question on the picked model | the picked model answers, not the daemon's `mock`, and no file changes |
+| a change on the picked model | the router delegates it, every attempt runs on the picked model with no daemon restart (I-082 F21), and the exit code, the disk, and `world entity` agree with the task's end state, `helper` uncredited (F18) |
+| a cancelled delegation | `task cancel` stops a running real-model task within a minute, it ends `Cancelled`, and the file is unchanged |
+
+The change scenario was seen failing with F21 undone (its attempts ran on
+`mock`).
+
 ### Level 3: AI Quality Evaluation (Manual / Not in CI)
 
 Real-provider quality is future/manual work, never checked-in automation or
