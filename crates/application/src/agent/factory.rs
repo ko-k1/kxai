@@ -103,23 +103,10 @@ pub enum ApplicationBehaviorCreationError {
     Coordinator(#[from] CoordinatorBuildError),
     #[error(transparent)]
     CodeWorker(#[from] CodeWorkerBuildError),
-    #[error(
-        "the policy gateway, earlier attempts, and earlier reviews spent the task's token \
-         budget ({gateway} + {earlier} + {review} of {budget} tokens)"
-    )]
-    SpentBudget {
-        gateway: u64,
-        earlier: u64,
-        review: u64,
-        budget: u64,
-    },
+    #[error("the policy gateway spent the task's token budget ({gateway} of {budget} tokens)")]
+    SpentBudget { gateway: u64, budget: u64 },
     #[error("the interrupted attempt's checkpoint could not be restored: {0}")]
     Resume(String),
-    #[error(
-        "the task's token budget has {left} tokens left, fewer than its cheapest attempt \
-         spent ({cheapest}), so another attempt was not started"
-    )]
-    UnfitRetry { left: u64, cheapest: u64 },
     #[error(
         "the spend budget has {} left, less than another attempt on {model} would cost \
          (about {}, from the last attempt's spend), so it was not started",
@@ -169,7 +156,6 @@ fn budget_owner(holder: Option<TaskId>) -> &'static str {
 fn creation_error(error: ApplicationBehaviorCreationError) -> BehaviorCreationError {
     match error {
         ApplicationBehaviorCreationError::SpentMoney { .. }
-        | ApplicationBehaviorCreationError::UnfitRetry { .. }
         | ApplicationBehaviorCreationError::CannotAffordRetry { .. } => {
             Box::new(BudgetRefusal(Box::new(error)))
         }
@@ -1042,20 +1028,18 @@ impl ApplicationBehaviorFactory {
                 routed: None,
             },
         );
-        // WHY the reviews too: a retry after a rejecting review would
-        // otherwise start as if the review had cost nothing.
-        let review_tokens = self.reviews.spent(task.id);
-        if review_tokens > 0 {
-            info!(task = %task.id, review_tokens, "charging earlier reviews to the attempt");
-        }
-        // WHY earlier attempts too: each attempt's budget was fresh, so a task
-        // with three retries could spend four times its budget, and a child
-        // more than the share its parent gave it.
+        // WHY a whole token budget per attempt, earlier attempts and
+        // reviews not charged (I-083 S3, the user's choice A, 2026-12-01):
+        // charged across attempts, one greenfield attempt on a real model
+        // spent 158 544 of 200 000 tokens and no retry ever fit, so a task
+        // never got the second try its failed checks asked for. A task may
+        // now spend up to its budget times its attempts; a profile's dollar
+        // `budget-usd` still counts every attempt (`charge_spend_budget`).
         let earlier = self.spend.attempts_used(task.id);
         if earlier > 0 {
-            info!(task = %task.id, earlier, "charging earlier attempts to the attempt");
+            info!(task = %task.id, earlier, "a retry starts on the whole token budget");
         }
-        let mut charged = charged(task, gateway.tokens(), earlier, review_tokens)?;
+        let mut charged = charged(task, gateway.tokens())?;
         // WHY taken here, before the shape is known: a checkpoint resumes
         // one attempt only, and a task that now runs as a coordinator has no
         // worker to resume.
@@ -1065,8 +1049,7 @@ impl ApplicationBehaviorFactory {
             self.resumes.take(task.id)
         };
         if let Some(checkpoint) = &resume {
-            let remaining =
-                resumed_budget(charged.budget.max_tokens, checkpoint.tokens_spent, earlier);
+            let remaining = resumed_budget(charged.budget.max_tokens, checkpoint.tokens_spent);
             if remaining == 0 {
                 warn!(task = %task.id, spent = checkpoint.tokens_spent, "the interrupted attempt spent the budget; starting over");
                 resume = None;
@@ -1075,24 +1058,6 @@ impl ApplicationBehaviorFactory {
                 // it gets what that attempt left.
                 charged.budget.max_tokens = remaining;
             }
-        }
-        // WHY not for a resumed attempt: it continues the interrupted one
-        // with what that one left, rather than starting over.
-        if resume.is_none()
-            && let Some(cheapest) = self.spend.cheapest_attempt(task.id)
-            && cheapest > 0
-            && charged.budget.max_tokens < cheapest
-        {
-            warn!(
-                task = %task.id,
-                left = charged.budget.max_tokens,
-                cheapest,
-                "retry refused: the budget cannot cover another attempt"
-            );
-            return Err(ApplicationBehaviorCreationError::UnfitRetry {
-                left: charged.budget.max_tokens,
-                cheapest,
-            });
         }
         // WHY not for a resumed attempt or a coordinator: the first continues
         // the interrupted attempt's model, and the second calls no model.
@@ -2327,35 +2292,22 @@ impl Cheaper {
 /// What a resumed attempt may spend of the `charged` budget, after the
 /// tokens its checkpoint says the interrupted attempt spent.
 ///
-/// WHY only what the record lacks: an attempt interrupted in this daemon is
-/// already among the `earlier` attempts `charged` took out; one a restart
-/// cut short is known only from its checkpoint.
-fn resumed_budget(charged: u64, checkpoint_spent: u64, earlier: u64) -> u64 {
-    charged.saturating_sub(checkpoint_spent.saturating_sub(earlier))
+/// WHY: a resumed attempt continues the interrupted one, so it gets only
+/// what that one left of its own budget.
+fn resumed_budget(charged: u64, checkpoint_spent: u64) -> u64 {
+    charged.saturating_sub(checkpoint_spent)
 }
 
-/// `task` with the policy gateway's tokens, its earlier attempts' tokens,
-/// and its earlier reviews' tokens taken from its budget, so its worker or
-/// coordinator runs on what is left.
+/// `task` with this attempt's policy-gateway tokens taken from its budget,
+/// so its worker or coordinator runs on what is left.
 ///
-/// WHY: the budget bounds everything the system spends on the task across
-/// its attempts (ADR-0013, AO2); the stored task keeps its declared budget.
-fn charged(
-    task: &Task,
-    gateway: u64,
-    earlier: u64,
-    review: u64,
-) -> Result<Task, ApplicationBehaviorCreationError> {
+/// WHY per attempt: each attempt gets the whole budget (I-083 S3, the
+/// user's choice A); the stored task keeps its declared budget.
+fn charged(task: &Task, gateway: u64) -> Result<Task, ApplicationBehaviorCreationError> {
     let budget = task.budget.max_tokens;
-    let spent = gateway.saturating_add(earlier).saturating_add(review);
-    let remaining = budget.saturating_sub(spent);
-    if remaining == 0 && spent > 0 {
-        return Err(ApplicationBehaviorCreationError::SpentBudget {
-            gateway,
-            earlier,
-            review,
-            budget,
-        });
+    let remaining = budget.saturating_sub(gateway);
+    if remaining == 0 && gateway > 0 {
+        return Err(ApplicationBehaviorCreationError::SpentBudget { gateway, budget });
     }
     let mut charged = task.clone();
     charged.budget.max_tokens = remaining;
@@ -3966,178 +3918,54 @@ sys = { package = "demo-sys", path = "../sys" }
         let mut docs = task(&["docs/a.md"]);
         docs.budget.max_tokens = 10_000;
 
-        assert_eq!(
-            charged(&docs, 1_500, 0, 0).unwrap().budget.max_tokens,
-            8_500
-        );
-        assert_eq!(charged(&docs, 0, 0, 0).unwrap().budget.max_tokens, 10_000);
+        assert_eq!(charged(&docs, 1_500).unwrap().budget.max_tokens, 8_500);
+        assert_eq!(charged(&docs, 0).unwrap().budget.max_tokens, 10_000);
         assert!(matches!(
-            charged(&docs, 10_000, 0, 0),
+            charged(&docs, 10_000),
             Err(ApplicationBehaviorCreationError::SpentBudget {
                 gateway: 10_000,
-                earlier: 0,
-                review: 0,
                 budget: 10_000
             })
         ));
     }
 
     #[test]
-    fn earlier_reviews_come_out_of_the_budget_with_the_gateway() {
-        let mut docs = task(&["docs/a.md"]);
-        docs.budget.max_tokens = 10_000;
-
-        assert_eq!(
-            charged(&docs, 1_000, 0, 1_500).unwrap().budget.max_tokens,
-            7_500
-        );
-        assert!(matches!(
-            charged(&docs, 0, 0, 12_000),
-            Err(ApplicationBehaviorCreationError::SpentBudget {
-                gateway: 0,
-                earlier: 0,
-                review: 12_000,
-                budget: 10_000
-            })
-        ));
+    fn a_resumed_attempt_gets_what_its_interrupted_run_left() {
+        assert_eq!(resumed_budget(10_000, 3_000), 7_000);
+        assert_eq!(resumed_budget(2_000, 9_000), 0, "nothing left to resume on");
     }
 
-    #[test]
-    fn earlier_attempts_come_out_of_the_budget_with_the_gateway_and_reviews() {
-        let mut docs = task(&["docs/a.md"]);
-        docs.budget.max_tokens = 10_000;
-
-        assert_eq!(
-            charged(&docs, 500, 6_000, 1_000).unwrap().budget.max_tokens,
-            2_500
-        );
-        assert!(matches!(
-            charged(&docs, 0, 10_000, 0),
-            Err(ApplicationBehaviorCreationError::SpentBudget {
-                earlier: 10_000,
-                budget: 10_000,
-                ..
-            })
-        ));
-    }
-
-    #[test]
-    fn a_resumed_attempt_is_charged_its_interrupted_tokens_once() {
-        // Interrupted in this daemon: its 3 000 tokens are already charged.
-        assert_eq!(resumed_budget(7_000, 3_000, 3_000), 7_000);
-        // Cut short by a restart: only the checkpoint knows them.
-        assert_eq!(resumed_budget(10_000, 3_000, 0), 7_000);
-        // A later checkpoint than the record holds charges the difference.
-        assert_eq!(resumed_budget(7_000, 4_000, 3_000), 6_000);
-        assert_eq!(
-            resumed_budget(2_000, 9_000, 0),
-            0,
-            "nothing left to resume on"
-        );
-    }
-
+    /// I-083 S3, the user's choice A: each attempt gets the whole token
+    /// budget, whatever earlier attempts and reviews spent; a greenfield
+    /// attempt on a real model spent 158 544 of 200 000 and its retry was
+    /// refused. The dollar budget still counts every attempt.
     #[tokio::test]
-    async fn a_retry_gets_only_what_its_earlier_attempts_left() {
-        let mut docs = task(&["docs/a.md"]);
-        docs.budget.max_tokens = 20_000;
+    async fn a_retry_gets_the_whole_token_budget_again() {
         let factory = factory(Arc::new(InMemoryRepository::new()), HashMap::new());
-        let first = Arc::new(TokenMeter::default());
-        factory.spend.record(docs.id, first.clone(), 0);
-        first.record_spent(20_000);
+        for (spent, review) in [(20_000, 0), (12_000, 0), (25_000, 0), (0, 1_500)] {
+            let mut docs = task(&["docs/a.md"]);
+            docs.budget.max_tokens = 20_000;
+            let first = Arc::new(TokenMeter::default());
+            factory.spend.record(docs.id, first.clone(), 0);
+            first.record_spent(spent);
+            if review > 0 {
+                factory.reviews().add(docs.id, review);
+            }
 
-        let error = factory
-            .create_application_behavior(&docs, AgentId::new())
-            .await
-            .err()
-            .expect("an attempt that spent the budget leaves none for a retry");
-        assert_eq!(
-            error.to_string(),
-            "the policy gateway, earlier attempts, and earlier reviews spent the task's \
-             token budget (0 + 20000 + 0 of 20000 tokens)"
-        );
+            let retry =
+                BehaviorFactory::create_behavior(factory.as_ref(), &docs, AgentId::new()).await;
 
-        let mut spent_less = task(&["docs/a.md"]);
-        spent_less.budget.max_tokens = 32_000;
-        let meter = Arc::new(TokenMeter::default());
-        factory.spend.record(spent_less.id, meter.clone(), 0);
-        meter.record_spent(5_000);
-        assert!(
-            factory
-                .create_application_behavior(&spent_less, AgentId::new())
-                .await
-                .is_ok(),
-            "what is left builds the retry"
-        );
-        assert_eq!(
-            factory.spend.attempts_used(spent_less.id),
-            5_000,
-            "the retry's own meter starts at nothing"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_retry_the_budget_left_cannot_cover_is_refused_as_a_budget_failure() {
-        let factory = factory(Arc::new(InMemoryRepository::new()), HashMap::new());
-        let mut docs = task(&["docs/a.md"]);
-        docs.budget.max_tokens = 20_000;
-        let first = Arc::new(TokenMeter::default());
-        factory.spend.record(docs.id, first.clone(), 0);
-        first.record_spent(12_000);
-
-        let refusal = BehaviorFactory::create_behavior(factory.as_ref(), &docs, AgentId::new())
-            .await
-            .err()
-            .expect("8 000 left is fewer than the 12 000 the only attempt spent");
-        assert!(
-            refusal.downcast_ref::<BudgetRefusal>().is_some(),
-            "the runtime records it as a budget failure: {refusal}"
-        );
-        assert_eq!(
-            refusal.to_string(),
-            "the task's token budget has 8000 tokens left, fewer than its cheapest attempt \
-             spent (12000), so another attempt was not started"
-        );
-
-        let mut fits = task(&["docs/a.md"]);
-        fits.budget.max_tokens = 20_000;
-        let meter = Arc::new(TokenMeter::default());
-        factory.spend.record(fits.id, meter.clone(), 0);
-        meter.record_spent(9_000);
-        assert!(
-            factory
-                .create_application_behavior(&fits, AgentId::new())
-                .await
-                .is_ok(),
-            "11 000 left covers an attempt like the 9 000 one"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_retry_after_a_review_starts_with_the_review_charged() {
-        let mut docs = task(&["docs/a.md"]);
-        docs.budget.max_tokens = 1_500;
-        let factory = factory(Arc::new(InMemoryRepository::new()), HashMap::new());
-
-        factory.reviews().add(docs.id, 1_500);
-        let error = factory
-            .create_application_behavior(&docs, AgentId::new())
-            .await
-            .err()
-            .expect("reviews that spent the budget refuse the next attempt");
-        assert_eq!(
-            error.to_string(),
-            "the policy gateway, earlier attempts, and earlier reviews spent the task's \
-             token budget (0 + 0 + 1500 of 1500 tokens)"
-        );
-
-        docs.budget.max_tokens = 32_000;
-        assert!(
-            factory
-                .create_application_behavior(&docs, AgentId::new())
-                .await
-                .is_ok(),
-            "a budget left over builds the attempt"
-        );
+            assert!(
+                retry.is_ok(),
+                "after {spent} spent and {review} reviewed, the retry is built: {:?}",
+                retry.err().map(|error| error.to_string())
+            );
+            assert_eq!(
+                factory.spend.attempts_used(docs.id),
+                spent,
+                "earlier spend is still recorded"
+            );
+        }
     }
 
     #[tokio::test]
@@ -4168,8 +3996,7 @@ sys = { package = "demo-sys", path = "../sys" }
             if !built {
                 assert_eq!(
                     result.err().unwrap().to_string(),
-                    "the policy gateway, earlier attempts, and earlier reviews spent the task's \
-                     token budget (1000 + 0 + 0 of 1000 tokens)"
+                    "the policy gateway spent the task's token budget (1000 of 1000 tokens)"
                 );
             }
             let plan = factory.plans().take(docs.id).expect("the plan is recorded");
