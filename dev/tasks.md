@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-082: live linked scenarios on a real model
+
+#### T-351: I-082 — live linked scenarios on LM Studio
+- **Status**: ✅ done | **Priority**: medium | **Area**: cli (linked tests `live_model.rs`, harness `Scenario::live`, `spawn_cli`), docs
+- **Desc**: the plan's live layer: the real `kotelid` and `koteli-cli` against a real model on an OpenAI-compatible server (`KOTELI_LIVE_BASE_URL`, `KOTELI_LIVE_MODEL`, defaulting to the LM Studio the plan names), `#[ignore]` so the gate never needs it: a question on the picked model, a change on the picked model through the pipeline with the daemon on `mock`, a cancelled delegation. They assert system behavior, never the model's code.
+- **Acceptance passed** (2026-12-01): `cargo test -p koteli-cli --test end_to_end live_ -- --ignored --test-threads 1` → 3 passed in 130 s on qwen3.6-35b; the change scenario failed with F21 undone (`an attempt did not run on the picked model`); the default run → 20 passed, 3 ignored.
+
 ### I-082 S5: the real-model path, live on LM Studio
 
 #### T-350: I-082 S5 — what the live LM Studio run found, fixed

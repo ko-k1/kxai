@@ -3,13 +3,14 @@
 //! are connected along a user's path ([testing strategy]).
 //!
 //! Each scenario owns its directory, its fixture model, and its daemon, all
-//! on OS-assigned ports with an isolated home; none reaches a real model or
-//! the user's `~/.koteli`.
+//! on OS-assigned ports with an isolated home; none reaches the user's
+//! `~/.koteli`, and only the ignored `live_*` scenarios reach a real model.
 //!
 //! [testing strategy]: ../../../../docs/quality/testing-strategy.md#linked-tests
 
 mod fixture_model;
 mod harness;
+mod live_model;
 mod semantic_world;
 mod status_words;
 

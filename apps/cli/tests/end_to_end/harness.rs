@@ -36,7 +36,7 @@ pub struct Run {
 }
 
 impl Run {
-    fn from(output: Output) -> Self {
+    pub fn from(output: Output) -> Self {
         Self {
             code: output.status.code(),
             stdout: String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"),
@@ -93,6 +93,23 @@ enum Wiring {
     /// `koteli-cli login`, and `stub/stub-large` kept as the last model
     /// chosen; the daemon starts with no model flags (I-082 S10).
     Remembered,
+    /// `koteli-cli login lm-studio` at [`live_base_url`]; the daemon runs on
+    /// `mock`, so only a turn that names the live model reaches it.
+    Live,
+}
+
+/// The OpenAI-compatible server a live scenario calls:
+/// `KOTELI_LIVE_BASE_URL`, else the LM Studio the I-082 plan names.
+pub fn live_base_url() -> String {
+    std::env::var("KOTELI_LIVE_BASE_URL").unwrap_or_else(|_| "http://192.168.0.200:1234/v1".into())
+}
+
+/// The model a live scenario picks, `lm-studio/<id>`: `KOTELI_LIVE_MODEL`,
+/// else the one the I-082 plan names.
+pub fn live_model() -> String {
+    let id = std::env::var("KOTELI_LIVE_MODEL")
+        .unwrap_or_else(|_| "qwen3.6-35b-a3b-uncensored-hauhaucs-aggressive".into());
+    format!("lm-studio/{id}")
 }
 
 impl Scenario {
@@ -122,6 +139,16 @@ impl Scenario {
     /// As [`Self::logged_in`], with the daemon left on `mock`.
     pub fn logged_in_on_mock(edit: WorkerEdit) -> Self {
         Self::launch(edit, Wiring::LoginOnMock, None)
+    }
+
+    /// A daemon on `mock` in a home logged in to the live model's server
+    /// ([`live_base_url`]), as a user's daemon is before they pick a model.
+    /// The fixture model runs but nothing points at it.
+    pub fn live() -> Self {
+        fn unchanged(_path: &str, content: &str) -> String {
+            content.to_owned()
+        }
+        Self::launch(unchanged, Wiring::Live, None)
     }
 
     /// Start a daemon as a user's first run does: an empty home, no
@@ -176,6 +203,9 @@ impl Scenario {
             Wiring::Login | Wiring::LoginOnMock | Wiring::Remembered
         ) {
             login(&home, &model.base_url());
+        }
+        if wiring == Wiring::Live {
+            login_to(&home, "lm-studio", &live_base_url(), None);
         }
         if wiring == Wiring::Remembered {
             let runtime = home.join(".koteli").join("runtime");
@@ -245,6 +275,20 @@ impl Scenario {
         true
     }
 
+    /// Start `koteli-cli <args>` in the project and return at once, for a
+    /// command another one acts on while it runs (a cancel).
+    pub fn spawn_cli(&self, args: &[&str]) -> Child {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_koteli-cli"));
+        command
+            .args(args)
+            .current_dir(self.project())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        isolate(&mut command, &self.home());
+        command.spawn().expect("start koteli-cli")
+    }
+
     /// Run `koteli-cli <args>` in the project, killed after `deadline`.
     pub fn cli(&self, args: &[&str], deadline: Duration) -> Run {
         let mut command = Command::new(env!("CARGO_BIN_EXE_koteli-cli"));
@@ -294,20 +338,30 @@ pub const LOGIN_KEY: &str = "logged-in-key";
 /// Run `koteli-cli login stub --key - --base-url <url>` in `home`, the key
 /// on stdin as a user pipes it.
 fn login(home: &Path, url: &str) {
+    login_to(home, "stub", url, Some(LOGIN_KEY));
+}
+
+/// Run `koteli-cli login <provider> --base-url <url>` in `home`, with `key`
+/// on stdin (`--key -`) when there is one.
+fn login_to(home: &Path, provider: &str, url: &str, key: Option<&str>) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_koteli-cli"));
+    command.args(["login", provider, "--base-url", url]);
+    if key.is_some() {
+        command.args(["--key", "-"]);
+    }
     command
-        .args(["login", "stub", "--key", "-", "--base-url", url])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     isolate(&mut command, home);
     let mut child = command.spawn().expect("start koteli-cli login");
-    child
-        .stdin
-        .take()
-        .expect("login stdin")
-        .write_all(format!("{LOGIN_KEY}\n").as_bytes())
-        .expect("write the key");
+    let mut stdin = child.stdin.take().expect("login stdin");
+    if let Some(key) = key {
+        stdin
+            .write_all(format!("{key}\n").as_bytes())
+            .expect("write the key");
+    }
+    drop(stdin);
     let run = Run::from(child.wait_with_output().expect("koteli-cli login output"));
     assert_eq!(run.code, Some(0), "koteli-cli login failed\n{run}");
 }
@@ -328,7 +382,7 @@ fn daemon_model_args(wiring: Wiring, model: &FixtureModel) -> Vec<String> {
         Wiring::Login => ["--llm-provider", "stub", "--llm-model", "stub"]
             .map(String::from)
             .to_vec(),
-        Wiring::None | Wiring::LoginOnMock | Wiring::Remembered => Vec::new(),
+        Wiring::None | Wiring::LoginOnMock | Wiring::Remembered | Wiring::Live => Vec::new(),
     }
 }
 
