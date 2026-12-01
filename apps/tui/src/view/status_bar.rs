@@ -43,9 +43,13 @@ fn format_tokens(n: u64) -> String {
     }
 }
 
+/// `12.3K/256K`, or only `12.3K` used while the window is unknown: a
+/// profile that declares no window read `0/?` (I-082 F6).
 fn token_meter_text(current: u64, window: Option<u64>) -> String {
-    let window = window.map(format_tokens).unwrap_or_else(|| "?".into());
-    format!("{}/{window}", format_tokens(current))
+    match window.filter(|window| *window > 0) {
+        Some(window) => format!("{}/{}", format_tokens(current), format_tokens(window)),
+        None => format_tokens(current),
+    }
 }
 
 /// Share of the context window in use, or `None` while the window size is
@@ -128,13 +132,16 @@ fn context_spans(
 
     let cells = |count: usize| METER_CELL.to_string().repeat(count);
     let mut spans = vec![Span::styled("ctx ", muted)];
-    if filled > 0 {
+    // WHY no meter without a window: an empty bar claimed a share it
+    // cannot know.
+    let known = context_percent(current, window).is_some();
+    if known && filled > 0 {
         spans.push(Span::styled(
             cells(filled),
             Style::default().fg(meter_fill_color(percent)),
         ));
     }
-    if filled < METER_WIDTH {
+    if known && filled < METER_WIDTH {
         spans.push(Span::styled(
             cells(METER_WIDTH - filled),
             Style::default().fg(theme().border),
@@ -151,7 +158,8 @@ fn context_spans(
     if show_spend {
         parts.push(format!("spent {}", format_tokens(spent)));
     }
-    spans.push(Span::styled(format!(" {}", parts.join(" · ")), muted));
+    let lead = if known { " " } else { "" };
+    spans.push(Span::styled(format!("{lead}{}", parts.join(" · ")), muted));
     spans
 }
 
@@ -577,7 +585,8 @@ mod tests {
         assert_eq!(token_meter_text(12_300, Some(256_000)), "12.3K/256K");
         assert_eq!(token_meter_text(1_234, Some(1_000_000)), "1234/1M");
         assert_eq!(token_meter_text(123_000, Some(200_000)), "123K/200K");
-        assert_eq!(token_meter_text(1_234, None), "1234/?");
+        assert_eq!(token_meter_text(1_234, None), "1234");
+        assert_eq!(token_meter_text(1_234, Some(0)), "1234");
     }
 
     /// `(filled, track)` cell counts. Both halves use `METER_CELL` and are told
@@ -646,18 +655,18 @@ mod tests {
         }
     }
 
+    /// F6: with no known window the bar shows only what is used, with no
+    /// meter and no `/?`.
     #[test]
-    fn context_meter_stays_empty_without_a_known_window() {
+    fn context_meter_shows_only_the_used_tokens_without_a_known_window() {
         assert_eq!(context_percent(1_234, None), None);
         assert_eq!(context_percent(1_234, Some(0)), None);
         assert_eq!(meter_filled_cells(1_234, None), 0);
         assert_eq!(meter_filled_cells(1_234, Some(0)), 0);
-        assert_eq!(
-            context_text(1_234, None, None, 0, false, false),
-            "ctx ▬▬▬▬▬▬▬▬ 1234/?"
-        );
+        assert_eq!(context_text(1_234, None, None, 0, false, false), "ctx 1234");
+        assert_eq!(context_text(0, Some(0), None, 0, false, false), "ctx 0");
         let unknown = context_spans(1_234, None, None, 0, false, false);
-        assert_eq!(meter_split(&unknown), (0, METER_WIDTH));
+        assert_eq!(meter_split(&unknown), (0, 0));
     }
 
     #[test]

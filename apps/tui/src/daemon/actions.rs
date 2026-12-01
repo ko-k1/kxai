@@ -30,6 +30,13 @@ impl DaemonHandle {
         self.service.try_send(DaemonCommand::LoadNode(*agent_id))
     }
 
+    /// Asks for the events the daemon keeps for `task_id`; they merge into
+    /// its open detail view when they arrive.
+    pub fn load_task_events(&self, task_id: &TaskId) -> Result<(), DaemonCommandError> {
+        self.service
+            .try_send(DaemonCommand::LoadTaskEvents(*task_id))
+    }
+
     /// Type one line into a running interactive `bash` call's terminal. The
     /// daemon delivers it to the call waiting on `(conversation_id, call_id)`.
     pub fn send_agent_input(

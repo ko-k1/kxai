@@ -36,7 +36,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | `cargo test -p koteli-cli --test end_to_end` runs a question, a merged delegation, and a rejected breaking change on the real binaries, each seen failing under sabotage. | T-336 | done |
 | S2 | With a fresh `HOME` and no flags, the first question is answered by `mock`; a home `koteli.toml` typo fails `config validate`, held by a linked test. | T-337 | done |
-| S3 | TUI help, task list, and task detail render untruncated at 80 and 140 columns, task detail shows the task's events, and a delegation's approval is not called destructive, seen in the pty check. | to create | pending |
+| S3 | TUI help, task list, and task detail render untruncated at 80 and 140 columns, task detail shows the task's events, and a delegation's approval is not called destructive, seen in the pty check. | T-347 | done |
 | S4 | The CLI, TUI, and GUI state an unchecked claim, a merge, and a task's cost in the words the user chose. | to create | pending |
 | S5 | On the local LM Studio model, a plain coding request runs through the worker pipeline as the user chose, and the attempt names the world version it read; each new finding is fixed or deferred with the user. | to create | pending |
 | S6 | `koteli-cli login <provider>` stores a key or base URL in `~/.koteli/credentials.json` (0600), `login --list` and `logout` manage it, and the daemon resolves flag → env → store, held by a linked test ([plan](../.agents/plans/2026-11-30-connect-and-models.md)). | T-339 | done |

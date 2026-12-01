@@ -121,9 +121,14 @@ fn chat_input_lines(
         .unwrap_or("⠸⠉");
     let spinner_len = spinner.chars().count();
     if chat.input.is_empty() {
-        let status = chat
-            .retry_status_text()
-            .unwrap_or_else(|| "Thinking…".into());
+        // WHY: a turn held by the user's approval is not thinking (I-082
+        // F15).
+        let status = if chat.pending_confirmation.is_some() {
+            "Waiting for your answer".to_owned()
+        } else {
+            chat.retry_status_text()
+                .unwrap_or_else(|| "Thinking…".into())
+        };
         let run_len = spinner_len + 1 + status.chars().count();
         let mut spans = thinking_wave_spans(spinner, thinking_wave_phase, 0, run_len);
         spans.push(Span::raw(" "));
@@ -199,7 +204,7 @@ pub(super) fn render_chat_overlays(
     area: Rect,
 ) {
     if chat.show_help {
-        render_help_overlay(f, &mut pane_render.help_area, area);
+        render_help_overlay(f, chat, &mut pane_render.help_area, area);
     }
 
     if chat.show_about {
@@ -246,98 +251,191 @@ fn should_show_slash_pane_for_state(input: &str, pending_confirmation: bool) -> 
     !pending_confirmation && input.starts_with('/')
 }
 
-fn render_help_overlay(f: &mut Frame, help_area: &mut Rect, area: Rect) {
-    use ratatui::widgets::Wrap;
+/// One row of the help pane before it is laid out to a width.
+enum HelpRow {
+    Blank,
+    Header(&'static str),
+    Key(&'static str, &'static str),
+}
 
-    fn hdr(s: &str) -> Line<'static> {
-        Line::from(Span::styled(
-            s.to_string(),
-            Style::default()
-                .fg(theme().accent)
-                .add_modifier(Modifier::BOLD),
-        ))
-    }
-    fn k(k: &str, d: &str) -> Line<'static> {
-        Line::from(vec![
-            Span::styled(format!("  {k:<14}"), Style::default().fg(theme().accent)),
-            Span::styled(d.to_string(), Style::default().fg(theme().text)),
-        ])
-    }
-    fn mutd(s: &str) -> Line<'static> {
-        Line::from(Span::styled(
-            s.to_string(),
-            Style::default().fg(theme().muted),
-        ))
-    }
-
-    let mut content = vec![
-        Line::from(""),
-        hdr(" Keyboard Shortcuts"),
-        k("F1", "Toggle this help"),
-        k("Esc", "Close help"),
-        k("Enter", "Send message or command"),
-        k("Shift+Enter", "New line"),
-        k("Tab", "Rotate agent (slash: complete command)"),
-        k("↑ / ↓", "Navigate history / command list"),
-        k("PgUp / PgDn", "Scroll chat"),
-        k("Ctrl+F", "Find in the transcript"),
-        k("Ctrl+O", "Transcript mode (keyboard)"),
-        Line::from(""),
-        hdr(" Composer"),
-        k("Ctrl+A / Ctrl+E", "Line start / end (also Home / End)"),
-        k("Alt+B / Alt+F", "Word back / forward (also Ctrl+← / →)"),
-        k("Ctrl+U", "Delete to line start (the whole line at its end)"),
-        k("Alt+⌫ / Alt+D", "Delete word back / forward"),
-        k("Ctrl+D / Delete", "Delete the character under the cursor"),
-        k(
+fn help_rows() -> Vec<HelpRow> {
+    use HelpRow::{Blank, Header, Key};
+    let mut rows = vec![
+        Blank,
+        Header(" Keyboard Shortcuts"),
+        Key("F1", "Toggle this help"),
+        Key("Esc", "Close help"),
+        Key("↑ / ↓  PgUp / PgDn", "Scroll this help while it is open"),
+        Key("Enter", "Send message or command"),
+        Key("Shift+Enter", "New line"),
+        Key("Tab", "Rotate agent (slash: complete command)"),
+        Key("↑ / ↓", "Navigate history / command list"),
+        Key("PgUp / PgDn", "Scroll chat"),
+        Key("Ctrl+F", "Find in the transcript"),
+        Key("Ctrl+O", "Transcript mode (keyboard)"),
+        Blank,
+        Header(" Composer"),
+        Key("Ctrl+A / Ctrl+E", "Line start / end (also Home / End)"),
+        Key("Alt+B / Alt+F", "Word back / forward (also Ctrl+← / →)"),
+        Key("Ctrl+U", "Delete to line start (the whole line at its end)"),
+        Key("Alt+⌫ / Alt+D", "Delete word back / forward"),
+        Key("Ctrl+D / Delete", "Delete the character under the cursor"),
+        Key(
             "Ctrl+Y / Ctrl+T",
             "Paste the last deletion / swap characters",
         ),
-        k(
+        Key(
             "Ctrl+R",
             "Search sent messages (again or ↑: older, ↓: newer)",
         ),
-        k("Ctrl+N / Ctrl+P", "Next / previous in the command list"),
-        Line::from(""),
-        hdr(" Transcript Mode"),
-        k("j / k", "Move the cursor row"),
-        k("g / G", "Top / bottom"),
-        k("Ctrl+D / U", "Half a page down / up"),
-        k("v / y", "Select rows / copy"),
-        k("/  n / N", "Find, next / previous match"),
-        k("Esc", "Clear selection, then close"),
-        Line::from(""),
-        hdr(" Terminal Pane"),
-        k("!", "Open and focus the terminal from empty input"),
-        k("Ctrl+X", "Hide the terminal (the shell keeps running)"),
-        k("Ctrl+J / Ctrl+K", "Focus the terminal / back to chat"),
-        k("Alt+Shift+↑ / ↓", "Grow / shrink the terminal"),
-        k("Drag a separator", "Resize the terminal or sidebar"),
-        Line::from(""),
-        hdr(" Sidebar"),
-        k("Ctrl+B", "Show / hide the sidebar"),
-        k("Ctrl+L / Ctrl+H", "Focus the sidebar / back to chat"),
-        k("Tab  1 / 2", "Next tab / Files / Changes"),
-        k("Enter", "Open a folder or diff; mention a file"),
-        k("r  Esc", "Reload / back to chat"),
-        k("Alt+Shift+← / →", "Widen / narrow the sidebar"),
-        Line::from(""),
-        hdr(" Slash Commands"),
+        Key("Ctrl+N / Ctrl+P", "Next / previous in the command list"),
+        Blank,
+        Header(" Transcript Mode"),
+        Key("j / k", "Move the cursor row"),
+        Key("g / G", "Top / bottom"),
+        Key("Ctrl+D / U", "Half a page down / up"),
+        Key("v / y", "Select rows / copy"),
+        Key("/  n / N", "Find, next / previous match"),
+        Key("Esc", "Clear selection, then close"),
+        Blank,
+        Header(" Terminal Pane"),
+        Key("!", "Open and focus the terminal from empty input"),
+        Key("Ctrl+X", "Hide the terminal (the shell keeps running)"),
+        Key("Ctrl+J / Ctrl+K", "Focus the terminal / back to chat"),
+        Key("Alt+Shift+↑ / ↓", "Grow / shrink the terminal"),
+        Key("Drag a separator", "Resize the terminal or sidebar"),
+        Blank,
+        Header(" Sidebar"),
+        Key("Ctrl+B", "Show / hide the sidebar"),
+        Key("Ctrl+L / Ctrl+H", "Focus the sidebar / back to chat"),
+        Key("Tab  1 / 2", "Next tab / Files / Changes"),
+        Key("Enter", "Open a folder or diff; mention a file"),
+        Key("r  Esc", "Reload / back to chat"),
+        Key("Alt+Shift+← / →", "Widen / narrow the sidebar"),
+        Blank,
+        Header(" Slash Commands"),
     ];
-    for cmd in SLASH_COMMANDS {
-        content.push(k(cmd.name, cmd.description));
-    }
-    content.push(Line::from(""));
-    content.push(mutd(" Click anywhere or press esc to close"));
+    rows.extend(
+        SLASH_COMMANDS
+            .iter()
+            .map(|command| Key(command.name, command.description)),
+    );
+    rows
+}
 
-    let popup_area = super::super::centered_rect(area, 52, 52);
+/// Split `text` into lines of at most `width` columns at spaces; a word
+/// longer than `width` gets a line of its own.
+fn wrap_help_text(text: &str, width: usize) -> Vec<String> {
+    use unicode_width::UnicodeWidthStr;
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in text.split(' ') {
+        let needed = if line.is_empty() {
+            word.width()
+        } else {
+            line.width() + 1 + word.width()
+        };
+        if needed > width && !line.is_empty() {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    lines.push(line);
+    lines
+}
+
+/// The help laid out to `width` columns: the key column is as wide as the
+/// longest key, and a description that does not fit wraps under itself.
+fn help_lines(width: usize) -> Vec<Line<'static>> {
+    use unicode_width::UnicodeWidthStr;
+    const INDENT: usize = 2;
+    const GAP: usize = 2;
+    let rows = help_rows();
+    let key_width = rows
+        .iter()
+        .filter_map(|row| match row {
+            HelpRow::Key(key, _) => Some(key.width()),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
+    // WHY a floor: on a very narrow pane the description keeps some room,
+    // and the key, not the text, is what wraps out of its column.
+    let description_width = width.saturating_sub(INDENT + key_width + GAP).max(12);
+    let hanging = " ".repeat(INDENT + key_width + GAP);
+    let mut lines = Vec::new();
+    for row in rows {
+        match row {
+            HelpRow::Blank => lines.push(Line::from("")),
+            HelpRow::Header(text) => lines.push(Line::from(Span::styled(
+                text,
+                Style::default()
+                    .fg(theme().accent)
+                    .add_modifier(Modifier::BOLD),
+            ))),
+            HelpRow::Key(key, description) => {
+                let pad = " ".repeat(key_width - key.width() + GAP);
+                for (index, part) in wrap_help_text(description, description_width)
+                    .into_iter()
+                    .enumerate()
+                {
+                    let lead = if index == 0 {
+                        Span::styled(
+                            format!("{}{key}{pad}", " ".repeat(INDENT)),
+                            Style::default().fg(theme().accent),
+                        )
+                    } else {
+                        Span::raw(hanging.clone())
+                    };
+                    lines.push(Line::from(vec![
+                        lead,
+                        Span::styled(part, Style::default().fg(theme().text)),
+                    ]));
+                }
+            }
+        }
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        " ↑ / ↓ to scroll · click anywhere or press esc to close",
+        Style::default().fg(theme().muted),
+    )));
+    lines
+}
+
+/// The help pane: most of the area, scrolled by `chat.help_scroll`, which
+/// is clamped here to the last screenful.
+fn render_help_overlay(f: &mut Frame, chat: &mut ChatModel, help_area: &mut Rect, area: Rect) {
+    let width = area.width.saturating_sub(4).min(96);
+    let height = area.height.saturating_sub(2);
+    let popup_area = Rect::new(
+        area.x + (area.width - width) / 2,
+        area.y + (area.height - height) / 2,
+        width,
+        height,
+    );
     *help_area = popup_area;
+
+    let inner_width = width.saturating_sub(2) as usize;
+    let inner_height = height.saturating_sub(2) as usize;
+    let content = help_lines(inner_width);
+    let last = content.len().saturating_sub(inner_height);
+    chat.help_scroll = chat.help_scroll.min(last);
+    let more = if chat.help_scroll < last {
+        format!(" ↓ {} more ", last - chat.help_scroll)
+    } else {
+        String::new()
+    };
 
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
         .border_style(Style::default().fg(theme().accent))
         .title(" Help ")
+        .title_bottom(Line::from(more).right_aligned())
         .title_style(
             Style::default()
                 .fg(theme().accent)
@@ -348,7 +446,7 @@ fn render_help_overlay(f: &mut Frame, help_area: &mut Rect, area: Rect) {
     f.render_widget(
         Paragraph::new(Text::from(content))
             .block(block)
-            .wrap(Wrap { trim: false }),
+            .scroll((chat.help_scroll as u16, 0)),
         popup_area,
     );
 }
@@ -1857,6 +1955,111 @@ pub(super) fn render_transcript_mode_bar(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// F15: while an approval prompt holds the turn the composer says it
+    /// waits, not that the agent thinks.
+    #[test]
+    fn the_composer_waits_while_an_approval_is_open() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.agent_busy = true;
+        let text = |chat: &ChatModel| {
+            chat_input_lines(chat, 0.0, 60)
+                .iter()
+                .flat_map(|line| line.spans.iter().map(|span| span.content.to_string()))
+                .collect::<String>()
+        };
+        assert!(text(&chat).contains("Thinking…"));
+
+        let (response_tx, _rx) = tokio::sync::oneshot::channel();
+        chat.pending_confirmation = Some(crate::model::chat::PendingConfirmation {
+            id: "call-1".into(),
+            details: String::new(),
+            name: "run_coding_task".into(),
+            response_tx,
+            selection: 0,
+            ask_text: String::new(),
+            ask_mode: false,
+        });
+
+        let waiting = text(&chat);
+        assert!(waiting.contains("Waiting for your answer"), "{waiting}");
+        assert!(!waiting.contains("Thinking"), "{waiting}");
+    }
+
+    /// The help pane rendered at `width` x `height`, scrolled to `scroll`,
+    /// as rows of text.
+    fn rendered_help(width: u16, height: u16, scroll: usize) -> (Vec<String>, usize) {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.show_help = true;
+        chat.help_scroll = scroll;
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let mut help_area = Rect::default();
+        let frame = terminal
+            .draw(|frame| {
+                render_help_overlay(frame, &mut chat, &mut help_area, frame.area());
+            })
+            .unwrap();
+        let rows = (0..height)
+            .map(|y| {
+                (0..width)
+                    .map(|x| frame.buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect();
+        (rows, chat.help_scroll)
+    }
+
+    /// F4: every key stands apart from its description at 80 and 140
+    /// columns, and scrolling reaches the last slash command.
+    #[test]
+    fn help_keys_stand_apart_from_their_descriptions_and_scroll_to_the_end() {
+        for (width, height) in [(80, 24), (140, 40)] {
+            let mut seen = Vec::new();
+            let mut scroll = 0;
+            loop {
+                let (rows, clamped) = rendered_help(width, height, scroll);
+                seen.extend(rows);
+                if clamped < scroll {
+                    break;
+                }
+                scroll += 1;
+                assert!(scroll < 500, "help never reached its end");
+            }
+            let text = seen.join("\n");
+            for row in help_rows() {
+                let HelpRow::Key(key, description) = row else {
+                    continue;
+                };
+                let first_word = description.split(' ').next().unwrap();
+                assert!(
+                    seen.iter().any(|line| line
+                        .split_once(&format!(" {key}  "))
+                        .is_some_and(|(_, rest)| rest.trim_start().starts_with(first_word))),
+                    "at {width} columns `{key}` runs into or loses `{description}`:\n{text}"
+                );
+            }
+            let last = SLASH_COMMANDS.last().unwrap().name;
+            assert!(text.contains(last), "scrolling never shows {last}:\n{text}");
+            assert!(text.contains("esc to close"), "{text}");
+        }
+        let (rows, _) = rendered_help(80, 24, 0);
+        assert!(
+            rows.iter().any(|row| row.contains("more ")),
+            "the first screen does not say more follows:\n{}",
+            rows.join("\n")
+        );
+    }
+
+    #[test]
+    fn a_long_help_description_wraps_under_its_own_column() {
+        let lines = wrap_help_text("Paste the last deletion / swap characters", 16);
+        assert!(
+            lines.iter().all(|line| line.chars().count() <= 16),
+            "{lines:?}"
+        );
+        assert_eq!(lines.join(" "), "Paste the last deletion / swap characters");
+    }
 
     /// A row says when its conversation waits on a prompt (ADR-0015).
     #[test]

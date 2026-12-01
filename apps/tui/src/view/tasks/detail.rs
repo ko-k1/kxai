@@ -57,121 +57,233 @@ fn timing_lines(task: &TaskSummary) -> Vec<Line<'static>> {
     lines
 }
 
+/// The task's fields, checks, and timing, one line each before wrapping.
+/// With `compact`, the checks take one line of counts instead of a line
+/// each.
+fn info_lines<'a>(task: &'a TaskSummary, timing: Vec<Line<'a>>, compact: bool) -> Vec<Line<'a>> {
+    let state_style = state_color(&task.state);
+    let mut info = vec![
+        Line::from(vec![
+            Span::styled("ID: ", Style::default().fg(theme().muted)),
+            Span::raw(task.id.clone()),
+        ]),
+        Line::from(vec![
+            Span::styled("Description: ", Style::default().fg(theme().muted)),
+            Span::raw(task.description.clone()),
+        ]),
+        Line::from(vec![
+            Span::styled("Kind: ", Style::default().fg(theme().muted)),
+            Span::raw(task.kind.clone()),
+            Span::raw("  "),
+            Span::styled("State: ", Style::default().fg(theme().muted)),
+            Span::styled(
+                task.state.clone(),
+                Style::default()
+                    .fg(state_style)
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ]),
+        Line::from(vec![
+            Span::styled("Created: ", Style::default().fg(theme().muted)),
+            Span::raw(task.created_at.clone()),
+        ]),
+        // WHY: the system's evidence, as `koteli-cli task status` shows
+        // it (ADR-0013, AO5).
+        Line::from(vec![
+            Span::styled("Risk: ", Style::default().fg(theme().muted)),
+            Span::raw(task.risk_label()),
+            Span::raw("  "),
+            Span::styled("Verification: ", Style::default().fg(theme().muted)),
+            Span::styled(
+                task.verification_line(),
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+        ]),
+        // WHY: the system's decision, as `task status` shows it (AO2).
+        Line::from(vec![
+            Span::styled("Plan: ", Style::default().fg(theme().muted)),
+            Span::raw(
+                task.plan
+                    .as_ref()
+                    .map_or_else(|| "-".into(), |plan| plan.line()),
+            ),
+        ]),
+        // WHY: the score tier routing picks the model by, as `task
+        // status` shows it (model router).
+        Line::from(vec![
+            Span::styled("Complexity: ", Style::default().fg(theme().muted)),
+            Span::raw(
+                task.plan
+                    .as_ref()
+                    .and_then(|plan| plan.complexity.as_ref())
+                    .map_or_else(|| "-".into(), |complexity| complexity.line()),
+            ),
+        ]),
+        // WHY: why the attempt ran on a cheaper model than it was routed
+        // to, as `task status` shows it (I-040).
+        Line::from(vec![
+            Span::styled("Routed: ", Style::default().fg(theme().muted)),
+            Span::raw(
+                task.plan
+                    .as_ref()
+                    .and_then(|plan| plan.routed.as_ref())
+                    .map_or_else(|| "-".into(), |route| route.line()),
+            ),
+        ]),
+    ];
+    if compact {
+        compact_fields(&mut info, task);
+        if !task.checks.is_empty() {
+            info.push(check_counts_line(task));
+        }
+        info.extend(timing);
+        return info;
+    }
+    info.extend(task.checks.iter().take(MAX_CHECK_LINES).map(|check| {
+        let color = match check.status.as_str() {
+            "passed" => theme().success,
+            "failed" => theme().error,
+            _ => theme().muted,
+        };
+        Line::from(vec![
+            Span::styled(
+                format!("  {}: ", check.name),
+                Style::default().fg(theme().muted),
+            ),
+            Span::styled(check.line(), Style::default().fg(color)),
+        ])
+    }));
+    if task.checks.len() > MAX_CHECK_LINES {
+        info.push(Line::from(Span::styled(
+            format!("  … {} more checks", task.checks.len() - MAX_CHECK_LINES),
+            Style::default().fg(theme().muted),
+        )));
+    }
+    info.extend(timing);
+    info
+}
+
+/// Fold the fields for a short screen: drop the ones with nothing to say
+/// (`-`), and put `Created` to the minute on the kind and state line.
+fn compact_fields(info: &mut Vec<Line<'_>>, task: &TaskSummary) {
+    let label = |line: &Line| line.spans.first().map(|span| span.content.to_string());
+    info.retain(|line| {
+        let empty = line.spans.len() == 2 && line.spans[1].content == "-";
+        !empty && label(line).as_deref() != Some("Created: ")
+    });
+    if let Some(kind) = info
+        .iter_mut()
+        .find(|line| label(line).as_deref() == Some("Kind: "))
+    {
+        let created = task.created_at.get(..16).unwrap_or(&task.created_at);
+        kind.spans.push(Span::raw("  "));
+        kind.spans.push(Span::styled(
+            "Created: ",
+            Style::default().fg(theme().muted),
+        ));
+        kind.spans.push(Span::raw(created.to_owned()));
+    }
+}
+
+/// `Checks: 4 passed, 3 skipped`, counted by status in the order first
+/// seen, with a failure in the error colour.
+fn check_counts_line(task: &TaskSummary) -> Line<'static> {
+    let mut counts: Vec<(&str, usize)> = Vec::new();
+    for check in &task.checks {
+        match counts
+            .iter_mut()
+            .find(|(status, _)| *status == check.status)
+        {
+            Some((_, count)) => *count += 1,
+            None => counts.push((check.status.as_str(), 1)),
+        }
+    }
+    let failed = counts.iter().any(|(status, _)| *status == "failed");
+    let text = counts
+        .iter()
+        .map(|(status, count)| format!("{count} {status}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Line::from(vec![
+        Span::styled("Checks: ", Style::default().fg(theme().muted)),
+        Span::styled(
+            text,
+            Style::default().fg(if failed { theme().error } else { theme().text }),
+        ),
+    ])
+}
+
+/// The rows `line` takes when word-wrapped to `width`, as
+/// `Wrap { trim: false }` lays it out: greedy at spaces, a word longer
+/// than the width broken across rows.
+fn wrapped_rows(line: &Line, width: usize) -> usize {
+    use unicode_width::UnicodeWidthStr;
+    let text: String = line
+        .spans
+        .iter()
+        .map(|span| span.content.as_ref())
+        .collect();
+    let mut rows = 1;
+    let mut used = 0;
+    for word in text.split_inclusive(' ') {
+        let word_width = word.trim_end_matches(' ').width();
+        if used > 0 && used + word_width > width {
+            rows += 1;
+            used = 0;
+        }
+        if word_width > width {
+            rows += (word_width - 1) / width;
+            used = word_width % width;
+        } else {
+            used += word_width;
+        }
+        used += word.width() - word_width;
+    }
+    rows
+}
+
+/// Rows the Events pane keeps however long the task's fields are.
+const MIN_EVENT_ROWS: usize = 5;
+
 pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
     let task = match &app.mode {
         Mode::TaskDetail(id) => app.task.list.detail_task(id),
         _ => None,
     };
-    let timing = task.as_ref().map(timing_lines).unwrap_or_default();
-    let info_lines = task.as_ref().map_or(1, |task| {
-        // ID, description, kind and state, created, risk, plan, complexity,
-        // routed.
-        8 + task.checks.len().min(MAX_CHECK_LINES)
-            + usize::from(task.checks.len() > MAX_CHECK_LINES)
-            + timing.len()
-    });
+    // WHY measured after wrapping: a fixed count of rows cut a long
+    // attempt line at `read at world v` (I-082 F5). Margin and borders
+    // take four columns.
+    let inner_width = area.width.saturating_sub(4).max(1) as usize;
+    let height_of = |info: &[Line]| {
+        info.iter()
+            .map(|line| wrapped_rows(line, inner_width))
+            .sum::<usize>()
+            .max(1)
+    };
+    // WHY compact on a short screen: the Events pane keeps its rows, and
+    // the timing lines below the checks stay whole (I-082 F5 at 80x24).
+    let room = (area.height as usize).saturating_sub(2 + 2 + 2 + MIN_EVENT_ROWS);
+    let timing = || task.as_ref().map(timing_lines).unwrap_or_default();
+    let mut info = task
+        .as_ref()
+        .map(|task| info_lines(task, timing(), false))
+        .unwrap_or_default();
+    if height_of(&info) > room
+        && let Some(task) = task.as_ref()
+    {
+        info = info_lines(task, timing(), true);
+    }
+    let info_height = height_of(&info).min(room.max(1));
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(info_lines as u16 + 2),
+            Constraint::Length(info_height as u16 + 2),
             Constraint::Min(1),
         ])
         .margin(1)
         .split(area);
 
-    if let Some(ref task) = task {
-        let state_style = state_color(&task.state);
-        let mut info = vec![
-            Line::from(vec![
-                Span::styled("ID: ", Style::default().fg(theme().muted)),
-                Span::raw(&task.id),
-            ]),
-            Line::from(vec![
-                Span::styled("Description: ", Style::default().fg(theme().muted)),
-                Span::raw(&task.description),
-            ]),
-            Line::from(vec![
-                Span::styled("Kind: ", Style::default().fg(theme().muted)),
-                Span::raw(&task.kind),
-                Span::raw("  "),
-                Span::styled("State: ", Style::default().fg(theme().muted)),
-                Span::styled(
-                    &task.state,
-                    Style::default()
-                        .fg(state_style)
-                        .add_modifier(Modifier::BOLD),
-                ),
-            ]),
-            Line::from(vec![
-                Span::styled("Created: ", Style::default().fg(theme().muted)),
-                Span::raw(&task.created_at),
-            ]),
-            // WHY: the system's evidence, as `koteli-cli task status` shows
-            // it (ADR-0013, AO5).
-            Line::from(vec![
-                Span::styled("Risk: ", Style::default().fg(theme().muted)),
-                Span::raw(task.risk_label()),
-                Span::raw("  "),
-                Span::styled("Verification: ", Style::default().fg(theme().muted)),
-                Span::styled(
-                    task.verification_line(),
-                    Style::default().add_modifier(Modifier::BOLD),
-                ),
-            ]),
-            // WHY: the system's decision, as `task status` shows it (AO2).
-            Line::from(vec![
-                Span::styled("Plan: ", Style::default().fg(theme().muted)),
-                Span::raw(
-                    task.plan
-                        .as_ref()
-                        .map_or_else(|| "-".into(), |plan| plan.line()),
-                ),
-            ]),
-            // WHY: the score tier routing picks the model by, as `task
-            // status` shows it (model router).
-            Line::from(vec![
-                Span::styled("Complexity: ", Style::default().fg(theme().muted)),
-                Span::raw(
-                    task.plan
-                        .as_ref()
-                        .and_then(|plan| plan.complexity.as_ref())
-                        .map_or_else(|| "-".into(), |complexity| complexity.line()),
-                ),
-            ]),
-            // WHY: why the attempt ran on a cheaper model than it was routed
-            // to, as `task status` shows it (I-040).
-            Line::from(vec![
-                Span::styled("Routed: ", Style::default().fg(theme().muted)),
-                Span::raw(
-                    task.plan
-                        .as_ref()
-                        .and_then(|plan| plan.routed.as_ref())
-                        .map_or_else(|| "-".into(), |route| route.line()),
-                ),
-            ]),
-        ];
-        info.extend(task.checks.iter().take(MAX_CHECK_LINES).map(|check| {
-            let color = match check.status.as_str() {
-                "passed" => theme().success,
-                "failed" => theme().error,
-                _ => theme().muted,
-            };
-            Line::from(vec![
-                Span::styled(
-                    format!("  {}: ", check.name),
-                    Style::default().fg(theme().muted),
-                ),
-                Span::styled(check.line(), Style::default().fg(color)),
-            ])
-        }));
-        if task.checks.len() > MAX_CHECK_LINES {
-            info.push(Line::from(Span::styled(
-                format!("  … {} more checks", task.checks.len() - MAX_CHECK_LINES),
-                Style::default().fg(theme().muted),
-            )));
-        }
-        info.extend(timing);
-
+    if task.is_some() {
         let info_block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Plain)
@@ -179,7 +291,12 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
             .title(" Task Detail ")
             .title_style(Style::default().fg(theme().accent));
 
-        f.render_widget(Paragraph::new(info).block(info_block), chunks[0]);
+        f.render_widget(
+            Paragraph::new(info)
+                .block(info_block)
+                .wrap(ratatui::widgets::Wrap { trim: false }),
+            chunks[0],
+        );
     } else {
         let no_task = Paragraph::new(Line::from(Span::styled(
             "Task not found",
@@ -217,7 +334,27 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
         )));
     }
 
-    event_lines.extend(app.task.list.events.iter().rev().take(100).map(|e| {
+    // WHY the open task's own: one list of every live event showed other
+    // tasks' events, and none from before the TUI connected (I-082 F5).
+    let task_events = app.task.list.detail_events.as_ref().filter(|events| {
+        task.as_ref()
+            .is_some_and(|task| task.id == events.task_id.to_string())
+    });
+    if task_events.is_none_or(|events| events.by_cursor.is_empty()) {
+        let note = if task_events.is_some_and(|events| events.loaded) {
+            "No events kept for this task"
+        } else {
+            "Loading events…"
+        };
+        event_lines.push(Line::from(Span::styled(
+            note,
+            Style::default().fg(theme().muted),
+        )));
+    }
+    let texts = task_events
+        .into_iter()
+        .flat_map(|events| events.by_cursor.values());
+    event_lines.extend(texts.rev().take(100).map(|e| {
         let color = match event_line_tone(e) {
             EventLineTone::Success => theme().success,
             EventLineTone::Failure => theme().error,
@@ -245,7 +382,7 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
 mod tests {
     use koteli_protocol::{
         TaskAttempt, TaskCheck, TaskComplexity, TaskCost, TaskPlan, TaskRoute, TaskSummary,
-        TaskTiming,
+        TaskTiming, TaskUsage,
     };
     use koteli_shared::id::TaskId;
     use ratatui::{Terminal, backend::TestBackend};
@@ -405,6 +542,199 @@ mod tests {
             text.contains("Routed: fast, routed from powerful: $0.25 left"),
             "{text}"
         );
+    }
+
+    /// F5 at 80x24: a task with many checks counts them on one line, so
+    /// its attempt stays whole and the Events pane keeps its rows.
+    #[test]
+    fn a_short_screen_counts_the_checks_and_keeps_the_events() {
+        let mut app = App::new_disconnected();
+        let id = TaskId::new();
+        let check = |name: &str, status: &str| TaskCheck {
+            name: name.into(),
+            status: status.into(),
+            message: None,
+        };
+        app.task.list.tasks = vec![TaskSummary {
+            id: id.to_string(),
+            description: "Append a marker comment to each target.".into(),
+            kind: "implement".into(),
+            state: "Merged".into(),
+            created_at: "2026-12-01T00:58:11.357594641+00:00".into(),
+            plan: Some(TaskPlan {
+                mode: "single".into(),
+                runs_as: "worker".into(),
+                steps: vec![vec!["src/util.rs".into()]],
+                reasons: vec!["one writable target".into()],
+                unresolved: Vec::new(),
+                complexity: Some(TaskComplexity {
+                    score: "0.08".into(),
+                    tier: "fast".into(),
+                    factors: vec![
+                        "files 1 (+0.02)".into(),
+                        "new work 1 (+0.05)".into(),
+                        "coverage gap 1 (+0.01)".into(),
+                    ],
+                }),
+                routed: None,
+                after: Vec::new(),
+            }),
+            checks: vec![
+                check("UTF-8", "passed"),
+                check("TypeCheck", "skipped"),
+                check("Lint", "skipped"),
+                check("SourcePolicy", "passed"),
+                check("Tests", "skipped"),
+                check("Semantic", "passed"),
+                check("Claims", "passed"),
+            ],
+            timing: Some(TaskTiming {
+                queued_ms: Some(1),
+                attempts: vec![TaskAttempt {
+                    outcome: "committed".into(),
+                    agent_ms: Some(14),
+                    workflow_ms: Some(3),
+                    world_version: Some(0),
+                    usage: Some(TaskUsage {
+                        model: Some("stub".into()),
+                        model_calls: 2,
+                        input_tokens: 20,
+                        output_tokens: 10,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        }];
+        app.mode = Mode::TaskDetail(id);
+        app.task.list.open_detail(id);
+        app.task
+            .list
+            .load_task_events(id, vec![(1, "Task created".into())]);
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let frame = terminal
+            .draw(|f| draw_task_detail(f, f.area(), &app))
+            .unwrap();
+        let text: String = (0..24)
+            .map(|y| {
+                (0..80)
+                    .map(|x| frame.buffer[(x, y)].symbol())
+                    .collect::<String>()
+                    + "\n"
+            })
+            .collect();
+
+        assert!(text.contains("Checks: 4 passed, 3 skipped"), "{text}");
+        assert!(text.contains("Created: 2026-12-01T00:58"), "{text}");
+        assert!(!text.contains("Routed: -"), "{text}");
+        assert!(text.contains("read at world v0"), "{text}");
+        assert!(text.contains("Task created"), "{text}");
+    }
+
+    /// F5: the Events pane shows the open task's own events, newest
+    /// first, and says so when the daemon kept none.
+    #[test]
+    fn the_events_pane_shows_only_the_open_tasks_events() {
+        let mut app = App::new_disconnected();
+        let id = TaskId::new();
+        app.task.list.tasks = vec![TaskSummary {
+            id: id.to_string(),
+            description: "expire sessions".into(),
+            ..Default::default()
+        }];
+        app.mode = Mode::TaskDetail(id);
+        app.task.list.push_event("another task's event");
+        let render = |app: &App| {
+            let mut terminal = Terminal::new(TestBackend::new(80, 30)).unwrap();
+            let frame = terminal
+                .draw(|f| draw_task_detail(f, f.area(), app))
+                .unwrap();
+            (0..30)
+                .map(|y| {
+                    (0..80)
+                        .map(|x| frame.buffer[(x, y)].symbol())
+                        .collect::<String>()
+                        + "\n"
+                })
+                .collect::<String>()
+        };
+
+        app.task.list.open_detail(id);
+        assert!(render(&app).contains("Loading events…"));
+        app.task.list.load_task_events(id, Vec::new());
+        assert!(render(&app).contains("No events kept for this task"));
+        app.task.list.load_task_events(
+            id,
+            vec![(2, "Task created".into()), (3, "Task started".into())],
+        );
+
+        let text = render(&app);
+        assert!(!text.contains("another task's event"), "{text}");
+        let created = text.find("Task created").expect(&text);
+        let started = text.find("Task started").expect(&text);
+        assert!(started < created, "newest first:\n{text}");
+    }
+
+    /// F5: at 80 columns a long attempt line wraps whole, with the
+    /// pane grown to hold it, instead of ending at `read at world v`.
+    #[test]
+    fn a_long_attempt_line_wraps_whole_at_80_columns() {
+        let mut app = App::new_disconnected();
+        let id = TaskId::new();
+        let attempt = TaskAttempt {
+            outcome: "committed".into(),
+            agent_ms: Some(83_400),
+            human_wait_ms: 12_000,
+            workflow_ms: Some(9_100),
+            world_version: Some(37),
+            ..Default::default()
+        };
+        app.task.list.tasks = vec![TaskSummary {
+            id: id.to_string(),
+            description: "add a public function sub with a unit test, next to add, and keep the module documented".into(),
+            kind: "implementer".into(),
+            state: "Merged".into(),
+            timing: Some(TaskTiming {
+                queued_ms: Some(1_200),
+                attempts: vec![attempt],
+                ..Default::default()
+            }),
+            ..Default::default()
+        }];
+        app.mode = Mode::TaskDetail(id);
+        for width in [80u16, 140] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 40)).unwrap();
+            let frame = terminal
+                .draw(|f| draw_task_detail(f, f.area(), &app))
+                .unwrap();
+            let text: String = (0..40)
+                .map(|y| {
+                    (0..width)
+                        .map(|x| frame.buffer[(x, y)].symbol())
+                        .collect::<String>()
+                        + "\n"
+                })
+                .collect();
+            let flat = text
+                .replace('│', " ")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            let line = app.task.list.tasks[0].timing.as_ref().unwrap().rows()[1]
+                .1
+                .clone();
+            assert!(
+                flat.contains(&line.split_whitespace().collect::<Vec<_>>().join(" ")),
+                "at {width} the attempt line `{line}` is cut:\n{text}"
+            );
+            assert!(
+                flat.contains("keep the module documented"),
+                "at {width}:\n{text}"
+            );
+            assert!(text.contains(" Events "), "at {width}:\n{text}");
+        }
     }
 
     #[test]

@@ -22,6 +22,18 @@ pub struct TaskListModel {
     pub thinking_display: Option<String>,
     pub think_tick: u64,
     pub graph: GraphData,
+    /// The events of the task the detail view shows, or `None` outside it.
+    pub detail_events: Option<TaskEvents>,
+}
+
+/// One task's events, by cursor: its kept history from the daemon, merged
+/// with the live events that name it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskEvents {
+    pub task_id: TaskId,
+    pub by_cursor: std::collections::BTreeMap<u64, String>,
+    /// Whether the daemon's kept history has arrived.
+    pub loaded: bool,
 }
 
 impl TaskListModel {
@@ -36,6 +48,34 @@ impl TaskListModel {
             thinking_display: None,
             think_tick: 0,
             graph: GraphData::new(),
+            detail_events: None,
+        }
+    }
+
+    /// Start collecting `task_id`'s events for its detail view.
+    pub fn open_detail(&mut self, task_id: TaskId) {
+        self.detail_events = Some(TaskEvents {
+            task_id,
+            by_cursor: std::collections::BTreeMap::new(),
+            loaded: false,
+        });
+    }
+
+    /// Keep a live event that names `task_id`, when its detail is open.
+    pub fn record_task_event(&mut self, task_id: TaskId, cursor: u64, text: String) {
+        if let Some(events) = self.detail_events.as_mut().filter(|e| e.task_id == task_id) {
+            events.insert(cursor, text);
+        }
+    }
+
+    /// Merge the daemon's kept history of `task_id`, when its detail is
+    /// still open.
+    pub fn load_task_events(&mut self, task_id: TaskId, history: Vec<(u64, String)>) {
+        if let Some(events) = self.detail_events.as_mut().filter(|e| e.task_id == task_id) {
+            for (cursor, text) in history {
+                events.insert(cursor, text);
+            }
+            events.loaded = true;
         }
     }
 
@@ -155,6 +195,16 @@ impl TaskListModel {
     }
 }
 
+impl TaskEvents {
+    // INVARIANT: at most MAX_TASK_EVENTS, the oldest dropped first.
+    fn insert(&mut self, cursor: u64, text: String) {
+        self.by_cursor.insert(cursor, text);
+        while self.by_cursor.len() > MAX_TASK_EVENTS {
+            self.by_cursor.pop_first();
+        }
+    }
+}
+
 fn truncate(s: &str, max: usize) -> String {
     let character_count = s.chars().count();
     if character_count <= max {
@@ -172,6 +222,30 @@ fn truncate(s: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// F5: the open task keeps its own live events and its history, merged
+    /// by cursor; another task's events and a closed detail keep nothing.
+    #[test]
+    fn the_open_detail_keeps_only_its_tasks_events_by_cursor() {
+        let mut tasks = TaskListModel::new();
+        let open = TaskId::new();
+        let other = TaskId::new();
+        tasks.record_task_event(open, 1, "before the detail opened".into());
+        assert_eq!(tasks.detail_events, None);
+
+        tasks.open_detail(open);
+        tasks.record_task_event(open, 7, "live".into());
+        tasks.record_task_event(other, 8, "another task".into());
+        tasks.load_task_events(other, vec![(1, "another history".into())]);
+        tasks.load_task_events(open, vec![(2, "created".into()), (3, "started".into())]);
+
+        let events = tasks.detail_events.as_ref().unwrap();
+        assert!(events.loaded);
+        assert_eq!(
+            events.by_cursor.values().collect::<Vec<_>>(),
+            ["created", "started", "live"]
+        );
+    }
 
     #[test]
     fn event_history_is_bounded_and_preserves_newest_entries() {

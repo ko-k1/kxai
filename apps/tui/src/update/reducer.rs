@@ -41,6 +41,8 @@ pub enum Effect {
     },
     /// Fill in an agent's pane with what it did before the graph snapshot.
     LoadAgentHistory(koteli_shared::id::AgentId),
+    /// Fill in a task's Events pane with what the daemon keeps for it.
+    LoadTaskEvents(TaskId),
 }
 
 pub fn reduce(app: &mut App, action: Action) -> Vec<Effect> {
@@ -147,6 +149,8 @@ pub fn reduce(app: &mut App, action: Action) -> Vec<Effect> {
                         .and_then(|task| task.id.parse().ok())
                     {
                         app.mode = Mode::TaskDetail(task_id);
+                        app.task.list.open_detail(task_id);
+                        return vec![Effect::LoadTaskEvents(task_id)];
                     }
                 }
                 _ => {}
@@ -191,6 +195,11 @@ pub fn run_effects(app: &mut App, effects: Vec<Effect>) -> bool {
             Effect::ConnectPort(port) => app.retry_connect_with_port(port),
             Effect::ConnectPath(path) => app.retry_connect_with_path(&path),
             Effect::OpenChat => app.switch_to_chat(),
+            Effect::LoadTaskEvents(task_id) => {
+                if let Err(error) = app.connection.daemon.load_task_events(&task_id) {
+                    app.connection.status_message = format!("Cannot load task events: {error}");
+                }
+            }
             Effect::RefreshTasks => {
                 if let Err(error) = app.connection.daemon.refresh() {
                     app.connection.status_message = format!("Cannot refresh daemon: {error}");
@@ -217,6 +226,28 @@ mod tests {
 
     use super::*;
 
+    /// F5: opening a task's detail asks for its kept events.
+    #[test]
+    fn opening_a_task_detail_asks_for_its_events() {
+        let mut app = App::new_disconnected();
+        app.mode = Mode::TaskList;
+        let id = TaskId::new();
+        app.task.list.tasks = vec![TaskSummary {
+            id: id.to_string(),
+            description: "work".into(),
+            ..Default::default()
+        }];
+
+        let effects = reduce(&mut app, Action::ActivateSelection);
+
+        assert!(matches!(app.mode, Mode::TaskDetail(open) if open == id));
+        assert!(matches!(effects.as_slice(), [Effect::LoadTaskEvents(asked)] if *asked == id));
+        assert_eq!(
+            app.task.list.detail_events.as_ref().map(|e| e.task_id),
+            Some(id)
+        );
+    }
+
     #[test]
     fn reducer_navigates_without_terminal_or_daemon_effects() {
         let mut app = App::new_disconnected();
@@ -233,7 +264,12 @@ mod tests {
             ..Default::default()
         }];
 
-        assert!(reduce(&mut app, Action::ActivateSelection).is_empty());
+        // WHY one effect: the detail asks for the task's kept events (I-082
+        // F5); moving between views asks for nothing.
+        assert!(matches!(
+            reduce(&mut app, Action::ActivateSelection).as_slice(),
+            [Effect::LoadTaskEvents(_)]
+        ));
         assert!(matches!(app.mode, Mode::TaskDetail(_)));
         assert!(reduce(&mut app, Action::ToggleGraph).is_empty());
         assert!(matches!(app.mode, Mode::Graph(GraphScope::Task(_))));

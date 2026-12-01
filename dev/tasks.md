@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-082 S3: TUI readability
+
+#### T-347: I-082 S3 — the TUI reads whole at 80 and 140 columns
+- **Status**: ✅ done | **Priority**: medium | **Area**: tui (help pane, task list, task detail, `LoadTaskEvents`, status bar, confirmation pane, tool heading, composer), docs (interaction model)
+- **Desc**: findings F4, F5, F6, F15. Help: a key column as wide as the longest key, wrapped descriptions under their column, scrolling. Task list: measured Kind and State, `…` on a cut description, `Created` only from 110 columns. Task detail: wrapped info sized to its lines, compact on a short screen, and the open task's events, its kept history (a task-filtered subscription from cursor 0 up to the live stream's cursor) merged with live ones. Status bar: no meter without a known window. Delegation prompt: `Approval required`, a waiting label, the wait left out of the call's time.
+- **Acceptance passed** (2026-12-01): `cargo test -p koteli --bin koteli` → `830 passed`; each view test seen failing under its sabotage (the fixed 14-column key, the 8-column Kind, no wrap, history from the live cursor, the unfiltered event list, `/?`, the destructive wording, `Thinking…`, a clock while waiting, the wait counted, no compact checks, no `…`). Live in a pty (pyte) on a scratch daemon and the stub, with a task delegated by `koteli-cli` before the TUI started: at 80x24 help shows `Ctrl+A / Ctrl+E     Line start / end` and `↓ 66 more`; the list shows `implement Merged PARTIAL` and `Append a marker comment to e…`; detail shows `Checks: 4 passed, 3 skipped`, the whole attempt through `read at world v0`, and the task's kept events; at 140x40 all seven checks and eight events; the status bar reads `ctx 0`; a TUI delegation opened `Approval required` / `Hand this change to a validated worker?` with `Delegating … · waiting for your answer` and `Waiting for your answer` in the composer, still so 3 s later. UNVERIFIED: a real terminal emulator (only pyte); the GUI (out of scope). Left as is: the daemon's denial text `destructive tool blocked by user` and the turn footer clock, which counts the whole turn.
+
 ### I-082 S11: linked scenarios per orchestration part
 
 #### T-346: I-082 S11 — Semantic World linked scenarios

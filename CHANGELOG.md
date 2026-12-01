@@ -2096,6 +2096,17 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **The TUI's help, task views, and delegation prompt read whole at 80 and 140 columns** (I-082 S3):
+  help keys no longer run into their descriptions (`Ctrl+A / Ctrl+ELine start`), and ↑/↓ and
+  PgUp/PgDn scroll the help to its end; the task list sizes Kind and State to their values (no more
+  `implemen`) and ends a cut description with `…`; task detail wraps its lines (an attempt no longer
+  stops at `read at world v`), counts the checks on one line on a short screen, and its Events pane
+  shows the open task's own events, those the daemon kept from before the TUI connected included,
+  where it showed every task's live events or none. The status bar shows `ctx 1234` with no meter
+  when the model's context window is unknown, not `ctx ▬▬▬ 0/?`. A `run_coding_task` prompt is
+  titled `Approval required` and asks to hand the change to a validated worker instead of calling it
+  destructive, and while it waits the delegation row and the composer say `waiting for your answer`
+  instead of counting or `Thinking…`; the wait is left out of the call's time.
 - **The TUI renames and deletes conversations in the daemon too**: the session picker changed only
   its own copy under `~/.koteli/session`, so a deleted conversation came back as a `daemon` row, a
   renamed one kept its old title in the GUI and `koteli-cli conversation list`, and a conversation

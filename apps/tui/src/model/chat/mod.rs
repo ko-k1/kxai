@@ -19,7 +19,9 @@ mod workspace;
 pub use self::agent::AgentType;
 pub use self::editing::HistorySearch;
 pub use self::entry::{ChatEntry, ChatEntryKind};
-pub(crate) use self::entry::{ToolActionState, duration_to_millis, tool_expanded_by_default};
+pub(crate) use self::entry::{
+    ToolActionState, duration_to_millis, running_elapsed, tool_expanded_by_default,
+};
 pub use self::events::PendingConfirmation;
 #[cfg(test)]
 pub(crate) use self::in_process::InProcessTurns;
@@ -84,6 +86,9 @@ pub struct ChatModel {
     pub mention_selection: usize,
     pub(crate) mention_trigger: Option<usize>,
     pub show_help: bool,
+    /// The help pane's first shown row; the view clamps it to the last
+    /// screenful.
+    pub help_scroll: usize,
     /// The About pane the new-session page's version label opens.
     pub show_about: bool,
     pub show_agent_picker: bool,
@@ -538,6 +543,7 @@ impl ChatModel {
             mention_selection: 0,
             mention_trigger: None,
             show_help: false,
+            help_scroll: 0,
             show_about: false,
             show_agent_picker: false,
             current_agent: AgentType::Auto,
@@ -1224,6 +1230,8 @@ mod tests {
                 total_lines: 3,
                 expanded: false,
                 interactive: false,
+                waited: std::time::Duration::ZERO,
+                waiting_since: None,
             }),
         };
 

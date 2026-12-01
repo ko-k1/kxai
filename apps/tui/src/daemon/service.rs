@@ -12,6 +12,12 @@ use tokio::task::JoinHandle;
 
 const COMMAND_CAPACITY: usize = 32;
 const RESULT_CAPACITY: usize = 512;
+/// How long a task's history replay may pause before it counts as done:
+/// kept events arrive at once, and a filtered stream then waits for live
+/// ones.
+const HISTORY_IDLE: std::time::Duration = std::time::Duration::from_millis(300);
+/// The most events one task's history replay keeps.
+const MAX_HISTORY_EVENTS: usize = 500;
 
 #[derive(Debug)]
 pub(super) enum DaemonCommand {
@@ -24,6 +30,8 @@ pub(super) enum DaemonCommand {
     },
     /// Everything an agent did, from the daemon's graph.
     LoadNode(AgentId),
+    /// The events the daemon keeps for one task, for its detail view.
+    LoadTaskEvents(TaskId),
     /// Type one line into a running interactive `bash` call's terminal.
     ChatInput {
         conversation_id: String,
@@ -40,6 +48,7 @@ impl DaemonCommand {
             Self::Refresh => "refresh daemon",
             Self::Steer { .. } => "steer agent",
             Self::LoadNode(_) => "load agent history",
+            Self::LoadTaskEvents(_) => "load task events",
             Self::ChatInput { .. } => "bash input",
         }
     }
@@ -53,6 +62,12 @@ pub(super) enum DaemonServiceEvent {
     TasksRefreshed(Vec<TaskSummary>),
     /// An agent's detail that reflects every event relayed before it.
     NodeLoaded(Box<GraphNodeDetail>),
+    /// A task's kept events before the first cursor not yet relayed, as
+    /// `(cursor, text)`.
+    TaskEventsLoaded {
+        task_id: TaskId,
+        events: Vec<(u64, String)>,
+    },
     StatusRefreshed(DaemonStatusResult),
     CommandFailed {
         operation: &'static str,
@@ -250,6 +265,18 @@ impl DaemonService {
                 };
                 return result_tx.send(event).await.is_ok();
             }
+            // WHY bounded by `relayed_to`: later events reach the detail
+            // through the live stream, so each event is shown once.
+            DaemonCommand::LoadTaskEvents(task_id) => {
+                let event = match Self::task_history(client, task_id, relayed_to).await {
+                    Ok(events) => DaemonServiceEvent::TaskEventsLoaded { task_id, events },
+                    Err(error) => DaemonServiceEvent::CommandFailed {
+                        operation,
+                        message: error.to_string(),
+                    },
+                };
+                return result_tx.send(event).await.is_ok();
+            }
             DaemonCommand::Cancel(id) => client.lock().await.cancel_task(&id).await.map(|_| None),
             DaemonCommand::Retry(id) => client.lock().await.retry_task(&id).await.map(|_| None),
             DaemonCommand::Steer { agent_id, steer } => client
@@ -311,6 +338,53 @@ impl DaemonService {
                 .await
                 .is_ok(),
         }
+    }
+}
+
+impl DaemonService {
+    /// Replay `task_id`'s kept events from the oldest, stopping at
+    /// `relayed_to`, after [`HISTORY_IDLE`] without a frame, or at
+    /// [`MAX_HISTORY_EVENTS`]. The stream's connection closes on return.
+    async fn task_history(
+        client: &Arc<Mutex<DaemonClient>>,
+        task_id: TaskId,
+        relayed_to: u64,
+    ) -> Result<Vec<(u64, String)>, ClientError> {
+        let filter = SubscribeFilter::task(task_id);
+        let mut stream = client
+            .lock()
+            .await
+            .subscribe_events_from(filter.clone(), Some(0))
+            .await?;
+        let mut resumed = false;
+        let mut events = Vec::new();
+        while events.len() < MAX_HISTORY_EVENTS {
+            let Ok(next) = tokio::time::timeout(HISTORY_IDLE, stream.recv()).await else {
+                break;
+            };
+            match next {
+                Ok(Some(frame)) if frame.cursor >= relayed_to => break,
+                Ok(Some(frame)) => {
+                    if let Some(text) = super::events::event_text(&frame) {
+                        events.push((frame.cursor, text));
+                    }
+                }
+                Ok(None) => break,
+                // WHY once: the oldest kept event is as far back as there is.
+                Err(ClientError::EventGap(gap))
+                    if !resumed && gap.reason == EventGapReason::HistoryUnavailable =>
+                {
+                    resumed = true;
+                    stream = client
+                        .lock()
+                        .await
+                        .subscribe_events_from(filter.clone(), Some(gap.oldest_available_cursor))
+                        .await?;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(events)
     }
 }
 
@@ -488,6 +562,104 @@ mod tests {
         let answer = service.result_rx.recv().await.unwrap();
         let asked = asked.lock().unwrap().clone();
         (answer, asked)
+    }
+
+    /// A daemon that keeps three events of `task_id`, at cursors 2, 3, and
+    /// 9, and sends them to a subscription filtered to that task, then
+    /// holds the stream open as a live one does. An unfiltered
+    /// subscription gets no frames.
+    async fn fake_task_daemon(listener: TcpListener, task_id: TaskId) {
+        use koteli_shared::event::{Event, EventRecord};
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                while let Ok(Some(value)) = recv_frame(&mut stream).await {
+                    let request: RequestEnvelope = serde_json::from_value(value).unwrap();
+                    if request.method == RpcMethod::DaemonStatus.as_str() {
+                        let status = serde_json::json!({
+                            "running_tasks": 0,
+                            "queued_tasks": 0,
+                            "total_events": 10,
+                            "uptime_secs": 0
+                        });
+                        send_frame(&mut stream, &ResponseEnvelope::ok(request.id, status))
+                            .await
+                            .unwrap();
+                        continue;
+                    }
+                    assert_eq!(request.method, RpcMethod::Subscribe.as_str());
+                    let params: SubscribeParams = serde_json::from_value(request.params).unwrap();
+                    let accepted = serde_json::json!({"subscription_id": 1, "start_cursor": 0});
+                    send_frame(&mut stream, &ResponseEnvelope::ok(request.id, accepted))
+                        .await
+                        .unwrap();
+                    if params.filter.kind != "task" {
+                        continue;
+                    }
+                    assert_eq!(
+                        params.cursor,
+                        Some(0),
+                        "a task's history starts at the oldest"
+                    );
+                    let events = [
+                        (2, Event::TaskCreated(task_id)),
+                        (3, Event::TaskStarted(task_id)),
+                        (9, Event::TaskCompleted(task_id, Ok(()))),
+                    ];
+                    for (cursor, event) in events {
+                        let frame = EventFrame {
+                            subscription_id: 1,
+                            cursor,
+                            event: EventRecord {
+                                id: koteli_shared::id::EventId::new(),
+                                timestamp: "2026-12-01T00:00:00Z".parse().unwrap(),
+                                agent_id: None,
+                                event,
+                                reasoning: None,
+                                parent_id: None,
+                            },
+                        };
+                        send_frame(&mut stream, &frame).await.unwrap();
+                    }
+                }
+            });
+        }
+    }
+
+    /// F5: a task that ran before this connection still shows its events:
+    /// the kept ones before the first cursor not relayed, not the later
+    /// one the live stream brings.
+    #[tokio::test]
+    async fn a_tasks_kept_events_load_up_to_the_live_stream() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
+        let task_id = TaskId::new();
+        tokio::spawn(fake_task_daemon(listener, task_id));
+        let client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
+        let events = client
+            .subscribe_events_from(SubscribeFilter::all(), Some(5))
+            .await
+            .unwrap();
+        let mut service = DaemonService::spawn(Arc::new(Mutex::new(client)), events, 5);
+
+        service
+            .try_send(DaemonCommand::LoadTaskEvents(task_id))
+            .unwrap();
+
+        let answer =
+            tokio::time::timeout(std::time::Duration::from_secs(5), service.result_rx.recv())
+                .await
+                .expect("the history replay never ended")
+                .unwrap();
+        let DaemonServiceEvent::TaskEventsLoaded {
+            task_id: loaded,
+            events,
+        } = answer
+        else {
+            panic!("expected the task's events, got {answer:?}");
+        };
+        assert_eq!(loaded, task_id);
+        let cursors: Vec<u64> = events.iter().map(|(cursor, _)| *cursor).collect();
+        assert_eq!(cursors, [2, 3], "{events:?}");
     }
 
     #[tokio::test]
