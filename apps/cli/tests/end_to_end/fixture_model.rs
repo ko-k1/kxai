@@ -10,7 +10,9 @@
 //! - any request that already carries a tool result answers `done`;
 //! - a chat turn offered `run_coding_task` delegates the paths after
 //!   `TARGETS:` in the user's message, and otherwise answers
-//!   [`ANSWER_PREFIX`] followed by that message;
+//!   [`ANSWER_PREFIX`] followed by that message; a message starting
+//!   `WRITE: <path>` instead makes the chat turn itself write that path
+//!   with [`CHAT_WRITE`], through its own `write_file` tool;
 //! - a worker offered `write_file` writes each target its context shows,
 //!   rewritten by the scenario's [`WorkerEdit`].
 
@@ -27,6 +29,10 @@ pub const FIXTURE_MODELS: [&str; 2] = ["stub", "stub-large"];
 
 /// What a chat turn without `TARGETS:` answers, before the user's message.
 pub const ANSWER_PREFIX: &str = "fixture answer to: ";
+
+/// What a chat turn's `WRITE: <path>` puts in the path: `src/util.rs`'s
+/// helper unchanged, so the project's test still passes, and a marker line.
+pub const CHAT_WRITE: &str = "pub fn helper(x: u32) -> u32 { x + 1 }\n// written by a chat turn\n";
 
 /// How a worker rewrites a target: `(path, content) -> new content`.
 pub type WorkerEdit = fn(&str, &str) -> String;
@@ -272,6 +278,17 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
             .find(|m| role(m, "user"))
             .map(text_of)
             .unwrap_or_default();
+        if let Some(path) = prompt.trim().strip_prefix("WRITE:") {
+            let path = path.trim();
+            let line = format!("chat writes {path:?}");
+            return (
+                Answer {
+                    content: String::new(),
+                    calls: vec![("write_file", json!({"path": path, "content": CHAT_WRITE}))],
+                },
+                line,
+            );
+        }
         let Some((_, listed)) = prompt.split_once("TARGETS:") else {
             let answer = format!("{ANSWER_PREFIX}{}", prompt.trim());
             let line = format!("chat answers {answer:?}");

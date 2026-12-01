@@ -1,6 +1,6 @@
 ---
 title: Project Tasks
-last_updated: 2026-11-30
+last_updated: 2026-12-01
 ---
 
 # Project Tasks
@@ -25,6 +25,13 @@ None.
 None.
 
 ## Completed
+
+### I-082 S11: linked scenarios per orchestration part
+
+#### T-346: I-082 S11 — Semantic World linked scenarios
+- **Status**: ✅ done | **Priority**: medium | **Area**: cli (linked tests `semantic_world.rs`, fixture model `WRITE:`), docs (testing strategy)
+- **Desc**: the user's request (2026-12-01): linked tests grouped per Adaptive Orchestration part, Semantic World first. Four scenarios on the real `kotelid` and `koteli-cli`: a merged task, a chat turn's own `write_file`, an outside edit before the next task, a rejected change. Tests only; no production change.
+- **Acceptance passed** (2026-12-01): `cargo test -p koteli-cli --test end_to_end semantic_world` → `4 passed`. Each seen failing under its break: a task's commit left out of the world (`no task-made world version of src/util.rs`), the chat session dropped (`no world version names the chat session`), the outside-edit observation skipped (`no world version marks the outside edit`), the `Tests` check skipped (`a rejected change advanced the world`).
 
 ### I-082 S6–S10: log in to a provider, pick any model
 

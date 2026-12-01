@@ -1,7 +1,7 @@
 ---
 title: Now
 description: The single active development Initiative and its slice queue, or None.
-last_updated: 2026-11-30
+last_updated: 2026-12-01
 ---
 
 # Now
@@ -20,7 +20,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **Outcome**: **alpha hardening: what a user runs works, proven by linked tests**: koteli is exercised as a user runs it (CLI, TUI, the local LM Studio model), each defect found is fixed at its root, and each fix is held by a unit test of the function and a linked test that runs the real `kotelid` and `koteli-cli` together. Full plan and the first run's findings: [I-082 plan](../.agents/plans/2026-11-29-i082-alpha-hardening.md).
 - **Why now**: the user's request (2026-11-29), an [override](../docs/quality/agent-development-flow.md#overrides): the pre-release nears, every row is Partial or Done, and exploratory runs on the stub and on the local LM Studio model found 18 defects, among them a fresh install that cannot answer its first chat turn (F1) and a real model that edits code itself instead of delegating, skipping validation (F13).
 - **Source gaps**: none new; Partial rows move toward Done only where a found defect lives. Owning pages: [testing strategy](../docs/quality/testing-strategy.md), [configuration](../docs/architecture/configuration.md), [release](../docs/operations/release.md).
-- **Scope**: S1 the linked test layer; S2 first run works offline; S3 TUI readability; S4 what a status says; S5 the real-model path, checked live on LM Studio, whose findings queue the next slices; S6–S10 connect a provider and pick any model, the user's request of 2026-11-30 folded in here.
+- **Scope**: S1 the linked test layer; S2 first run works offline; S3 TUI readability; S4 what a status says; S5 the real-model path, checked live on LM Studio, whose findings queue the next slices; S6–S10 connect a provider and pick any model, the user's request of 2026-11-30 folded in here; S11 linked scenarios grouped per Adaptive Orchestration part, Semantic World first (the user's approval of 2026-12-01).
 - **Non-goals**: new systems; cleanup a found defect does not touch; assertions on model output quality.
 - **Decisions to make**: S4's wording (F7, F8, F9); S5's route for a coding request with a real model (F13) and whether a chat turn's targeted test run counts as evidence (F14); where the linked layer lives if not `apps/cli/tests/`.
 - **First Vertical Slice**: S1.
@@ -46,6 +46,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S8b | TUI `/login` and `/logout` panes, sharing `koteli-cli login`'s rules; seen in the pty check. | T-343 | done |
 | S8c | The GUI's `/model` completes from `model.list` and sets the session's model. | T-344 | done |
 | S10 | `llm_*` keys leave `koteli.toml` (refused with the way to move them), the daemon starts on the model chosen last; migration guide and CHANGELOG entry. | T-345 | done |
+| S11 | `cargo test -p koteli-cli --test end_to_end semantic_world` runs a merged task, a chat turn's write, an outside edit, and a rejected change on the real binaries; each world view names the right maker, each seen failing under sabotage ([plan](../.agents/plans/2026-12-01-i082-s11-world-linked-tests.md)). | T-346 | done |
 
 ## Last closed
 
