@@ -2119,7 +2119,8 @@ Highlights since 0.1.0:
   longer called `destructive tool blocked by user`; `ask` exits 5 naming `--yes` instead of 0, and
   the reply says you did not allow it. A failed or cancelled routed task replies with its report
   instead of "did not run" and advice to add acceptance criteria, which is now given only when the
-  refusal asked for them; the report is printed once, the stream showing its first line.
+  refusal asked for them; the report is printed once, the stream showing its first line (a delegation the model made itself
+  still shows its whole report).
 - **The world credits only what a commit changed** (I-082 F18): the first koteli commit of a file
   named its task or chat turn as the maker of every definition in it (`helper v1 by task-…` for a
   task that only added `sub`); definitions already there now read `v0`, credited to no one.

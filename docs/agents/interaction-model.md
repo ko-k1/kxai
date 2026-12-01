@@ -337,7 +337,7 @@ write and bash for the turn to delegate. The seeded `build` profile names no pro
 install answers on the daemon's model (`mock` until you pick one, I-082 S2). Without `--yes` every
 confirmation, delegation included, is denied and listed; a denied delegation fails the command
 (exit 5, naming `--yes`), since the change asked for was not made, and its reply says so rather
-than asking for acceptance criteria (I-082 F20). A failed delegation's report is the reply; the
+than asking for acceptance criteria (I-082 F20). A routed delegation's failed report is the reply, and the
 stream shows its first line. With `--interactive` (not with `--yes`, nor a prompt read
 from stdin) each prompt is asked on the terminal instead, as the typed
 `Prompt`: a tool with y/N or a message for the agent, the merge gate with

@@ -238,13 +238,14 @@ pub async fn handle_ask(command: AskCommand, output: OutputFormat) -> CliResult<
     outcome(&report)
 }
 
-/// What the stream shows of a tool's error: a delegation's first line only.
+/// What the stream shows of a tool's error: a routed turn's delegation,
+/// whose reply is the same report, its first line only.
 ///
-/// WHY: a failed delegation's error is the task's whole report, which the
-/// turn's reply carries too; printed in full here it showed twice (I-082
-/// F22). Any other tool's error is shown whole.
-fn tool_error_line<'a>(name: &str, error: &'a str) -> &'a str {
-    if name == DELEGATION_TOOL {
+/// WHY only routed: printed in full here the report showed twice (I-082
+/// F22); a model-made delegation's reply may not restate it, so its error
+/// is shown whole, as any other tool's.
+fn tool_error_line<'a>(call_id: &str, error: &'a str) -> &'a str {
+    if call_id.starts_with(koteli_protocol::ROUTED_CALL_ID_PREFIX) {
         error.lines().next().unwrap_or(error)
     } else {
         error
@@ -479,11 +480,11 @@ async fn render_turn(
             {
                 Ok(())
             }
-            ChatAgentEvent::ToolError { name, error, .. } if request.stream => {
+            ChatAgentEvent::ToolError { id, name, error } if request.stream => {
                 writeln!(
                     err,
                     "✗ {name}: {}",
-                    tool_error_line(&name, &error.to_string())
+                    tool_error_line(&id, &error.to_string())
                 )
             }
             // WHY shown: a turn waiting out a provider outage can sit for
@@ -1100,16 +1101,20 @@ mod tests {
         assert!(outcome(&other).is_ok());
     }
 
-    /// F22: a failed delegation's report, which the reply carries, shows
-    /// one line in the stream; another tool's error shows whole.
+    /// F22: a routed delegation's failed report, which its reply is, shows
+    /// one line in the stream; a model-made one's shows whole.
     #[test]
     fn a_delegation_error_streams_its_first_line_only() {
         let report = "Coding task task-1 failed after its retries\nTargets: src/util.rs\nNothing was applied.";
         assert_eq!(
-            tool_error_line("run_coding_task", report),
+            tool_error_line("routed-0193", report),
             "Coding task task-1 failed after its retries"
         );
-        assert_eq!(tool_error_line("bash", "line 1\nline 2"), "line 1\nline 2");
+        assert_eq!(
+            tool_error_line("call_1", report),
+            report,
+            "a model-made delegation's reply may not restate its report"
+        );
     }
 
     #[tokio::test]

@@ -24,7 +24,11 @@ impl RoutedDelegation {
         Self {
             description: description.trim().to_owned(),
             targets,
-            call_id: format!("routed-{}", uuid::Uuid::now_v7()),
+            call_id: format!(
+                "{}{}",
+                koteli_protocol::ROUTED_CALL_ID_PREFIX,
+                uuid::Uuid::now_v7()
+            ),
         }
     }
 }
