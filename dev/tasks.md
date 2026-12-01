@@ -18,7 +18,21 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-352: I-083 S1 — the picked profile runs the delegated work; a manifest keeps its package together
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: shared (Task), application (chat turn, delegation, factory), core (task policy), cli (linked tests), docs (adaptive orchestration)
+- **Desc**: R1 and R2 of the [I-083 plan](../.agents/plans/2026-12-01-i083-real-model-greenfield.md).
+
+#### T-353: I-083 S2 — new paths and directory targets
+- **Status**: ⏳ pending | **Priority**: high | **Area**: application (router, run_coding_task), agents (repository tools)
+- **Desc**: R3 and R4 of the plan.
+
+#### T-354: I-083 S3 — no retry without budget
+- **Status**: ⏳ pending | **Priority**: high | **Area**: application (factory), core (runtime retry)
+- **Desc**: R5 of the plan.
+
+#### T-355: I-083 S4 — keyless login and the /v1 URL
+- **Status**: ⏳ pending | **Priority**: medium | **Area**: infrastructure (presets, credential store), application (provider login)
+- **Desc**: R6 and R7 of the plan.
 
 ## Backlog
 

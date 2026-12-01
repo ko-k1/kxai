@@ -726,6 +726,17 @@ impl ApplicationBehaviorFactory {
             // escalation, and cost profiles are the user's standing choice
             // for such work and win over the turn's model.
             (None, Some(model)) => return self.resolve_on_task_model(task, model).await,
+            // WHY: the turn answered on this profile's model, so its work
+            // runs there too, with the task's own role (I-083 R1).
+            (None, None) if task.model_profile.is_some() => {
+                return self
+                    .resolve_chat_backend_for(
+                        task.agent_profile.as_deref(),
+                        task.model_profile.as_deref(),
+                        None,
+                    )
+                    .await;
+            }
             _ => {
                 self.resolve_chat_backend(task.agent_profile.as_deref())
                     .await?
@@ -2944,6 +2955,7 @@ mod tests {
             deadline: None,
             agent_profile: None,
             model: None,
+            model_profile: None,
             tool_permissions: ToolPermissions::default(),
             retry_feedback: Vec::new(),
             brief: Default::default(),
@@ -5950,6 +5962,51 @@ fn helper() {}
         assert!(
             without_catalog.resolve_task_backend(&low).await.is_err(),
             "no catalog: an error, never the profile's model"
+        );
+    }
+
+    /// I-083 R1: a task delegated from an auto-mode turn that answered on a
+    /// profile picked as the model runs on that profile's model, never the
+    /// daemon's (`mock` in the live run), without its prompt or tools; a
+    /// declared risk profile still wins.
+    #[tokio::test]
+    async fn a_task_runs_on_the_profile_its_turn_answered_on_unless_a_declared_profile_routes_it() {
+        let factory = factory(
+            Arc::new(InMemoryRepository::new()),
+            HashMap::from([
+                (
+                    "architect".into(),
+                    openai_profile("architect", "read-only architect", None),
+                ),
+                (
+                    risk_profile(RiskLevel::High).into(),
+                    openai_profile("high-risk", "", None),
+                ),
+            ]),
+        );
+
+        let mut auto = assessed(&["src/lib.rs"], "build");
+        auto.agent_profile = None;
+        auto.model_profile = Some("architect".into());
+        let resolved = factory.resolve_task_backend(&auto).await.unwrap();
+        assert_eq!(
+            resolved.model, "architect-model",
+            "the turn's profile answers"
+        );
+        assert_eq!(resolved.prompt, None, "never the picked profile's prompt");
+        assert!(
+            resolved.permissions.is_none(),
+            "never the picked profile's tools"
+        );
+
+        let mut high = assessed(&["src/auth/session.rs"], "build");
+        high.agent_profile = None;
+        high.model_profile = Some("architect".into());
+        assert_eq!(high.brief.risk.level, RiskLevel::High);
+        let routed = factory.resolve_task_backend(&high).await.unwrap();
+        assert_eq!(
+            routed.model, "high-risk-model",
+            "a declared risk profile wins"
         );
     }
 

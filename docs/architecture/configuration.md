@@ -786,6 +786,13 @@ declared risk, tier, escalation, or cost profile that routes the task still
 wins. A task whose model no usable provider serves fails its attempt with
 that reason instead of running on another model.
 
+A turn that answered on an `agents.toml` profile picked as the model (a
+`model_profile`, as the TUI's profile pick sends, with no `model` named)
+delegates the same way: the task keeps that profile as `model_profile`
+(I-083 R1), and its workers, split steps, and retries run on the profile's
+backend and model while their prompt and tools stay the worker's role's. A
+declared routing profile still wins, and a named `model` wins over it.
+
 ## Validation
 
 Configuration resolution rejects:

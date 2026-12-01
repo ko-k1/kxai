@@ -867,6 +867,16 @@ What a run works on:
   whose root manifest is not the repository's, imports in other languages
   (C#, whose namespaces do not name files; Scala; Swift; …), Rails/Zeitwerk
   autoloading by constant name, aliases other than `@/`, `~/`, and `#/`, and `sys.path`.
+- **Build manifests join their package (I-083 R2)** — a target named
+  `Cargo.toml`, `package.json`, `pyproject.toml`, `setup.py`, `go.mod`,
+  `pom.xml`, `build.gradle(.kts)`, `CMakeLists.txt`, or `Makefile` joins every
+  other target under its directory (`task_policy::manifest_joins`), in
+  grouping and in ordering alike, so a manifest is never a step of its own.
+  WHY: a manifest and the sources it builds validate only together, and
+  neither has call edges; every live run of "create a CLI" in an empty
+  directory split a new crate into a `Cargo.toml` step ("no targets
+  specified in the manifest") and a source step, and failed. Like
+  references, this only joins targets.
 - **LLM gateway (AO2b)** — when a decision is unresolved and the task has at
   most 12 targets, `ApplicationBehaviorFactory` asks the task's own model one
   question (`crates/application/src/agent/policy_gateway.rs`): which targets

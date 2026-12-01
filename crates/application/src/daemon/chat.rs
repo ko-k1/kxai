@@ -1140,6 +1140,13 @@ impl ChatService {
                 // must answer the delegated work too, not only the chat
                 // (I-082 F21).
                 model: model.clone(),
+                // WHY only without a named model: the turn answered on the
+                // picked profile's model then, and so must its tasks
+                // (I-083 R1); a named model already won over the profile.
+                model_profile: model
+                    .is_none()
+                    .then(|| params.model_profile.clone())
+                    .flatten(),
                 overlay: workspace.overlay().clone(),
                 delegated: delegated.clone(),
                 progress: progress.clone(),

@@ -587,6 +587,9 @@ pub(super) struct DelegatingTurn {
     /// The model (`provider/model`) the turn ran on, when it named or
     /// remembered one; its tasks run on it too (I-082 F21).
     pub(super) model: Option<String>,
+    /// The profile whose model the turn answered on, when one was picked as
+    /// the model; its tasks run on that model too (I-083 R1).
+    pub(super) model_profile: Option<String>,
     /// The overlay the turn's file tools write into.
     pub(super) overlay: Arc<WorkspaceRepository>,
     pub(super) delegated: DelegatedWork,
@@ -767,6 +770,7 @@ impl CodingTaskPipeline {
             prefix,
             profile: turn.profile,
             model: turn.model,
+            model_profile: turn.model_profile,
             overlay: turn.overlay,
             delegated: turn.delegated,
             progress: turn.progress,
@@ -794,6 +798,7 @@ impl CodingTaskPipeline {
             prefix: String::new(),
             profile: None,
             model: None,
+            model_profile: None,
             overlay,
             delegated: DelegatedWork::default(),
             progress: ProgressSink::default(),
@@ -1247,6 +1252,8 @@ struct RunCodingTask {
     profile: Option<String>,
     /// The turn's model, which the tasks it delegates run on.
     model: Option<String>,
+    /// The turn's picked profile, whose model those tasks run on.
+    model_profile: Option<String>,
     overlay: Arc<WorkspaceRepository>,
     delegated: DelegatedWork,
     /// Where progress lines stream while the delegation waits.
@@ -1558,6 +1565,7 @@ impl RunCodingTask {
         let params = TaskRequest {
             profile: self.profile.clone(),
             model: self.model.clone(),
+            model_profile: self.model_profile.clone(),
             acceptance_criteria: args.acceptance_criteria.clone(),
             constraints: args.constraints.clone(),
             ..TaskRequest::new(

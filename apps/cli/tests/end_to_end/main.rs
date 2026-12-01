@@ -391,6 +391,131 @@ fn a_delegated_change_runs_on_the_model_its_turn_chose() {
     );
 }
 
+/// A turn on an `agents.toml` profile picked as the model, as the TUI sends
+/// it, delegates a change whose worker runs on that profile's model, not on
+/// the daemon's `mock` (I-083 R1: the user's run wrote nothing, both
+/// workers on `mock-backend`).
+#[test]
+fn a_delegated_change_runs_on_the_profile_its_turn_answered_on() {
+    let scenario = Scenario::profile_on_mock(append_marker);
+
+    scenario.start_turn(koteli_protocol::ChatAgentStartParams {
+        conversation_id: "01a23100-0000-7000-8000-000000000083".into(),
+        root: String::new(),
+        history: Vec::new(),
+        messages: vec![koteli_protocol::ChatMessage::user("TARGETS: src/util.rs")],
+        retry: None,
+        previous_manifest: None,
+        profile: None,
+        model_profile: Some(harness::PICKED_PROFILE.into()),
+        model: None,
+        reasoning_effort: None,
+        system_prompt: None,
+        allow_destructive: true,
+        interactive_input: false,
+        unattended: Some(koteli_protocol::UnattendedMode::Automate),
+    });
+    let task = settled_task(&scenario);
+
+    let id = task["id"].as_str().expect("task id");
+    let status = task_status(&scenario, id);
+    assert_eq!(
+        task["state"],
+        "Merged",
+        "{status:#}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    for attempt in status["timing"]["attempts"].as_array().expect("attempts") {
+        assert_eq!(
+            attempt["usage"]["model"], "stub-large",
+            "an attempt ran off the picked profile: {attempt:#}"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(scenario.project().join("src/util.rs")).unwrap(),
+        format!("{UTIL_RS}{MARKER}"),
+        "the picked profile's edit is not on disk"
+    );
+}
+
+/// The fixture worker's edit for a new binary: a `[[bin]]` in the manifest
+/// and the file it names, each useless without the other.
+fn add_binary(path: &str, content: &str) -> String {
+    match path {
+        "Cargo.toml" => format!("{content}\n[[bin]]\nname = \"qol\"\npath = \"src/bin/qol.rs\"\n"),
+        "src/bin/qol.rs" => "fn main() {\n    println!(\"qol\");\n}\n".into(),
+        _ => content.to_owned(),
+    }
+}
+
+/// A manifest and the new source it builds are delegated together and run
+/// on one worker, so the change builds and merges; split per file, the
+/// manifest's step alone failed "can't find bin" in every live run (I-083
+/// R2).
+#[test]
+fn a_new_binary_and_its_manifest_change_merge_together() {
+    let scenario = Scenario::start(add_binary);
+
+    let run = ask(&scenario, "TARGETS: Cargo.toml src/bin/qol.rs");
+
+    // WHY the root: a build change also gets a Tester step, its own task.
+    let list = scenario
+        .cli(&["--output", "json", "task", "list"], READ_DEADLINE)
+        .json();
+    let task = list
+        .as_array()
+        .and_then(|tasks| tasks.iter().find(|task| task["parent_id"].is_null()))
+        .unwrap_or_else(|| panic!("no delegated task: {list:#}"))
+        .clone();
+    assert_eq!(
+        task["state"],
+        "Merged",
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert_eq!(
+        task["plan"]["steps"][0],
+        serde_json::json!(["Cargo.toml", "src/bin/qol.rs"]),
+        "the manifest and its source are not one step: {:#}",
+        task["plan"]
+    );
+    assert_eq!(run.code, Some(0), "{run}");
+    let built = std::process::Command::new("cargo")
+        .args(["run", "-q", "--bin", "qol"])
+        .current_dir(scenario.project())
+        .output()
+        .expect("cargo run");
+    assert_eq!(
+        String::from_utf8_lossy(&built.stdout),
+        "qol\n",
+        "the merged binary does not run: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+}
+
+/// The one task, once it has left the running states.
+fn settled_task(scenario: &Scenario) -> serde_json::Value {
+    let started = std::time::Instant::now();
+    loop {
+        let run = scenario.cli(&["--output", "json", "task", "list"], READ_DEADLINE);
+        let list = run.json();
+        if let Some(task) = list.as_array().and_then(|tasks| tasks.first())
+            && !matches!(
+                task["state"].as_str(),
+                Some("Pending" | "Queued" | "Ready" | "Running" | "Waiting" | "Retrying")
+            )
+        {
+            return task.clone();
+        }
+        assert!(
+            started.elapsed() < ASK_DEADLINE,
+            "no task settled: {list:#}\ndaemon log:\n{}",
+            scenario.daemon_log()
+        );
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
 /// A routed change the user does not allow fails the command and says how
 /// to allow it, not "destructive" and not to add acceptance criteria
 /// (I-082 F19, F20).

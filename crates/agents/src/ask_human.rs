@@ -365,6 +365,7 @@ mod tests {
             deadline: None,
             agent_profile: None,
             model: None,
+            model_profile: None,
             tool_permissions: ToolPermissions::default(),
             retry_feedback: Vec::new(),
             brief: Default::default(),

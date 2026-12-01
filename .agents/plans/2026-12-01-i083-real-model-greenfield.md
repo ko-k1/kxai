@@ -1,6 +1,6 @@
 # I-083 A real model builds a new tool from one sentence
 
-Status: draft — 2026-12-01
+Status: agreed — 2026-12-01
 
 ## Goal
 

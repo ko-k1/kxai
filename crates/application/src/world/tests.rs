@@ -238,6 +238,7 @@ fn merged_record(path: &str, checks: Vec<koteli_core::validation::ValidationResu
         deadline: None,
         agent_profile: None,
         model: None,
+        model_profile: None,
         tool_permissions: Default::default(),
         retry_feedback: Vec::new(),
         brief: Default::default(),

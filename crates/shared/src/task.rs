@@ -343,6 +343,14 @@ pub struct Task {
     /// A child task and a retry inherit it (I-082 F21).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The `agents.toml` profile whose model the delegating chat turn
+    /// answered on (a profile picked as the model, the turn's role aside),
+    /// which the task's workers run on when no `model` is set and no
+    /// declared risk, tier, or cost profile routes them; its permissions
+    /// and prompt never apply. A child task and a retry inherit it (I-083
+    /// R1: without it a turn on a picked profile delegated to `mock`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_profile: Option<String>,
     #[serde(default)]
     pub tool_permissions: ToolPermissions,
     #[serde(default, skip_serializing)]
@@ -495,6 +503,7 @@ mod tests {
             deadline: None,
             agent_profile: None,
             model: None,
+            model_profile: None,
             tool_permissions: super::ToolPermissions::default(),
             retry_feedback: Vec::new(),
             session: None,

@@ -2106,6 +2106,18 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A delegated change runs on the profile you picked** (I-083 R1): in auto mode, a turn on an
+  `agents.toml` profile picked as the model (the TUI's profile pick) answered on that profile, but
+  the coding task it delegated ran on the daemon's own model (`mock` on a fresh install) and
+  failed with no file written. The task now keeps the turn's profile as an optional
+  `model_profile` and its workers, split steps, and retries run on that profile's model, with the
+  worker's own role and tools; a declared risk, tier, escalation, or cost profile still routes it.
+  Older task records read as before.
+- **A new crate is built on one worker** (I-083 R2): a delegation naming a build manifest
+  (`Cargo.toml`, `package.json`, `pyproject.toml`, `go.mod`, …) and files under its directory
+  split them into steps that could not build alone ("can't find bin", "no targets specified in
+  the manifest"), so every new project failed. A manifest now keeps the targets of its package in
+  one step.
 - **A delegated change runs on the model you picked** (I-082 F21): a coding task delegated from a
   turn on `ask --model` or `/model` ran on the model the daemon started with (`mock` on a fresh
   install) until a restart, so it failed with no file written. Its workers, split steps, and
