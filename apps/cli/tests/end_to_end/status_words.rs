@@ -56,6 +56,28 @@ fn a_merged_task_says_applied_to_the_working_tree_and_its_claims_recorded() {
 }
 
 #[test]
+fn a_delegations_ask_stream_shows_each_step_not_only_the_first() {
+    let scenario = Scenario::start(append_marker);
+
+    let run = ask(&scenario, "TARGETS: src/util.rs");
+
+    assert_eq!(run.code, Some(0), "{run}");
+    let steps: Vec<&str> = run
+        .stderr
+        .lines()
+        .filter(|line| line.contains("🔁 Agent"))
+        .collect();
+    assert!(
+        steps.len() > 1 && run.stderr.contains("-> running"),
+        "the stream shows only the first lifecycle step\n{run}"
+    );
+    assert!(
+        run.stderr.lines().any(|line| line.starts_with("⚙ ")),
+        "the tool marker is not on its own line\n{run}"
+    );
+}
+
+#[test]
 fn task_cost_names_one_tasks_cost_and_refuses_an_unknown_id() {
     let scenario = Scenario::start(append_marker);
     let id = merged_task(&scenario);
