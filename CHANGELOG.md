@@ -2112,6 +2112,9 @@ Highlights since 0.1.0:
   retries now run on the turn's model, kept on the task record as an optional `model`; a declared
   risk, tier, escalation, or cost profile still routes it, and a model no provider serves fails
   the attempt with that reason. Older task records read as before.
+- **The world credits only what a commit changed** (I-082 F18): the first koteli commit of a file
+  named its task or chat turn as the maker of every definition in it (`helper v1 by task-…` for a
+  task that only added `sub`); definitions already there now read `v0`, credited to no one.
 - **An attempt names the world version it read** (I-082 F17): after an edit made outside koteli,
   `task status` said `read at world v1` though the worker read the outside edit's v2, and the
   change was proposed against v1; both now use the version the worker read.

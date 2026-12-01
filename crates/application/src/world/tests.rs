@@ -116,6 +116,49 @@ async fn each_commit_advances_the_world_and_only_changed_blocks_take_its_version
     );
 }
 
+/// F18: the first commit of a file koteli never saw takes only what it
+/// changed; definitions already there stay at version 0, with no maker.
+#[tokio::test]
+async fn a_first_commit_takes_only_the_definitions_it_changed() {
+    let world = world();
+    let existing = "pub fn helper(x: u32) -> u32 { x + 1 }\n";
+    world
+        .service
+        .before_commit(&[("src/util.rs".into(), Some(Arc::from(existing.as_bytes())))])
+        .await;
+
+    let version = commit(
+        &world,
+        "src/util.rs",
+        &format!("{existing}pub fn sub(a: u32, b: u32) -> u32 {{ a - b }}\n"),
+    )
+    .await;
+
+    let status = world.service.status().await.unwrap();
+    assert_eq!(
+        status.latest[0].entities,
+        ["file:src/util.rs", "rust:src/util.rs::sub#function"],
+        "the commit changed the file and added sub, nothing more"
+    );
+    let versions: Vec<(String, u64)> = world
+        .service
+        .entity("src/util.rs")
+        .await
+        .unwrap()
+        .entities
+        .into_iter()
+        .map(|entity| (entity.id, entity.version))
+        .collect();
+    assert_eq!(
+        versions,
+        [
+            ("file:src/util.rs".to_owned(), version),
+            ("rust:src/util.rs::helper#function".to_owned(), 0),
+            ("rust:src/util.rs::sub#function".to_owned(), version),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn an_edit_not_committed_through_koteli_reads_changed_and_an_id_narrows_the_view() {
     let world = world();

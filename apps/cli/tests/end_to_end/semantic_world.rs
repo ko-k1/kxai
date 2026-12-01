@@ -60,6 +60,14 @@ fn a_merged_task_is_the_recorded_cause_of_its_file() {
         entity.stdout.contains(&format!("by {id}")),
         "world entity does not name the task\n{entity}"
     );
+    // I-082 F18: the worker only appended a line, so `helper`, there before
+    // koteli, is credited to no one.
+    assert!(
+        entity
+            .stdout
+            .contains("rust:src/util.rs::helper#function v0 lines"),
+        "the task is credited with a definition it did not write\n{entity}"
+    );
     let why = scenario.cli(&["world", "why", "src/util.rs"], READ_DEADLINE);
     assert_eq!(why.code, Some(0), "{why}");
     assert!(
