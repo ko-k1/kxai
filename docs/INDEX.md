@@ -96,7 +96,7 @@ Testing, error handling, failure modes, coding restrictions
 | [Error Handling](quality/error-handling.md) | Partial | 2026-11-12 | required | 7 | errors, recovery, logging, resilience, edge-cases |
 | [Failure Mode Catalog](quality/failure-mode.md) | Partial | 2026-11-12 | required | 6 | failure, errors, recovery, resilience, fault-tolerance |
 | [Phase 0/12 performance and release evidence](quality/phase-12-performance-baseline.md) | Current | 2026-07-26 | required | 8 | performance, baseline, benchmark, release, evidence |
-| [Testing Strategy](quality/testing-strategy.md) | Current | 2026-11-29 | required | 7 | testing, quality, ci, validation |
+| [Testing Strategy](quality/testing-strategy.md) | Current | 2026-12-01 | required | 7 | testing, quality, ci, validation |
 
 ### operations/
 
