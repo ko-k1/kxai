@@ -28,6 +28,16 @@ None.
 
 ### I-083: a real model builds a new tool from one sentence
 
+#### T-357: I-083 S6 — a fair first try for a new project
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure (workflow fatality, validation lint args), application (delegation criteria), docs (workflow, adaptive orchestration)
+- **Desc**: the user's choices of 2026-12-02: a failed TypeCheck of a task that is no step of a split one is retried; a change creating the root `Cargo.toml` is linted without `-D warnings`; a delegation whose every target is new keeps `test:` criteria as prose.
+- **Acceptance passed** (2026-12-02): `only_a_compile_error_among_hard_failures_is_retried` and `a_new_project_is_linted_without_failing_on_warnings` seen failing under sabotage; `a_test_criterion_for_code_that_does_not_exist_yet_is_prose` seen failing first. Gate: `gate passed: 12 steps`. Live run I (Kilo nemotron, the user's prompt, empty dir): merged on the first attempt, `ask` exit 0; the `qol` CLI built and its `pass`, `timer`, `todo`, `update` commands run by hand (see the plan).
+
+#### T-356: I-083 S5 — cheaper attempts
+- **Status**: ✅ done | **Priority**: high | **Area**: agents (worker tool-result shortening), docs (worker agent)
+- **Desc**: the user's choice of cheaper attempts: from the call after the next, a successful `write_file`'s content and a `read_file` result a later change made stale are sent as one-line stubs.
+- **Acceptance passed** (2026-12-02): both unit tests seen failing with `answered_and_seen` returning `None`. Live run I spent 142 217 tokens in its one attempt (run H's overran 210–213k); the share S5 saved is UNVERIFIED.
+
 #### T-355: I-083 S4 — keyless login and the /v1 URL
 - **Status**: ✅ done | **Priority**: medium | **Area**: infrastructure (presets, provider factory), application (provider login), cli (login, linked test), docs (configuration)
 - **Desc**: R6 and R7 of the [I-083 plan](../.agents/plans/2026-12-01-i083-real-model-greenfield.md): a provider with no preset is called with no key when none was given; a login URL naming only a server is stored with `/v1`, and `login` says so.

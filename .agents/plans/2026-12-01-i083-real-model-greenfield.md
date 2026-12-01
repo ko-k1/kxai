@@ -172,3 +172,19 @@ named file present. Model quality stays UNVERIFIED beyond those runs.
     it; on a project whose root manifest the task creates, Lint runs
     without `-D warnings`; a delegation whose targets are all new turns
     `test:` criteria into plain ones (unchecked), saying so.
+- 2026-12-02 — S5 (`0e882b4e`) and S6 (`c483e8c2`) done, each unit test
+  seen failing first or under sabotage; a step of a split task keeps a
+  compile error fatal (the orchestration benchmark showed a wasted retry
+  otherwise). Gate: `gate passed: 12 steps`.
+- 2026-12-02 — live run I (Kilo nemotron, the user's prompt, empty dir,
+  S1–S6): one delegation (`Cargo.toml`, `src/main.rs`, `README.md`) merged
+  on its first attempt in ~3 min with 142 217 tokens; `ask` exit 0. Built
+  and run by hand: `qol` (clap) — `pass` and `pass 24 --no-symbols` print
+  passwords of that length and charset, `timer 2` counts down 2.006 s,
+  `todo add/list/done/rm` keep a Markdown list in the XDG data dir and a
+  missing id exits 1; `update` is a read-only upgrade check that says
+  "unsupported distro ID: archarm" here; `pass 0` prints an empty line.
+  `ip` and `weather` not run (they call outside web services). How much
+  S5 saved in this run is UNVERIFIED (its log line is debug level). LM
+  Studio still could not load any model: the LM Studio half of the exit
+  criteria is UNVERIFIED.
