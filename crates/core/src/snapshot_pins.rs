@@ -64,6 +64,12 @@ pub trait WorldObserver: Send + Sync {
         session: Option<String>,
         checks: Vec<KeptCheck>,
     );
+
+    /// Before a commit lands: each file it writes, project-relative, and the
+    /// content it held then (`None` for a new file), so definitions koteli
+    /// did not write are not credited to the commit that first touched
+    /// their file (I-082 F18). The default ignores it.
+    async fn before_commit(&self, _previous: &[(String, Option<Arc<[u8]>>)]) {}
 }
 
 /// Which overlays a commit pins into; shared by [`PinningRepository`] and
@@ -283,6 +289,15 @@ impl Repository for PinningRepository {
             .map(|(path, content)| (self.project_path(&path), content))
             .collect();
         let commit = self.registry.pin(&versions).await;
+        if let Some(world) = self.registry.world.get()
+            && !versions.is_empty()
+        {
+            let previous: Vec<(String, Option<Arc<[u8]>>)> = versions
+                .iter()
+                .map(|(path, content)| (path.to_string_lossy().replace('\\', "/"), content.clone()))
+                .collect();
+            world.before_commit(&previous).await;
+        }
         let result = self.inner.commit(proposal_id).await;
         if result.is_err() {
             self.registry.unpin(commit).await;

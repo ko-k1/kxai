@@ -43,6 +43,9 @@ pub struct TaskRequest {
     pub kind: String,
     /// The agent profile the task's worker runs with.
     pub profile: Option<String>,
+    /// The model (`provider/model`) the task's workers run on when no
+    /// declared profile routes them; `None` runs the profile's model.
+    pub model: Option<String>,
     pub retry_limit: Option<u8>,
     /// Statements that must hold when the task is done.
     pub acceptance_criteria: Vec<String>,
@@ -63,6 +66,7 @@ impl TaskRequest {
             targets: targets.into_iter().map(Into::into).collect(),
             kind: kind.into(),
             profile: None,
+            model: None,
             retry_limit: None,
             acceptance_criteria: Vec::new(),
             constraints: Vec::new(),
@@ -660,6 +664,10 @@ pub fn build_task(params: TaskRequest) -> Result<Task, DaemonApplicationError> {
         created_at: chrono::Utc::now(),
         deadline: None,
         agent_profile,
+        model: params
+            .model
+            .map(|model| model.trim().to_owned())
+            .filter(|model| !model.is_empty()),
         tool_permissions: ToolPermissions::default(),
         retry_feedback: Vec::new(),
         session: None,
@@ -1033,6 +1041,7 @@ pub(crate) fn clone_for_retry(original: Task) -> Task {
         created_at: chrono::Utc::now(),
         deadline: None,
         agent_profile: original.agent_profile,
+        model: original.model,
         tool_permissions: original.tool_permissions,
         retry_feedback: Vec::new(),
         brief: original.brief,

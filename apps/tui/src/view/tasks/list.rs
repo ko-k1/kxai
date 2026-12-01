@@ -72,7 +72,7 @@ pub fn draw_task_list(f: &mut Frame, area: Rect, app: &App) {
         };
         let description = ellipsized(&description, description_width);
         let mut cells = vec![
-            Cell::from(task.id.split('-').nth(1).unwrap_or(&task.id)[..8].to_string()),
+            Cell::from(task.id_label()),
             Cell::from(task.session_label()).style(Style::default().fg(theme().muted)),
             Cell::from(description),
             Cell::from(task.kind.clone()),
@@ -185,5 +185,33 @@ mod tests {
         assert!(text.contains("implementer"), "{text}");
         assert!(rendered(&app, 140).contains("Created"));
         assert!(!rendered(&app, 80).contains("Created"));
+    }
+
+    /// F26: a task and its retry, made within a minute, share the leading
+    /// digits of their UUIDv7 ids; the list tells them apart.
+    #[test]
+    fn tasks_made_together_have_distinct_short_ids() {
+        let mut app = App::new_disconnected();
+        app.task.list.tasks = vec![
+            TaskSummary {
+                id: "task-01a23026-00ea-7dd3-941c-bb5eadb6b942".into(),
+                description: "add rem".into(),
+                state: "Failed".into(),
+                ..Default::default()
+            },
+            TaskSummary {
+                id: "task-01a23026-b6e2-7722-9ac0-dab93cd2abc9".into(),
+                description: "add rem".into(),
+                state: "Merged".into(),
+                ..Default::default()
+            },
+        ];
+        let text = rendered(&app, 140);
+        assert!(text.contains("…adb6b942"), "{text}");
+        assert!(text.contains("…3cd2abc9"), "{text}");
+        assert!(
+            !text.contains("01a23026"),
+            "the time prefix is shown:\n{text}"
+        );
     }
 }

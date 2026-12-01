@@ -757,7 +757,10 @@ answer for 10 minutes unless `--refresh` asks again. A provider that cannot
 be asked still lists the models koteli knows for it (the daemon's configured
 model, the preset's default) with the reason, which never holds a URL or a
 key. Logins are read at each request, so a new login is listed without a
-restart.
+restart. A model whose id names an embedding, speech, image, moderation, or
+reranking model (`embed`, `whisper`, `tts`, `dall-e`, `moderation`,
+`rerank`, `transcribe`) is left out, since no chat turn runs on it (I-082
+F24); `ask --model` still takes any id.
 
 ### Choosing a model
 
@@ -775,6 +778,13 @@ other way round. A client's explicit choice is also kept as the default in
 `~/.koteli/runtime/model.json` (version 1); a turn in auto mode that names no
 model and no model profile runs on it, while a named agent keeps its own
 model. An unreadable default is logged and the daemon's model answers.
+
+A coding task the turn delegates runs on the turn's model too, kept on the
+task as `model` (I-082 F21): its workers, its split steps, and its retries
+call that provider at each attempt, again with the key found then. A
+declared risk, tier, escalation, or cost profile that routes the task still
+wins. A task whose model no usable provider serves fails its attempt with
+that reason instead of running on another model.
 
 ## Validation
 

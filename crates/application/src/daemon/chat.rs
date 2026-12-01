@@ -1136,6 +1136,10 @@ impl ChatService {
                 // WHY the role and not the request: `auto` names no profile
                 // a task could run on.
                 profile: role.clone(),
+                // WHY the turn's model: a model picked on a running daemon
+                // must answer the delegated work too, not only the chat
+                // (I-082 F21).
+                model: model.clone(),
                 overlay: workspace.overlay().clone(),
                 delegated: delegated.clone(),
                 progress: progress.clone(),

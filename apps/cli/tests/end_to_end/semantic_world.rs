@@ -60,6 +60,14 @@ fn a_merged_task_is_the_recorded_cause_of_its_file() {
         entity.stdout.contains(&format!("by {id}")),
         "world entity does not name the task\n{entity}"
     );
+    // I-082 F18: the worker only appended a line, so `helper`, there before
+    // koteli, is credited to no one.
+    assert!(
+        entity
+            .stdout
+            .contains("rust:src/util.rs::helper#function v0 lines"),
+        "the task is credited with a definition it did not write\n{entity}"
+    );
     let why = scenario.cli(&["world", "why", "src/util.rs"], READ_DEADLINE);
     assert_eq!(why.code, Some(0), "{why}");
     assert!(
@@ -146,6 +154,23 @@ fn an_edit_outside_koteli_is_observed_before_the_next_task_reads_it() {
     assert!(
         outside_version < newest,
         "the outside edit was not observed before the second task's commit: {status:#}"
+    );
+    // I-082 F17: the second task's attempt read the outside edit, so it
+    // names that version, not the first task's.
+    let second = scenario.cli(&["--output", "json", "task", "list"], READ_DEADLINE);
+    let second = second.json();
+    let second = second
+        .as_array()
+        .and_then(|tasks| tasks.iter().find(|task| task["id"] != first.as_str()))
+        .unwrap_or_else(|| panic!("no second task: {second:#}"))
+        .clone();
+    let id = second["id"].as_str().expect("task id");
+    let detail = scenario.cli(&["--output", "json", "task", "status", id], READ_DEADLINE);
+    let detail = detail.json();
+    assert_eq!(
+        detail["timing"]["attempts"][0]["world_version"].as_u64(),
+        Some(outside_version),
+        "the second attempt does not name the version the outside edit made: {detail:#}"
     );
     // WHY the file entity only: `helper` itself was not edited, so its own
     // entity rightly stays the first task's.

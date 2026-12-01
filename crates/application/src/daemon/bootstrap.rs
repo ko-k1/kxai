@@ -582,6 +582,18 @@ pub async fn bootstrap_daemon_runtime(
                 ),
             ) as Arc<dyn koteli_core::memory::MemoryStore>
         });
+    // WHY one catalog: `model.list` and a turn that names `provider/model`
+    // must agree on which providers are usable and how each is called;
+    // built before the factory so a delegated task runs on its turn's model.
+    let model_catalog = Arc::new(super::ModelCatalogService::new(
+        super::DaemonProvider {
+            provider: config.llm_provider.clone(),
+            model: config.llm_model.clone(),
+            api_key: config.llm_api_key.clone(),
+            base_url: config.llm_base_url.clone(),
+        },
+        config.execution_home.clone(),
+    ));
     let behaviors = create_behavior_factory(
         backend,
         repository.clone(),
@@ -598,6 +610,7 @@ pub async fn bootstrap_daemon_runtime(
             memory: memory.clone(),
             node: (node.clone(), grants.clone()),
             world: world.clone(),
+            models: model_catalog.clone(),
         },
     );
     // WHY after the factory: the completion gate reads each task's score
@@ -745,17 +758,6 @@ pub async fn bootstrap_daemon_runtime(
     approvals.install_notices(chat.notice_board());
     // WHY only with `execution_home`: records hold earlier file contents;
     // only the real daemon writes them under the user's home.
-    // WHY one catalog: `model.list` and a turn that names `provider/model`
-    // must agree on which providers are usable and how each is called.
-    let model_catalog = Arc::new(super::ModelCatalogService::new(
-        super::DaemonProvider {
-            provider: config.llm_provider.clone(),
-            model: config.llm_model.clone(),
-            api_key: config.llm_api_key.clone(),
-            base_url: config.llm_base_url.clone(),
-        },
-        config.execution_home.clone(),
-    ));
     let chat = chat.with_models(
         model_catalog.clone(),
         config
@@ -988,6 +990,8 @@ struct WorkerServices {
         koteli_infrastructure::node_identity::NodeIdentity,
         crate::grants::GrantRegistry,
     ),
+    /// The providers a task's own `model` is called through (I-082 F21).
+    models: Arc<super::ModelCatalogService>,
 }
 
 fn create_behavior_factory(
@@ -1012,7 +1016,8 @@ fn create_behavior_factory(
     .with_prices(Arc::new(config.prices.clone()))
     .with_events(workers.events)
     .with_staging(workers.staging)
-    .with_asker(workers.asker);
+    .with_asker(workers.asker)
+    .with_models(workers.models);
     if let Some(checker) = workers.change_check {
         factory = factory.with_change_check(checker);
     }

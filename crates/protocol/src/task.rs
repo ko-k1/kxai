@@ -1959,6 +1959,20 @@ impl TaskSummary {
 
     /// The task's session for a list column: its first eight characters,
     /// or `-` for a task no session owns.
+    /// The task's short id, `…` and its last 8 characters.
+    ///
+    /// WHY the end: task ids are UUIDv7, whose leading digits are the
+    /// creation time, so tasks made within a minute (a task and its retry)
+    /// share them and their short ids read alike (I-082 F26); the end is
+    /// what `ask`'s progress lines name too.
+    pub fn id_label(&self) -> String {
+        let tail = self
+            .id
+            .get(self.id.len().saturating_sub(8)..)
+            .unwrap_or(&self.id);
+        format!("…{tail}")
+    }
+
     pub fn session_label(&self) -> String {
         self.session
             .as_deref()

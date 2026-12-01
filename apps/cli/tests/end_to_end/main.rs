@@ -345,6 +345,81 @@ fn a_named_model_answers_and_becomes_the_default() {
     assert_eq!(malformed.code, Some(2), "{malformed}");
 }
 
+/// A change asked on a model picked while the daemon runs on `mock` is
+/// made by that model's workers, not the daemon's (I-082 F21).
+#[test]
+fn a_delegated_change_runs_on_the_model_its_turn_chose() {
+    let scenario = Scenario::logged_in_on_mock(append_marker);
+
+    let run = scenario.cli(
+        &[
+            "ask",
+            "--yes",
+            "--timeout",
+            ASK_TIMEOUT_SECS,
+            "--model",
+            "stub/stub-large",
+            "TARGETS: src/util.rs",
+        ],
+        ASK_DEADLINE,
+    );
+
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert!(
+        !run.stdout.contains("[mock response to:"),
+        "the daemon's own model made the change\n{run}"
+    );
+    assert_eq!(only_task(&scenario)["state"], "Merged", "{run}");
+    assert!(
+        scenario
+            .model
+            .models_asked()
+            .iter()
+            .any(|model| model == "stub-large"),
+        "the task's worker never called the chosen model\n{run}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(scenario.project().join("src/util.rs")).unwrap(),
+        format!("{UTIL_RS}{MARKER}"),
+        "the chosen model's edit is not on disk"
+    );
+}
+
+/// A routed change the user does not allow fails the command and says how
+/// to allow it, not "destructive" and not to add acceptance criteria
+/// (I-082 F19, F20).
+#[test]
+fn a_refused_delegation_fails_and_says_how_to_allow_it() {
+    let scenario = Scenario::start(append_marker);
+
+    let run = scenario.cli(
+        &[
+            "ask",
+            "--timeout",
+            ASK_TIMEOUT_SECS,
+            "Add a comment to src/util.rs",
+        ],
+        ASK_DEADLINE,
+    );
+
+    assert_eq!(run.code, Some(5), "{run}");
+    assert!(run.stdout.contains("you did not allow it"), "{run}");
+    assert!(run.stderr.contains("--yes"), "{run}");
+    let all = format!("{}{}", run.stdout, run.stderr);
+    assert!(!all.contains("destructive"), "{run}");
+    assert!(!all.contains("acceptance criteria"), "{run}");
+    assert_eq!(
+        std::fs::read_to_string(scenario.project().join("src/util.rs")).unwrap(),
+        UTIL_RS,
+        "a refused delegation changed the file"
+    );
+}
+
 #[test]
 fn a_question_is_answered_by_the_configured_model() {
     let scenario = Scenario::start(append_marker);

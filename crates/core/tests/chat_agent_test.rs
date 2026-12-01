@@ -164,8 +164,8 @@ impl ChatBackend for AskAgentOrderingBackend {
                 assert_eq!(messages[1].tool_calls[0].id, "call_destroy");
                 assert_eq!(messages[2].role, ChatRole::Tool);
                 assert_eq!(messages[2].tool_call_id.as_deref(), Some("call_destroy"));
-                assert!(messages[2].content.contains("error: destructive tool"));
-                assert!(messages[2].content.contains("was not executed"));
+                assert!(messages[2].content.contains("error: destroy was not run"));
+                assert!(messages[2].content.contains("was not run"));
                 assert!(
                     messages[2]
                         .content

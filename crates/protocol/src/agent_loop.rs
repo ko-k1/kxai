@@ -18,6 +18,11 @@ use crate::chat::{ChatFailure, ChatMessage, ChatRetryStatus};
 /// follows agent turns tells them apart from plain completions by this tag.
 pub const CHAT_AGENT_PURPOSE: &str = "chat_agent";
 
+/// The start of the id of a tool call a routed turn made without a model
+/// (`[router] mode = "decide"`, I-066): that turn's reply is the tool's
+/// result, so a client need not show a failed result twice (I-082 F22).
+pub const ROUTED_CALL_ID_PREFIX: &str = "routed-";
+
 /// How a client answered a daemon-held confirmation request.
 ///
 /// Mirrors `koteli_core::chat::ConfirmationAction`; the daemon translates back

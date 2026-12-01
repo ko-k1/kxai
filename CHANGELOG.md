@@ -2106,6 +2106,35 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A delegated change runs on the model you picked** (I-082 F21): a coding task delegated from a
+  turn on `ask --model` or `/model` ran on the model the daemon started with (`mock` on a fresh
+  install) until a restart, so it failed with no file written. Its workers, split steps, and
+  retries now run on the turn's model, kept on the task record as an optional `model`; a declared
+  risk, tier, escalation, or cost profile still routes it, and a model no provider serves fails
+  the attempt with that reason. Older task records read as before.
+- **TUI task ids tell tasks apart** (I-082 F26): the task list showed the first 8 digits of each
+  UUIDv7 id, its creation time, so a task and its retry read alike (`01a23026` twice); it shows
+  `…` and the last 8, as `ask`'s progress lines do.
+- **A steer survives a rejected attempt** (I-082 F25): `agent steer <id> ask "…"` reached the
+  running worker, but when its change then failed validation the retry started without it, so the
+  merged change lacked what the human asked; the retry's feedback now carries it.
+- **`models` offers only chat models** (I-082 F24): embedding, speech, image, moderation, and
+  reranking models a provider lists (LM Studio's `text-embedding-…`) are left out of `koteli-cli
+  models`, the TUI `/models`, and the GUI's `/model`.
+- **A stopped delegation says why** (I-082 F19, F20, F22): a delegation you did not allow is no
+  longer called `destructive tool blocked by user`; `ask` exits 5 naming `--yes` instead of 0, and
+  the reply says you did not allow it. A failed or cancelled routed task replies with its report
+  instead of "did not run" and advice to add acceptance criteria, which is now given only when the
+  refusal asked for them; the report is printed once, the stream showing its first line (a delegation the model made itself
+  still shows its whole report).
+- **The world credits only what a commit changed** (I-082 F18): the first koteli commit of a file
+  named its task or chat turn as the maker of every definition in it (`helper v1 by task-…` for a
+  task that only added `sub`); definitions already there now read `v0`, credited to no one.
+- **An attempt names the world version it read** (I-082 F17): after an edit made outside koteli,
+  `task status` said `read at world v1` though the worker read the outside edit's v2, and the
+  change was proposed against v1; both now use the version the worker read.
+- **Every command has help** (I-082 F23): `task list`, `status`, `cancel`, `retry` and `agent list`,
+  `inspect`, `kill` say what they do in `--help`; a test now holds every visible command to it.
 - **A status says what happened** (I-082 S4): the CLI, TUI, and GUI show a task's `Claims` check as
   `recorded (1 proven, 1 unchecked): …` instead of `passed`, since it judges nothing, and a merged
   attempt as `applied to the working tree` instead of `committed`, since a merge makes no git

@@ -226,7 +226,10 @@ graph (ADR-0007), the repository's commit log, and the
    Future). Each keeps its **block**: line span and the content hash of those
    lines, provenance `syntactic index`. An entity's version is the world
    version at which its block's hash last changed; `entities.json` (rewritten
-   durably) keeps `{id, version, hash}` so versions survive restarts.
+   durably) keeps `{id, version, hash}` so versions survive restarts. A file
+   the world does not track yet is read just before koteli first commits it,
+   and its definitions enter at version 0 (before koteli, no maker), so that
+   commit takes only the definitions it changed (I-082 F18).
 3. **Evidence.** `evidence.jsonl`, one line each: `{id, kind: check | review
    | commit, outcome: passed | failed | skipped, statement, provenance
    (system | model:<role>), task, world_version, about: [entity ids]}`,

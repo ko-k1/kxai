@@ -1010,6 +1010,7 @@ mod tests {
             created_at: Utc::now(),
             deadline: None,
             agent_profile: None,
+            model: None,
             tool_permissions: ToolPermissions::default(),
             retry_feedback: vec![],
             brief: Default::default(),
@@ -1675,6 +1676,67 @@ mod tests {
             Some(7)
         );
         assert_eq!(*workflow.world_versions.lock().unwrap(), [Some(7)]);
+        stop_runtime(&api, handle).await;
+    }
+
+    /// A clock the factory moves while it creates the behavior, as its
+    /// observation of an edit made outside koteli does.
+    struct ObservingFactory(Arc<std::sync::atomic::AtomicU64>);
+
+    struct SharedClock(Arc<std::sync::atomic::AtomicU64>);
+
+    impl crate::world::WorldClock for SharedClock {
+        fn version(&self) -> u64 {
+            self.0.load(Ordering::SeqCst)
+        }
+    }
+
+    #[async_trait]
+    impl BehaviorFactory for ObservingFactory {
+        async fn create_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            ImmediateFactory.create_behavior(task, agent_id).await
+        }
+    }
+
+    /// F17: an outside edit observed as the attempt starts made a new world
+    /// version, which the worker read; the attempt names that one and
+    /// proposes with it, not the version before it.
+    #[tokio::test]
+    async fn an_attempt_names_the_world_version_its_behavior_observed() {
+        let workflow = Arc::new(ScriptedWorkflow::with_results(vec![Ok(
+            WorkflowResult::Committed {
+                commit: CommitId::new(),
+                checks: Vec::new(),
+                rebased: Vec::new(),
+            },
+        )]));
+        let version = Arc::new(std::sync::atomic::AtomicU64::new(1));
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            workflow.clone(),
+            Arc::new(ObservingFactory(version.clone())),
+        )
+        .with_world_clock(Arc::new(SharedClock(version)));
+        let api = runtime.handle();
+        let task = task();
+        let task_id = task.id;
+        let handle = tokio::spawn(async move { runtime.run().await });
+
+        api.submit_task(task).await.unwrap();
+        wait_for_state(&api, task_id, TaskState::Merged).await;
+
+        let snapshot = api.snapshot().await.unwrap();
+        assert_eq!(
+            snapshot.timing(task_id).unwrap().attempts[0].world_version,
+            Some(2)
+        );
+        assert_eq!(*workflow.world_versions.lock().unwrap(), [Some(2)]);
         stop_runtime(&api, handle).await;
     }
 
@@ -5303,6 +5365,90 @@ mod tests {
                 delay: self.0,
             }))
         }
+    }
+
+    /// A slow behavior that keeps each attempt's retry feedback.
+    struct FeedbackFactory(Arc<StdMutex<Vec<Vec<String>>>>);
+
+    #[async_trait]
+    impl BehaviorFactory for FeedbackFactory {
+        async fn create_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            self.0.lock().unwrap().push(task.retry_feedback.clone());
+            Ok(Box::new(SlowCompletingBehavior {
+                task_id: task.id,
+                agent_id,
+                delay: Duration::from_millis(400),
+            }))
+        }
+    }
+
+    /// F25: what the human asked a rejected attempt reaches its retry, in
+    /// the one feedback entry that attempt adds.
+    #[tokio::test]
+    async fn a_steer_to_a_rejected_attempt_reaches_its_retry() {
+        let workflow = Arc::new(ScriptedWorkflow::with_results(vec![
+            Ok(WorkflowResult::ValidationFailed {
+                results: vec![ValidationResult {
+                    check_name: "Lint".into(),
+                    status: ValidationStatus::Failed,
+                    is_hard: false,
+                    message: Some("manual checked division".into()),
+                    run: None,
+                }],
+                is_fatal: false,
+                raised_risk: None,
+            }),
+            Ok(WorkflowResult::Committed {
+                commit: CommitId::new(),
+                checks: Vec::new(),
+                rebased: Vec::new(),
+            }),
+        ]));
+        let seen = Arc::new(StdMutex::new(Vec::new()));
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            workflow,
+            Arc::new(FeedbackFactory(seen.clone())),
+        );
+        let api = runtime.handle();
+        let task = task();
+        let task_id = task.id;
+        let handle = tokio::spawn(async move { runtime.run().await });
+        api.submit_task(task).await.unwrap();
+
+        let agent = loop {
+            let snapshot = api.snapshot().await.unwrap();
+            if let Some((agent, _)) = snapshot
+                .running_agents()
+                .iter()
+                .find(|(_, running)| **running == task_id)
+            {
+                break *agent;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        api.send_to_agent(
+            agent,
+            Message::Steer(koteli_shared::message::AgentSteer::Ask {
+                text: "add a STEERED doc comment".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        wait_for_state(&api, task_id, TaskState::Merged).await;
+
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 2, "one retry: {seen:?}");
+        assert_eq!(seen[1].len(), 1, "one entry per rejected attempt");
+        let feedback = &seen[1][0];
+        assert!(feedback.contains("manual checked division"), "{feedback}");
+        assert!(feedback.contains("add a STEERED doc comment"), "{feedback}");
+        stop_runtime(&api, handle).await;
     }
 
     fn slow_runtime(delay: Duration) -> (Arc<EventBus>, Runtime) {

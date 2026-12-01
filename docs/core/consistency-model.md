@@ -745,7 +745,9 @@ Builds on the [Semantic World core](../semantic/semantic-world.md#what-exists-to
 The runtime records the world version current when each attempt starts
 (`AttemptTiming.world_version`, from the world service's in-memory
 `WorldClock`, loaded from `world.jsonl` at start) and passes it with the
-attempt's proposal. A merge of a moved file names both versions in its
+attempt's proposal. It is read again once the worker is built, after the
+factory observed edits made outside koteli to the task's files, so an
+attempt names the version holding the outside edit it read (I-082 F17). A merge of a moved file names both versions in its
 `rebased` check: `(read at world v1, merged onto v2)` (only the current one
 for an attempt without a version, nothing without a world), and the check
 is kept as evidence. `TaskAttempt.world_version` carries it on the wire, and

@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-082 S5: the real-model path, live on LM Studio
+
+#### T-350: I-082 S5 — what the live LM Studio run found, fixed
+- **Status**: ✅ done | **Priority**: high | **Area**: shared (`Task.model`), application (factory model routing, model catalog wiring, world baselines, routed reply), core (attempt world version, `before_commit`, steer into retry feedback, `NOT_ALLOWED`), infrastructure (chat-model filter), protocol (`id_label`, `ROUTED_CALL_ID_PREFIX`), cli (`ask` refusal exit and stream, help), tui (task ids), docs
+- **Desc**: the live run's findings F17–F26: a delegated task runs on its turn's model (F21, an optional task record field, approved by the user); an attempt names the world version its worker read (F17); a file's first commit is credited only with what it changed (F18); a stopped delegation says why, once, and a refusal exits 5 (F19, F20, F22); every command has help (F23); model lists leave out non-chat models (F24); a steer reaches the retry of a rejected attempt (F25); the TUI's short task ids tell tasks apart (F26).
+- **Acceptance passed** (2026-12-01): unit tests for each and linked tests `a_delegated_change_runs_on_the_model_its_turn_chose`, `a_refused_delegation_fails_and_says_how_to_allow_it`, and new assertions in `an_edit_outside_koteli_is_observed_before_the_next_task_reads_it` and `a_merged_task_is_the_recorded_cause_of_its_file`, each seen failing under sabotage; the gate's tests. Live on LM Studio (qwen3.6-35b) from fresh binaries: a change on `ask --model` with the daemon on `mock` merged VERIFIED in 59 s without a restart; `read at world v2` after an outside edit; `helper v0`; a refusal exit 5; steer into a retried attempt kept; cancel, retry, resume with and without a checkpoint; the TUI's approval, deny, merge, `/models`, task detail (pty, pyte). UNVERIFIED: the GUI (compiled, not run on Linux).
+
 ### I-082 S5a: routed changes reach the pipeline
 
 #### T-349: I-082 S5a — `decide` by default, a narrowed validation run told

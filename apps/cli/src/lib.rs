@@ -202,6 +202,27 @@ mod tests {
         }
     }
 
+    /// Every visible command says what it does in `--help` (I-082 F11,
+    /// F23): a bare name gave the user nothing to choose by.
+    #[test]
+    fn every_visible_command_has_a_description() {
+        fn undescribed(command: &clap::Command, path: &str, missing: &mut Vec<String>) {
+            for sub in command.get_subcommands().filter(|sub| !sub.is_hide_set()) {
+                let name = format!("{path} {}", sub.get_name());
+                if sub.get_name() != "help" && sub.get_about().is_none() {
+                    missing.push(name.clone());
+                }
+                undescribed(sub, &name, missing);
+            }
+        }
+        let mut missing = Vec::new();
+        undescribed(&Cli::command(), "koteli-cli", &mut missing);
+        assert!(
+            missing.is_empty(),
+            "commands without a description: {missing:#?}"
+        );
+    }
+
     #[test]
     fn root_parser_keeps_documented_command_surface() {
         let command = Cli::command();

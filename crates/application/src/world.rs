@@ -55,6 +55,9 @@ pub struct WorldService {
     advancing: Arc<Mutex<()>>,
     /// The newest version, read without the store (I-056 S3).
     current: Arc<std::sync::atomic::AtomicU64>,
+    /// The definitions each file the world did not track held just before
+    /// a commit wrote it, taken by that commit's advance (I-082 F18).
+    baselines: Arc<std::sync::Mutex<std::collections::HashMap<String, Vec<FoundEntity>>>>,
 }
 
 impl WorldService {
@@ -69,6 +72,7 @@ impl WorldService {
             repository,
             advancing: Arc::new(Mutex::new(())),
             current: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            baselines: Arc::default(),
         }
     }
 
@@ -113,6 +117,7 @@ impl WorldService {
             .await?
             .map_or(1, |last| last.world_version + 1);
         let mut table = self.store.entities().await?;
+        self.seed_baselines(&mut table, &files);
         let before = table.clone();
         let mut blocks = std::collections::BTreeMap::new();
         let mut changed = Vec::new();
@@ -178,6 +183,44 @@ impl WorldService {
         let items = std::iter::once(item).chain(checked).collect();
         if let Err(error) = self.evidence.record_evidence(items, Vec::new()).await {
             warn!(world_version = version.world_version, %error, "a change's evidence was not recorded");
+        }
+    }
+
+    /// Put into `table`, at version 0 (before koteli), the definitions each
+    /// of `files` the world does not track held before its commit, so the
+    /// commit takes only the definitions it changed.
+    ///
+    /// WHY version 0 and no maker: the content was there before koteli saw
+    /// it; crediting it to the first commit that touched its file named a
+    /// task or chat turn as the author of code it never wrote (F18).
+    fn seed_baselines(&self, table: &mut EntityTable, files: &[CommittedFile]) {
+        let mut baselines = match self.baselines.lock() {
+            Ok(baselines) => baselines,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        for file in files {
+            let Some(found) = baselines.remove(&file.path) else {
+                continue;
+            };
+            if table
+                .entities
+                .values()
+                .any(|entity| entity.path == file.path)
+            {
+                continue;
+            }
+            for entity in found {
+                table.entities.insert(
+                    entity.id,
+                    koteli_core::world::EntityRecord {
+                        kind: entity.kind,
+                        path: file.path.clone(),
+                        span: entity.span,
+                        hash: entity.hash,
+                        version: 0,
+                    },
+                );
+            }
         }
     }
 
@@ -1122,6 +1165,36 @@ impl WorldObserver for WorldService {
         if let Err(error) = self.advance_checked(commit, files, session, checks).await {
             warn!(%error, "the world did not advance for a commit");
         }
+    }
+
+    async fn before_commit(&self, previous: &[(String, Option<Arc<[u8]>>)]) {
+        // WHY the table read: only a file the world does not track yet needs
+        // its earlier definitions; a tracked one has them as entities.
+        let tracked: std::collections::HashSet<String> = match self.store.entities().await {
+            Ok(table) => table
+                .entities
+                .into_values()
+                .map(|entity| entity.path)
+                .collect(),
+            Err(error) => {
+                warn!(%error, "the world could not read its entities before a commit");
+                return;
+            }
+        };
+        let found: Vec<(String, Vec<FoundEntity>)> = previous
+            .iter()
+            .filter(|(path, _)| !tracked.contains(path))
+            .filter_map(|(path, content)| {
+                content
+                    .as_ref()
+                    .map(|content| (path.clone(), entities_and_blocks(path, content).0))
+            })
+            .collect();
+        let mut baselines = match self.baselines.lock() {
+            Ok(baselines) => baselines,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        baselines.extend(found);
     }
 }
 

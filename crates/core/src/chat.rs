@@ -15,6 +15,10 @@ use crate::tool::{
 };
 use crate::tool_loop::{ToolDecision, ToolLoopConfig, ToolLoopObserver, run_tool_loop};
 
+/// What a tool the user refused to allow returns, after its name; the
+/// routed turn's reply recognises a refusal by it.
+pub const NOT_ALLOWED: &str = "the user did not allow it";
+
 pub const CHAT_EVENT_CHANNEL_CAPACITY: usize = 256;
 pub const CHAT_STREAM_CHANNEL_CAPACITY: usize = 64;
 
@@ -915,14 +919,16 @@ impl ToolLoopObserver for ChatLoopObserver {
             Ok(ConfirmationAction::AllowDir) => ToolDecision::Execute,
             Ok(ConfirmationAction::AskAgent(message)) => ToolDecision::AddUserMessage {
                 result: ToolResult::Error(format!(
-                    "destructive tool '{}' was not executed; user asked agent: {}",
+                    "{} was not run; the user asked the agent: {}",
                     call.name, message
                 )),
                 message,
             },
-            Ok(ConfirmationAction::Deny) | Err(_) => {
-                ToolDecision::Skip(ToolResult::Error("destructive tool blocked by user".into()))
-            }
+            // WHY no "destructive": a delegation asks too, and is not one
+            // (I-082 F19).
+            Ok(ConfirmationAction::Deny) | Err(_) => ToolDecision::Skip(ToolResult::Error(
+                format!("{} was not run: {NOT_ALLOWED}", call.name),
+            )),
         }
     }
 

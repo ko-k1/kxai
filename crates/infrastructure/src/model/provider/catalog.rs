@@ -127,12 +127,32 @@ pub async fn list_models(request: &ModelListRequest) -> Result<Vec<String>, Mode
                 .unwrap_or(model.name)
         }))
         .map(|id| id.trim().to_owned())
-        .filter(|id| !id.is_empty())
+        .filter(|id| !id.is_empty() && answers_chat(id))
         .collect();
     ids.sort();
     ids.dedup();
     ids.truncate(MAX_MODELS_PER_PROVIDER);
     Ok(ids)
+}
+
+/// Whether `id` names a model a chat turn can run on, by its name: an
+/// OpenAI-compatible list says nothing of what a model does.
+///
+/// WHY: LM Studio and OpenAI list embedding, speech, image, and moderation
+/// models beside chat ones; offered for a turn, one fails every call
+/// (I-082 F24).
+fn answers_chat(id: &str) -> bool {
+    const NOT_CHAT: [&str; 7] = [
+        "embed",
+        "whisper",
+        "tts",
+        "dall-e",
+        "moderation",
+        "rerank",
+        "transcribe",
+    ];
+    let id = id.to_ascii_lowercase();
+    !NOT_CHAT.iter().any(|kind| id.contains(kind))
 }
 
 /// The two list shapes: `{"data":[{"id"}]}` (OpenAI-compatible, Anthropic)
@@ -179,6 +199,21 @@ mod tests {
         assert_eq!(
             list_models(&request("groq", url)).await.unwrap(),
             vec!["a".to_string(), "b".to_string()]
+        );
+    }
+
+    /// F24: a model no chat turn can run on is not offered.
+    #[tokio::test]
+    async fn embedding_and_other_non_chat_models_are_left_out() {
+        let (url, _) = spawn_status_server(vec![MockResponse::new(
+            200,
+            "Content-Type: application/json\r\n",
+            r#"{"object":"list","data":[{"id":"qwen3.6-35b"},{"id":"text-embedding-nomic-embed-text-v1.5"},{"id":"whisper-1"},{"id":"tts-1"},{"id":"gpt-4o"},{"id":"omni-moderation-latest"}]}"#,
+        )])
+        .await;
+        assert_eq!(
+            list_models(&request("lm-studio", url)).await.unwrap(),
+            vec!["gpt-4o".to_string(), "qwen3.6-35b".to_string()]
         );
     }
 

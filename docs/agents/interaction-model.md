@@ -333,10 +333,12 @@ task summaries — and `error` when the turn failed). The turn runs with
 `--agent` (default: the daemon's `default_agent`, `auto` unless set;
 `--profile` is its older name, still accepted). In auto mode the daemon
 delegates a change and answers anything else; a named profile must grant
-write and bash for the turn to delegate. The seeded `build` profile names a hosted provider, so a fresh
-install needs that provider's key, or `provider = "mock"` in
-`~/.koteli/agents.toml`, before `ask` answers. Without `--yes` every confirmation, delegation included, is
-denied and listed. With `--interactive` (not with `--yes`, nor a prompt read
+write and bash for the turn to delegate. The seeded `build` profile names no provider, so a fresh
+install answers on the daemon's model (`mock` until you pick one, I-082 S2). Without `--yes` every
+confirmation, delegation included, is denied and listed; a denied delegation fails the command
+(exit 5, naming `--yes`), since the change asked for was not made, and its reply says so rather
+than asking for acceptance criteria (I-082 F20). A routed delegation's failed report is the reply, and the
+stream shows its first line. With `--interactive` (not with `--yes`, nor a prompt read
 from stdin) each prompt is asked on the terminal instead, as the typed
 `Prompt`: a tool with y/N or a message for the agent, the merge gate with
 y/N, a worker's question with a text answer (Enter alone declines it);

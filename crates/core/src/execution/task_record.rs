@@ -264,6 +264,7 @@ pub(crate) mod tests {
             created_at: Utc::now(),
             deadline: None,
             agent_profile: None,
+            model: None,
             tool_permissions: Default::default(),
             retry_feedback: Vec::new(),
             brief: Default::default(),
@@ -483,6 +484,23 @@ pub(crate) mod tests {
         assert_eq!(record.task.session.as_deref(), Some("conversation-1"));
         assert_eq!(record.saved_at.to_rfc3339(), "2026-11-03T00:00:05+00:00");
         assert_eq!(record.plan, None, "a record from before plans has none");
+    }
+
+    /// F21: a task's `model` is kept across a save, and a record from
+    /// before it decodes with none, which runs the profile's model.
+    #[test]
+    fn a_task_model_round_trips_and_an_older_record_has_none() {
+        let old = TaskRecord::decode(V1_FIXTURE.as_bytes()).unwrap();
+        assert_eq!(old.task.model, None);
+
+        let mut task = old.task.clone();
+        task.model = Some("lm-studio/qwen".into());
+        let encoded = TaskRecord::new(task).encode().unwrap();
+        let decoded = TaskRecord::decode(&encoded).unwrap();
+        assert_eq!(decoded.task.model.as_deref(), Some("lm-studio/qwen"));
+
+        let unset = String::from_utf8(TaskRecord::new(old.task).encode().unwrap()).unwrap();
+        assert!(!unset.contains("\"model\""), "no model, no field: {unset}");
     }
 
     /// A version 1 record with the plan I-021 added. WHY pinned: older
