@@ -47,6 +47,40 @@ impl PendingConfirmation {
 const OBSERVATION_SUPPRESS_WINDOW: Duration = Duration::from_secs(4);
 
 impl ChatModel {
+    /// Close the open approval prompt, folding its wait out of its call's
+    /// running time.
+    pub(crate) fn take_confirmation(&mut self) -> Option<PendingConfirmation> {
+        let prompt = self.pending_confirmation.take()?;
+        self.set_waiting(&prompt.id, false);
+        Some(prompt)
+    }
+
+    /// Start or stop the wait on the user for the running call `id`; a
+    /// prompt with no running call (a completion gate) changes nothing.
+    pub(crate) fn set_waiting(&mut self, id: &str, waiting: bool) {
+        let running = self
+            .entries
+            .iter_mut()
+            .rev()
+            .find_map(|entry| match &mut entry.action {
+                Some(ToolActionState::Running {
+                    id: action_id,
+                    waited,
+                    waiting_since,
+                    ..
+                }) if action_id == id => Some((waited, waiting_since)),
+                _ => None,
+            });
+        let Some((waited, waiting_since)) = running else {
+            return;
+        };
+        match (waiting, waiting_since.take()) {
+            (true, since) => *waiting_since = Some(since.unwrap_or_else(Instant::now)),
+            (false, Some(since)) => *waited += since.elapsed(),
+            (false, None) => {}
+        }
+    }
+
     #[cfg(test)]
     pub fn send(&mut self, input: String) {
         self.send_prepared(PreparedChatTurn::text(input));
@@ -880,6 +914,7 @@ impl ChatModel {
                     // WHY straight to the text box: a question wants an
                     // answer, not an allow (ADR-0015 Decision 6).
                     prompt.ask_mode = prompt.is_question();
+                    self.set_waiting(&prompt.id, true);
                     self.pending_confirmation = Some(prompt);
                 }
                 // Settled above: the notice and the closed prompt are all it does.
@@ -1001,12 +1036,14 @@ impl ChatModel {
         let Some(ToolActionState::Running {
             started_at,
             expanded,
+            waited,
+            waiting_since,
             ..
         }) = &entry.action
         else {
             return false;
         };
-        let duration = started_at.elapsed();
+        let duration = super::entry::running_elapsed(*started_at, *waited, *waiting_since);
         entry.action = Some(ToolActionState::Finished {
             duration: Some(duration),
             succeeded,
@@ -1127,6 +1164,59 @@ fn prompt_resolved_notice(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// F15: a call's running time leaves out the time its approval prompt
+    /// waited on the user, and the composer and heading say it waits.
+    #[test]
+    fn an_approval_wait_is_left_out_of_the_calls_running_time() {
+        use std::time::{Duration, Instant};
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let mut action = ToolActionState::running("call-1".into());
+        if let ToolActionState::Running { started_at, .. } = &mut action {
+            *started_at = Instant::now() - Duration::from_secs(10);
+        }
+        chat.entries.push(ChatEntry {
+            kind: ChatEntryKind::ToolCall,
+            text: r#"[run_coding_task] {"description":"add sub"}"#.into(),
+            action: Some(action),
+        });
+        let (response_tx, _rx) = tokio::sync::oneshot::channel();
+        chat.set_waiting("call-1", true);
+        chat.pending_confirmation = Some(PendingConfirmation {
+            id: "call-1".into(),
+            details: String::new(),
+            name: "run_coding_task".into(),
+            response_tx,
+            selection: 0,
+            ask_text: String::new(),
+            ask_mode: false,
+        });
+        // Six seconds of the ten went to the prompt.
+        let Some(ToolActionState::Running { waiting_since, .. }) = &mut chat.entries[0].action
+        else {
+            panic!("expected a running call");
+        };
+        *waiting_since = Some(Instant::now() - Duration::from_secs(6));
+
+        let prompt = chat.take_confirmation().unwrap();
+
+        assert_eq!(prompt.id, "call-1");
+        let Some(ToolActionState::Running {
+            started_at,
+            waited,
+            waiting_since,
+            ..
+        }) = &chat.entries[0].action
+        else {
+            panic!("expected a running call");
+        };
+        assert_eq!(*waiting_since, None);
+        let ran = super::super::entry::running_elapsed(*started_at, *waited, None);
+        assert!(
+            (Duration::from_millis(3_900)..Duration::from_millis(4_500)).contains(&ran),
+            "ran {ran:?}, waited {waited:?}"
+        );
+    }
     use async_trait::async_trait;
     use koteli_core::chat::ChatBackend;
     use koteli_core::chat::ChatResponse;

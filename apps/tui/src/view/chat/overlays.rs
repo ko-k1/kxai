@@ -121,9 +121,14 @@ fn chat_input_lines(
         .unwrap_or("⠸⠉");
     let spinner_len = spinner.chars().count();
     if chat.input.is_empty() {
-        let status = chat
-            .retry_status_text()
-            .unwrap_or_else(|| "Thinking…".into());
+        // WHY: a turn held by the user's approval is not thinking (I-082
+        // F15).
+        let status = if chat.pending_confirmation.is_some() {
+            "Waiting for your answer".to_owned()
+        } else {
+            chat.retry_status_text()
+                .unwrap_or_else(|| "Thinking…".into())
+        };
         let run_len = spinner_len + 1 + status.chars().count();
         let mut spans = thinking_wave_spans(spinner, thinking_wave_phase, 0, run_len);
         spans.push(Span::raw(" "));
@@ -1950,6 +1955,36 @@ pub(super) fn render_transcript_mode_bar(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// F15: while an approval prompt holds the turn the composer says it
+    /// waits, not that the agent thinks.
+    #[test]
+    fn the_composer_waits_while_an_approval_is_open() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.agent_busy = true;
+        let text = |chat: &ChatModel| {
+            chat_input_lines(chat, 0.0, 60)
+                .iter()
+                .flat_map(|line| line.spans.iter().map(|span| span.content.to_string()))
+                .collect::<String>()
+        };
+        assert!(text(&chat).contains("Thinking…"));
+
+        let (response_tx, _rx) = tokio::sync::oneshot::channel();
+        chat.pending_confirmation = Some(crate::model::chat::PendingConfirmation {
+            id: "call-1".into(),
+            details: String::new(),
+            name: "run_coding_task".into(),
+            response_tx,
+            selection: 0,
+            ask_text: String::new(),
+            ask_mode: false,
+        });
+
+        let waiting = text(&chat);
+        assert!(waiting.contains("Waiting for your answer"), "{waiting}");
+        assert!(!waiting.contains("Thinking"), "{waiting}");
+    }
 
     /// The help pane rendered at `width` x `height`, scrolled to `scroll`,
     /// as rows of text.

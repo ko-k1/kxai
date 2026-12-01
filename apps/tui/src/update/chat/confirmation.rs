@@ -33,7 +33,7 @@ pub(super) fn handle_confirmation_key(
         match key.code {
             // A question has no buttons to go back to: Esc declines it.
             KeyCode::Esc if question => {
-                let pc = chat.pending_confirmation.take().unwrap();
+                let pc = chat.take_confirmation().unwrap();
                 let _ = pc.response_tx.send(ConfirmationAction::Deny);
                 false
             }
@@ -44,12 +44,12 @@ pub(super) fn handle_confirmation_key(
             // WHY a blank answer declines: as `koteli-cli` does, so an
             // accidental Enter never sends the worker an empty answer.
             KeyCode::Enter if question && pc.ask_text.trim().is_empty() => {
-                let pc = chat.pending_confirmation.take().unwrap();
+                let pc = chat.take_confirmation().unwrap();
                 let _ = pc.response_tx.send(ConfirmationAction::Deny);
                 false
             }
             KeyCode::Enter => {
-                let pc = chat.pending_confirmation.take().unwrap();
+                let pc = chat.take_confirmation().unwrap();
                 let _ = pc
                     .response_tx
                     .send(ConfirmationAction::AskAgent(pc.ask_text));
@@ -68,12 +68,12 @@ pub(super) fn handle_confirmation_key(
     } else {
         match key.code {
             KeyCode::Esc => {
-                let pc = chat.pending_confirmation.take().unwrap();
+                let pc = chat.take_confirmation().unwrap();
                 let _ = pc.response_tx.send(ConfirmationAction::Deny);
                 false
             }
             KeyCode::Enter => {
-                let mut pc = chat.pending_confirmation.take().unwrap();
+                let mut pc = chat.take_confirmation().unwrap();
                 match pc.selection {
                     0 => {
                         let _ = pc.response_tx.send(ConfirmationAction::AllowOnce);
@@ -88,6 +88,8 @@ pub(super) fn handle_confirmation_key(
                     }
                     3 => {
                         pc.ask_mode = true;
+                        // WHY: still the same prompt, so still a wait.
+                        chat.set_waiting(&pc.id, true);
                         chat.pending_confirmation = Some(pc);
                         return false;
                     }

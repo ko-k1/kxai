@@ -3412,6 +3412,8 @@ mod tests {
                     total_lines: 0,
                     expanded: false,
                     interactive: false,
+                    waited: std::time::Duration::ZERO,
+                    waiting_since: None,
                 }),
             },
             ChatEntry {
@@ -3452,6 +3454,8 @@ mod tests {
             total_lines: 0,
             expanded: false,
             interactive: false,
+            waited: std::time::Duration::ZERO,
+            waiting_since: None,
         };
         let write_args = serde_json::json!({
             "path": "src/action.rs",

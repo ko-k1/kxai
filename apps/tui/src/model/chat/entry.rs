@@ -23,6 +23,10 @@ pub(crate) enum ToolActionState {
         /// The call is an interactive `bash` waiting for the user to type a
         /// line into its terminal.
         interactive: bool,
+        /// Time spent on the user's approval prompts that have closed.
+        waited: Duration,
+        /// When the open approval prompt for this call appeared.
+        waiting_since: Option<Instant>,
     },
     Finished {
         duration: Option<Duration>,
@@ -42,6 +46,8 @@ impl ToolActionState {
             total_lines: 0,
             expanded: false,
             interactive: false,
+            waited: Duration::ZERO,
+            waiting_since: None,
         }
     }
 
@@ -57,6 +63,17 @@ impl ToolActionState {
         }
         action
     }
+}
+
+/// How long a call started at `started_at` has run, leaving out the time
+/// it waited on the user's approval (I-082 F15).
+pub(crate) fn running_elapsed(
+    started_at: Instant,
+    waited: Duration,
+    waiting_since: Option<Instant>,
+) -> Duration {
+    let waiting = waiting_since.map_or(Duration::ZERO, |since| since.elapsed());
+    started_at.elapsed().saturating_sub(waited + waiting)
 }
 
 /// File mutations keep their diff open once finished; other tools collapse to

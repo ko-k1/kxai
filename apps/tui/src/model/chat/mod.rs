@@ -19,7 +19,9 @@ mod workspace;
 pub use self::agent::AgentType;
 pub use self::editing::HistorySearch;
 pub use self::entry::{ChatEntry, ChatEntryKind};
-pub(crate) use self::entry::{ToolActionState, duration_to_millis, tool_expanded_by_default};
+pub(crate) use self::entry::{
+    ToolActionState, duration_to_millis, running_elapsed, tool_expanded_by_default,
+};
 pub use self::events::PendingConfirmation;
 #[cfg(test)]
 pub(crate) use self::in_process::InProcessTurns;
@@ -1228,6 +1230,8 @@ mod tests {
                 total_lines: 3,
                 expanded: false,
                 interactive: false,
+                waited: std::time::Duration::ZERO,
+                waiting_since: None,
             }),
         };
 

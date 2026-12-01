@@ -564,6 +564,10 @@ pub(super) fn tool_body_inset(avail: usize) -> (usize, usize) {
     }
 }
 
+/// What a call's heading and the composer say while the user's approval
+/// holds the turn.
+pub(crate) const WAITING_LABEL: &str = "waiting for your answer";
+
 /// The heading: icon, title, and duration on the left, `status` (such as
 /// `3 matches`) ending where the body ends; it takes a row of its own when
 /// both do not fit on one.
@@ -574,14 +578,30 @@ fn render_tool_heading(
     avail: usize,
 ) -> Vec<Line<'static>> {
     let (label, color, elapsed) = match action {
+        // WHY a word, not a clock: a call held by the user's approval is
+        // not running (I-082 F15).
         Some(ToolActionState::Running {
-            started_at,
+            waiting_since: Some(_),
             animation,
             ..
         }) => (
             animation.current().to_string(),
             theme().warn,
-            shown_elapsed(Some(started_at.elapsed())),
+            Some(WAITING_LABEL.to_owned()),
+        ),
+        Some(ToolActionState::Running {
+            started_at,
+            animation,
+            waited,
+            ..
+        }) => (
+            animation.current().to_string(),
+            theme().warn,
+            shown_elapsed(Some(crate::model::chat::running_elapsed(
+                *started_at,
+                *waited,
+                None,
+            ))),
         ),
         Some(ToolActionState::Finished {
             duration,
@@ -2226,6 +2246,53 @@ mod tests {
         *lines = total_lines;
         *is_expanded = expanded;
         action
+    }
+
+    /// F15: a call held by an approval prompt shows that it waits instead
+    /// of a running clock.
+    #[test]
+    fn a_call_waiting_on_approval_shows_a_wait_not_a_clock() {
+        use std::time::{Duration, Instant};
+        let mut action = ToolActionState::running("call-1".into());
+        let ToolActionState::Running {
+            started_at,
+            waiting_since,
+            ..
+        } = &mut action
+        else {
+            unreachable!();
+        };
+        *started_at = Instant::now() - Duration::from_secs(132);
+        *waiting_since = Some(Instant::now() - Duration::from_secs(130));
+        let text = |action: &ToolActionState| {
+            render_tool_heading(
+                vec![Span::raw("Delegating add sub")],
+                None,
+                Some(action),
+                80,
+            )
+            .iter()
+            .flat_map(|line| line.spans.iter().map(|span| span.content.to_string()))
+            .collect::<String>()
+        };
+
+        let waiting = text(&action);
+        assert!(waiting.contains(WAITING_LABEL), "{waiting}");
+        assert!(!waiting.contains("2m"), "{waiting}");
+
+        if let ToolActionState::Running {
+            waiting_since,
+            waited,
+            ..
+        } = &mut action
+        {
+            *waited = waiting_since.take().unwrap().elapsed();
+        }
+        let resumed = text(&action);
+        assert!(
+            resumed.contains("2s"),
+            "the wait is left out once answered: {resumed}"
+        );
     }
 
     #[test]

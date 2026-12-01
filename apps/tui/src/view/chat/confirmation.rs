@@ -28,6 +28,12 @@ pub(super) fn confirmation_pane_height(chat: &ChatModel, area: Rect, input_heigh
     desired.min(available)
 }
 
+/// Whether `pc` asks to hand work to a worker, which validates and commits
+/// it: an approval, not a destructive command (I-082 F15).
+fn is_delegation(pc: &PendingConfirmation) -> bool {
+    matches!(pc.name.as_str(), "run_coding_task" | "run_agent_task")
+}
+
 pub(super) fn render_confirmation_pane(f: &mut Frame, chat: &ChatModel, area: Rect) {
     let Some(pc) = chat.pending_confirmation.as_ref() else {
         return;
@@ -37,6 +43,8 @@ pub(super) fn render_confirmation_pane(f: &mut Frame, chat: &ChatModel, area: Re
         " A worker asks "
     } else if pc.ask_mode {
         " Ask agent "
+    } else if is_delegation(pc) {
+        " Approval required "
     } else {
         " Destructive command required "
     };
@@ -261,7 +269,11 @@ fn confirmation_lines(
     if body_limit > 0 {
         lines.push(clip_line(
             Line::from(Span::styled(
-                "Allow destructive tool?",
+                if is_delegation(pc) {
+                    "Hand this change to a validated worker?"
+                } else {
+                    "Allow destructive tool?"
+                },
                 Style::default()
                     .fg(theme().warn)
                     .add_modifier(Modifier::BOLD),
@@ -359,6 +371,70 @@ mod tests {
             ask_text: String::new(),
             ask_mode,
         }
+    }
+
+    struct NoopBackend;
+
+    #[async_trait::async_trait]
+    impl koteli_core::chat::ChatBackend for NoopBackend {
+        async fn chat(
+            &self,
+            _messages: &[koteli_core::tool::ChatMessage],
+            _system_prompt: Option<&str>,
+            _tools: &[koteli_core::tool::ToolDef],
+        ) -> Result<koteli_core::chat::ChatResponse, koteli_core::chat::ChatFailure> {
+            Ok(koteli_core::chat::ChatResponse {
+                content: String::new(),
+                reasoning: String::new(),
+                reasoning_signature: None,
+                provider_state: None,
+                tool_calls: Vec::new(),
+                token_usage: 0,
+                telemetry: None,
+            })
+        }
+    }
+
+    /// The pane rendered at 80 columns, as text.
+    fn rendered_pane(pc: PendingConfirmation) -> String {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut chat = ChatModel::new(
+            std::sync::Arc::new(NoopBackend),
+            Vec::new(),
+            koteli_core::chat::ChatConfig::default(),
+        );
+        chat.pending_confirmation = Some(pc);
+        let mut terminal = Terminal::new(TestBackend::new(80, 9)).unwrap();
+        let frame = terminal
+            .draw(|f| render_confirmation_pane(f, &chat, f.area()))
+            .unwrap();
+        (0..9)
+            .map(|y| {
+                (0..80)
+                    .map(|x| frame.buffer[(x, y)].symbol())
+                    .collect::<String>()
+                    + "\n"
+            })
+            .collect()
+    }
+
+    /// F15: handing work to a validated worker is an approval, not a
+    /// destructive command; a destructive command still says so.
+    #[test]
+    fn a_delegation_asks_for_approval_and_a_command_stays_destructive() {
+        let mut delegation = pending_confirmation_for_test("add a sub function", false);
+        delegation.name = "run_coding_task".into();
+        let text = rendered_pane(delegation);
+        assert!(text.contains(" Approval required "), "{text}");
+        assert!(
+            text.contains("Hand this change to a validated worker?"),
+            "{text}"
+        );
+        assert!(!text.to_lowercase().contains("destructive"), "{text}");
+
+        let text = rendered_pane(pending_confirmation_for_test("rm -rf target", false));
+        assert!(text.contains(" Destructive command required "), "{text}");
+        assert!(text.contains("Allow destructive tool?"), "{text}");
     }
 
     #[test]
