@@ -191,3 +191,7 @@ or deferred by the user; no blocking finding open.
   `read at world v2`; F18 `helper v0`; refusal exit 5; steer, cancel,
   retry, resume from a checkpoint and from none; the TUI's approval, deny,
   merge, `/models`, and task detail.
+- 2026-12-01 live layer added (T-351): `live_model.rs`, three ignored
+  scenarios on LM Studio (question, change on the picked model, cancel),
+  3 passed in 130 s; the change one failed with F21 undone. I-082 closed by
+  the user.
