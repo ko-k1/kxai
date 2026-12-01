@@ -35,7 +35,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 use tracing::{debug, info, warn};
 
 use crate::agent::{PlanLog, ResumePlan, Resumes, ReviewSpend};
-use crate::chat_tools::coding_task::{self, CodingTaskArgs, without_covered};
+use crate::chat_tools::coding_task::{self, CodingTaskArgs, tests_as_prose, without_covered};
 use crate::chat_tools::paths::{root_prefix, to_inner, to_outer};
 use crate::daemon::{
     CursorEvent, EventService, EventServiceError, EventStream, EventStreamFilter, TaskRequest,
@@ -1297,11 +1297,15 @@ impl RunCodingTask {
     }
 
     async fn delegate_with(&self, args: &Value, progress: &ProgressSink) -> Result<String, String> {
-        let args = CodingTaskArgs::parse(args)?;
+        let mut args = CodingTaskArgs::parse(args)?;
         let targets = without_covered(
             self.with_directory_form(args.targets.clone(), &args.description)
                 .await,
         );
+        if self.all_new(&targets).await {
+            args.acceptance_criteria =
+                tests_as_prose(std::mem::take(&mut args.acceptance_criteria));
+        }
         self.refuse_staged(&targets)?;
         let mut task = self.task_for(&args, &targets)?;
         self.refuse_spent_domain(&task).await?;
@@ -1455,6 +1459,17 @@ impl RunCodingTask {
         story.plan(self.pipeline.plans.get(task_id));
         story.reviewed(review_tokens);
         Ok((task_id, settled, story))
+    }
+
+    /// Whether none of `targets` exists yet: the delegation makes new code.
+    async fn all_new(&self, targets: &[String]) -> bool {
+        for target in targets {
+            let path = self.root.join(target.trim_end_matches('/'));
+            if target == "." || tokio::fs::metadata(path).await.is_ok() {
+                return false;
+            }
+        }
+        !targets.is_empty()
     }
 
     /// Give a directory named without `/` its directory form, so the task

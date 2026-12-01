@@ -4370,11 +4370,13 @@ sys = { package = "demo-sys", path = "../sys" }
                 .changes()
                 .iter()
                 .any(|change| change.path == "src/b.rs");
+            // WHY SourcePolicy: a failed compile is retried since I-083 S6,
+            // and this test needs the parent to fail at once.
             let result = if self.fails_parent && parents {
                 koteli_core::validation::ValidationResult::failed(
-                    "TypeCheck",
+                    "SourcePolicy",
                     true,
-                    "b: type error",
+                    "b: forbidden pattern",
                 )
             } else {
                 koteli_core::validation::ValidationResult::passed("TypeCheck", true)

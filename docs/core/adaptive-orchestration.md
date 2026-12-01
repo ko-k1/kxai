@@ -1543,6 +1543,13 @@ and only for some tasks.
 4. **The reviewer reads only prose.** Criteria the system checked are
    left out of the review. An elevated-risk change whose criteria are all
    checkable is not reviewed.
+5. **No `test:` for code that does not exist yet** (I-083 S6, the user's
+   choice of 2026-12-02). When none of a delegation's targets exists, each
+   `test: NAME` criterion becomes prose ("a test such as NAME covers this
+   …"), which the system does not check (`coding_task::tests_as_prose`).
+   WHY: live, the chat model named tests of a crate it had not written,
+   the worker named its tests otherwise, and every attempt failed
+   `Criteria` over names. `file:`, `no file:`, and `pub:` stay checkable.
 5. **The report and the tool say so.** The report replaces "were not
    checked by the system" with what was checked and what was left to a
    model or to the reader. The tool description lists the forms with one

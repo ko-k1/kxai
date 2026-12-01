@@ -332,7 +332,7 @@ mod tests {
             0,
             "the next call still sees it"
         );
-        assert_eq!(written(&messages), [body.clone()]);
+        assert_eq!(written(&messages), std::slice::from_ref(&body));
 
         messages.push(call("c1", "check_change", json!({})));
         messages.push(ChatMessage::tool("c1", "passed"));

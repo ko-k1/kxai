@@ -1555,6 +1555,11 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **A new project gets a fair first try** (I-083 S6): a compile error now sends the task back with
+  the compiler's error instead of ending it (a step of a split task still leaves it to its
+  parent's re-plan); a change that creates the root `Cargo.toml` is linted without `-D
+  warnings`; and a delegation whose every target is new keeps `test:` criteria as prose, since
+  tests named before the code exists rarely match the ones written.
 - **A worker re-sends less of what it already did** (I-083 S5): a file the worker wrote was sent
   to the model again on every later call, as were reads an edit had made stale; a four-file new
   crate spent over 200 000 tokens in one attempt. From the call after the next, a written file's

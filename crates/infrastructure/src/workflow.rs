@@ -464,10 +464,7 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
         }
         if !report.accepted() {
             self.report_rejection(task, workspace.changes()).await;
-            let is_fatal = report
-                .results
-                .iter()
-                .any(|result| result.is_failed() && result.is_hard);
+            let is_fatal = fails_fatally(&report.results, task.parent.is_some());
             return Ok(WorkflowResult::ValidationFailed {
                 results: report.results,
                 is_fatal,
@@ -655,6 +652,23 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
             ),
         }
     }
+}
+
+/// Whether `results` failed so that a retry cannot help: any failed hard
+/// check, but a compile error of a task that is no step of a split one
+/// (`step` false).
+///
+/// WHY not a compile error (I-083 S6, the user's choice of 2026-12-02): a
+/// model fixes the error it is shown far more often than not, and live a new
+/// crate that failed to compile on its first attempt ended the task with no
+/// second try. WHY still for a step: a step's compile error can come from a
+/// sibling it cannot see, which its parent's re-plan settles; retrying the
+/// step alone only spent an attempt. TypeCheck stays hard for verification:
+/// a change that does not compile still never lands.
+fn fails_fatally(results: &[ValidationResult], step: bool) -> bool {
+    results.iter().any(|result| {
+        result.is_failed() && result.is_hard && (step || result.check_name != "TypeCheck")
+    })
 }
 
 /// Turn each failed hard check into information: the step is waited on by
@@ -1252,6 +1266,25 @@ mod tests {
             .await
             .unwrap();
         (result, validation, repo)
+    }
+
+    /// I-083 S6: a compile error alone is retried; any other failed hard
+    /// check still ends the task.
+    #[test]
+    fn only_a_compile_error_among_hard_failures_is_retried() {
+        let failed = |name: &str| ValidationResult::failed(name, true, "x");
+        let lint = ValidationResult::failed("Lint", false, "x");
+        assert!(!super::fails_fatally(&[failed("TypeCheck")], false));
+        assert!(super::fails_fatally(&[failed("SourcePolicy")], false));
+        assert!(super::fails_fatally(
+            &[failed("TypeCheck"), failed("UTF-8")],
+            false
+        ));
+        assert!(!super::fails_fatally(&[lint], false));
+        assert!(
+            super::fails_fatally(&[failed("TypeCheck")], true),
+            "a split task's step leaves it to its parent's re-plan"
+        );
     }
 
     #[tokio::test]

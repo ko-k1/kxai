@@ -189,6 +189,10 @@ fn harness_with(
     limits: WaitLimits,
 ) -> Harness {
     let repository = tempfile::tempdir().unwrap();
+    // WHY a file: most delegations change existing code, and one whose every
+    // target is new is treated differently (I-083 S6).
+    std::fs::create_dir_all(repository.path().join("src")).unwrap();
+    std::fs::write(repository.path().join("src/lib.rs"), "pub fn f() {}\n").unwrap();
     let (runtime, events) = fake_runtime(readings, history);
     let pipeline = CodingTaskPipeline {
         limits,
@@ -328,6 +332,38 @@ async fn a_new_target_whose_description_names_files_under_it_is_a_directory() {
             .collect();
         assert_eq!(targets, [granted], "{description}");
     }
+}
+
+/// I-083 S6: on a delegation whose every target is new, the chat model
+/// named tests (`test: qol::tests::…`) the worker never wrote, and each
+/// attempt failed Criteria; such a criterion is kept as prose there. A
+/// delegation that changes existing code keeps it checkable.
+#[tokio::test]
+async fn a_test_criterion_for_code_that_does_not_exist_yet_is_prose() {
+    let harness = harness(vec![reading(TaskState::Merged)], |task_id| {
+        vec![(Event::TaskCompleted(task_id, Ok(())), None)]
+    });
+
+    harness
+        .tool
+        .call(json!({
+            "description": "create the qol crate",
+            "targets": ["qol/Cargo.toml", "qol/src/main.rs"],
+            "acceptance_criteria": ["test: qol::tests::adds", "file: qol/Cargo.toml"],
+        }))
+        .await;
+
+    let submitted = harness.runtime.submitted.lock().unwrap();
+    let criteria = &submitted[0].brief.acceptance_criteria;
+    assert_eq!(
+        criteria[1], "file: qol/Cargo.toml",
+        "other forms stay checkable"
+    );
+    assert!(
+        koteli_core::criteria::parse(&criteria[0]).is_none(),
+        "a test of new code is not checked: {criteria:?}"
+    );
+    assert!(criteria[0].contains("qol::tests::adds"), "{criteria:?}");
 }
 
 #[tokio::test]

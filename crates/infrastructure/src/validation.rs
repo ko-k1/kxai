@@ -80,7 +80,28 @@ pub struct ValidationConfig {
 /// chat turn's run must equal to count as that check (I-081 S3).
 const TYPECHECK_ARGS: &[&str] = &["check", "--quiet"];
 const LINT_ARGS: &[&str] = &["clippy", "--quiet", "--no-deps", "--", "-D", "warnings"];
+/// Lint on a project the change creates: clippy's warnings do not fail it.
+const NEW_PROJECT_LINT_ARGS: &[&str] = &["clippy", "--quiet", "--no-deps"];
 const TESTS_ARGS: &[&str] = &["test", "--quiet"];
+
+/// Lint's arguments for `changes`: without `-D warnings` when they create
+/// the root `Cargo.toml`, a new project.
+///
+/// WHY (I-083 S6, the user's choice of 2026-12-02): live, a new crate a
+/// real model wrote failed on style lints (`io::Error::other`, a redundant
+/// closure) attempt after attempt while it compiled and ran; an existing
+/// project keeps its own bar.
+fn lint_args(changes: &[koteli_shared::event::FileChange]) -> &'static [&'static str] {
+    let creates_project = changes.iter().any(|change| {
+        change.path == "Cargo.toml"
+            && change.change_type == koteli_shared::event::ChangeType::Create
+    });
+    if creates_project {
+        NEW_PROJECT_LINT_ARGS
+    } else {
+        LINT_ARGS
+    }
+}
 
 impl ValidationConfig {
     /// Each enabled command check's name and its command line, as this
@@ -942,8 +963,14 @@ impl ValidationPipeline for CommandValidationPipeline {
             } else if fetch_failure.is_some() {
                 unfetched("Lint", false)
             } else if self.cargo_available {
-                self.run_check(&site, "Lint", "cargo", LINT_ARGS, false)
-                    .await
+                self.run_check(
+                    &site,
+                    "Lint",
+                    "cargo",
+                    lint_args(workspace.changes()),
+                    false,
+                )
+                .await
             } else {
                 self.unavailable_result("Lint", false)
             }
@@ -1752,6 +1779,34 @@ mod tests {
             super::failure_message("", "lint: 2 problems\n", 20),
             "lint: 2 problems"
         );
+    }
+
+    /// I-083 S6: a change that creates the root manifest is linted without
+    /// `-D warnings`; any other keeps the project's bar.
+    #[test]
+    fn a_new_project_is_linted_without_failing_on_warnings() {
+        use koteli_shared::event::{ChangeType, FileChange};
+        let change = |path: &str, change_type| FileChange {
+            path: path.into(),
+            old_hash: None,
+            new_content: Vec::new(),
+            change_type,
+        };
+
+        assert_eq!(
+            super::lint_args(&[
+                change("Cargo.toml", ChangeType::Create),
+                change("src/main.rs", ChangeType::Create),
+            ]),
+            ["clippy", "--quiet", "--no-deps"]
+        );
+        for existing in [
+            vec![change("Cargo.toml", ChangeType::Modify)],
+            vec![change("tools/x/Cargo.toml", ChangeType::Create)],
+            vec![change("src/lib.rs", ChangeType::Create)],
+        ] {
+            assert_eq!(super::lint_args(&existing), super::LINT_ARGS);
+        }
     }
 
     /// I-083: `cargo check` prints warnings before errors, and the first
