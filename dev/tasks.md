@@ -18,7 +18,10 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-359: I-083 S8 — checks for a crate below the root
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: infrastructure (validation), docs (workflow)
+- **Desc**: from live run L (LM Studio 35B): with no root `Cargo.toml`, TypeCheck, Lint, and Tests were skipped for `clipq/`, so code that does not compile merged PARTIAL (F30). Run them on the nearest manifest above the changed files.
+- **Acceptance**: a test seen failing first: a change to `clipq/src/main.rs` with a compile error, no root manifest, fails TypeCheck; the gate; the user's prompt rerun on LM Studio 35B and 20B, the result built by hand.
 
 ## Backlog
 
