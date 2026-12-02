@@ -867,6 +867,16 @@ What a run works on:
   whose root manifest is not the repository's, imports in other languages
   (C#, whose namespaces do not name files; Scala; Swift; …), Rails/Zeitwerk
   autoloading by constant name, aliases other than `@/`, `~/`, and `#/`, and `sys.path`.
+- **Build manifests join their package (I-083 R2)** — a target named
+  `Cargo.toml`, `package.json`, `pyproject.toml`, `setup.py`, `go.mod`,
+  `pom.xml`, `build.gradle(.kts)`, `CMakeLists.txt`, or `Makefile` joins every
+  other target under its directory (`task_policy::manifest_joins`), in
+  grouping and in ordering alike, so a manifest is never a step of its own.
+  WHY: a manifest and the sources it builds validate only together, and
+  neither has call edges; every live run of "create a CLI" in an empty
+  directory split a new crate into a `Cargo.toml` step ("no targets
+  specified in the manifest") and a source step, and failed. Like
+  references, this only joins targets.
 - **LLM gateway (AO2b)** — when a decision is unresolved and the task has at
   most 12 targets, `ApplicationBehaviorFactory` asks the task's own model one
   question (`crates/application/src/agent/policy_gateway.rs`): which targets
@@ -904,22 +914,21 @@ What a run works on:
   The log line carries `gateway_tokens`, the plan line names them, and
   the report's `Usage:` adds them (`(N by the policy gateway)`); the
   stored task keeps its declared budget. The independent review's tokens
-  are charged the same way (AO2g): the reviewer records each answered
-  review's tokens (a malformed answer too; a timeout or provider error
-  reports none) per task in an in-process `ReviewSpend` (bounded to 1 024
-  tasks), the factory takes them from the budget of the task's next
-  attempt alongside the gateway's. So do the task's earlier worker
-  attempts, with their gateway questions (`TaskSpend::attempts_used`): the
-  budget bounds every attempt together, so a retry runs on what earlier
-  attempts left, and a child cannot spend more than its share across its
-  retries. A coordinator attempt is charged its gateway question and what
-  its children spent (linked as each child's attempt is built, the joined
-  step of a re-plan too); a worker's own sub-tasks are already in its
-  meter and count once. A resumed attempt is charged only the checkpoint's
-  tokens the record does not already hold. Spends that leave nothing refuse the
-  attempt ("the policy gateway, earlier attempts, and earlier reviews spent
-  the task's token budget (G + A + R of B tokens)"); `task retry` starts a
-  new task with the whole budget. The delegation report takes the
+  are recorded per task (AO2g): the reviewer keeps each answered review's
+  tokens (a malformed answer too; a timeout or provider error reports
+  none) in an in-process `ReviewSpend` (bounded to 1 024 tasks). **Each
+  attempt gets the whole token budget** (I-083 S3, the user's choice of
+  2026-12-01): earlier attempts (`TaskSpend::attempts_used`) and reviews
+  are no longer taken from a retry's budget, so a task may spend up to its
+  budget times its attempts, and a child its share per attempt. WHY:
+  charged across attempts, one greenfield attempt on a real model spent
+  158 544 of 200 000 tokens and no retry ever fit, so a task never got the
+  second try its failed checks asked for. A profile's dollar `budget-usd`
+  still counts every attempt and its children. A coordinator attempt's
+  children are linked as each child's attempt is built (the joined step
+  of a re-plan too); a worker's own sub-tasks are in its meter and count
+  once. A resumed attempt gets what its checkpoint says the interrupted
+  run left. The delegation report takes the
   task's and its sub-tasks' review tokens into `Usage:`
   (`(N by the reviewer)`). Not covered: questions other than coupling.
 - **Execution plans (AO3)** — `koteli_core::execution_plan::compile` turns
@@ -1192,13 +1201,13 @@ What a run works on:
   before a retry is queued, when the time the task has left is less than
   its cheapest attempt took to the end of its workflow, human waits aside
   (`re_evaluation::cheapest_attempt_time`), the runtime fails the task
-  with `BudgetExceeded { kind: Duration }`; and when building a retry, when
-  the tokens left are fewer than its cheapest attempt spent
-  (`TaskSpend::cheapest_attempt`), the factory refuses it as a budget
-  failure (`BudgetRefusal`), saying both numbers. Either way the attempt
-  is recorded `failed (budget)` and the daemon logs `retry refused: the
-  budget cannot cover another attempt`. A resumed attempt is exempt: it
-  continues the interrupted one with what that one left.
+  with `BudgetExceeded { kind: Duration }`, the attempt recorded `failed
+  (budget)` and the daemon logging `retry refused: the budget cannot cover
+  another attempt`. Tokens no longer refuse a retry: since I-083 S3 each
+  attempt gets the whole token budget (see AO2g above), and the factory's
+  token check (`TaskSpend::cheapest_attempt`) was removed. A resumed
+  attempt is exempt: it continues the interrupted one with what that one
+  left.
   Not covered: escalation to Full Orchestrated, splitting a Single task,
   widening targets, asking the human mid-task, and more than one re-plan
   per task.
@@ -1534,6 +1543,13 @@ and only for some tasks.
 4. **The reviewer reads only prose.** Criteria the system checked are
    left out of the review. An elevated-risk change whose criteria are all
    checkable is not reviewed.
+5. **No `test:` for code that does not exist yet** (I-083 S6, the user's
+   choice of 2026-12-02). When none of a delegation's targets exists, each
+   `test: NAME` criterion becomes prose ("a test such as NAME covers this
+   …"), which the system does not check (`coding_task::tests_as_prose`).
+   WHY: live, the chat model named tests of a crate it had not written,
+   the worker named its tests otherwise, and every attempt failed
+   `Criteria` over names. `file:`, `no file:`, and `pub:` stay checkable.
 5. **The report and the tool say so.** The report replaces "were not
    checked by the system" with what was checked and what was left to a
    model or to the reader. The tool description lists the forms with one

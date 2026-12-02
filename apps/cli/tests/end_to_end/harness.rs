@@ -96,7 +96,19 @@ enum Wiring {
     /// `koteli-cli login lm-studio` at [`live_base_url`]; the daemon runs on
     /// `mock`, so only a turn that names the live model reaches it.
     Live,
+    /// `agents.toml` declares [`PICKED_PROFILE`] on the fixture model; the
+    /// daemon runs on `mock` (I-083 R1).
+    ProfileOnMock,
+    /// `koteli-cli login` of [`KEYLESS_PROVIDER`] with no key; the daemon
+    /// runs on `mock` (I-083 R6).
+    KeylessOnMock,
 }
+
+/// The provider [`Scenario::keyless_login`] logs in to: one with no preset.
+pub const KEYLESS_PROVIDER: &str = "kilo";
+
+/// The `agents.toml` profile [`Scenario::profile_on_mock`] declares.
+pub const PICKED_PROFILE: &str = "architect";
 
 /// The OpenAI-compatible server a live scenario calls:
 /// `KOTELI_LIVE_BASE_URL`, else the LM Studio the I-082 plan names.
@@ -139,6 +151,20 @@ impl Scenario {
     /// As [`Self::logged_in`], with the daemon left on `mock`.
     pub fn logged_in_on_mock(edit: WorkerEdit) -> Self {
         Self::launch(edit, Wiring::LoginOnMock, None)
+    }
+
+    /// A daemon on `mock` whose `agents.toml` declares a read-only
+    /// [`PICKED_PROFILE`] on the fixture's `stub-large`, as a user's daemon
+    /// is when they pick an `agents.toml` profile as the model in the TUI.
+    pub fn profile_on_mock(edit: WorkerEdit) -> Self {
+        Self::launch(edit, Wiring::ProfileOnMock, None)
+    }
+
+    /// A daemon on `mock` in a home logged in, with no key, to a provider
+    /// koteli has no preset for ([`KEYLESS_PROVIDER`]) at the fixture model,
+    /// as `koteli-cli login kilo --base-url …` leaves it (I-083 R6).
+    pub fn keyless_login(edit: WorkerEdit) -> Self {
+        Self::launch(edit, Wiring::KeylessOnMock, None)
     }
 
     /// A daemon on `mock` in a home logged in to the live model's server
@@ -197,6 +223,19 @@ impl Scenario {
         )
         .expect("agents.toml");
         }
+        if wiring == Wiring::ProfileOnMock {
+            std::fs::write(
+                home.join(".koteli/agents.toml"),
+                format!(
+                    "[agent.{PICKED_PROFILE}]\nprovider = \"stub\"\napi-key = \"stub-key\"\n\
+                     base_url = \"{url}\"\nmodel = \"stub-large\"\ndescription = \"Ask (read-only)\"\n\
+                     prompt = {{ inline = \"You are an architect.\" }}\n\
+                     tools = {{ write = false, read = true, bash = false }}\n",
+                    url = model.base_url()
+                ),
+            )
+            .expect("agents.toml");
+        }
 
         if matches!(
             wiring,
@@ -206,6 +245,9 @@ impl Scenario {
         }
         if wiring == Wiring::Live {
             login_to(&home, "lm-studio", &live_base_url(), None);
+        }
+        if wiring == Wiring::KeylessOnMock {
+            login_to(&home, KEYLESS_PROVIDER, &model.base_url(), None);
         }
         if wiring == Wiring::Remembered {
             let runtime = home.join(".koteli").join("runtime");
@@ -287,6 +329,36 @@ impl Scenario {
             .stderr(Stdio::piped());
         isolate(&mut command, &self.home());
         command.spawn().expect("start koteli-cli")
+    }
+
+    /// Start a chat turn in the project with `params` as a TUI sends them,
+    /// over the daemon's own protocol, and return its conversation id; the
+    /// daemon runs it to the end whether or not anyone follows it.
+    ///
+    /// WHY not `koteli-cli`: only the TUI and GUI send some fields, such as
+    /// `model_profile` (I-083 R1). The endpoint and token come from the
+    /// scenario's home, so the test process's own home is never read.
+    pub fn start_turn(&self, mut params: koteli_protocol::ChatAgentStartParams) -> String {
+        let koteli = self.home().join(".koteli");
+        let mut endpoint =
+            koteli_client::discovery::read_endpoint_file(&koteli.join("daemon.json"))
+                .expect("daemon.json");
+        let token = std::fs::read_to_string(koteli.join(format!("auth/{}.token", endpoint.port)))
+            .expect("client token");
+        endpoint.auth_token = Some(koteli_protocol::ClientToken::new(token.trim()));
+        params.root = self.project().to_string_lossy().into_owned();
+        let conversation = params.conversation_id.clone();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(async {
+                let mut client = koteli_client::DaemonClient::connect_endpoint(endpoint)
+                    .await
+                    .expect("connect to kotelid");
+                client.chat_agent_start(params).await.expect("turn started");
+            });
+        conversation
     }
 
     /// Run `koteli-cli <args>` in the project, killed after `deadline`.
@@ -382,7 +454,12 @@ fn daemon_model_args(wiring: Wiring, model: &FixtureModel) -> Vec<String> {
         Wiring::Login => ["--llm-provider", "stub", "--llm-model", "stub"]
             .map(String::from)
             .to_vec(),
-        Wiring::None | Wiring::LoginOnMock | Wiring::Remembered | Wiring::Live => Vec::new(),
+        Wiring::None
+        | Wiring::LoginOnMock
+        | Wiring::Remembered
+        | Wiring::Live
+        | Wiring::ProfileOnMock
+        | Wiring::KeylessOnMock => Vec::new(),
     }
 }
 

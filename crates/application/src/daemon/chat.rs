@@ -710,9 +710,16 @@ impl ChatService {
         };
         // WHY the path policy: a path a message names is the user's text and
         // must not reach outside the project.
-        let route = crate::router::route(
+        // A new file a change names must be one the path policy lets a task
+        // write, and not there yet (I-083 R3).
+        let route = crate::router::route_with_new_files(
             &message.content,
             |path| resolver.resolve_file(path).is_ok_and(|file| file.is_file()),
+            |path| {
+                resolver
+                    .resolve_write(path)
+                    .is_ok_and(|file| !file.exists())
+            },
             |name| definitions.get(name).cloned().unwrap_or_default(),
         );
         tracing::info!(conversation = %params.conversation_id, route = %route.line(), "the turn was routed");
@@ -1140,6 +1147,13 @@ impl ChatService {
                 // must answer the delegated work too, not only the chat
                 // (I-082 F21).
                 model: model.clone(),
+                // WHY only without a named model: the turn answered on the
+                // picked profile's model then, and so must its tasks
+                // (I-083 R1); a named model already won over the profile.
+                model_profile: model
+                    .is_none()
+                    .then(|| params.model_profile.clone())
+                    .flatten(),
                 overlay: workspace.overlay().clone(),
                 delegated: delegated.clone(),
                 progress: progress.clone(),

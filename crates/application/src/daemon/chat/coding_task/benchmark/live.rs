@@ -896,7 +896,7 @@ mod tests {
     }
 
     fn resolved(pairs: &[(&str, &str)]) -> Result<LiveConfig, Refusal> {
-        LiveConfig::resolve(env(pairs), &profiles("mistral", KEY), &priced())
+        LiveConfig::resolve(env(pairs), &profiles("deepseek", KEY), &priced())
     }
 
     fn refusal(result: Result<LiveConfig, Refusal>) -> Refusal {
@@ -974,21 +974,24 @@ mod tests {
     fn refuses_without_a_key_and_names_where_one_is_read() {
         let refused = refusal(LiveConfig::resolve(
             env(&[(BUDGET_VAR, "1")]),
-            &profiles("mistral", ""),
+            &profiles("deepseek", ""),
             &priced(),
         ));
         let Refusal::NoKey { variables, .. } = &refused else {
             panic!("{refused:?}")
         };
-        assert!(variables.contains(&"MISTRAL_API_KEY".to_owned()));
-        assert!(refused.to_string().contains("MISTRAL_API_KEY"), "{refused}");
+        assert!(variables.contains(&"DEEPSEEK_API_KEY".to_owned()));
+        assert!(
+            refused.to_string().contains("DEEPSEEK_API_KEY"),
+            "{refused}"
+        );
     }
 
     #[test]
     fn takes_the_key_from_the_providers_variable() {
         let config = LiveConfig::resolve(
-            env(&[(BUDGET_VAR, "1"), ("MISTRAL_API_KEY", KEY)]),
-            &profiles("mistral", ""),
+            env(&[(BUDGET_VAR, "1"), ("DEEPSEEK_API_KEY", KEY)]),
+            &profiles("deepseek", ""),
             &priced(),
         )
         .map_err(|refusal| refusal.to_string())
@@ -1000,7 +1003,7 @@ mod tests {
     fn refuses_a_model_without_a_price() {
         let refused = refusal(LiveConfig::resolve(
             env(&[(BUDGET_VAR, "1")]),
-            &profiles("mistral", KEY),
+            &profiles("deepseek", KEY),
             &PriceTable::default(),
         ));
         assert_eq!(
@@ -1197,7 +1200,7 @@ mod tests {
             .map_err(|refusal| refusal.to_string())
             .unwrap();
         let label = config.label();
-        assert_eq!(label, "profile `build` (mistral, small-model)");
+        assert_eq!(label, "profile `build` (deepseek, small-model)");
         let card = scorecard(
             &label,
             config.budget_micro_usd,

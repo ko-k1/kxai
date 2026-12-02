@@ -80,7 +80,28 @@ pub struct ValidationConfig {
 /// chat turn's run must equal to count as that check (I-081 S3).
 const TYPECHECK_ARGS: &[&str] = &["check", "--quiet"];
 const LINT_ARGS: &[&str] = &["clippy", "--quiet", "--no-deps", "--", "-D", "warnings"];
+/// Lint on a project the change creates: clippy's warnings do not fail it.
+const NEW_PROJECT_LINT_ARGS: &[&str] = &["clippy", "--quiet", "--no-deps"];
 const TESTS_ARGS: &[&str] = &["test", "--quiet"];
+
+/// Lint's arguments for `changes`: without `-D warnings` when they create
+/// the root `Cargo.toml`, a new project.
+///
+/// WHY (I-083 S6, the user's choice of 2026-12-02): live, a new crate a
+/// real model wrote failed on style lints (`io::Error::other`, a redundant
+/// closure) attempt after attempt while it compiled and ran; an existing
+/// project keeps its own bar.
+fn lint_args(changes: &[koteli_shared::event::FileChange]) -> &'static [&'static str] {
+    let creates_project = changes.iter().any(|change| {
+        change.path == "Cargo.toml"
+            && change.change_type == koteli_shared::event::ChangeType::Create
+    });
+    if creates_project {
+        NEW_PROJECT_LINT_ARGS
+    } else {
+        LINT_ARGS
+    }
+}
 
 impl ValidationConfig {
     /// Each enabled command check's name and its command line, as this
@@ -942,8 +963,14 @@ impl ValidationPipeline for CommandValidationPipeline {
             } else if fetch_failure.is_some() {
                 unfetched("Lint", false)
             } else if self.cargo_available {
-                self.run_check(&site, "Lint", "cargo", LINT_ARGS, false)
-                    .await
+                self.run_check(
+                    &site,
+                    "Lint",
+                    "cargo",
+                    lint_args(workspace.changes()),
+                    false,
+                )
+                .await
             } else {
                 self.unavailable_result("Lint", false)
             }
@@ -1180,6 +1207,36 @@ fn first_lines(text: &str, max: usize) -> String {
     text.lines().take(max).collect::<Vec<_>>().join("\n")
 }
 
+/// `stderr` without its `warning` diagnostics when it holds an `error` one;
+/// a diagnostic runs from a line that starts with `warning` or `error` to
+/// the next such line.
+///
+/// WHY: rustc and cargo print warnings before errors, so the first lines of
+/// a failed compile held only a warning, and the retry's feedback, the
+/// chat, and the user never saw why it failed (I-083, seen live).
+fn without_warnings_when_errors(stderr: &str) -> String {
+    let starts = |line: &str, word: &str| {
+        line.strip_prefix(word)
+            .is_some_and(|rest| rest.starts_with(':') || rest.starts_with('['))
+    };
+    if !stderr.lines().any(|line| starts(line, "error")) {
+        return stderr.to_owned();
+    }
+    let mut kept = Vec::new();
+    let mut in_warning = false;
+    for line in stderr.lines() {
+        if starts(line, "warning") {
+            in_warning = true;
+        } else if starts(line, "error") {
+            in_warning = false;
+        }
+        if !in_warning {
+            kept.push(line);
+        }
+    }
+    kept.join("\n")
+}
+
 /// A failed command's message: its stderr's first `max` lines, else its
 /// stdout's; when stdout holds a test harness's `failures:` section, that
 /// section's lines (at most `max`) come first.
@@ -1191,7 +1248,7 @@ fn failure_message(stderr: &str, stdout: &str, max: usize) -> String {
     let base = if stderr.trim().is_empty() {
         first_lines(stdout, max)
     } else {
-        first_lines(stderr, max)
+        first_lines(&without_warnings_when_errors(stderr), max)
     };
     let failures: Vec<&str> = stdout
         .lines()
@@ -1724,6 +1781,61 @@ mod tests {
         );
     }
 
+    /// I-083 S6: a change that creates the root manifest is linted without
+    /// `-D warnings`; any other keeps the project's bar.
+    #[test]
+    fn a_new_project_is_linted_without_failing_on_warnings() {
+        use koteli_shared::event::{ChangeType, FileChange};
+        let change = |path: &str, change_type| FileChange {
+            path: path.into(),
+            old_hash: None,
+            new_content: Vec::new(),
+            change_type,
+        };
+
+        assert_eq!(
+            super::lint_args(&[
+                change("Cargo.toml", ChangeType::Create),
+                change("src/main.rs", ChangeType::Create),
+            ]),
+            ["clippy", "--quiet", "--no-deps"]
+        );
+        for existing in [
+            vec![change("Cargo.toml", ChangeType::Modify)],
+            vec![change("tools/x/Cargo.toml", ChangeType::Create)],
+            vec![change("src/lib.rs", ChangeType::Create)],
+        ] {
+            assert_eq!(super::lint_args(&existing), super::LINT_ARGS);
+        }
+    }
+
+    /// I-083: `cargo check` prints warnings before errors, and the first
+    /// lines held only a warning, so the worker's retry, the chat, and the
+    /// user saw "unused import" for a change that did not compile.
+    #[test]
+    fn a_compile_failure_shows_its_errors_before_its_warnings() {
+        let stderr = "warning: unused import: `std::str::Bytes`\n --> src/calc.rs:1:5\n  |\n\
+            1 | use std::str::Bytes;\n  |     ^^^^^^^^^^^^^^^\n  |\n  = note: on by default\n\n\
+            error[E0425]: cannot find value `hostname` in this scope\n --> src/ip.rs:9:5\n  |\n\
+            9 |     hostname\n  |     ^^^^^^^^ not found in this scope\n\n\
+            warning: `tq` (bin \"tq\") generated 1 warning\n\
+            error: could not compile `tq` (bin \"tq\") due to 1 previous error; 1 warning emitted\n";
+
+        let message = super::failure_message(stderr, "", 8);
+
+        assert!(
+            message.starts_with("error[E0425]: cannot find value `hostname`"),
+            "{message}"
+        );
+        assert!(!message.contains("unused import"), "{message}");
+        assert!(message.lines().count() <= 8, "bounded: {message}");
+        assert_eq!(
+            super::failure_message("warning: unused import\n --> a.rs:1:1\n", "", 8),
+            "warning: unused import\n --> a.rs:1:1",
+            "warnings alone are kept"
+        );
+    }
+
     use koteli_core::message::WaitClock;
     use std::fs;
     use std::path::PathBuf;
@@ -1759,6 +1871,7 @@ mod tests {
             deadline: None,
             agent_profile: None,
             model: None,
+            model_profile: None,
             tool_permissions: ToolPermissions::default(),
             retry_feedback: Vec::new(),
             brief: Default::default(),

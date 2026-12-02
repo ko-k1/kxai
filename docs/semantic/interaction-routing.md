@@ -209,6 +209,14 @@ The Interaction Layer provides the human-to-runtime boundary, while the Semantic
    or definition: targets are the named files and the files of the named
    definitions), `answer` (a question, or a change naming nothing), or
    `control` (a message starting with `/`, left to the client as today).
+   Since I-083 R3 a change's targets also take the files it names that do
+   not exist yet (`router::route_with_new_files`): a word that is a path
+   with a `/`, or a name in backticks, ending in a file extension that
+   starts with a letter, which the path policy lets a task write
+   (`resolve_write`); never a URL, an absolute path, or one climbing out.
+   WHY: a routed change is delegated with these targets and no model call,
+   so a new file the router dropped (`src/stats.rs`, seen live) was one the
+   worker could not write. A bare `Node.js` in prose is no file.
 3. **Advise, by default.** The turn's model receives a `Routing` note before
    the message (untrusted-data framing, like project instructions): the
    class, the targets, and the reason (`names src/math.rs and asks to fix

@@ -35,7 +35,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 use tracing::{debug, info, warn};
 
 use crate::agent::{PlanLog, ResumePlan, Resumes, ReviewSpend};
-use crate::chat_tools::coding_task::{self, CodingTaskArgs, without_covered};
+use crate::chat_tools::coding_task::{self, CodingTaskArgs, tests_as_prose, without_covered};
 use crate::chat_tools::paths::{root_prefix, to_inner, to_outer};
 use crate::daemon::{
     CursorEvent, EventService, EventServiceError, EventStream, EventStreamFilter, TaskRequest,
@@ -587,6 +587,9 @@ pub(super) struct DelegatingTurn {
     /// The model (`provider/model`) the turn ran on, when it named or
     /// remembered one; its tasks run on it too (I-082 F21).
     pub(super) model: Option<String>,
+    /// The profile whose model the turn answered on, when one was picked as
+    /// the model; its tasks run on that model too (I-083 R1).
+    pub(super) model_profile: Option<String>,
     /// The overlay the turn's file tools write into.
     pub(super) overlay: Arc<WorkspaceRepository>,
     pub(super) delegated: DelegatedWork,
@@ -767,6 +770,7 @@ impl CodingTaskPipeline {
             prefix,
             profile: turn.profile,
             model: turn.model,
+            model_profile: turn.model_profile,
             overlay: turn.overlay,
             delegated: turn.delegated,
             progress: turn.progress,
@@ -794,6 +798,7 @@ impl CodingTaskPipeline {
             prefix: String::new(),
             profile: None,
             model: None,
+            model_profile: None,
             overlay,
             delegated: DelegatedWork::default(),
             progress: ProgressSink::default(),
@@ -1247,6 +1252,8 @@ struct RunCodingTask {
     profile: Option<String>,
     /// The turn's model, which the tasks it delegates run on.
     model: Option<String>,
+    /// The turn's picked profile, whose model those tasks run on.
+    model_profile: Option<String>,
     overlay: Arc<WorkspaceRepository>,
     delegated: DelegatedWork,
     /// Where progress lines stream while the delegation waits.
@@ -1290,8 +1297,15 @@ impl RunCodingTask {
     }
 
     async fn delegate_with(&self, args: &Value, progress: &ProgressSink) -> Result<String, String> {
-        let args = CodingTaskArgs::parse(args)?;
-        let targets = without_covered(self.with_directory_form(args.targets.clone()).await);
+        let mut args = CodingTaskArgs::parse(args)?;
+        let targets = without_covered(
+            self.with_directory_form(args.targets.clone(), &args.description)
+                .await,
+        );
+        if self.all_new(&targets).await {
+            args.acceptance_criteria =
+                tests_as_prose(std::mem::take(&mut args.acceptance_criteria));
+        }
         self.refuse_staged(&targets)?;
         let mut task = self.task_for(&args, &targets)?;
         self.refuse_spent_domain(&task).await?;
@@ -1447,16 +1461,36 @@ impl RunCodingTask {
         Ok((task_id, settled, story))
     }
 
-    /// Give an existing directory named without `/` its directory form, so
-    /// the task grants what the model meant rather than a file of that name.
-    async fn with_directory_form(&self, targets: Vec<String>) -> Vec<String> {
+    /// Whether none of `targets` exists yet: the delegation makes new code.
+    async fn all_new(&self, targets: &[String]) -> bool {
+        for target in targets {
+            let path = self.root.join(target.trim_end_matches('/'));
+            if target == "." || tokio::fs::metadata(path).await.is_ok() {
+                return false;
+            }
+        }
+        !targets.is_empty()
+    }
+
+    /// Give a directory named without `/` its directory form, so the task
+    /// grants what the model meant rather than a file of that name: an
+    /// existing directory, or a target that does not exist, has no file
+    /// extension, and whose `description` names paths under it.
+    ///
+    /// WHY the new one (I-083 R4): a model delegated a new project as
+    /// `jump` while its description named `jump/Cargo.toml`, and every write
+    /// under it was refused until the attempt's budget ran out. A script
+    /// named `jump` stays a file: its description names nothing under it.
+    async fn with_directory_form(&self, targets: Vec<String>, description: &str) -> Vec<String> {
         let mut resolved = Vec::with_capacity(targets.len());
         for target in targets {
+            let metadata = tokio::fs::metadata(self.root.join(&target)).await;
+            let new_directory = metadata.is_err()
+                && !target.rsplit('/').next().unwrap_or(&target).contains('.')
+                && description.contains(&format!("{target}/"));
             let names_directory = target != "."
                 && !target.ends_with('/')
-                && tokio::fs::metadata(self.root.join(&target))
-                    .await
-                    .is_ok_and(|metadata| metadata.is_dir());
+                && (metadata.is_ok_and(|metadata| metadata.is_dir()) || new_directory);
             resolved.push(if names_directory {
                 format!("{target}/")
             } else {
@@ -1558,6 +1592,7 @@ impl RunCodingTask {
         let params = TaskRequest {
             profile: self.profile.clone(),
             model: self.model.clone(),
+            model_profile: self.model_profile.clone(),
             acceptance_criteria: args.acceptance_criteria.clone(),
             constraints: args.constraints.clone(),
             ..TaskRequest::new(

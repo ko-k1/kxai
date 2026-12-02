@@ -429,6 +429,12 @@ impl ToolLoopObserver for WorkerLoopObserver {
         if replaced > 0 {
             debug!(agent = %self.agent_id, task = %self.task_id, replaced, "superseded read_file results sent as stubs");
         }
+        // I-083 S5: written contents and reads a later change made stale.
+        let written = super::superseded::stub_written_contents(&mut conversation.messages);
+        let stale = super::superseded::stub_reads_changed_later(&mut conversation.messages);
+        if written + stale > 0 {
+            debug!(agent = %self.agent_id, task = %self.task_id, written, stale, "written contents and stale reads sent as stubs");
+        }
     }
 
     async fn after_tool_results(&mut self, conversation: &Conversation, tokens: u64) {

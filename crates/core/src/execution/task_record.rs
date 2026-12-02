@@ -265,6 +265,7 @@ pub(crate) mod tests {
             deadline: None,
             agent_profile: None,
             model: None,
+            model_profile: None,
             tool_permissions: Default::default(),
             retry_feedback: Vec::new(),
             brief: Default::default(),
@@ -501,6 +502,26 @@ pub(crate) mod tests {
 
         let unset = String::from_utf8(TaskRecord::new(old.task).encode().unwrap()).unwrap();
         assert!(!unset.contains("\"model\""), "no model, no field: {unset}");
+    }
+
+    /// I-083 R1: a task's `model_profile` is kept across a save, and a
+    /// record from before it decodes with none.
+    #[test]
+    fn a_task_model_profile_round_trips_and_an_older_record_has_none() {
+        let old = TaskRecord::decode(V1_FIXTURE.as_bytes()).unwrap();
+        assert_eq!(old.task.model_profile, None);
+
+        let mut task = old.task.clone();
+        task.model_profile = Some("architect".into());
+        let encoded = TaskRecord::new(task).encode().unwrap();
+        let decoded = TaskRecord::decode(&encoded).unwrap();
+        assert_eq!(decoded.task.model_profile.as_deref(), Some("architect"));
+
+        let unset = String::from_utf8(TaskRecord::new(old.task).encode().unwrap()).unwrap();
+        assert!(
+            !unset.contains("\"model_profile\""),
+            "no profile, no field: {unset}"
+        );
     }
 
     /// A version 1 record with the plan I-021 added. WHY pinned: older

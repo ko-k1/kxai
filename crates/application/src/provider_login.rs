@@ -91,8 +91,30 @@ pub fn login_into(
     if needs_key && key.is_none() && provider_defaults(provider.trim()).is_some() {
         return Err(LoginError::KeyNeeded(provider.trim().to_owned()));
     }
-    store.login(provider, key, base_url);
+    let base_url = base_url.map(|url| with_api_path(provider.trim(), url));
+    store.login(provider, key, base_url.as_deref());
     Ok(())
+}
+
+/// `url` with `/v1` when it names only a server (no path) and `provider` is
+/// called as OpenAI-compatible; any other URL as given.
+///
+/// WHY (I-083 R7): LM Studio, Ollama, and other OpenAI-compatible servers
+/// serve their API under `/v1`; a login of `http://host:1234` listed no
+/// models and said nothing. Anthropic and Gemini have their own paths.
+fn with_api_path(provider: &str, url: &str) -> String {
+    let url = url.trim();
+    if matches!(provider, "anthropic" | "gemini") {
+        return url.to_owned();
+    }
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_owned();
+    };
+    let server = rest.trim_end_matches('/');
+    if server.is_empty() || server.contains('/') {
+        return url.to_owned();
+    }
+    format!("{scheme}://{server}/v1")
 }
 
 /// What `store` holds, without keys.
@@ -183,6 +205,35 @@ mod tests {
                 },
             ]
         );
+    }
+
+    /// I-083 R7: `login lm-studio --base-url http://host:1234` was stored as
+    /// given, and `models` then listed "no models known" with no error: the
+    /// OpenAI-compatible API is under `/v1`.
+    #[test]
+    fn a_base_url_with_no_path_is_stored_with_v1() {
+        let mut store = CredentialStore::default();
+        for (given, stored) in [
+            ("http://192.168.0.200:1234", "http://192.168.0.200:1234/v1"),
+            ("http://127.0.0.1:1234/", "http://127.0.0.1:1234/v1"),
+            ("http://127.0.0.1:1234/v1", "http://127.0.0.1:1234/v1"),
+            (
+                "https://api.kilo.ai/api/gateway",
+                "https://api.kilo.ai/api/gateway",
+            ),
+        ] {
+            let provider = if given.contains("kilo") {
+                "kilo"
+            } else {
+                "lm-studio"
+            };
+            login_into(&mut store, provider, None, Some(given)).unwrap();
+            assert_eq!(
+                store.provider(provider).unwrap().base_url.as_deref(),
+                Some(stored),
+                "{given}"
+            );
+        }
     }
 
     #[test]

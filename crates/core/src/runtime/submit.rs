@@ -127,6 +127,11 @@ impl Runtime {
                 if task.model.is_none() {
                     task.model = parent.model.clone();
                 }
+                // WHY: the same for a turn that answered on a picked
+                // profile (I-083 R1).
+                if task.model_profile.is_none() {
+                    task.model_profile = parent.model_profile.clone();
+                }
                 // WHY the parent's end: a child started late in its parent's
                 // run would otherwise get a whole budget of its own and run
                 // until the parent's timeout cancels it.

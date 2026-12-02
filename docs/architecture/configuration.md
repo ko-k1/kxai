@@ -735,7 +735,12 @@ The TUI's `/login` and `/logout` keep logins in the same file under the same
 rules (I-082 S8b, [interaction model](../agents/interaction-model.md)).
 
 A preset that needs a key refuses a login without one; any other name needs
-`--base-url` and is called as an OpenAI-compatible server; `mock` needs no
+`--base-url` and is called as an OpenAI-compatible server, with its key if
+one was given and with no `Authorization` header otherwise (I-083 R6: Kilo's
+gateway serves its free models with no key; a server that needs one answers
+401). A `--base-url` that names only a server (`http://host:1234`) is stored
+with `/v1`, where OpenAI-compatible servers serve their API, and `login` says
+so (I-083 R7); Anthropic and Gemini URLs are stored as given. `mock` needs no
 login. The file is `~/.koteli/credentials.json`, version 1, owner-only (mode
 0600 on Unix) and replaced atomically; a file of another version or one that
 does not parse stops the daemon with the reason rather than being read as
@@ -785,6 +790,13 @@ call that provider at each attempt, again with the key found then. A
 declared risk, tier, escalation, or cost profile that routes the task still
 wins. A task whose model no usable provider serves fails its attempt with
 that reason instead of running on another model.
+
+A turn that answered on an `agents.toml` profile picked as the model (a
+`model_profile`, as the TUI's profile pick sends, with no `model` named)
+delegates the same way: the task keeps that profile as `model_profile`
+(I-083 R1), and its workers, split steps, and retries run on the profile's
+backend and model while their prompt and tools stay the worker's role's. A
+declared routing profile still wins, and a named `model` wins over it.
 
 ## Validation
 

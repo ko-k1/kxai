@@ -722,6 +722,7 @@ pub(crate) fn child_for(task: &Task, step: &PlanStep, owner: AgentId, max_tokens
         deadline: task.deadline,
         agent_profile: task.agent_profile.clone(),
         model: task.model.clone(),
+        model_profile: task.model_profile.clone(),
         tool_permissions: task.tool_permissions,
         retry_feedback: task.retry_feedback.clone(),
         brief: koteli_shared::task::TaskBrief {
@@ -1297,6 +1298,7 @@ mod tests {
             deadline: None,
             agent_profile: Some("build".into()),
             model: None,
+            model_profile: None,
             tool_permissions: ToolPermissions {
                 read: true,
                 write: true,

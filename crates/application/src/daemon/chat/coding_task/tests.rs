@@ -170,6 +170,7 @@ pub(super) fn turn(root: &Path, permissions: ToolPermissions) -> (DelegatingTurn
             permissions,
             profile: Some("build".into()),
             model: None,
+            model_profile: None,
             overlay,
             delegated: delegated.clone(),
             progress: ProgressSink::default(),
@@ -188,6 +189,10 @@ fn harness_with(
     limits: WaitLimits,
 ) -> Harness {
     let repository = tempfile::tempdir().unwrap();
+    // WHY a file: most delegations change existing code, and one whose every
+    // target is new is treated differently (I-083 S6).
+    std::fs::create_dir_all(repository.path().join("src")).unwrap();
+    std::fs::write(repository.path().join("src/lib.rs"), "pub fn f() {}\n").unwrap();
     let (runtime, events) = fake_runtime(readings, history);
     let pipeline = CodingTaskPipeline {
         limits,
@@ -292,6 +297,73 @@ async fn eventually<T>(mut probe: impl FnMut() -> Option<T>) -> T {
     })
     .await
     .expect("the condition never held")
+}
+
+/// I-083 R4: a model delegated a new project as target `jump` while its
+/// description named `jump/Cargo.toml`, so every write was refused until
+/// the budget ran out. Such a target is a directory; one the description
+/// names only as itself stays a file.
+#[tokio::test]
+async fn a_new_target_whose_description_names_files_under_it_is_a_directory() {
+    for (description, granted) in [
+        (
+            "Create the Rust CLI jump: write jump/Cargo.toml and jump/src/main.rs.",
+            "jump/",
+        ),
+        (
+            "Write the shell script jump that cds to a bookmark.",
+            "jump",
+        ),
+    ] {
+        let harness = harness(vec![reading(TaskState::Merged)], |task_id| {
+            vec![(Event::TaskCompleted(task_id, Ok(())), None)]
+        });
+
+        harness
+            .tool
+            .call(json!({ "description": description, "targets": ["jump"] }))
+            .await;
+
+        let submitted = harness.runtime.submitted.lock().unwrap();
+        let targets: Vec<_> = submitted[0]
+            .context_refs
+            .iter()
+            .map(|context| context.id.as_str())
+            .collect();
+        assert_eq!(targets, [granted], "{description}");
+    }
+}
+
+/// I-083 S6: on a delegation whose every target is new, the chat model
+/// named tests (`test: qol::tests::…`) the worker never wrote, and each
+/// attempt failed Criteria; such a criterion is kept as prose there. A
+/// delegation that changes existing code keeps it checkable.
+#[tokio::test]
+async fn a_test_criterion_for_code_that_does_not_exist_yet_is_prose() {
+    let harness = harness(vec![reading(TaskState::Merged)], |task_id| {
+        vec![(Event::TaskCompleted(task_id, Ok(())), None)]
+    });
+
+    harness
+        .tool
+        .call(json!({
+            "description": "create the qol crate",
+            "targets": ["qol/Cargo.toml", "qol/src/main.rs"],
+            "acceptance_criteria": ["test: qol::tests::adds", "file: qol/Cargo.toml"],
+        }))
+        .await;
+
+    let submitted = harness.runtime.submitted.lock().unwrap();
+    let criteria = &submitted[0].brief.acceptance_criteria;
+    assert_eq!(
+        criteria[1], "file: qol/Cargo.toml",
+        "other forms stay checkable"
+    );
+    assert!(
+        koteli_core::criteria::parse(&criteria[0]).is_none(),
+        "a test of new code is not checked: {criteria:?}"
+    );
+    assert!(criteria[0].contains("qol::tests::adds"), "{criteria:?}");
 }
 
 #[tokio::test]
@@ -2694,6 +2766,7 @@ fn a_sub_agents_own_children_descend_from_the_delegated_task() {
         deadline: None,
         agent_profile: None,
         model: None,
+        model_profile: None,
         tool_permissions: ToolPermissions::default(),
         retry_feedback: Vec::new(),
         brief: Default::default(),
@@ -3261,6 +3334,7 @@ fn a_conversation_s_running_tasks_are_its_own_and_their_steps_with_their_workers
         deadline: None,
         agent_profile: None,
         model: None,
+        model_profile: None,
         tool_permissions: Default::default(),
         retry_feedback: Vec::new(),
         brief: Default::default(),

@@ -179,6 +179,29 @@ mod tests {
         assert!(!provider_needs_api_key("lm-studio"));
     }
 
+    /// I-083 R6: `login kilo --base-url …` with no key succeeded, then every
+    /// model was refused "API key required for 'kilo'", though the gateway
+    /// serves its free models with no key. A provider koteli has no preset
+    /// for always comes with its base URL, and its key is optional.
+    #[test]
+    fn a_provider_with_no_preset_and_a_base_url_needs_no_key() {
+        without_provider_env("kilo", || {
+            let built = create_backend(
+                "kilo",
+                None,
+                Some("nvidia/nemotron-3.5-super-vl:free"),
+                Some("https://api.kilo.ai/api/gateway"),
+                None,
+            );
+            assert!(built.is_ok(), "{:?}", built.err().map(|e| e.to_string()));
+            assert!(!provider_needs_api_key("kilo"));
+        });
+        assert!(
+            provider_needs_api_key("openai"),
+            "a preset that needs a key still does"
+        );
+    }
+
     fn without_provider_env(provider: &str, operation: impl FnOnce()) {
         let _guard = ENV_LOCK.lock().unwrap();
         let mut names = provider_env_var_names(provider);

@@ -412,6 +412,27 @@ Option 5 stays unmeasured until a real run's ranges ask for it.
   lines; the scripted worker does not need it. A real run's
   `outline_lines_again` after S2 would show it (UNVERIFIED).
 
+### Written files and reads a change made stale (I-083 S5)
+
+Measured on a live Kilo nemotron attempt that created a four-file crate (14
+calls, 213k tokens, over its 200 000 budget): every call re-sent the whole
+conversation, input growing from 5.6k to 19.7k tokens; the four files the
+worker wrote in its first call (~5k tokens, as `write_file` arguments) rode
+in all 13 later calls (~60k), and reads an edit had made stale stayed too.
+The user chose cheaper attempts over a larger budget (2026-12-02). Since
+then the worker's `shorten_tool_results` also stubs, from the call after
+the one that first showed them whole:
+
+- a successful `write_file` call's `content` (200 bytes or more) as
+  `[written: N lines to PATH; read_file shows its current text]`;
+- a successful `read_file` result whose file a later successful
+  `write_file` or `edit_file` changed, as `[stale: read_file PATH lines
+  A-B: a later change to PATH replaced this text; …]`.
+
+WHY one call late: a model often works on the text it just wrote or read in
+its very next call. Tokens per attempt after the change are UNVERIFIED until
+a live run measures them.
+
 ## Verified Behavior
 
 Tests cover plain responses, tool turns, cancellation, unknown tools,

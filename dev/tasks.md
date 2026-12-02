@@ -26,6 +26,38 @@ None.
 
 ## Completed
 
+### I-083: a real model builds a new tool from one sentence
+
+#### T-357: I-083 S6 — a fair first try for a new project
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure (workflow fatality, validation lint args), application (delegation criteria), docs (workflow, adaptive orchestration)
+- **Desc**: the user's choices of 2026-12-02: a failed TypeCheck of a task that is no step of a split one is retried; a change creating the root `Cargo.toml` is linted without `-D warnings`; a delegation whose every target is new keeps `test:` criteria as prose.
+- **Acceptance passed** (2026-12-02): `only_a_compile_error_among_hard_failures_is_retried` and `a_new_project_is_linted_without_failing_on_warnings` seen failing under sabotage; `a_test_criterion_for_code_that_does_not_exist_yet_is_prose` seen failing first. Gate: `gate passed: 12 steps`. Live run I (Kilo nemotron, the user's prompt, empty dir): merged on the first attempt, `ask` exit 0; the `qol` CLI built and its `pass`, `timer`, `todo`, `update` commands run by hand (see the plan).
+
+#### T-356: I-083 S5 — cheaper attempts
+- **Status**: ✅ done | **Priority**: high | **Area**: agents (worker tool-result shortening), docs (worker agent)
+- **Desc**: the user's choice of cheaper attempts: from the call after the next, a successful `write_file`'s content and a `read_file` result a later change made stale are sent as one-line stubs.
+- **Acceptance passed** (2026-12-02): both unit tests seen failing with `answered_and_seen` returning `None`. Live run I spent 142 217 tokens in its one attempt (run H's overran 210–213k); the share S5 saved is UNVERIFIED.
+
+#### T-355: I-083 S4 — keyless login and the /v1 URL
+- **Status**: ✅ done | **Priority**: medium | **Area**: infrastructure (presets, provider factory), application (provider login), cli (login, linked test), docs (configuration)
+- **Desc**: R6 and R7 of the [I-083 plan](../.agents/plans/2026-12-01-i083-real-model-greenfield.md): a provider with no preset is called with no key when none was given; a login URL naming only a server is stored with `/v1`, and `login` says so.
+- **Acceptance passed** (2026-12-02): `cargo test -p koteli-cli --test end_to_end a_provider_logged_in_without_a_key_answers_without_one` → `1 passed`, the fixture saw no bearer key; with the old key rule it fails `API key required for 'kilo'`, the live error. Unit tests seen failing first: `a_provider_with_no_preset_and_a_base_url_needs_no_key`, `a_base_url_with_no_path_is_stored_with_v1` (`left: Some("http://192.168.0.200:1234")`). The paid-benchmark tests now use `deepseek` (a preset that needs a key) instead of the unknown `mistral`.
+
+#### T-354: I-083 S3 — a second attempt for a greenfield task
+- **Status**: ✅ done | **Priority**: high | **Area**: application (factory, task spend), infrastructure (validation messages), docs (adaptive orchestration)
+- **Desc**: the user's choice A (2026-12-01): each attempt gets the whole token budget; the factory's token refusal of a retry is removed; `budget-usd` and the time check still bound a task. Also a failed compile's message names its error before its warnings (live run G showed only "unused import").
+- **Acceptance passed** (2026-12-02): `a_retry_gets_the_whole_token_budget_again` (20 000 spent of 20 000, 25 000 spent, a 1 500-token review) passes; with earlier spend charged again it fails `the policy gateway spent the task's token budget (20000 of 20000 tokens)`. `a_compile_failure_shows_its_errors_before_its_warnings` seen failing first (the message began with the warning).
+
+#### T-353: I-083 S2 — new paths and directory targets
+- **Status**: ✅ done | **Priority**: high | **Area**: application (router, run_coding_task), agents (repository tools), cli (linked test), docs (interaction routing)
+- **Desc**: R3 and R4 of the plan: a change keeps the new files it names; a new extensionless target whose description names paths under it is a directory; a refused write names the paths the task may write.
+- **Acceptance passed** (2026-12-02): `cargo test -p koteli-cli --test end_to_end a_routed_change_creates_the_new_file_it_names` → `1 passed`; with `may_create` always false it fails `the new file is not a target`. Unit tests seen failing first: the router (`left: ["src/lib.rs", "src/util.rs"]`), the directory form (`left: ["jump"]`), the refusal (`path 'src/b.rs' is not in the writable scope of this task`).
+
+#### T-352: I-083 S1 — the picked profile runs the delegated work; a manifest keeps its package together
+- **Status**: ✅ done | **Priority**: high | **Area**: shared (Task), application (chat turn, delegation, factory), core (task policy), cli (linked tests), docs (adaptive orchestration)
+- **Desc**: R1 and R2 of the [I-083 plan](../.agents/plans/2026-12-01-i083-real-model-greenfield.md).
+- **Acceptance passed** (2026-12-01): `cargo test -p koteli-cli --test end_to_end a_delegated_change_runs_on_the_profile_its_turn_answered_on` → `1 passed` (40 s); with the profile dropped in `daemon/chat.rs` it fails `left: "RetryExhausted"`, `files_written` failed, as the user's run. `a_new_binary_and_its_manifest_change_merge_together` → `1 passed`, plan step `["Cargo.toml","src/bin/qol.rs"]`, `cargo run --bin qol` prints `qol`; with `manifest_joins` disabled it fails `left: "Failed"`. Unit tests seen failing first. Gate: `gate passed: 12 steps`. Live, Kilo nemotron, the user's prompt in an empty dir: each delegation ran as one task on one worker (split per file before); no tool reached disk for other reasons (S3, strictness), see the plan.
+
 ### I-082: live linked scenarios on a real model
 
 #### T-351: I-082 — live linked scenarios on LM Studio

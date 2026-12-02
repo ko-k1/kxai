@@ -317,7 +317,12 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
             let Some(rest) = body.strip_prefix("file: ") else {
                 continue;
             };
-            let Some((path, content)) = rest.split_once('\n') else {
+            // WHY: a target that does not exist yet is one line with no
+            // content, and the edit creates it from nothing (I-083 R2).
+            let new_file = rest
+                .split_once(" (does not exist yet")
+                .map(|(path, _)| (path, ""));
+            let Some((path, content)) = new_file.or_else(|| rest.split_once('\n')) else {
                 continue;
             };
             written.push(path.to_owned());

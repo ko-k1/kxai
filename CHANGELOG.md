@@ -1555,6 +1555,22 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **A new project gets a fair first try** (I-083 S6): a compile error now sends the task back with
+  the compiler's error instead of ending it (a step of a split task still leaves it to its
+  parent's re-plan); a change that creates the root `Cargo.toml` is linted without `-D
+  warnings`; and a delegation whose every target is new keeps `test:` criteria as prose, since
+  tests named before the code exists rarely match the ones written.
+- **A worker re-sends less of what it already did** (I-083 S5): a file the worker wrote was sent
+  to the model again on every later call, as were reads an edit had made stale; a four-file new
+  crate spent over 200 000 tokens in one attempt. From the call after the next, a written file's
+  content and a stale read are sent as one-line stubs naming the file; the file is one
+  `read_file` away.
+- **Each attempt of a task gets its whole token budget** (I-083 S3): a retry used to run on what
+  earlier attempts and reviews left of the task's tokens, and was refused when that could not cover
+  its cheapest attempt; one attempt on a real model often spent most of the 200 000 tokens of a
+  delegated task, so a task that failed a check never got a second try. A task may now spend up
+  to its budget per attempt. A profile's `budget-usd` still counts every attempt, and the time
+  budget still refuses a retry that cannot finish in time.
 - **A change naming project files goes to the task pipeline by default** (I-082 S5): `[router]
   mode` now defaults to `decide`, so such a turn is delegated to a validated coding task with no
   chat model call, whatever agent the client names; before, under `advise`, a real model often
@@ -2106,6 +2122,38 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A delegated change runs on the profile you picked** (I-083 R1): in auto mode, a turn on an
+  `agents.toml` profile picked as the model (the TUI's profile pick) answered on that profile, but
+  the coding task it delegated ran on the daemon's own model (`mock` on a fresh install) and
+  failed with no file written. The task now keeps the turn's profile as an optional
+  `model_profile` and its workers, split steps, and retries run on that profile's model, with the
+  worker's own role and tools; a declared risk, tier, escalation, or cost profile still routes it.
+  Older task records read as before.
+- **A provider logged in without a key works without one** (I-083 R6): `koteli-cli login kilo
+  --base-url …` with no key succeeded, then every model was refused "API key required for
+  'kilo'", though Kilo serves its free models with no key. A provider koteli has no preset for is
+  now called with its key when one was given and with none otherwise.
+- **A server URL without `/v1` is stored with it** (I-083 R7): `login lm-studio --base-url
+  http://host:1234` was stored as given, and `models` then listed no models with no error. A URL
+  naming only a server is stored with `/v1`, and `login` says so.
+- **A new directory target without its `/` grants the directory** (I-083 R4): a model that
+  delegated a new project as `jump` while describing `jump/Cargo.toml` had every write refused
+  until the budget ran out. Such a target (no extension, not on disk, with paths under it in the
+  description) is now the directory `jump/`; a refused write also names the paths the task may
+  write.
+- **A change keeps the new files it names** (I-083 R3): "create a new module src/stats.rs and
+  declare it in src/lib.rs" was delegated with only the files that already existed, so the worker
+  could not create `src/stats.rs` and put the module elsewhere. A path with a `/` (or a name in
+  backticks) ending in a file extension, which a task may write, is now a target too.
+- **A failed compile names its error, not a warning** (I-083): a check's message kept the first
+  lines of the compiler's output, where warnings come before errors, so a change that did not
+  compile was reported (to the retry, the chat, and you) as "unused import". The warnings are left
+  out when the output holds an error.
+- **A new crate is built on one worker** (I-083 R2): a delegation naming a build manifest
+  (`Cargo.toml`, `package.json`, `pyproject.toml`, `go.mod`, …) and files under its directory
+  split them into steps that could not build alone ("can't find bin", "no targets specified in
+  the manifest"), so every new project failed. A manifest now keeps the targets of its package in
+  one step.
 - **A delegated change runs on the model you picked** (I-082 F21): a coding task delegated from a
   turn on `ask --model` or `/model` ran on the model the daemon started with (`mock` on a fresh
   install) until a restart, so it failed with no file written. Its workers, split steps, and

@@ -15,7 +15,29 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-083
+- **Status**: approved (by the user 2026-12-01, "approve", with `Task.model_profile` and both security-boundary changes)
+- **Outcome**: **a real model builds a new tool from one sentence**: the user's prompt "create some useful cli for linux terminal qol", in an empty non-git directory, ends with a tool that builds and runs, on LM Studio and on Kilo `nvidia/nemotron-3.5-super-vl:free`, on the model the user picked. Judged by the result, not by whether the system's records agree. Full plan, live evidence, and root causes: [I-083 plan](../.agents/plans/2026-12-01-i083-real-model-greenfield.md).
+- **Why now**: the user's request (2026-12-01), an [override](../docs/quality/agent-development-flow.md#overrides): I-082 closed on consistency checks while the user's own prompt failed; live runs found workers on `mock` after a profile pick, new crates split into per-file children that cannot build, targets that drop new files and directories, retries with no budget, and a keyless provider refused.
+- **Source gaps**: Adaptive Orchestration (Spawn conditions, Done; reopened where R2 lives), Interaction routing (Partial). Owning pages: [adaptive orchestration](../docs/core/adaptive-orchestration.md), [interaction routing](../docs/semantic/interaction-routing.md), [configuration](../docs/architecture/configuration.md).
+- **Scope**: S1 the picked profile runs the delegated work, and a manifest keeps its package together; S2 new paths and directory targets; S3 a whole token budget per attempt; S4 keyless login and the `/v1` URL; S5 cheaper attempts; S6 a fair first try for a new project (the user's choices of 2026-12-02).
+- **Non-goals**: the deferred findings in the plan (memory of failures, world answers, Merged children of a failed parent, `--yes` answering questions, non-Cargo checks, clippy on new projects); assertions on model quality beyond the live outcome runs.
+- **First Vertical Slice**: S1.
+- **Dependencies**: LM Studio at `192.168.0.200:1234`; the Kilo gateway.
+- **Verification**: unit and linked tests, each seen failing first; the gate; live outcome runs of the user's prompt on both models, the produced tool built and run by hand.
+- **Exit criteria**: S1–S4 done; the user's prompt yields a tool that builds and runs on both models, or each remaining blocker is named and deferred by the user.
+- **Deferred**: see the plan's Out list.
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | A delegation from a turn on a profile runs its workers on that profile's model (linked, today `mock-backend`); `[td/Cargo.toml, td/src/main.rs]` plans Single and a new crate merges and builds on the stub. | T-352 | done |
+| S2 | "create src/stats.rs …" routes with `src/stats.rs` as a target; target `jump` lets a worker write `jump/Cargo.toml`; a refusal names the writable paths. | T-353 | done |
+| S3 | Each attempt gets the whole token budget (the user's choice A); a failed compile names its error before its warnings. | T-354 | done |
+| S4 | `login kilo --base-url …` with no key reaches the provider with no `Authorization`; `login lm-studio --base-url http://h:1234` stores `/v1`. | T-355 | done |
+| S5 | A worker re-sends a written file's content and a read a later change made stale as one-line stubs, from the call after the next. | T-356 | done |
+| S6 | A compile error of a task that is no split step is retried; a new project's Lint drops `-D warnings`; an all-new delegation keeps `test:` criteria as prose. | T-357 | done |
 
 ## Last closed
 

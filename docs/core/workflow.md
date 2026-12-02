@@ -169,7 +169,15 @@ When the materialized root has no `Cargo.toml`, the three Cargo checks skip
 (a non-Rust workspace has nothing for them to build); content checks
 (`UTF-8`, `SourcePolicy`, `Semantic`) still run.
 Any failed result rejects commit; `is_hard` determines whether the resulting
-`WorkflowResult::ValidationFailed` is marked fatal for retry policy. An
+`WorkflowResult::ValidationFailed` is marked fatal for retry policy, with one
+exception (I-083 S6, `workflow::fails_fatally`): a failed `TypeCheck` of a
+task that is no step of a split one is retried with the compiler's error,
+since a model fixes the error it is shown and a new crate that failed to
+compile once ended its task live; a step's compile error stays fatal, for
+its parent's re-plan. A change that creates the root `Cargo.toml` (a new
+project) runs `Lint` without `-D warnings`, so style lints do not fail it;
+an existing project keeps `cargo clippy -- -D warnings`. A failed compile's
+message leaves out warnings when the output holds an error. An
 accepted change returns `WorkflowResult::Committed { commit, checks }` with
 every result it was accepted on, skipped ones included. The runtime keeps each
 task's results from its latest validated attempt and serves them as

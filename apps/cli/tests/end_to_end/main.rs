@@ -57,6 +57,18 @@ fn only_task(scenario: &Scenario) -> serde_json::Value {
     tasks[0].clone()
 }
 
+/// The task the turn delegated, when its plan made steps (and a Tester
+/// step) tasks of their own.
+fn root_task(scenario: &Scenario) -> serde_json::Value {
+    let list = scenario
+        .cli(&["--output", "json", "task", "list"], READ_DEADLINE)
+        .json();
+    list.as_array()
+        .and_then(|tasks| tasks.iter().find(|task| task["parent_id"].is_null()))
+        .unwrap_or_else(|| panic!("no delegated task: {list:#}"))
+        .clone()
+}
+
 fn task_status(scenario: &Scenario, id: &str) -> serde_json::Value {
     let run = scenario.cli(&["--output", "json", "task", "status", id], READ_DEADLINE);
     assert_eq!(run.code, Some(0), "task status failed\n{run}");
@@ -391,6 +403,123 @@ fn a_delegated_change_runs_on_the_model_its_turn_chose() {
     );
 }
 
+/// A turn on an `agents.toml` profile picked as the model, as the TUI sends
+/// it, delegates a change whose worker runs on that profile's model, not on
+/// the daemon's `mock` (I-083 R1: the user's run wrote nothing, both
+/// workers on `mock-backend`).
+#[test]
+fn a_delegated_change_runs_on_the_profile_its_turn_answered_on() {
+    let scenario = Scenario::profile_on_mock(append_marker);
+
+    scenario.start_turn(koteli_protocol::ChatAgentStartParams {
+        conversation_id: "01a23100-0000-7000-8000-000000000083".into(),
+        root: String::new(),
+        history: Vec::new(),
+        messages: vec![koteli_protocol::ChatMessage::user("TARGETS: src/util.rs")],
+        retry: None,
+        previous_manifest: None,
+        profile: None,
+        model_profile: Some(harness::PICKED_PROFILE.into()),
+        model: None,
+        reasoning_effort: None,
+        system_prompt: None,
+        allow_destructive: true,
+        interactive_input: false,
+        unattended: Some(koteli_protocol::UnattendedMode::Automate),
+    });
+    let task = settled_task(&scenario);
+
+    let id = task["id"].as_str().expect("task id");
+    let status = task_status(&scenario, id);
+    assert_eq!(
+        task["state"],
+        "Merged",
+        "{status:#}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    for attempt in status["timing"]["attempts"].as_array().expect("attempts") {
+        assert_eq!(
+            attempt["usage"]["model"], "stub-large",
+            "an attempt ran off the picked profile: {attempt:#}"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(scenario.project().join("src/util.rs")).unwrap(),
+        format!("{UTIL_RS}{MARKER}"),
+        "the picked profile's edit is not on disk"
+    );
+}
+
+/// The fixture worker's edit for a new binary: a `[[bin]]` in the manifest
+/// and the file it names, each useless without the other.
+fn add_binary(path: &str, content: &str) -> String {
+    match path {
+        "Cargo.toml" => format!("{content}\n[[bin]]\nname = \"qol\"\npath = \"src/bin/qol.rs\"\n"),
+        "src/bin/qol.rs" => "fn main() {\n    println!(\"qol\");\n}\n".into(),
+        _ => content.to_owned(),
+    }
+}
+
+/// A manifest and the new source it builds are delegated together and run
+/// on one worker, so the change builds and merges; split per file, the
+/// manifest's step alone failed "can't find bin" in every live run (I-083
+/// R2).
+#[test]
+fn a_new_binary_and_its_manifest_change_merge_together() {
+    let scenario = Scenario::start(add_binary);
+
+    let run = ask(&scenario, "TARGETS: Cargo.toml src/bin/qol.rs");
+
+    let task = root_task(&scenario);
+    assert_eq!(
+        task["state"],
+        "Merged",
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert_eq!(
+        task["plan"]["steps"][0],
+        serde_json::json!(["Cargo.toml", "src/bin/qol.rs"]),
+        "the manifest and its source are not one step: {:#}",
+        task["plan"]
+    );
+    assert_eq!(run.code, Some(0), "{run}");
+    let built = std::process::Command::new("cargo")
+        .args(["run", "-q", "--bin", "qol"])
+        .current_dir(scenario.project())
+        .output()
+        .expect("cargo run");
+    assert_eq!(
+        String::from_utf8_lossy(&built.stdout),
+        "qol\n",
+        "the merged binary does not run: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+}
+
+/// The one task, once it has left the running states.
+fn settled_task(scenario: &Scenario) -> serde_json::Value {
+    let started = std::time::Instant::now();
+    loop {
+        let run = scenario.cli(&["--output", "json", "task", "list"], READ_DEADLINE);
+        let list = run.json();
+        if let Some(task) = list.as_array().and_then(|tasks| tasks.first())
+            && !matches!(
+                task["state"].as_str(),
+                Some("Pending" | "Queued" | "Ready" | "Running" | "Waiting" | "Retrying")
+            )
+        {
+            return task.clone();
+        }
+        assert!(
+            started.elapsed() < ASK_DEADLINE,
+            "no task settled: {list:#}\ndaemon log:\n{}",
+            scenario.daemon_log()
+        );
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
 /// A routed change the user does not allow fails the command and says how
 /// to allow it, not "destructive" and not to add acceptance criteria
 /// (I-082 F19, F20).
@@ -418,6 +547,45 @@ fn a_refused_delegation_fails_and_says_how_to_allow_it() {
         std::fs::read_to_string(scenario.project().join("src/util.rs")).unwrap(),
         UTIL_RS,
         "a refused delegation changed the file"
+    );
+}
+
+/// A provider logged in with only its base URL answers with no key sent
+/// (I-083 R6: `login kilo` with no key succeeded, then every model was
+/// refused "API key required", though the gateway serves free models
+/// without one).
+#[test]
+fn a_provider_logged_in_without_a_key_answers_without_one() {
+    let scenario = Scenario::keyless_login(append_marker);
+    let model = format!("{}/stub", harness::KEYLESS_PROVIDER);
+
+    let run = scenario.cli(
+        &[
+            "ask",
+            "--timeout",
+            ASK_TIMEOUT_SECS,
+            "--model",
+            &model,
+            "What does add do?",
+        ],
+        ASK_DEADLINE,
+    );
+
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert!(
+        run.stdout
+            .contains(&format!("{ANSWER_PREFIX}What does add do?")),
+        "the keyless provider did not answer\n{run}"
+    );
+    let keys = scenario.model.keys_seen();
+    assert!(
+        !keys.is_empty() && keys.iter().all(String::is_empty),
+        "a key was sent: {keys:?}"
     );
 }
 
@@ -581,6 +749,58 @@ fn with_no_agent_named_a_change_is_delegated_without_a_chat_model_call() {
     assert!(
         chat_calls(&scenario).is_empty(),
         "auto mode asked the chat model: {:?}",
+        scenario.model.seen()
+    );
+}
+
+/// The fixture worker's edit for a new module and the file declaring it.
+fn add_module(path: &str, content: &str) -> String {
+    match path {
+        "src/lib.rs" => format!("{content}pub mod stats;\n"),
+        "src/stats.rs" => "pub fn count(items: &[u32]) -> usize {\n    items.len()\n}\n".into(),
+        _ => content.to_owned(),
+    }
+}
+
+/// A change naming a file that does not exist yet is routed with it as a
+/// target, so its worker creates it where the user asked (I-083 R3: the
+/// live run dropped `src/stats.rs`, and the worker inlined the module).
+#[test]
+fn a_routed_change_creates_the_new_file_it_names() {
+    let scenario = Scenario::start(add_module);
+
+    let run = ask(
+        &scenario,
+        "create a new module src/stats.rs and declare it in src/lib.rs",
+    );
+
+    let task = root_task(&scenario);
+    assert_eq!(
+        task["plan"]["steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|step| step.as_array().cloned().unwrap_or_default())
+            .filter(|target| target == "src/stats.rs")
+            .count(),
+        1,
+        "the new file is not a target: {:#}",
+        task["plan"]
+    );
+    assert_eq!(
+        task["state"],
+        "Merged",
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert_eq!(
+        std::fs::read_to_string(scenario.project().join("src/stats.rs")).unwrap_or_default(),
+        add_module("src/stats.rs", ""),
+        "the new file is not where the user named it"
+    );
+    assert!(
+        chat_calls(&scenario).is_empty(),
+        "the router left it to the chat model: {:?}",
         scenario.model.seen()
     );
 }

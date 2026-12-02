@@ -242,6 +242,24 @@ fn normalize_target(raw: &str) -> Result<String, String> {
     })
 }
 
+/// `criteria` with each `test:` criterion turned into prose, which the
+/// system does not check: for a delegation that only makes new code.
+///
+/// WHY (I-083 S6, the user's choice of 2026-12-02): live, the chat model
+/// named tests for a crate that did not exist (`test: qol::tests::…`), the
+/// worker wrote others, and every attempt failed Criteria over the names.
+pub(crate) fn tests_as_prose(criteria: Vec<String>) -> Vec<String> {
+    criteria
+        .into_iter()
+        .map(|criterion| match koteli_core::criteria::parse(&criterion) {
+            Some(koteli_core::criteria::Checkable::Test(name)) => {
+                format!("a test such as {name} covers this (named before the code existed, so not checked by name)")
+            }
+            _ => criterion,
+        })
+        .collect()
+}
+
 /// Drop duplicates and targets a directory target already grants.
 ///
 /// WHY: each writable target becomes its own sub-task, so `src/` beside

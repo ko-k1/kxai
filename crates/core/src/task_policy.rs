@@ -408,8 +408,54 @@ fn implementer_rules(
     }
 }
 
+/// File names of the build manifests that tie a package's files together.
+const BUILD_MANIFESTS: &[&str] = &[
+    "Cargo.toml",
+    "package.json",
+    "pyproject.toml",
+    "setup.py",
+    "go.mod",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "CMakeLists.txt",
+    "Makefile",
+];
+
+/// Pairs of indexes into `names` (`/`-separated paths) that a build
+/// manifest joins: each manifest with every other name under its directory.
+///
+/// WHY: a manifest and the sources it builds validate only together — a new
+/// `Cargo.toml` alone has no target, a new `src/main.rs` alone has no
+/// manifest — and neither has call edges to join them (I-083 R2: a new crate
+/// split per file failed in every live run).
+fn manifest_joins(names: &[String]) -> Vec<(usize, usize)> {
+    let mut joins = Vec::new();
+    for (manifest, name) in names.iter().enumerate() {
+        let (directory, file) = match name.rsplit_once('/') {
+            Some((directory, file)) => (Some(directory), file),
+            None => (None, name.as_str()),
+        };
+        if !BUILD_MANIFESTS.contains(&file) {
+            continue;
+        }
+        for (member, other) in names.iter().enumerate() {
+            let inside = directory.is_none_or(|directory| {
+                other
+                    .strip_prefix(directory)
+                    .is_some_and(|rest| rest.starts_with('/'))
+            });
+            if member != manifest && inside {
+                joins.push((manifest, member));
+            }
+        }
+    }
+    joins
+}
+
 /// The task's distinct writable targets, grouped so that targets joined by a
-/// chain of call edges share a group.
+/// chain of call edges, or by a build manifest above them
+/// ([`manifest_joins`]), share a group.
 ///
 /// Groups and their members are in path order, so the same task and
 /// coupling always give the same groups. Targets are named as the task
@@ -426,13 +472,17 @@ pub fn target_groups(task: &Task, coupling: &Coupling) -> Vec<Vec<String>> {
     let keys: Vec<&String> = targets.keys().collect();
     let mut parent: Vec<usize> = (0..keys.len()).collect();
     let index = |name: &str| keys.iter().position(|key| *key == &separators(name));
-    for edge in &coupling.edges {
-        if let (Some(caller), Some(callee)) = (index(&edge.caller), index(&edge.callee)) {
-            let (caller, callee) = (root(&parent, caller), root(&parent, callee));
-            // INVARIANT: the smaller index is the root, so each group's root
-            // is its first target in path order.
-            parent[caller.max(callee)] = caller.min(callee);
-        }
+    let names: Vec<String> = keys.iter().map(|key| (*key).clone()).collect();
+    let joined = coupling
+        .edges
+        .iter()
+        .filter_map(|edge| Some((index(&edge.caller)?, index(&edge.callee)?)))
+        .chain(manifest_joins(&names));
+    for (caller, callee) in joined {
+        let (caller, callee) = (root(&parent, caller), root(&parent, callee));
+        // INVARIANT: the smaller index is the root, so each group's root
+        // is its first target in path order.
+        parent[caller.max(callee)] = caller.min(callee);
     }
     let mut groups: BTreeMap<usize, Vec<String>> = BTreeMap::new();
     for (position, key) in keys.iter().enumerate() {
@@ -507,6 +557,15 @@ fn layer_group(group: &[String], edges: &[CallEdge]) -> Vec<(usize, Vec<String>)
             && !calls[caller].contains(&callee)
         {
             calls[caller].push(callee);
+        }
+    }
+    // WHY both ways: a manifest and its package are one strongly connected
+    // part, so ordering never runs the manifest as a step of its own.
+    for (manifest, member) in manifest_joins(&names) {
+        for (from, to) in [(manifest, member), (member, manifest)] {
+            if !calls[from].contains(&to) {
+                calls[from].push(to);
+            }
         }
     }
     let part = strongly_connected(&calls);
@@ -663,6 +722,7 @@ pub(crate) mod tests {
             deadline: None,
             agent_profile: None,
             model: None,
+            model_profile: None,
             tool_permissions: ToolPermissions::default(),
             retry_feedback: Vec::new(),
             session: None,
@@ -844,6 +904,56 @@ pub(crate) mod tests {
                 (group(&["x"]), vec![]),
             ]
         );
+    }
+
+    #[test]
+    fn a_build_manifest_keeps_the_targets_of_its_package_on_one_worker() {
+        // WHY unknown coupling: a new crate's files have no call edges yet,
+        // and a manifest never has any (I-083 R2, seen live).
+        for targets in [
+            &["td/Cargo.toml", "td/src/main.rs"][..],
+            &["Cargo.toml", "README.md", "src/main.rs"][..],
+            &[
+                "tool/pyproject.toml",
+                "tool/tool/__init__.py",
+                "tool/tool/cli.py",
+            ][..],
+        ] {
+            let decision = decide(&task(targets), &Coupling::unknown());
+
+            assert_eq!(decision.mode, ExecutionMode::Single, "{targets:?}");
+            assert_eq!(decision.runs_as, ExecutionShape::Worker, "{targets:?}");
+            assert_eq!(decision.reasons, vec![PolicyReason::AllTargetsCoupled]);
+        }
+    }
+
+    #[test]
+    fn a_manifest_joins_only_the_targets_under_its_directory() {
+        let groups = target_groups(
+            &task(&["a/Cargo.toml", "a/src/lib.rs", "b/src/lib.rs", "docs/x.md"]),
+            &Coupling::unknown(),
+        );
+
+        assert_eq!(
+            groups,
+            vec![
+                vec!["a/Cargo.toml".to_owned(), "a/src/lib.rs".to_owned()],
+                vec!["b/src/lib.rs".to_owned()],
+                vec!["docs/x.md".to_owned()],
+            ]
+        );
+        // Ordering by edges never runs the manifest as a step of its own.
+        let ordered = decide(
+            &task(&["Cargo.toml", "src/lib.rs", "src/main.rs"]),
+            &coupled(&[("src/main.rs", "src/lib.rs")]),
+        );
+        assert_eq!(ordered.mode, ExecutionMode::Single, "{ordered:?}");
+        // A file merely named like a manifest joins nothing.
+        let split = decide(
+            &task(&["src/Cargo.toml.rs", "src/b.rs"]),
+            &Coupling::unknown(),
+        );
+        assert_eq!(split.mode, ExecutionMode::SmallMultiAgent);
     }
 
     #[test]
