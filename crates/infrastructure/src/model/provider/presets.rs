@@ -122,13 +122,6 @@ pub fn provider_default_model(provider: &str) -> Option<&'static str> {
     provider_defaults(provider).and_then(|defaults| defaults.model)
 }
 
-/// Whether `provider` cannot be called without an API key.
-///
-/// WHY false for a provider with no preset: it is reached at the base URL
-/// it was given, as a login stores it, and such a gateway may serve with no
-/// key (Kilo's free models); one that needs a key answers 401 (I-083 R6).
-/// Anthropic and Gemini have their own backends, not presets, and always
-/// need one.
 /// Whether `provider` runs models on the user's own machine or network,
 /// where a call is slower and costs nothing per token.
 ///
@@ -138,6 +131,13 @@ pub fn provider_runs_locally(provider: &str) -> bool {
     matches!(provider, "lm-studio" | "ollama")
 }
 
+/// Whether `provider` cannot be called without an API key.
+///
+/// WHY false for a provider with no preset: it is reached at the base URL
+/// it was given, as a login stores it, and such a gateway may serve with no
+/// key (Kilo's free models); one that needs a key answers 401 (I-083 R6).
+/// Anthropic and Gemini have their own backends, not presets, and always
+/// need one.
 pub fn provider_needs_api_key(provider: &str) -> bool {
     match provider {
         "mock" => false,
