@@ -165,16 +165,21 @@ analysis.
 
 Every result is `Passed`, `Failed`, or `Skipped`. Disabled checks are skipped.
 If Cargo is unavailable, required Cargo checks fail and optional checks skip.
-When the materialized root has no `Cargo.toml`, the three Cargo checks skip
-(a non-Rust workspace has nothing for them to build); content checks
-(`UTF-8`, `SourcePolicy`, `Semantic`) still run.
+When the materialized root has no `Cargo.toml`, the three Cargo checks (and a
+worker's own `check_change`) build the manifest nearest above the changed
+files instead, with `--manifest-path <dir>/Cargo.toml` after the subcommand
+(I-083 F30: live, a model's new crate in `clipq/` merged code that did not
+compile while every check skipped). They skip when no changed file is in a
+crate (a non-Rust workspace has nothing for them to build) or when the change
+spans several crates below the root, since checking one would pass the
+others; content checks (`UTF-8`, `SourcePolicy`, `Semantic`) still run.
 Any failed result rejects commit; `is_hard` determines whether the resulting
 `WorkflowResult::ValidationFailed` is marked fatal for retry policy, with one
 exception (I-083 S6, `workflow::fails_fatally`): a failed `TypeCheck` of a
 task that is no step of a split one is retried with the compiler's error,
 since a model fixes the error it is shown and a new crate that failed to
 compile once ended its task live; a step's compile error stays fatal, for
-its parent's re-plan. A change that creates the root `Cargo.toml` (a new
+its parent's re-plan. A change that creates the manifest it builds (a new
 project) runs `Lint` without `-D warnings`, so style lints do not fail it;
 an existing project keeps `cargo clippy -- -D warnings`. A failed compile's
 message leaves out warnings when the output holds an error. An

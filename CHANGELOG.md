@@ -2122,6 +2122,11 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A crate below the project root is checked** (I-083 F30): with no root `Cargo.toml`,
+  TypeCheck, Lint, and Tests were skipped, so a real model's new tool in `clipq/` merged code that
+  did not compile. They now build the manifest nearest above the changed files
+  (`--manifest-path`), so a compile error sends the task back with the error; a change spanning
+  several such crates still skips them.
 - **A chat turn stops when its tool calls keep failing** (I-083 F28): a model that kept making
   calls that all failed (refused targets, a spent task cap, malformed arguments) went on until the
   turn's timeout, half an hour in one live run. After 5 model turns in a row in which every call
