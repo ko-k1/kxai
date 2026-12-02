@@ -2122,6 +2122,11 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A local model gets time to build a project** (I-083 F31, the user's choice): a task delegated
+  on LM Studio or Ollama ran under the same 600 s and 200 000 tokens as a cloud model, and a
+  whole-crate attempt was discarded at the limit after writing six files. A task whose turn runs on
+  `lm-studio` or `ollama` now gets 1800 s and 600 000 tokens; a cloud provider keeps 600 s and
+  200 000.
 - **A tool may run commands** (I-083 F32, the user's choice): SourcePolicy refused every file
   containing `std::process::Command`, so a terminal tool that runs `df` or `git` could not be
   written; a worker spent its attempt rewriting around it. Processes are confined by the sandbox

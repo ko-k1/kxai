@@ -171,6 +171,7 @@ pub(super) fn turn(root: &Path, permissions: ToolPermissions) -> (DelegatingTurn
             profile: Some("build".into()),
             model: None,
             model_profile: None,
+            local_model: false,
             overlay,
             delegated: delegated.clone(),
             progress: ProgressSink::default(),
@@ -1659,6 +1660,36 @@ async fn the_task_names_repository_targets_and_runs_the_turn_profile_on_its_budg
         !task.tool_permissions.bash,
         "a delegated task never shells out"
     );
+}
+
+/// WHY (I-083 F31, the user's choice of 2026-12-02): live, a whole-crate
+/// attempt on LM Studio wrote six files in nine minutes and was discarded at
+/// the 600 s limit; a local model is slower and costs nothing per token.
+#[tokio::test]
+async fn a_turn_on_a_local_provider_delegates_with_the_longer_budget() {
+    let repository = tempfile::tempdir().unwrap();
+    let (runtime, events) = fake_runtime(vec![reading(TaskState::Merged)], |_| Vec::new());
+    let pipeline = CodingTaskPipeline {
+        limits: fast(),
+        provider_cooldowns: Vec::new(),
+        ..CodingTaskPipeline::with_runtime(runtime.clone(), events, repository.path().to_path_buf())
+    };
+    let (mut delegating, _) = turn(repository.path(), delegating_grant());
+    delegating.local_model = true;
+    let tool = pipeline.tool_for_turn(delegating).unwrap();
+
+    let result = tool.call(call_args(json!(["README.md"]))).await;
+
+    assert!(matches!(result, ToolResult::Text(_)), "{result:?}");
+    let submitted = runtime.submitted.lock().unwrap();
+    let task = submitted.first().expect("one task was submitted");
+    assert_eq!(task.budget.max_tokens, LOCAL_TASK_MAX_TOKENS);
+    assert_eq!(
+        task.budget.max_duration_secs,
+        LOCAL_TASK_MAX_DURATION.as_secs()
+    );
+    const { assert!(LOCAL_TASK_MAX_DURATION.as_secs() > TASK_MAX_DURATION.as_secs()) };
+    const { assert!(LOCAL_TASK_MAX_TOKENS > TASK_MAX_TOKENS) };
 }
 
 #[test]

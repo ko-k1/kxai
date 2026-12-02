@@ -75,6 +75,18 @@ const TASK_MAX_TOKENS: u64 = 200_000;
 /// mid-sized project; the user can interrupt the turn sooner.
 const TASK_MAX_DURATION: Duration = Duration::from_secs(600);
 
+/// [`TASK_MAX_TOKENS`] for a task delegated on a local provider.
+///
+/// WHY (I-083 F31, the user's choice of 2026-12-02): live, one whole-crate
+/// attempt on LM Studio spent the 200 000 tokens; local tokens cost nothing.
+const LOCAL_TASK_MAX_TOKENS: u64 = 600_000;
+
+/// [`TASK_MAX_DURATION`] for a task delegated on a local provider.
+///
+/// WHY (I-083 F31): live, a whole-crate attempt on LM Studio wrote six files
+/// in nine minutes and was discarded at 600 s.
+const LOCAL_TASK_MAX_DURATION: Duration = Duration::from_secs(1800);
+
 /// How long past its budget a turn waits before cancelling the task itself.
 ///
 /// WHY: the runtime enforces the budget once a task runs, but a task still
@@ -590,6 +602,9 @@ pub(super) struct DelegatingTurn {
     /// The profile whose model the turn answered on, when one was picked as
     /// the model; its tasks run on that model too (I-083 R1).
     pub(super) model_profile: Option<String>,
+    /// Whether the turn's model runs on a local provider, so its tasks get
+    /// the longer limits (I-083 F31).
+    pub(super) local_model: bool,
     /// The overlay the turn's file tools write into.
     pub(super) overlay: Arc<WorkspaceRepository>,
     pub(super) delegated: DelegatedWork,
@@ -771,6 +786,7 @@ impl CodingTaskPipeline {
             profile: turn.profile,
             model: turn.model,
             model_profile: turn.model_profile,
+            local_model: turn.local_model,
             overlay: turn.overlay,
             delegated: turn.delegated,
             progress: turn.progress,
@@ -799,6 +815,7 @@ impl CodingTaskPipeline {
             profile: None,
             model: None,
             model_profile: None,
+            local_model: false,
             overlay,
             delegated: DelegatedWork::default(),
             progress: ProgressSink::default(),
@@ -813,14 +830,18 @@ impl CodingTaskPipeline {
     /// The task's state deltas stream into the turn while it waits (see
     /// [`DeltaFollower`]); a lost or lagged journal only thins them, never the
     /// outcome, which still comes from the runtime snapshot.
+    ///
+    /// `extra` lengthens the wait for a task whose own time limit is longer
+    /// than [`TASK_MAX_DURATION`] (I-083 F31).
     async fn settle(
         &self,
         task_id: TaskId,
         start_cursor: u64,
         progress: &ProgressSink,
+        extra: Duration,
     ) -> (Settled, Followed) {
         let mut follower = DeltaFollower::open(&self.events, task_id, start_cursor, progress).await;
-        let settled = self.wait(task_id, &mut follower, progress).await;
+        let settled = self.wait(task_id, &mut follower, progress, extra).await;
         follower.drain(&self.events, progress).await;
         (settled, follower.finish())
     }
@@ -830,10 +851,11 @@ impl CodingTaskPipeline {
         task_id: TaskId,
         follower: &mut DeltaFollower,
         progress: &ProgressSink,
+        extra: Duration,
     ) -> Settled {
         let mut owners = HashSet::new();
         let mut last = None;
-        let mut deadline = Instant::now() + self.limits.deadline;
+        let mut deadline = Instant::now() + self.limits.deadline + extra;
         // When the task was last seen suspended for an unavailable provider.
         let mut suspended_since: Option<Instant> = None;
         let mut poll = tokio::time::interval(self.limits.poll);
@@ -1254,6 +1276,7 @@ struct RunCodingTask {
     model: Option<String>,
     /// The turn's picked profile, whose model those tasks run on.
     model_profile: Option<String>,
+    local_model: bool,
     overlay: Arc<WorkspaceRepository>,
     delegated: DelegatedWork,
     /// Where progress lines stream while the delegation waits.
@@ -1375,6 +1398,8 @@ impl RunCodingTask {
         resumes: Option<TaskId>,
         progress: &ProgressSink,
     ) -> Result<(TaskId, Settled, TaskStory), String> {
+        let extra =
+            Duration::from_secs(task.budget.max_duration_secs).saturating_sub(TASK_MAX_DURATION);
         // WHY before submission: a sub-task can reach the gate before this
         // call sees the task start. Dropped when the delegation returns.
         let _approver = self
@@ -1433,7 +1458,10 @@ impl RunCodingTask {
             task_id,
             armed: true,
         };
-        let (settled, followed) = self.pipeline.settle(task_id, start_cursor, progress).await;
+        let (settled, followed) = self
+            .pipeline
+            .settle(task_id, start_cursor, progress, extra)
+            .await;
         if matches!(settled, Settled::Lost { .. }) {
             // WHY: a call that lost sight of its task abandons it, which is
             // what the guard is for; every other outcome saw the task end or
@@ -1617,10 +1645,15 @@ impl RunCodingTask {
                 scope: koteli_shared::task::Scope::ReadWrite,
             });
         }
+        let (max_tokens, max_duration) = if self.local_model {
+            (LOCAL_TASK_MAX_TOKENS, LOCAL_TASK_MAX_DURATION)
+        } else {
+            (TASK_MAX_TOKENS, TASK_MAX_DURATION)
+        };
         Ok(Task {
             budget: TaskBudget {
-                max_tokens: TASK_MAX_TOKENS,
-                max_duration_secs: TASK_MAX_DURATION.as_secs(),
+                max_tokens,
+                max_duration_secs: max_duration.as_secs(),
                 ..task.budget
             },
             session: Some(self.session.clone()),

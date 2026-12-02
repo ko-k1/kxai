@@ -68,6 +68,8 @@ pub struct ResolvedChatBackend {
     /// Tools the profile grants, or `None` when no profile was named and
     /// the caller decides its own default.
     pub permissions: Option<ToolPermissions>,
+    /// Whether the answering provider runs locally (I-083 F31).
+    pub local: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -535,12 +537,18 @@ impl ApplicationBehaviorFactory {
             .backends
             .resolve(answering.name, answering.profile)
             .await?;
+        let provider = answering
+            .profile
+            .map_or(self.backends.default_provider(), |profile| {
+                profile.provider.as_str()
+            });
         Ok(ResolvedChatBackend {
             backend: backend.backend,
             model: backend.model,
             prompt: role.prompt.map(str::to_owned),
             context_window: answering.context_window,
             permissions: role.profile.map(|profile| profile.tool_permissions),
+            local: koteli_infrastructure::model::provider::provider_runs_locally(provider),
         })
     }
 
@@ -577,6 +585,9 @@ impl ApplicationBehaviorFactory {
             prompt: role.prompt.map(str::to_owned),
             context_window: None,
             permissions: role.profile.map(|profile| profile.tool_permissions),
+            local: koteli_infrastructure::model::provider::provider_runs_locally(
+                &endpoint.provider,
+            ),
         })
     }
 
@@ -6733,6 +6744,33 @@ fn helper() {}
             .unwrap();
         assert_eq!(plain.model, "ask-model");
         assert_eq!(plain.context_window, Some(16_000));
+    }
+
+    /// I-083 F31: whether the answering model runs locally, which gives a
+    /// delegated task the longer limits.
+    #[tokio::test]
+    async fn a_profile_on_a_local_provider_resolves_as_local() {
+        let mut studio = openai_profile("studio", "", None);
+        studio.provider = "lm-studio".into();
+        studio.api_key = String::new();
+        studio.base_url = Some("http://127.0.0.1:9/v1".into());
+        let profiles = HashMap::from([
+            ("build".into(), openai_profile("build", "", None)),
+            ("studio".into(), studio),
+        ]);
+        let factory = factory(Arc::new(InMemoryRepository::new()), profiles);
+
+        let local = factory
+            .resolve_chat_backend_for(Some("build"), Some("studio"), None)
+            .await
+            .unwrap();
+        let cloud = factory
+            .resolve_chat_backend_for(Some("build"), None, None)
+            .await
+            .unwrap();
+
+        assert!(local.local);
+        assert!(!cloud.local);
     }
 
     #[tokio::test]

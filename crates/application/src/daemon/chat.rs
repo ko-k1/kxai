@@ -1154,6 +1154,9 @@ impl ChatService {
                     .is_none()
                     .then(|| params.model_profile.clone())
                     .flatten(),
+                // WHY: a local model is slower and free per token, so its
+                // tasks get the longer limits (I-083 F31).
+                local_model: resolved.local,
                 overlay: workspace.overlay().clone(),
                 delegated: delegated.clone(),
                 progress: progress.clone(),
