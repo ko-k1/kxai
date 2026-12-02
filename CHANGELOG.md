@@ -2122,6 +2122,11 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **Agents can no longer write git metadata below the project root** (I-083 F27): a `.git` path
+  part was refused only at the top of the project, so a task targeting `proj/.git` merged an empty
+  `.git` file that broke git in `proj`, and a nested repository's hooks were writable. A `.git`
+  part at any depth is now hidden from agent tools and refused as a write, and `run_coding_task`
+  refuses such a target before any worker starts.
 - **A delegated change runs on the profile you picked** (I-083 R1): in auto mode, a turn on an
   `agents.toml` profile picked as the model (the TUI's profile pick) answered on that profile, but
   the coding task it delegated ran on the daemon's own model (`mock` on a fresh install) and

@@ -229,6 +229,13 @@ fn normalize_target(raw: &str) -> Result<String, String> {
     if parts.is_empty() {
         return Ok(".".into());
     }
+    // WHY (I-083 F27): agent tools may never write git metadata at any
+    // depth, so a worker granted such a target could only fail.
+    if parts.iter().any(|part| part.eq_ignore_ascii_case(".git")) {
+        return Err(format!(
+            "target {raw:?} is inside git metadata (`.git`), which tasks may not change"
+        ));
+    }
     let joined = parts.join("/");
     // WHY: the same rules every repository write obeys — portable names and
     // no internal store — so a target the task could never write fails here,
@@ -288,6 +295,21 @@ mod tests {
 
     fn targets(args: Value) -> Result<Vec<String>, String> {
         CodingTaskArgs::parse(&args).map(|parsed| parsed.targets)
+    }
+
+    #[test]
+    fn a_target_inside_git_metadata_is_refused() {
+        // WHY (I-083 F27): no worker can write there, so a delegation naming
+        // it only spends its budget on refused writes.
+        for raw in [".git", "proj/.git", "sub\\.Git\\hooks/pre-commit"] {
+            let error = targets(json!({ "description": "d", "targets": [raw] })).unwrap_err();
+            assert!(error.contains("git metadata"), "{raw}: {error}");
+        }
+        assert_eq!(
+            targets(json!({ "description": "d", "targets": [".gitignore", "proj/.github/"] }))
+                .unwrap(),
+            [".gitignore", "proj/.github/"]
+        );
     }
 
     #[test]
