@@ -277,3 +277,15 @@ named file present. Model quality stays UNVERIFIED beyond those runs.
 - 2026-12-02 — live run O (LM Studio 20B `internvl3_5-gpt-oss-20b-a4b-preview`,
   32k): in 9 s the chat asked for more context and delegated nothing
   (exit 0, no files).
+- 2026-12-02 — the user's choices on F31 and F32: a longer limit for local
+  providers, and processes allowed in user projects.
+- 2026-12-02 — S9 (T-360) built: F32 (`bfbda886`) SourcePolicy no longer
+  refuses `std::process::Command` (`unsafe {` and the API-key names stay);
+  F31 a turn whose answering provider is `lm-studio` or `ollama`
+  (`provider_runs_locally`, carried as `ResolvedChatBackend::local` and
+  `DelegatingTurn::local_model`) delegates with 1800 s and 600 000 tokens,
+  and the turn waits that much longer; a cloud provider keeps 600 s and
+  200 000. Each test seen failing first or under sabotage. Gate: `gate
+  passed: 12 steps`. The live rerun is UNVERIFIED: LM Studio then refused
+  to load any model (35B "Failed to load model", 20B SIGABRT, at 64k and 32k
+  contexts that loaded earlier the same day).

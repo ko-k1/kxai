@@ -22,6 +22,7 @@ Task execution and history. Which capability to work on comes from
 - **Status**: 🔄 in_progress | **Priority**: high | **Area**: application (delegation limits, backend resolution), infrastructure (source policy), docs
 - **Desc**: the user's choices of 2026-12-02: F31 a delegated task on a local provider (`lm-studio`, `ollama`) gets a longer time limit (1800 s) and token budget (600 000), a cloud provider keeps 600 s and 200 000; F32 `std::process::Command` leaves SourcePolicy's forbidden list (`unsafe {` and the API-key names stay), an approved security-boundary change.
 - **Acceptance**: tests seen failing first for both; the gate; the user's prompt rerun on LM Studio 35B, the result built by hand.
+- **Progress** (2026-12-02): both built, tests seen failing first or under sabotage, gate passed; the LM Studio rerun waits on the LM Studio host, which refuses to load any model.
 
 ## Backlog
 
