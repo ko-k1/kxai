@@ -2122,6 +2122,10 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A tool may run commands** (I-083 F32, the user's choice): SourcePolicy refused every file
+  containing `std::process::Command`, so a terminal tool that runs `df` or `git` could not be
+  written; a worker spent its attempt rewriting around it. Processes are confined by the sandbox
+  and the task's grants; SourcePolicy still refuses `unsafe {` and API-key names.
 - **A crate below the project root is checked** (I-083 F30): with no root `Cargo.toml`,
   TypeCheck, Lint, and Tests were skipped, so a real model's new tool in `clipq/` merged code that
   did not compile. They now build the manifest nearest above the changed files

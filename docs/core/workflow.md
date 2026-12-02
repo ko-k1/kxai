@@ -151,7 +151,7 @@ check belongs to the attempt and is cancelled when the attempt ends.
 | `UTF-8` | Modified/created text must be UTF-8 | hard |
 | `TypeCheck` | `cargo check --quiet`; skipped when the materialized root has no `Cargo.toml` | hard |
 | `Lint` | `cargo clippy --quiet --no-deps -- -D warnings`; skipped when the materialized root has no `Cargo.toml` | soft |
-| `SourcePolicy` | Rejects configured secret-key marker strings in proposed bytes | hard |
+| `SourcePolicy` | Rejects `unsafe {` and the API-key names `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` in proposed bytes; running a process (`std::process::Command`) is allowed since I-083 F32 | hard |
 | `Tests` | `cargo test --quiet`; skipped when the materialized root has no `Cargo.toml` | soft |
 | `Semantic` | Confirms every proposed path is writable in the task scope | hard |
 | `files_written` | Fails a worker's attempt that wrote no file, before every other check and the build; never run for a coordinator's own output ([design](#an-attempt-that-wrote-no-file-design)) | soft |

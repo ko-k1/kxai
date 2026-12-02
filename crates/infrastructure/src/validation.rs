@@ -865,12 +865,10 @@ impl CommandValidationPipeline {
     }
 
     fn source_policy_validation(&self, workspace: &WorkspaceView) -> ValidationResult {
-        let forbidden = [
-            "unsafe {",
-            "std::process::Command",
-            "OPENAI_API_KEY",
-            "ANTHROPIC_API_KEY",
-        ];
+        // WHY no `std::process::Command` (I-083 F32, the user's choice of
+        // 2026-12-02): a tool may run commands; processes are confined by
+        // the sandbox and the task's grants, not by this text match.
+        let forbidden = ["unsafe {", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"];
         for change in workspace.changes() {
             if change.change_type == ChangeType::Delete {
                 continue;
@@ -2133,6 +2131,20 @@ mod tests {
         let result = pipeline.semantic_validation(&out_of_scope, &workspace);
 
         assert_eq!(result.status, ValidationStatus::Failed);
+    }
+
+    /// WHY (I-083 F32, the user's choice of 2026-12-02): a terminal tool
+    /// runs commands, and processes are confined by the sandbox and grants,
+    /// not by a text match; live, a worker spent its attempt rewriting them.
+    #[test]
+    fn a_file_that_runs_a_process_passes_source_policy() {
+        let pipeline =
+            CommandValidationPipeline::new(PathBuf::from("."), ValidationConfig::default());
+        let workspace = change(b"fn df() { let _ = std::process::Command::new(\"df\").output(); }");
+
+        let result = pipeline.source_policy_validation(&workspace);
+
+        assert_eq!(result.status, ValidationStatus::Passed, "{result:?}");
     }
 
     #[test]
