@@ -248,3 +248,32 @@ named file present. Model quality stays UNVERIFIED beyond those runs.
     put its manifest at the root, which is why its checks ran.
   - F31: a whole-project task on a local model ends at the 600 s task
     timeout before it writes.
+- 2026-12-02 — S8 (T-359): F30 fixed (`fix(infrastructure): a crate below
+  the project root is checked`): with no root `Cargo.toml`, TypeCheck, Lint,
+  Tests, and `check_change` build the manifest nearest above the changed
+  files with `--manifest-path`; a change creating that manifest is linted
+  without `-D warnings`; a change spanning several such crates still skips.
+  Three tests seen failing under sabotage, one of them real cargo on
+  run L's `i32`/`usize` error. Gate: `gate passed: 12 steps`.
+- 2026-12-02 — live run M (LM Studio 35B, 64k, S1–S8): the crate went to
+  `termqol/`; TypeCheck ran on it (the F30 fix live) but failed "required
+  cargo executable is not available on PATH": the scratch `HOME` hid rustup
+  (setup error; the live-check skill's gotcha). Not counted.
+- 2026-12-02 — live run N (the same, `RUSTUP_HOME` and `CARGO_HOME` set):
+  cancelled at 2700 s (exit 3). The crate went to the root this time:
+  `Cargo.toml` + `src/` timed out at 600 s after 6 successful writes in
+  9 min (nothing kept); `Cargo.toml` + `src/main.rs` failed Budget at 204k
+  (14 edits, 5 `check_change`, writes to new `src/*.rs` refused as out of
+  scope); `Cargo.toml` alone failed all three checks (no target) and its
+  retry Budget; `src/main.rs` alone merged unchecked (no manifest
+  anywhere); a last `src/main.rs` task was cut by the turn's timeout while
+  its worker rewrote `std::process::Command` calls that SourcePolicy
+  refuses. On disk: `src/main.rs` only. Found:
+  - F31: the fixed 600 s task limit (`TASK_MAX_DURATION`) and 200 000
+    tokens do not fit one whole-crate attempt on a local model, and work
+    written before the limit is discarded.
+  - F32: SourcePolicy refuses `std::process::Command` in every project, so
+    a terminal tool that runs commands (df, git) cannot be written.
+- 2026-12-02 — live run O (LM Studio 20B `internvl3_5-gpt-oss-20b-a4b-preview`,
+  32k): in 9 s the chat asked for more context and delegated nothing
+  (exit 0, no files).

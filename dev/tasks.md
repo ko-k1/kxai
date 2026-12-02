@@ -22,6 +22,7 @@ Task execution and history. Which capability to work on comes from
 - **Status**: 🔄 in_progress | **Priority**: high | **Area**: infrastructure (validation), docs (workflow)
 - **Desc**: from live run L (LM Studio 35B): with no root `Cargo.toml`, TypeCheck, Lint, and Tests were skipped for `clipq/`, so code that does not compile merged PARTIAL (F30). Run them on the nearest manifest above the changed files.
 - **Acceptance**: a test seen failing first: a change to `clipq/src/main.rs` with a compile error, no root manifest, fails TypeCheck; the gate; the user's prompt rerun on LM Studio 35B and 20B, the result built by hand.
+- **Progress** (2026-12-02): the tests seen failing under sabotage; gate passed; live run M ran TypeCheck on a nested `termqol/` crate. Runs N (35B) and O (20B) built no tool: F31 (600 s / 200k per task) and F32 (SourcePolicy refuses `std::process::Command`) wait on the user's decision.
 
 ## Backlog
 
