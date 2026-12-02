@@ -227,3 +227,24 @@ named file present. Model quality stays UNVERIFIED beyond those runs.
   refused calls with the stop message, `ask` exit 0. Gate: `gate passed: 12
   steps`. UNVERIFIED live: a worker's write into a nested `.git` (the stub
   writes only its targets; covered by the policy's unit test).
+- 2026-12-02 — LM Studio's large models load: their SIGABRT came from the
+  default context (262 144 for the 35B); loaded through `POST
+  /api/v1/models/load` with `context_length` 65 536 (35B) or 32 768 (20B),
+  they answer.
+- 2026-12-02 — live run L (LM Studio `qwen3.6-35b-a3b-uncensored-hauhaucs-aggressive`
+  at 64k context, the user's prompt, the daemon in an empty non-git dir,
+  `HOME` outside it, S1–S7): 28 min, `ask` exit 5. The model chose `clipq`,
+  a clipboard manager, as a crate in `clipq/` (`Cargo.toml` with clap,
+  arboard, serde, serde_json, dirs; a 281-line `src/main.rs`). Built by
+  hand it fails on one error, `src/main.rs:112` `m = i` (`i32` from
+  `usize`). Tasks: `clipq/` timed out at 600 s; `clipq/Cargo.toml` and
+  `clipq/src/main.rs` merged PARTIAL with TypeCheck, Lint, and Tests
+  skipped; two later "build it" tasks failed Budget (a worker called
+  `call_graph` 12 times). The chat's answer described a finished tool.
+  Found in koteli:
+  - F30: a Cargo project below the root gets no checks: validation runs
+    cargo only on a root `Cargo.toml` (`validation.rs`, "no Cargo.toml: not
+    a Rust workspace"), so code that does not compile merges. The Kilo run I
+    put its manifest at the root, which is why its checks ran.
+  - F31: a whole-project task on a local model ends at the 600 s task
+    timeout before it writes.
