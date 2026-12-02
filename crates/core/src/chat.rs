@@ -52,6 +52,10 @@ pub enum ConfirmationAction {
     Deny,
 }
 
+/// Model turns in a row whose tool calls all failed after which a chat
+/// turn stops and answers with the last error (I-083 F28).
+pub const MAX_FAILED_TOOL_ROUNDS: u32 = 5;
+
 #[derive(Debug, Clone)]
 pub struct ChatConfig {
     pub allow_destructive: bool,
@@ -598,7 +602,8 @@ impl ConversationalAgent {
             let progress_mark = self.conversation.messages.len();
             let mut config = ToolLoopConfig::new(self.config.max_turns)
                 .with_max_continuations(self.config.max_turn_continuations)
-                .with_context_warning_percent(self.config.auto_compact_threshold);
+                .with_context_warning_percent(self.config.auto_compact_threshold)
+                .with_max_failed_rounds(MAX_FAILED_TOOL_ROUNDS);
             if resumed {
                 config = config.resumed();
             }
