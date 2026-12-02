@@ -2131,6 +2131,9 @@ Highlights since 0.1.0:
   containing `std::process::Command`, so a terminal tool that runs `df` or `git` could not be
   written; a worker spent its attempt rewriting around it. Processes are confined by the sandbox
   and the task's grants; SourcePolicy still refuses `unsafe {` and API-key names.
+- **A `test:` criterion on a crate below the project root is checked** (I-083 F30): its tests
+  were listed at the root, where there is no manifest, so the criterion was reported as not
+  checked though the crate's `Tests` passed. They are now listed on the crate's own manifest.
 - **A crate below the project root is checked** (I-083 F30): with no root `Cargo.toml`,
   TypeCheck, Lint, and Tests were skipped, so a real model's new tool in `clipq/` merged code that
   did not compile. They now build the manifest nearest above the changed files

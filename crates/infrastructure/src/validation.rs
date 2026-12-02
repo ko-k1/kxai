@@ -619,6 +619,7 @@ impl CommandValidationPipeline {
     async fn criteria_outcomes(
         &self,
         site: &BuildSite<'_>,
+        project: &CargoProject,
         checkable: &[(String, Checkable)],
         tests: Option<ValidationStatus>,
     ) -> Vec<(String, Outcome)> {
@@ -626,7 +627,7 @@ impl CommandValidationPipeline {
             .iter()
             .any(|(_, form)| matches!(form, Checkable::Test(_)));
         let listing = match wants_tests {
-            true => self.list_tests(site, tests).await,
+            true => self.list_tests(site, project, tests).await,
             false => Ok(Default::default()),
         };
         checkable
@@ -661,6 +662,7 @@ impl CommandValidationPipeline {
     async fn list_tests(
         &self,
         site: &BuildSite<'_>,
+        project: &CargoProject,
         tests: Option<ValidationStatus>,
     ) -> Result<(Vec<String>, Vec<String>), String> {
         match tests {
@@ -669,12 +671,16 @@ impl CommandValidationPipeline {
             Some(ValidationStatus::Skipped) | None => return Err("`Tests` did not run".into()),
         }
         // WHY the same `cargo test --quiet` as `Tests`: the list then covers
-        // exactly the tests that ran, and reuses the build it just made.
+        // exactly the tests that ran, and reuses the build it just made; on
+        // the same manifest, so a crate below the root lists its own.
         let listed = self
-            .capture_stdout(site, &["test", "--quiet", "--", "--list"])
+            .capture_stdout(site, &project.args(&["test", "--quiet", "--", "--list"]))
             .await;
         let ignored = self
-            .capture_stdout(site, &["test", "--quiet", "--", "--list", "--ignored"])
+            .capture_stdout(
+                site,
+                &project.args(&["test", "--quiet", "--", "--list", "--ignored"]),
+            )
             .await;
         match (listed, ignored) {
             (Ok(listed), Ok(ignored)) => Ok((
@@ -1089,7 +1095,9 @@ impl ValidationPipeline for CommandValidationPipeline {
         if !checkable.is_empty() {
             let tests = results.iter().find(|result| result.check_name == "Tests");
             let tests = tests.map(|result| result.status);
-            let outcomes = self.criteria_outcomes(&site, &checkable, tests).await;
+            let outcomes = self
+                .criteria_outcomes(&site, &project, &checkable, tests)
+                .await;
             results.extend(criteria::check(&outcomes));
         }
 
@@ -2517,6 +2525,43 @@ mod tests {
 
         let fine = typecheck_of_nested_main(b"fn main() { let _m: i32 = 1; }\n").await;
         assert_eq!(fine.status, ValidationStatus::Passed, "{fine:?}");
+    }
+
+    /// WHY (I-083 F30 review): the tests of a crate below the root were
+    /// listed at the root, where no manifest is, so a `test:` criterion on
+    /// it was never checked though its `Tests` passed.
+    #[tokio::test]
+    async fn a_test_criterion_on_a_crate_below_the_root_is_checked() {
+        const TESTED_MAIN: &[u8] = b"fn main() {}\n\
+            #[cfg(test)]\nmod tests {\n#[test] fn parses() {}\n}\n";
+        let project = nested_crate_project();
+        let pipeline = CommandValidationPipeline::new(
+            project.path().to_path_buf(),
+            tests_only(Duration::from_secs(300)),
+        );
+        let workspace = WorkspaceView::try_new(vec![FileChange {
+            path: "clipq/src/main.rs".into(),
+            old_hash: Some(content_hash(b"fn main() {}\n")),
+            new_content: TESTED_MAIN.to_vec(),
+            change_type: ChangeType::Modify,
+        }])
+        .unwrap();
+        let mut criteria_task = task_with_criteria(&["test: parses", "test: absent"]);
+        criteria_task.context_refs[0].id = "clipq/src/main.rs".into();
+
+        let report = pipeline
+            .validate(&workspace, &criteria_task, &WaitClock::default())
+            .await
+            .unwrap();
+
+        let criteria = check(&report, koteli_core::criteria::CRITERIA_CHECK);
+        assert_eq!(criteria.status, ValidationStatus::Failed, "{criteria:?}");
+        let message = criteria.message.as_deref().unwrap_or_default();
+        assert!(
+            message.contains("met: `test: parses`")
+                && message.contains("no test is named `absent`"),
+            "{criteria:?}"
+        );
     }
 
     #[tokio::test]
