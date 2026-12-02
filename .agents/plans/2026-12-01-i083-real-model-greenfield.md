@@ -289,3 +289,30 @@ named file present. Model quality stays UNVERIFIED beyond those runs.
   passed: 12 steps`. The live rerun is UNVERIFIED: LM Studio then refused
   to load any model (35B "Failed to load model", 20B SIGABRT, at 64k and 32k
   contexts that loaded earlier the same day).
+- 2026-12-03 — LM Studio loads models again, but only at smaller contexts:
+  the 35B aborts at 64k and loads at 32k; the 20B loads at 32k.
+- 2026-12-03 — live run P (20B, 32k, S8+S9 and #598): the chat answered
+  with a plan and "please confirm" in 24 s, no tool call, no files (exit 0),
+  as run O. A direct request to LM Studio with one `write_file` tool
+  returned the call as JSON text in `content` and `tool_calls: []`: this
+  model and its template make no tool calls, so the 20B cannot meet the
+  exit criterion through any client. Not a koteli defect.
+- 2026-12-03 — live run Q (35B, 32k, S8+S9 and #598): cancelled at 3600 s
+  (exit 3), no files. `Cargo.toml` + `src/main.rs` + `README.md` and then
+  `Cargo.toml` + `src/main.rs` each failed Budget at 600 000 tokens (the F31
+  limit in effect): the worker wrote an 824-line `main.rs`, `check_change`
+  refused its `unsafe` (`libc::sysconf`), and it then called
+  `read_file {"path":"src/main.rs"}` 58 and 50 times, never with the
+  `offset=201` the result's footer names. The stall watch saw it at turn 8
+  ("the same read_file call 3 times") and logged "no stronger tier, so it
+  runs on". `Cargo.toml` alone then failed TypeCheck, Lint, and Tests
+  twice ("can't find bin `termtools`": the worker may not write
+  `src/main.rs`); a last task was cut by the turn's timeout. Found:
+  - F33: a stall with no stronger tier runs on to the budget (I-075 S2's
+    choice); live, 50 identical reads spent 480 000 tokens after the stall
+    was seen.
+  - F34: a task whose only target is a new `Cargo.toml` cannot pass its
+    checks (no target source exists, and the worker may not write one), yet
+    the chat delegates it and it is retried.
+  - F35: a task that failed on Budget reports "Usage: … 0 tokens" though it
+    spent 606 672.
