@@ -227,3 +227,65 @@ named file present. Model quality stays UNVERIFIED beyond those runs.
   refused calls with the stop message, `ask` exit 0. Gate: `gate passed: 12
   steps`. UNVERIFIED live: a worker's write into a nested `.git` (the stub
   writes only its targets; covered by the policy's unit test).
+- 2026-12-02 — LM Studio's large models load: their SIGABRT came from the
+  default context (262 144 for the 35B); loaded through `POST
+  /api/v1/models/load` with `context_length` 65 536 (35B) or 32 768 (20B),
+  they answer.
+- 2026-12-02 — live run L (LM Studio `qwen3.6-35b-a3b-uncensored-hauhaucs-aggressive`
+  at 64k context, the user's prompt, the daemon in an empty non-git dir,
+  `HOME` outside it, S1–S7): 28 min, `ask` exit 5. The model chose `clipq`,
+  a clipboard manager, as a crate in `clipq/` (`Cargo.toml` with clap,
+  arboard, serde, serde_json, dirs; a 281-line `src/main.rs`). Built by
+  hand it fails on one error, `src/main.rs:112` `m = i` (`i32` from
+  `usize`). Tasks: `clipq/` timed out at 600 s; `clipq/Cargo.toml` and
+  `clipq/src/main.rs` merged PARTIAL with TypeCheck, Lint, and Tests
+  skipped; two later "build it" tasks failed Budget (a worker called
+  `call_graph` 12 times). The chat's answer described a finished tool.
+  Found in koteli:
+  - F30: a Cargo project below the root gets no checks: validation runs
+    cargo only on a root `Cargo.toml` (`validation.rs`, "no Cargo.toml: not
+    a Rust workspace"), so code that does not compile merges. The Kilo run I
+    put its manifest at the root, which is why its checks ran.
+  - F31: a whole-project task on a local model ends at the 600 s task
+    timeout before it writes.
+- 2026-12-02 — S8 (T-359): F30 fixed (`fix(infrastructure): a crate below
+  the project root is checked`): with no root `Cargo.toml`, TypeCheck, Lint,
+  Tests, and `check_change` build the manifest nearest above the changed
+  files with `--manifest-path`; a change creating that manifest is linted
+  without `-D warnings`; a change spanning several such crates still skips.
+  Three tests seen failing under sabotage, one of them real cargo on
+  run L's `i32`/`usize` error. Gate: `gate passed: 12 steps`.
+- 2026-12-02 — live run M (LM Studio 35B, 64k, S1–S8): the crate went to
+  `termqol/`; TypeCheck ran on it (the F30 fix live) but failed "required
+  cargo executable is not available on PATH": the scratch `HOME` hid rustup
+  (setup error; the live-check skill's gotcha). Not counted.
+- 2026-12-02 — live run N (the same, `RUSTUP_HOME` and `CARGO_HOME` set):
+  cancelled at 2700 s (exit 3). The crate went to the root this time:
+  `Cargo.toml` + `src/` timed out at 600 s after 6 successful writes in
+  9 min (nothing kept); `Cargo.toml` + `src/main.rs` failed Budget at 204k
+  (14 edits, 5 `check_change`, writes to new `src/*.rs` refused as out of
+  scope); `Cargo.toml` alone failed all three checks (no target) and its
+  retry Budget; `src/main.rs` alone merged unchecked (no manifest
+  anywhere); a last `src/main.rs` task was cut by the turn's timeout while
+  its worker rewrote `std::process::Command` calls that SourcePolicy
+  refuses. On disk: `src/main.rs` only. Found:
+  - F31: the fixed 600 s task limit (`TASK_MAX_DURATION`) and 200 000
+    tokens do not fit one whole-crate attempt on a local model, and work
+    written before the limit is discarded.
+  - F32: SourcePolicy refuses `std::process::Command` in every project, so
+    a terminal tool that runs commands (df, git) cannot be written.
+- 2026-12-02 — live run O (LM Studio 20B `internvl3_5-gpt-oss-20b-a4b-preview`,
+  32k): in 9 s the chat asked for more context and delegated nothing
+  (exit 0, no files).
+- 2026-12-02 — the user's choices on F31 and F32: a longer limit for local
+  providers, and processes allowed in user projects.
+- 2026-12-02 — S9 (T-360) built: F32 (`bfbda886`) SourcePolicy no longer
+  refuses `std::process::Command` (`unsafe {` and the API-key names stay);
+  F31 a turn whose answering provider is `lm-studio` or `ollama`
+  (`provider_runs_locally`, carried as `ResolvedChatBackend::local` and
+  `DelegatingTurn::local_model`) delegates with 1800 s and 600 000 tokens,
+  and the turn waits that much longer; a cloud provider keeps 600 s and
+  200 000. Each test seen failing first or under sabotage. Gate: `gate
+  passed: 12 steps`. The live rerun is UNVERIFIED: LM Studio then refused
+  to load any model (35B "Failed to load model", 20B SIGABRT, at 64k and 32k
+  contexts that loaded earlier the same day).

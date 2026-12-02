@@ -18,7 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-360: I-083 S9 — longer limits for local providers; processes allowed
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: application (delegation limits, backend resolution), infrastructure (source policy), docs
+- **Desc**: the user's choices of 2026-12-02: F31 a delegated task on a local provider (`lm-studio`, `ollama`) gets a longer time limit (1800 s) and token budget (600 000), a cloud provider keeps 600 s and 200 000; F32 `std::process::Command` leaves SourcePolicy's forbidden list (`unsafe {` and the API-key names stay), an approved security-boundary change.
+- **Acceptance**: tests seen failing first for both; the gate; the user's prompt rerun on LM Studio 35B, the result built by hand.
+- **Progress** (2026-12-02): both built, tests seen failing first or under sabotage, gate passed; the LM Studio rerun waits on the LM Studio host, which refuses to load any model.
 
 ## Backlog
 
@@ -27,6 +31,12 @@ None.
 ## Completed
 
 ### I-083: a real model builds a new tool from one sentence
+
+#### T-359: I-083 S8 — checks for a crate below the root
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure (validation), docs (workflow)
+- **Desc**: from live run L (LM Studio 35B): with no root `Cargo.toml`, TypeCheck, Lint, and Tests were skipped for `clipq/`, so code that does not compile merged PARTIAL (F30). Run them on the nearest manifest above the changed files.
+- **Acceptance passed** (2026-12-02): a test seen failing first: a change to `clipq/src/main.rs` with a compile error, no root manifest, fails TypeCheck; the gate; the user's prompt rerun on LM Studio 35B and 20B, the result built by hand.
+- **Progress** (2026-12-02): the tests seen failing under sabotage; gate passed; live run M ran TypeCheck on a nested `termqol/` crate. Runs N (35B) and O (20B) built no tool: F31 (600 s / 200k per task) and F32 (SourcePolicy refuses `std::process::Command`) wait on the user's decision.
 
 #### T-358: I-083 S7 — live run J's findings
 - **Status**: ✅ done | **Priority**: high | **Area**: infrastructure (agent-ignore policy), application (chat turn), docs

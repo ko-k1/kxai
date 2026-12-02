@@ -388,7 +388,8 @@ gets it, since the pipeline's validation runs the project's tests. It is also
 offered only when the daemon's task repository is the project (not
 `repository_mode = "memory"`) and the turn is rooted inside it. The task runs
 the turn's profile on a delegation budget
-(200 000 tokens, 600 s), is validated and committed by the workflow like any
+(200 000 tokens, 600 s; 600 000 tokens and 1800 s when the turn's model
+runs on a local provider, `lm-studio` or `ollama`, I-083 F31), is validated and committed by the workflow like any
 task, and several targets split into one sub-task per group of coupled
 targets ([execution plans](../core/adaptive-orchestration.md#what-exists-today)). A target is refused
 when the turn already changed that path or anything under it. The call waits —

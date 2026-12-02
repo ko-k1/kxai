@@ -85,21 +85,92 @@ const NEW_PROJECT_LINT_ARGS: &[&str] = &["clippy", "--quiet", "--no-deps"];
 const TESTS_ARGS: &[&str] = &["test", "--quiet"];
 
 /// Lint's arguments for `changes`: without `-D warnings` when they create
-/// the root `Cargo.toml`, a new project.
+/// the manifest of `project`, a new project.
 ///
 /// WHY (I-083 S6, the user's choice of 2026-12-02): live, a new crate a
 /// real model wrote failed on style lints (`io::Error::other`, a redundant
 /// closure) attempt after attempt while it compiled and ran; an existing
 /// project keeps its own bar.
-fn lint_args(changes: &[koteli_shared::event::FileChange]) -> &'static [&'static str] {
+fn lint_args(
+    changes: &[koteli_shared::event::FileChange],
+    project: &CargoProject,
+) -> &'static [&'static str] {
     let creates_project = changes.iter().any(|change| {
-        change.path == "Cargo.toml"
+        change.path == project.manifest()
             && change.change_type == koteli_shared::event::ChangeType::Create
     });
     if creates_project {
         NEW_PROJECT_LINT_ARGS
     } else {
         LINT_ARGS
+    }
+}
+
+/// The Cargo project a change's checks build.
+#[derive(Debug, PartialEq, Eq)]
+enum CargoProject {
+    /// The root `Cargo.toml`.
+    Root,
+    /// No root manifest: the one nearest above the changed files, as a
+    /// root-relative path.
+    Nested(String),
+    /// No Cargo project to build, and why.
+    None(&'static str),
+}
+
+impl CargoProject {
+    /// Find it for `changes` in the checkout at `root`.
+    ///
+    /// WHY a crate below the root (I-083 F30): live, a real model made its
+    /// new tool as `clipq/` with no root manifest, every cargo check was
+    /// skipped, and code that did not compile merged.
+    fn of(root: &Path, changes: &[koteli_shared::event::FileChange]) -> Self {
+        if root.join("Cargo.toml").is_file() {
+            return Self::Root;
+        }
+        let mut found: Vec<String> = Vec::new();
+        for change in changes {
+            let mut dir = Path::new(&change.path).parent();
+            while let Some(current) = dir.filter(|dir| !dir.as_os_str().is_empty()) {
+                let manifest = current.join("Cargo.toml");
+                if root.join(&manifest).is_file() {
+                    let manifest = manifest.to_string_lossy().replace('\\', "/");
+                    if !found.contains(&manifest) {
+                        found.push(manifest);
+                    }
+                    break;
+                }
+                dir = current.parent();
+            }
+        }
+        match found.as_slice() {
+            [] => Self::None("no Cargo.toml: not a Rust workspace"),
+            [manifest] => Self::Nested(manifest.clone()),
+            // WHY no pick: checking one of them would pass the others unchecked.
+            _ => Self::None("no root Cargo.toml, and the change spans several crates"),
+        }
+    }
+
+    /// Cargo's arguments for this project: `args` itself at the root (the
+    /// exact line a chat turn's run must match), else with `--manifest-path`
+    /// after the subcommand.
+    fn args<'a>(&'a self, args: &[&'a str]) -> Vec<&'a str> {
+        match (self, args.split_first()) {
+            (Self::Nested(manifest), Some((subcommand, rest))) => {
+                let mut with = vec![*subcommand, "--manifest-path", manifest.as_str()];
+                with.extend_from_slice(rest);
+                with
+            }
+            _ => args.to_vec(),
+        }
+    }
+
+    /// The manifest's root-relative path.
+    fn manifest(&self) -> &str {
+        match self {
+            Self::Nested(manifest) => manifest,
+            _ => "Cargo.toml",
+        }
     }
 }
 
@@ -747,14 +818,18 @@ impl CommandValidationPipeline {
     /// configuration from its working directory up, so started outside the
     /// checkout it ignores a `.cargo/config.toml` the change wrote, which
     /// could name a program to run. Fetching compiles nothing.
-    async fn fetch_dependencies(&self, site: &BuildSite<'_>) -> Result<(), String> {
+    async fn fetch_dependencies(
+        &self,
+        site: &BuildSite<'_>,
+        project: &CargoProject,
+    ) -> Result<(), String> {
         let Some((slot_root, cargo_home)) = site.slot else {
             return Err("container validation needs the warm validation slot".into());
         };
         let mut command = Command::new("cargo");
         command
             .args(["fetch", "--quiet", "--manifest-path"])
-            .arg(site.root.join("Cargo.toml"))
+            .arg(site.root.join(project.manifest()))
             .current_dir(slot_root)
             .env("CARGO_HOME", cargo_home)
             .kill_on_drop(true)
@@ -790,12 +865,10 @@ impl CommandValidationPipeline {
     }
 
     fn source_policy_validation(&self, workspace: &WorkspaceView) -> ValidationResult {
-        let forbidden = [
-            "unsafe {",
-            "std::process::Command",
-            "OPENAI_API_KEY",
-            "ANTHROPIC_API_KEY",
-        ];
+        // WHY no `std::process::Command` (I-083 F32, the user's choice of
+        // 2026-12-02): a tool may run commands; processes are confined by
+        // the sandbox and the task's grants, not by this text match.
+        let forbidden = ["unsafe {", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"];
         for change in workspace.changes() {
             if change.change_type == ChangeType::Delete {
                 continue;
@@ -874,7 +947,12 @@ impl ValidationPipeline for CommandValidationPipeline {
         // WHY Phase-1 generalization: non-Rust work (notes, reports, data)
         // has no Cargo project. Cargo checks skip instead of failing; content
         // checks still run so the change is validated.
-        let is_rust = materialized.root().join("Cargo.toml").is_file();
+        let project = CargoProject::of(materialized.root(), workspace.changes());
+        let is_rust = !matches!(project, CargoProject::None(_));
+        let not_rust = match project {
+            CargoProject::None(reason) => reason,
+            _ => "",
+        };
 
         // INVARIANT: the slot's lock is held until the hashes are taken, so
         // no other validation changes the checkout these checks build.
@@ -920,7 +998,7 @@ impl ValidationPipeline for CommandValidationPipeline {
             && self.cargo_available
             && (self.config.run_typecheck || self.config.run_lint || self.config.run_tests)
         {
-            self.fetch_dependencies(&site).await.err()
+            self.fetch_dependencies(&site, &project).await.err()
         } else {
             None
         };
@@ -945,12 +1023,18 @@ impl ValidationPipeline for CommandValidationPipeline {
         });
         results.push(if self.config.run_typecheck {
             if !is_rust {
-                ValidationResult::skipped("TypeCheck", false, "no Cargo.toml: not a Rust workspace")
+                ValidationResult::skipped("TypeCheck", false, not_rust)
             } else if fetch_failure.is_some() {
                 unfetched("TypeCheck", true)
             } else if self.cargo_available {
-                self.run_check(&site, "TypeCheck", "cargo", TYPECHECK_ARGS, true)
-                    .await
+                self.run_check(
+                    &site,
+                    "TypeCheck",
+                    "cargo",
+                    &project.args(TYPECHECK_ARGS),
+                    true,
+                )
+                .await
             } else {
                 self.unavailable_result("TypeCheck", true)
             }
@@ -959,7 +1043,7 @@ impl ValidationPipeline for CommandValidationPipeline {
         });
         results.push(if self.config.run_lint {
             if !is_rust {
-                ValidationResult::skipped("Lint", false, "no Cargo.toml: not a Rust workspace")
+                ValidationResult::skipped("Lint", false, not_rust)
             } else if fetch_failure.is_some() {
                 unfetched("Lint", false)
             } else if self.cargo_available {
@@ -967,7 +1051,7 @@ impl ValidationPipeline for CommandValidationPipeline {
                     &site,
                     "Lint",
                     "cargo",
-                    lint_args(workspace.changes()),
+                    &project.args(lint_args(workspace.changes(), &project)),
                     false,
                 )
                 .await
@@ -984,11 +1068,11 @@ impl ValidationPipeline for CommandValidationPipeline {
         });
         results.push(if self.config.run_tests {
             if !is_rust {
-                ValidationResult::skipped("Tests", false, "no Cargo.toml: not a Rust workspace")
+                ValidationResult::skipped("Tests", false, not_rust)
             } else if fetch_failure.is_some() {
                 unfetched("Tests", false)
             } else if self.cargo_available {
-                self.run_check(&site, "Tests", "cargo", TESTS_ARGS, false)
+                self.run_check(&site, "Tests", "cargo", &project.args(TESTS_ARGS), false)
                     .await
             } else {
                 self.unavailable_result("Tests", false)
@@ -1054,12 +1138,9 @@ impl ChangeCheck for CommandValidationPipeline {
             ));
         };
         let materialized = self.materialize(workspace).await?;
-        if !materialized.root().join("Cargo.toml").is_file() {
-            return Ok(ValidationResult::skipped(
-                NAME,
-                true,
-                "no Cargo.toml: not a Rust workspace",
-            ));
+        let project = CargoProject::of(materialized.root(), workspace.changes());
+        if let CargoProject::None(reason) = project {
+            return Ok(ValidationResult::skipped(NAME, true, reason));
         }
         let Ok(mut built) = tokio::time::timeout(slot.check_wait, slot.built.lock()).await else {
             return Ok(ValidationResult::skipped(
@@ -1080,16 +1161,17 @@ impl ChangeCheck for CommandValidationPipeline {
             slot: Some((&slot.root, &slot.cargo_home)),
             grant: self.grant_of(task),
         };
-        const ARGS: &[&str] = &["check", "--quiet", "--message-format=short"];
+        const CHECK_ARGS: &[&str] = &["check", "--quiet", "--message-format=short"];
+        let args = project.args(CHECK_ARGS);
         let result = match &self.container {
             None => {
-                self.run_command(&site, NAME, "cargo", ARGS, true, CHANGE_CHECK_LINES)
+                self.run_command(&site, NAME, "cargo", &args, true, CHANGE_CHECK_LINES)
                     .await
             }
             Some(runner) => {
                 // WHY a failed fetch is an answer: the change's manifest
                 // names what cannot be fetched, which the agent can fix.
-                if let Err(reason) = self.fetch_dependencies(&site).await {
+                if let Err(reason) = self.fetch_dependencies(&site, &project).await {
                     return Ok(ValidationResult::failed(
                         NAME,
                         true,
@@ -1097,7 +1179,15 @@ impl ChangeCheck for CommandValidationPipeline {
                     ));
                 }
                 match self
-                    .run_in_container(runner, &site, NAME, "cargo", ARGS, true, CHANGE_CHECK_LINES)
+                    .run_in_container(
+                        runner,
+                        &site,
+                        NAME,
+                        "cargo",
+                        &args,
+                        true,
+                        CHANGE_CHECK_LINES,
+                    )
                     .await
                 {
                     Ok(result) => result,
@@ -1793,11 +1883,15 @@ mod tests {
             change_type,
         };
 
+        let root = super::CargoProject::Root;
         assert_eq!(
-            super::lint_args(&[
-                change("Cargo.toml", ChangeType::Create),
-                change("src/main.rs", ChangeType::Create),
-            ]),
+            super::lint_args(
+                &[
+                    change("Cargo.toml", ChangeType::Create),
+                    change("src/main.rs", ChangeType::Create),
+                ],
+                &root
+            ),
             ["clippy", "--quiet", "--no-deps"]
         );
         for existing in [
@@ -1805,8 +1899,90 @@ mod tests {
             vec![change("tools/x/Cargo.toml", ChangeType::Create)],
             vec![change("src/lib.rs", ChangeType::Create)],
         ] {
-            assert_eq!(super::lint_args(&existing), super::LINT_ARGS);
+            assert_eq!(super::lint_args(&existing, &root), super::LINT_ARGS);
         }
+        // I-083 F30: a new crate below a root with no manifest is new too.
+        let nested = super::CargoProject::Nested("clipq/Cargo.toml".into());
+        assert_eq!(
+            super::lint_args(&[change("clipq/Cargo.toml", ChangeType::Create)], &nested),
+            ["clippy", "--quiet", "--no-deps"]
+        );
+        assert_eq!(
+            super::lint_args(&[change("clipq/src/main.rs", ChangeType::Modify)], &nested),
+            super::LINT_ARGS
+        );
+    }
+
+    /// I-083 F30: which manifest a change's checks build, and their line.
+    #[test]
+    fn the_checks_build_the_root_manifest_else_the_nearest_one_above_the_change() {
+        use super::CargoProject;
+        use koteli_shared::event::{ChangeType, FileChange};
+        let changes = |paths: &[&str]| -> Vec<FileChange> {
+            paths
+                .iter()
+                .map(|path| FileChange {
+                    path: (*path).into(),
+                    old_hash: None,
+                    new_content: Vec::new(),
+                    change_type: ChangeType::Create,
+                })
+                .collect()
+        };
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        for manifest in ["a/Cargo.toml", "a/inner/Cargo.toml", "b/Cargo.toml"] {
+            fs::create_dir_all(root.join(manifest).parent().unwrap()).unwrap();
+            fs::write(root.join(manifest), "").unwrap();
+        }
+        let nested = |manifest: &str| CargoProject::Nested(manifest.into());
+        let cases = [
+            (vec!["a/src/main.rs"], nested("a/Cargo.toml")),
+            (
+                vec!["a/Cargo.toml", "a/src/main.rs"],
+                nested("a/Cargo.toml"),
+            ),
+            (vec!["a/inner/src/lib.rs"], nested("a/inner/Cargo.toml")),
+            (vec!["notes.md", "a/src/x.rs"], nested("a/Cargo.toml")),
+            (
+                vec!["notes.md"],
+                CargoProject::None("no Cargo.toml: not a Rust workspace"),
+            ),
+            (
+                vec!["a/src/main.rs", "b/src/main.rs"],
+                CargoProject::None("no root Cargo.toml, and the change spans several crates"),
+            ),
+        ];
+        for (paths, expected) in cases {
+            assert_eq!(
+                CargoProject::of(root, &changes(&paths)),
+                expected,
+                "{paths:?}"
+            );
+        }
+        assert_eq!(
+            nested("a/Cargo.toml").args(super::LINT_ARGS),
+            [
+                "clippy",
+                "--manifest-path",
+                "a/Cargo.toml",
+                "--quiet",
+                "--no-deps",
+                "--",
+                "-D",
+                "warnings"
+            ]
+        );
+
+        fs::write(root.join("Cargo.toml"), "").unwrap();
+        assert_eq!(
+            CargoProject::of(root, &changes(&["a/src/main.rs"])),
+            CargoProject::Root
+        );
+        assert_eq!(
+            CargoProject::Root.args(super::TYPECHECK_ARGS),
+            super::TYPECHECK_ARGS
+        );
     }
 
     /// I-083: `cargo check` prints warnings before errors, and the first
@@ -1955,6 +2131,20 @@ mod tests {
         let result = pipeline.semantic_validation(&out_of_scope, &workspace);
 
         assert_eq!(result.status, ValidationStatus::Failed);
+    }
+
+    /// WHY (I-083 F32, the user's choice of 2026-12-02): a terminal tool
+    /// runs commands, and processes are confined by the sandbox and grants,
+    /// not by a text match; live, a worker spent its attempt rewriting them.
+    #[test]
+    fn a_file_that_runs_a_process_passes_source_policy() {
+        let pipeline =
+            CommandValidationPipeline::new(PathBuf::from("."), ValidationConfig::default());
+        let workspace = change(b"fn df() { let _ = std::process::Command::new(\"df\").output(); }");
+
+        let result = pipeline.source_policy_validation(&workspace);
+
+        assert_eq!(result.status, ValidationStatus::Passed, "{result:?}");
     }
 
     #[test]
@@ -2271,6 +2461,62 @@ mod tests {
                 .all(|result| result.status == ValidationStatus::Skipped)
         );
         assert!(report.hashes_match(&workspace));
+    }
+
+    /// A project whose only crate is `clipq/`, as live run L's model made it.
+    fn nested_crate_project() -> tempfile::TempDir {
+        let project = tempfile::tempdir().unwrap();
+        fs::create_dir_all(project.path().join("clipq/src")).unwrap();
+        fs::write(
+            project.path().join("clipq/Cargo.toml"),
+            "[package]\nname = \"clipq\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .unwrap();
+        fs::write(project.path().join("clipq/src/main.rs"), b"fn main() {}\n").unwrap();
+        project
+    }
+
+    async fn typecheck_of_nested_main(content: &[u8]) -> koteli_core::validation::ValidationResult {
+        let project = nested_crate_project();
+        let pipeline =
+            CommandValidationPipeline::new(project.path().to_path_buf(), typecheck_only());
+        let workspace = WorkspaceView::try_new(vec![FileChange {
+            path: "clipq/src/main.rs".into(),
+            old_hash: Some(content_hash(b"fn main() {}\n")),
+            new_content: content.to_vec(),
+            change_type: ChangeType::Modify,
+        }])
+        .unwrap();
+        let mut main_task = task();
+        main_task.context_refs[0].id = "clipq/src/main.rs".into();
+        let report = pipeline
+            .validate(&workspace, &main_task, &WaitClock::default())
+            .await
+            .unwrap();
+        report
+            .results
+            .into_iter()
+            .find(|result| result.check_name == "TypeCheck")
+            .expect("a TypeCheck result")
+    }
+
+    /// WHY (I-083 F30): live, a crate in `clipq/` with no root manifest
+    /// merged code that did not compile, its checks skipped.
+    #[tokio::test]
+    async fn a_crate_below_the_root_is_type_checked_on_its_own_manifest() {
+        let broken = typecheck_of_nested_main(b"fn main() { let m: i32 = 1usize; }\n").await;
+        assert_eq!(broken.status, ValidationStatus::Failed, "{broken:?}");
+        assert!(
+            broken
+                .message
+                .as_deref()
+                .unwrap_or_default()
+                .contains("mismatched types"),
+            "{broken:?}"
+        );
+
+        let fine = typecheck_of_nested_main(b"fn main() { let _m: i32 = 1; }\n").await;
+        assert_eq!(fine.status, ValidationStatus::Passed, "{fine:?}");
     }
 
     #[tokio::test]

@@ -67,6 +67,12 @@ impl BackendRegistry {
         }
     }
 
+    /// The provider of the daemon's own backend, which answers a profile
+    /// that names none.
+    pub(crate) fn default_provider(&self) -> &str {
+        &self.default_provider
+    }
+
     pub async fn profile_statuses(&self) -> HashMap<String, ProviderStatus> {
         self.statuses.read().await.clone()
     }

@@ -2122,6 +2122,20 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A local model gets time to build a project** (I-083 F31, the user's choice): a task delegated
+  on LM Studio or Ollama ran under the same 600 s and 200 000 tokens as a cloud model, and a
+  whole-crate attempt was discarded at the limit after writing six files. A task whose turn runs on
+  `lm-studio` or `ollama` now gets 1800 s and 600 000 tokens; a cloud provider keeps 600 s and
+  200 000.
+- **A tool may run commands** (I-083 F32, the user's choice): SourcePolicy refused every file
+  containing `std::process::Command`, so a terminal tool that runs `df` or `git` could not be
+  written; a worker spent its attempt rewriting around it. Processes are confined by the sandbox
+  and the task's grants; SourcePolicy still refuses `unsafe {` and API-key names.
+- **A crate below the project root is checked** (I-083 F30): with no root `Cargo.toml`,
+  TypeCheck, Lint, and Tests were skipped, so a real model's new tool in `clipq/` merged code that
+  did not compile. They now build the manifest nearest above the changed files
+  (`--manifest-path`), so a compile error sends the task back with the error; a change spanning
+  several such crates still skips them.
 - **A chat turn stops when its tool calls keep failing** (I-083 F28): a model that kept making
   calls that all failed (refused targets, a spent task cap, malformed arguments) went on until the
   turn's timeout, half an hour in one live run. After 5 model turns in a row in which every call
