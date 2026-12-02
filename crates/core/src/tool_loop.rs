@@ -33,6 +33,9 @@ pub struct ToolLoopConfig {
     /// Whether this run resumes an earlier one of the same turn, so even its
     /// first model call is an automatic continuation.
     pub resumed: bool,
+    /// Model turns in a row whose tool calls all failed after which the loop
+    /// stops with an answer naming the last error; `None` never stops.
+    pub max_failed_rounds: Option<u32>,
 }
 
 /// Default for [`ToolLoopConfig::context_warning_percent`].
@@ -51,6 +54,7 @@ impl ToolLoopConfig {
             context_warning_percent: DEFAULT_CONTEXT_WARNING_PERCENT,
             meter: None,
             resumed: false,
+            max_failed_rounds: None,
         }
     }
 
@@ -75,6 +79,13 @@ impl ToolLoopConfig {
 
     pub fn with_max_continuations(mut self, max_continuations: u32) -> Self {
         self.max_continuations = max_continuations;
+        self
+    }
+
+    /// Stop the loop once `rounds` model turns in a row ended with every
+    /// tool call failed.
+    pub fn with_max_failed_rounds(mut self, rounds: u32) -> Self {
+        self.max_failed_rounds = Some(rounds);
         self
     }
 
@@ -244,6 +255,8 @@ pub trait ToolLoopObserver: Send {
     ) {
     }
 
+    /// The loop's own closing message: the turn limit, or the stop after
+    /// rounds whose calls all failed.
     async fn on_max_turns(&mut self, _message: &str) {}
 
     /// Messages to add as user messages before the next model turn, such as
@@ -276,6 +289,7 @@ pub async fn run_tool_loop(
 ) -> Result<ToolLoopOutcome, ChatFailure> {
     let tool_defs: Vec<ToolDef> = tools.iter().map(|t| t.def()).collect();
     let mut accumulated_tokens = 0u64;
+    let mut failed_rounds = 0u32;
     let total_turn_limit = config
         .max_turns
         .saturating_mul(config.max_continuations.saturating_add(1));
@@ -414,6 +428,7 @@ pub async fn run_tool_loop(
         conversation.messages.push(message);
 
         let mut deferred_user_messages = Vec::new();
+        let mut round = RoundTally::default();
         let mut batch: Vec<(&ToolCall, Arc<dyn Tool>)> = Vec::new();
         for call in &response.tool_calls {
             let tool = tools.iter().find(|tool| tool.def().name == call.name);
@@ -422,7 +437,7 @@ pub async fn run_tool_loop(
             // WHY before the call is announced: a call that must run alone
             // is decided after every earlier call finished, as before.
             if !shared || batch.len() >= MAX_CONCURRENT_TOOL_CALLS {
-                run_batch(&mut batch, conversation, observer).await;
+                run_batch(&mut batch, conversation, observer, &mut round).await;
             }
             observer.on_tool_call(call).await;
             let execution = match tool {
@@ -449,10 +464,11 @@ pub async fn run_tool_loop(
             };
             // WHY: a refused call's result follows the results of the calls
             // before it.
-            run_batch(&mut batch, conversation, observer).await;
+            run_batch(&mut batch, conversation, observer, &mut round).await;
             observer
                 .on_tool_result(call, &execution.result, execution.elapsed)
                 .await;
+            round.record(&execution.result);
             conversation.messages.push(ChatMessage::tool(
                 &call.id,
                 tool_result_message(&execution.result),
@@ -461,7 +477,7 @@ pub async fn run_tool_loop(
                 deferred_user_messages.push(message);
             }
         }
-        run_batch(&mut batch, conversation, observer).await;
+        run_batch(&mut batch, conversation, observer, &mut round).await;
 
         for message in deferred_user_messages {
             conversation.messages.push(ChatMessage::user(message));
@@ -472,6 +488,31 @@ pub async fn run_tool_loop(
             .await;
 
         let completed_turns = turn + 1;
+        // WHY (I-083 F28): a model that keeps making calls that all fail
+        // (refused targets, a spent task cap, malformed arguments) never
+        // answers; live, a turn spent half an hour that way until its timeout.
+        failed_rounds = match round.last_error {
+            Some(_) if round.succeeded == 0 => failed_rounds + 1,
+            _ => 0,
+        };
+        if let (Some(limit), Some(error)) = (config.max_failed_rounds, round.last_error.as_ref())
+            && failed_rounds >= limit
+        {
+            let message = format!(
+                "Stopped: every tool call failed in the last {failed_rounds} rounds. \
+                 The last error: {error}"
+            );
+            conversation.messages.push(ChatMessage::assistant(&message));
+            // WHY the max-turns hook: it is how the loop's own closing message
+            // reaches clients; tokens after a tool-call round are not shown.
+            observer.on_max_turns(&message).await;
+            return Ok(ToolLoopOutcome {
+                final_content: message,
+                token_usage: accumulated_tokens,
+                turns: completed_turns,
+                hit_turn_limit: false,
+            });
+        }
         if config.max_turns > 0
             && completed_turns < total_turn_limit
             && completed_turns % config.max_turns == 0
@@ -634,6 +675,7 @@ async fn run_batch(
     batch: &mut Vec<(&ToolCall, Arc<dyn Tool>)>,
     conversation: &mut Conversation,
     observer: &mut dyn ToolLoopObserver,
+    round: &mut RoundTally,
 ) {
     if batch.is_empty() {
         return;
@@ -664,9 +706,26 @@ async fn run_batch(
     }
     for ((call, _), result) in calls.iter().zip(results) {
         let result = result.expect("every running call finished");
+        round.record(&result);
         conversation
             .messages
             .push(ChatMessage::tool(&call.id, tool_result_message(&result)));
+    }
+}
+
+/// How the tool calls of one model turn ended.
+#[derive(Default)]
+struct RoundTally {
+    succeeded: u32,
+    last_error: Option<String>,
+}
+
+impl RoundTally {
+    fn record(&mut self, result: &ToolResult) {
+        match result {
+            ToolResult::Text(_) => self.succeeded += 1,
+            ToolResult::Error(error) => self.last_error = Some(error.clone()),
+        }
     }
 }
 
@@ -991,6 +1050,80 @@ mod tests {
         // After the loop the conversation is left flagged as an automatic
         // continuation (turns after the first). A fresh user turn resets it.
         assert!(conversation.request_context.automatic_continuation);
+    }
+
+    fn failing_call(id: &str) -> ToolCall {
+        ToolCall {
+            id: id.into(),
+            name: "no_such_tool".into(),
+            args: json!({}),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_loop_stops_after_rounds_in_which_every_call_failed() {
+        // WHY (I-083 F28): live, a turn spent half an hour on refused calls.
+        let backend = ScriptedBackend::new(vec![
+            response("try 1", vec![failing_call("c1"), failing_call("c2")]),
+            response("try 2", vec![failing_call("c3")]),
+            response("try 3", vec![failing_call("c4")]),
+            response("try 4", vec![failing_call("c5")]),
+        ]);
+        let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(SearchTool)];
+        let mut conversation = Conversation::new(None);
+        conversation.messages.push(ChatMessage::user("go"));
+
+        let outcome = run_tool_loop(
+            &backend,
+            &tools,
+            &mut conversation,
+            ToolLoopConfig::new(50).with_max_failed_rounds(3),
+            &mut NoopToolLoopObserver,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(outcome.turns, 3);
+        assert_eq!(backend.remaining(), 1);
+        assert!(!outcome.hit_turn_limit);
+        assert!(
+            outcome.final_content.contains("3 rounds")
+                && outcome.final_content.contains("unknown tool: no_such_tool"),
+            "{}",
+            outcome.final_content
+        );
+        assert_eq!(
+            conversation.messages.last().map(|m| m.content.as_str()),
+            Some(outcome.final_content.as_str())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_round_with_one_working_call_resets_the_failed_rounds() {
+        let backend = ScriptedBackend::new(vec![
+            response("a", vec![failing_call("c1")]),
+            response("b", vec![failing_call("c2")]),
+            response("c", vec![failing_call("c3"), tool_call("ok")]),
+            response("d", vec![failing_call("c4")]),
+            response("e", vec![failing_call("c5")]),
+            response("done", vec![]),
+        ]);
+        let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(SearchTool)];
+        let mut conversation = Conversation::new(None);
+        conversation.messages.push(ChatMessage::user("go"));
+
+        let outcome = run_tool_loop(
+            &backend,
+            &tools,
+            &mut conversation,
+            ToolLoopConfig::new(50).with_max_failed_rounds(3),
+            &mut NoopToolLoopObserver,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(outcome.final_content, "done");
+        assert_eq!(outcome.turns, 6);
     }
 
     #[tokio::test]

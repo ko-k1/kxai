@@ -494,7 +494,10 @@ replay keeps only the newest tail per call, blanking superseded snapshots so a
 long command cannot grow the retained history without bound. `max_turns`
 (default 50) sizes one tool-loop chunk;
 `max_turn_continuations` (default 4) allows further chunks before the final
-limit. Context capacity tracks separately via the optional model window and
+limit. A turn whose tool calls all failed in 5 model turns in a row
+(`MAX_FAILED_TOOL_ROUNDS`; a round with one working call resets the count)
+stops there and answers with the last error, instead of calling on until its
+timeout. Context capacity tracks separately via the optional model window and
 TUI compaction settings.
 
 ### Provider outages

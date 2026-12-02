@@ -188,3 +188,42 @@ named file present. Model quality stays UNVERIFIED beyond those runs.
   S5 saved in this run is UNVERIFIED (its log line is debug level). LM
   Studio still could not load any model: the LM Studio half of the exit
   criteria is UNVERIFIED.
+- 2026-12-02 — live run J (LM Studio `minicpm5-2b`, the user's prompt,
+  S1–S6, `ask --yes --root proj --timeout 2700`): only this 2B model loaded
+  (the 35B and 20B models still end in llama-server SIGABRT or
+  `terminated`). Its setup was wrong: the daemon was started in the parent
+  of `proj`, with the scratch `HOME` inside that root, so the turn ran in a
+  subdirectory and every target got the `proj/` prefix (as designed for a
+  turn in a subdirectory). Not the user's empty-directory case; rerun as K.
+  No tool: `proj` held two empty files, `.cargo` and `.git`; the turn
+  started its 8 coding tasks, then spent the rest of the 2700 s on 39
+  refused `run_coding_task` calls and was cancelled (exit 3). The model sent
+  "explore the workspace" as coding tasks and leaked tool-call syntax into
+  targets. Found in koteli, independent of the setup:
+  - F27: a `.git` below the project root is writable: target `proj/.git`
+    merged an empty `.git` file, so git in `proj` fails (`invalid gitfile
+    format`); the agent-ignore policy refuses `.git` only as a path's first
+    component, so a nested repository's `.git/hooks` is writable too.
+  - F28: a turn whose every call is refused keeps calling until its timeout.
+  The user agreed (2026-12-02, "yes") to record these and fix them as S7,
+  F27 first. (A nested `proj/proj` target and a worker reading koteli's
+  runtime directories, first noted here, came from the setup.)
+- 2026-12-02 — live run K (LM Studio `minicpm5-2b`, the user's prompt, the
+  daemon started in the empty non-git `proj` with `HOME` outside it, on the
+  binaries before F27 and F28): cancelled at 2700 s (exit 3) after 34
+  `run_coding_task` calls; 8 tasks, 3 of them timed out at 600 s. No tool:
+  the merged files were `.Cargo.toml` and `.src/main.rs` (the model's
+  dot-prefixed targets, so no root manifest and TypeCheck skipped), and
+  `main.rs` uses `Command` without importing it. The 2B model cannot do the
+  task; the LM Studio half of the exit criteria stays UNVERIFIED until a
+  capable model loads there.
+- 2026-12-02 — S7 done (T-358): F27 (`4eaa7054`) a `.git` path part at any
+  depth is reserved by the agent-ignore policy and refused as a
+  `run_coding_task` target; F28 (`ad75d2ec`) a chat turn stops after 5 model
+  turns in a row whose calls all failed, answering with the last error. Each
+  test seen failing first (the reset test under sabotage). Live on the stub:
+  `TARGETS: sub/.git` refused before any worker with no `sub/.git` made, a
+  control target merged; a chat that kept delegating `.git` stopped after 5
+  refused calls with the stop message, `ask` exit 0. Gate: `gate passed: 12
+  steps`. UNVERIFIED live: a worker's write into a nested `.git` (the stub
+  writes only its targets; covered by the policy's unit test).

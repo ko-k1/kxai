@@ -133,16 +133,19 @@ fn build_matcher(project_root: &Path) -> Result<Gitignore, AgentIgnoreError> {
 }
 
 fn reserved(path: &Path) -> bool {
-    let first = path.components().find_map(|component| match component {
+    let mut names = path.components().filter_map(|component| match component {
         Component::Normal(value) => value.to_str(),
         _ => None,
     });
+    let first = names.next();
+    // WHY: git metadata is reserved at any depth (I-083 F27): a nested
+    // repository's hooks run on git commands, and a `.git` file written into
+    // a subdirectory breaks git there.
     first.is_some_and(|name| {
         name.eq_ignore_ascii_case(".git")
             || name.eq_ignore_ascii_case(".koteli")
-            || name.eq_ignore_ascii_case(".koteli")
             || name.eq_ignore_ascii_case(".agentignore")
-    })
+    }) || names.any(|name| name.eq_ignore_ascii_case(".git"))
 }
 
 fn unavailable_path() -> RepoError {
@@ -309,6 +312,25 @@ mod tests {
             ".agentignore",
         ] {
             assert!(!policy.allows(Path::new(path), false), "{path}");
+        }
+    }
+
+    #[test]
+    fn git_metadata_below_the_root_is_hidden_and_unwritable() {
+        let root = tempfile::tempdir().unwrap();
+        let policy = AgentIgnorePolicy::load(root.path()).unwrap();
+
+        // WHY (I-083 F27): live, a step targeting `proj/.git` merged an empty
+        // `.git` file, and a nested repository's hooks run on git commands.
+        for path in ["proj/.git", "proj/.git/hooks/pre-commit", "a/b/.GIT/config"] {
+            assert!(!policy.allows(Path::new(path), false), "{path}");
+        }
+        for path in [
+            "proj/.gitignore",
+            "proj/.github/workflows/ci.yml",
+            "proj/git/x.rs",
+        ] {
+            assert!(policy.allows(Path::new(path), false), "{path}");
         }
     }
 

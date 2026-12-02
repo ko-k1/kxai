@@ -179,7 +179,9 @@ read/write/exists, discovery, snapshots, proposals, diffs, commits, and shell
 materialization. Snapshot filtering happens before the store reads a file, so
 an ignored file is not hashed or persisted. `.git/` and `.koteli/` are
 excluded even from a direct snapshot that does not pass through the decorator.
-`.git/`, `.koteli/`, and the policy files are always hidden from agent tools.
+`.git/`, `.koteli/`, and the policy files are always hidden from agent tools,
+and `.git` at any depth (a nested repository's metadata and hooks), so no
+agent tool reads or writes it and `run_coding_task` refuses it as a target.
 Explicit denial uses one generic unavailable-path error and does not confirm
 whether the requested path exists.
 

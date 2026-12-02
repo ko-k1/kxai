@@ -28,6 +28,11 @@ None.
 
 ### I-083: a real model builds a new tool from one sentence
 
+#### T-358: I-083 S7 — live run J's findings
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure (agent-ignore policy), application (chat turn), docs
+- **Desc**: from live run J (LM Studio `minicpm5-2b`): F27 a `.git` below the project root is writable (the agent-ignore policy checks only the first component); F28 a turn whose every call is refused keeps calling until its timeout. F27 first.
+- **Acceptance passed** (2026-12-02): `git_metadata_below_the_root_is_hidden_and_unwritable`, `a_target_inside_git_metadata_is_refused`, `the_loop_stops_after_rounds_in_which_every_call_failed`, and `a_chat_turn_whose_calls_keep_failing_ends_with_the_last_error` seen failing first, `a_round_with_one_working_call_resets_the_failed_rounds` under sabotage. Live on the stub: a nested `.git` target refused before any worker, a control merged; a chat delegating `.git` again and again stopped after 5 refused calls. Gate: `gate passed: 12 steps`. UNVERIFIED live: a worker's write into a nested `.git`.
+
 #### T-357: I-083 S6 — a fair first try for a new project
 - **Status**: ✅ done | **Priority**: high | **Area**: infrastructure (workflow fatality, validation lint args), application (delegation criteria), docs (workflow, adaptive orchestration)
 - **Desc**: the user's choices of 2026-12-02: a failed TypeCheck of a task that is no step of a split one is retried; a change creating the root `Cargo.toml` is linted without `-D warnings`; a delegation whose every target is new keeps `test:` criteria as prose.

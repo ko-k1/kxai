@@ -1084,3 +1084,66 @@ async fn an_outage_that_outlasts_the_cooldowns_fails_the_turn() {
     assert_eq!(backend.continuations.lock().unwrap().len(), 2);
     assert!(agent.failed_turn().is_some());
 }
+
+/// Counts model calls, always calling a tool that does not exist.
+struct RefusedCallsBackend {
+    calls: AtomicUsize,
+}
+
+#[async_trait]
+impl ChatBackend for RefusedCallsBackend {
+    async fn chat(
+        &self,
+        _messages: &[ChatMessage],
+        _system_prompt: Option<&str>,
+        _tools: &[ToolDef],
+    ) -> Result<ChatResponse, ChatFailure> {
+        let call = self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(ChatResponse {
+            content: String::new(),
+            reasoning: String::new(),
+            reasoning_signature: None,
+            provider_state: None,
+            tool_calls: vec![ToolCall {
+                id: format!("call_{call}"),
+                name: "missing".into(),
+                args: json!({}),
+            }],
+            token_usage: 0,
+            telemetry: None,
+        })
+    }
+}
+
+/// WHY (I-083 F28): live, a turn kept making refused calls until its timeout.
+#[tokio::test]
+async fn a_chat_turn_whose_calls_keep_failing_ends_with_the_last_error() {
+    let backend = Arc::new(RefusedCallsBackend {
+        calls: AtomicUsize::new(0),
+    });
+    let agent_backend: Arc<dyn ChatBackend> = backend.clone();
+    let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(EchoTool)];
+    let mut agent = ConversationalAgent::new(agent_backend, tools, ChatConfig::default());
+    let (tx, mut rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+
+    // WHY a reader beside the turn: a turn that never stops fills the
+    // bounded event channel, which would hang the test instead of failing it.
+    let reader = tokio::spawn(async move {
+        let mut text = String::new();
+        while let Some(event) = rx.recv().await {
+            if let ChatEvent::Token(token) = event {
+                text.push_str(&token);
+            }
+        }
+        text
+    });
+    // The turn may end in the turn-limit error without the stop; the
+    // assertions below say what went wrong either way.
+    let _outcome = agent.process_turn("go".into(), tx).await;
+    let text = reader.await.unwrap();
+    assert_eq!(
+        backend.calls.load(Ordering::SeqCst),
+        koteli_core::chat::MAX_FAILED_TOOL_ROUNDS as usize
+    );
+    assert!(text.contains("unknown tool: missing"), "{text}");
+}
