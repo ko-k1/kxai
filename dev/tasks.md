@@ -19,8 +19,8 @@ Task execution and history. Which capability to work on comes from
 ## Active
 
 #### T-358: I-083 S7 — live run J's findings
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: infrastructure (write guard), application (chat turn, delegation targets), docs
-- **Desc**: from live run J (LM Studio `minicpm5-2b`): F27 a worker may write `.git`; F28 a turn whose every call is refused keeps calling until its timeout; F29 a target prefixed with the project directory's own name is taken as a nested path. F27 first.
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: infrastructure (agent-ignore policy), application (chat turn), docs
+- **Desc**: from live run J (LM Studio `minicpm5-2b`): F27 a `.git` below the project root is writable (the agent-ignore policy checks only the first component); F28 a turn whose every call is refused keeps calling until its timeout. F27 first.
 - **Acceptance**: each finding's linked or unit test seen failing first; the gate; F27 rechecked with the real binaries.
 
 ## Backlog

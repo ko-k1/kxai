@@ -189,20 +189,22 @@ named file present. Model quality stays UNVERIFIED beyond those runs.
   Studio still could not load any model: the LM Studio half of the exit
   criteria is UNVERIFIED.
 - 2026-12-02 — live run J (LM Studio `minicpm5-2b`, the user's prompt,
-  empty non-git dir, S1–S6, `ask --yes --timeout 2700`): only this 2B model
-  loaded (the 35B and 20B models still end in llama-server SIGABRT or
-  `terminated`). No tool: the directory held two empty files, `.cargo` and
-  `.git`; the turn started its 8 coding tasks, then spent the rest of the
-  2700 s on 39 refused `run_coding_task` calls and was cancelled (exit 3).
-  The model sent "explore the workspace" as coding tasks and leaked tool-call
-  syntax into targets. Found in koteli, independent of the model:
-  - F27: a worker may write `.git`: a step targeting it merged an empty
-    `.git` file, so git in that directory fails (`invalid gitfile format`).
+  S1–S6, `ask --yes --root proj --timeout 2700`): only this 2B model loaded
+  (the 35B and 20B models still end in llama-server SIGABRT or
+  `terminated`). Its setup was wrong: the daemon was started in the parent
+  of `proj`, with the scratch `HOME` inside that root, so the turn ran in a
+  subdirectory and every target got the `proj/` prefix (as designed for a
+  turn in a subdirectory). Not the user's empty-directory case; rerun as K.
+  No tool: `proj` held two empty files, `.cargo` and `.git`; the turn
+  started its 8 coding tasks, then spent the rest of the 2700 s on 39
+  refused `run_coding_task` calls and was cancelled (exit 3). The model sent
+  "explore the workspace" as coding tasks and leaked tool-call syntax into
+  targets. Found in koteli, independent of the setup:
+  - F27: a `.git` below the project root is writable: target `proj/.git`
+    merged an empty `.git` file, so git in `proj` fails (`invalid gitfile
+    format`); the agent-ignore policy refuses `.git` only as a path's first
+    component, so a nested repository's `.git/hooks` is writable too.
   - F28: a turn whose every call is refused keeps calling until its timeout.
-  - F29: a target starting with the project directory's own name
-    (`proj/src` in `proj`) is taken as a nested path.
-  - UNVERIFIED: a worker's remark that `search_files` returned koteli
-    runtime directories.
   The user agreed (2026-12-02, "yes") to record these and fix them as S7,
-  F27 first. The LM Studio half of the exit criteria stays UNVERIFIED until
-  a capable model loads there.
+  F27 first. (A nested `proj/proj` target and a worker reading koteli's
+  runtime directories, first noted here, came from the setup.)

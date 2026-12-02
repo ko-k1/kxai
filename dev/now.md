@@ -38,7 +38,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S4 | `login kilo --base-url …` with no key reaches the provider with no `Authorization`; `login lm-studio --base-url http://h:1234` stores `/v1`. | T-355 | done |
 | S5 | A worker re-sends a written file's content and a read a later change made stale as one-line stubs, from the call after the next. | T-356 | done |
 | S6 | A compile error of a task that is no split step is retried; a new project's Lint drops `-D warnings`; an all-new delegation keeps `test:` criteria as prose. | T-357 | done |
-| S7 | Run J's findings: a target or write into `.git` is refused (F27); a turn stops after repeated refused calls (F28); a target prefixed with the project directory's own name is refused or named (F29). | T-358 | in_progress |
+| S7 | Run J's findings: a write or target with a `.git` component at any depth is refused (F27); a turn stops after repeated refused calls (F28). | T-358 | in_progress |
 
 ## Last closed
 
