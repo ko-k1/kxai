@@ -208,3 +208,22 @@ named file present. Model quality stays UNVERIFIED beyond those runs.
   The user agreed (2026-12-02, "yes") to record these and fix them as S7,
   F27 first. (A nested `proj/proj` target and a worker reading koteli's
   runtime directories, first noted here, came from the setup.)
+- 2026-12-02 — live run K (LM Studio `minicpm5-2b`, the user's prompt, the
+  daemon started in the empty non-git `proj` with `HOME` outside it, on the
+  binaries before F27 and F28): cancelled at 2700 s (exit 3) after 34
+  `run_coding_task` calls; 8 tasks, 3 of them timed out at 600 s. No tool:
+  the merged files were `.Cargo.toml` and `.src/main.rs` (the model's
+  dot-prefixed targets, so no root manifest and TypeCheck skipped), and
+  `main.rs` uses `Command` without importing it. The 2B model cannot do the
+  task; the LM Studio half of the exit criteria stays UNVERIFIED until a
+  capable model loads there.
+- 2026-12-02 — S7 done (T-358): F27 (`4eaa7054`) a `.git` path part at any
+  depth is reserved by the agent-ignore policy and refused as a
+  `run_coding_task` target; F28 (`ad75d2ec`) a chat turn stops after 5 model
+  turns in a row whose calls all failed, answering with the last error. Each
+  test seen failing first (the reset test under sabotage). Live on the stub:
+  `TARGETS: sub/.git` refused before any worker with no `sub/.git` made, a
+  control target merged; a chat that kept delegating `.git` stopped after 5
+  refused calls with the stop message, `ask` exit 0. Gate: `gate passed: 12
+  steps`. UNVERIFIED live: a worker's write into a nested `.git` (the stub
+  writes only its targets; covered by the policy's unit test).
