@@ -403,3 +403,20 @@ named file present. Model quality stays UNVERIFIED beyond those runs.
   With run S (Kilo nemotron, `wd`), the user's prompt has now yielded a
   tool that builds and runs on both models: I-083's exit criterion.
   S12 (T-363) done.
+- 2026-12-04 — live run V (Kilo nemotron with the user's key, a copy of
+  its `kilo` entry in the scratch home, deleted after the run; S11 and S12
+  built): 22 min, exit 5. Two whole-crate tasks failed on their duration
+  limit (201 s of 143, 194 s of 152 left) after four attempts whose budget
+  ran out; each attempt's change went to validation and failed TypeCheck
+  (F39 seen live four times; "token budget ran out; the change so far goes
+  to validation"). `write_file` refused the written stub twice (F36). Two
+  later tasks merged VERIFIED. Built by hand: `tqol` (7.2 KB in 65 dense
+  lines; clap, chrono) builds with no warning; `notes add/list/view/remove`
+  keep `~/.tqol/notes.txt`, `cheat --list` and `cheat tar` print sheets
+  (an unknown topic exits 1), `timer 2` counts down and ends after 2 s,
+  `sysinfo -d -n` prints host, memory, load, mounts, and interface bytes.
+  Usage errors exit 0.
+- 2026-12-04 — I-083 closed by the user ("run kilo too, then close") on its
+  exit criteria: a tool that builds and runs on LM Studio 35B (run U) and
+  on Kilo nemotron (runs S and V). Left as found: F38, F40, the 20B's lack
+  of tool calls.
