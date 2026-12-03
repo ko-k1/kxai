@@ -11,6 +11,7 @@ mod sidebar;
 mod tab_bar;
 mod tool_calls;
 mod transcript;
+mod transcript_layout;
 
 use ratatui::{
     Frame,
@@ -20,22 +21,17 @@ use ratatui::{
     widgets::{Block, Padding, Paragraph},
 };
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-use crate::app::{
-    App, ChatEntryRenderCache, ChatPaneRenderState, DetailToggleHitArea, HitArea,
-    SessionCatalogView,
-};
+use crate::app::{App, ChatPaneRenderState, DetailToggleHitArea, HitArea, SessionCatalogView};
 use crate::markdown;
 use crate::model::chat::{ChatEntryKind, ChatModel, ChatRegion, PaneLayout, RegionSeparator};
 use crate::theme::*;
 
 use confirmation::{confirmation_pane_height, render_confirmation_pane};
-use messages::{
-    render_notification_pane, render_sticky_user_line, render_thought_heading, sticky_hover_bg,
-};
+use messages::{render_notification_pane, render_sticky_user_line, sticky_hover_bg};
 use overlays::{
     render_chat_overlays, render_history_search_pane, render_input_with_focus, render_mention_pane,
     render_search_bar, render_slash_pane, render_transcript_mode_bar, should_show_mention_pane,
@@ -43,18 +39,15 @@ use overlays::{
 };
 use separators::{SeparatorLook, render_junction, render_labelled_line, render_line};
 use shell_surface::{TerminalState, render_terminal_pane};
-use tool_calls::{is_tool_toggle_line, refresh_running_tool_heading};
+use tool_calls::is_tool_toggle_line;
 
-use entry_cache::{
-    EntryRenderInput, entry_body_layout, entry_render_inputs, estimated_rows, realign_heading_meta,
-    render_entry, streaming_answer_idx,
-};
-use selection::retain_selection;
+use entry_cache::{EntryRenderInput, entry_body_layout, streaming_answer_idx};
 pub(crate) use selection::{
     copy_button_at, copy_button_hit, row_text, selection_text, transcript_end_at,
 };
 use tab_bar::{render_collapsed_split_badge, render_tab_bar, tab_bar_tab_ids};
 use transcript::{TranscriptHover, TranscriptMarks, render_transcript};
+use transcript_layout::{TranscriptLayout, lay_out_transcript};
 
 /// A finished tool call with output collapses to its heading, so the heading toggles it.
 fn tool_call_is_expandable(entry: &crate::model::chat::ChatEntry) -> bool {
@@ -450,85 +443,11 @@ pub(super) fn truncate_to_width(text: &str, max_width: usize) -> String {
     out
 }
 
-/// Line range a user message occupies in the transcript — the same basis as
-/// [`ChatModel::scroll`].
-#[derive(Clone, Copy)]
-struct UserMessageRange {
-    entry_idx: usize,
-    line_start: usize,
-    line_end: usize,
-}
-
 /// Syntect time one chat pane may spend per frame before code shows plain.
 ///
 /// WHY: half a 60 fps frame; the rest of a cold answer highlights over the
 /// following frames instead of stalling the first.
 const HIGHLIGHT_FRAME_BUDGET: Duration = Duration::from_millis(8);
-
-/// Rows of every prompt, without the blank rows that set it apart.
-fn user_message_ranges(
-    entries: &[crate::model::chat::ChatEntry],
-    starts: &[usize],
-    inputs: &[EntryRenderInput],
-) -> Vec<UserMessageRange> {
-    entries
-        .iter()
-        .enumerate()
-        .filter_map(|(entry_idx, entry)| {
-            let line_start = starts[entry_idx] + inputs[entry_idx].lead_rows;
-            let line_end = starts[entry_idx + 1];
-            (entry.kind == ChatEntryKind::UserMessage && line_end > line_start).then_some(
-                UserMessageRange {
-                    entry_idx,
-                    line_start,
-                    line_end,
-                },
-            )
-        })
-        .collect()
-}
-
-/// Clamp the scroll (`None` follows the end) and decide the sticky header.
-fn resolve_scroll(
-    total_lines: usize,
-    track_lines: usize,
-    requested: Option<usize>,
-    user_msg_ranges: &[UserMessageRange],
-) -> (usize, usize, Option<UserMessageRange>) {
-    // The header names the prompt the *top visible line* belongs to, and only
-    // when that prompt has itself scrolled out of sight. Taking the prompt
-    // governing the top line (rather than any prompt above it) is what stops a
-    // stale header hanging over the next prompt once that one reaches the top.
-    let pinned_at = |scroll: usize| -> Option<UserMessageRange> {
-        user_msg_ranges
-            .iter()
-            .rev()
-            .find(|range| range.line_start <= scroll)
-            .filter(|range| range.line_end <= scroll)
-            .copied()
-    };
-    // WHY: The header costs a transcript row, so the scroll clamp depends on
-    // whether it is shown — while whether it is shown depends on the resulting
-    // scroll position. Lay out both ways and keep the one that agrees with
-    // itself, preferring the header when both do.
-    let layout = |reserve_header: bool| {
-        let viewport = track_lines - usize::from(reserve_header);
-        let max_scroll = total_lines.saturating_sub(viewport);
-        let scroll = requested.map_or(max_scroll, |scroll| scroll.min(max_scroll));
-        (max_scroll, scroll, pinned_at(scroll))
-    };
-
-    // A one-row transcript has no row to give up, so it never pins a header.
-    match (track_lines > 1).then(|| layout(true)) {
-        Some(resolved @ (_, _, Some(_))) => resolved,
-        // Reserving the row scrolled us onto the next prompt, which needs no
-        // header after all — fall back to the full-height layout.
-        _ => {
-            let (max_scroll, scroll, _) = layout(false);
-            (max_scroll, scroll, None)
-        }
-    }
-}
 
 struct ChatPaneRenderInput<'a> {
     area: Rect,
@@ -665,235 +584,20 @@ fn draw_chat_pane(
     };
     let track_lines = transcript_track_area.height as usize;
 
-    let entry_count = chat.entries.len();
-    pane_render
-        .entry_caches
-        .resize_with(entry_count, ChatEntryRenderCache::default);
-    pane_render.entry_caches.truncate(entry_count);
-    // Search runs before the layout, since revealing a match can expand its
-    // block. A new query starts from the entry at the last frame's top row.
-    let top_entry = pane_render
-        .transcript
-        .entry_starts
-        .partition_point(|&start| start <= pane_render.transcript.scroll)
-        .saturating_sub(1);
-    let reveal = pane_render.search.as_mut().and_then(|search| {
-        search::refresh(
-            search,
-            chat,
-            avail,
-            top_entry,
-            Instant::now() + HIGHLIGHT_FRAME_BUDGET,
-        );
-        let entry = search::prepare_reveal(search, chat)?;
-        Some((entry, search.matches[search.current?].range.clone()))
-    });
-    let inputs = entry_render_inputs(chat, thinking_wave_phase);
-    let deadline = Instant::now() + HIGHLIGHT_FRAME_BUDGET;
-    let is_fresh =
-        |cache: &ChatEntryRenderCache, key: u64| cache.key == Some(key) && cache.width == width;
-
-    // Every entry gets a height: exact once rendered at this width, estimated
-    // for an answer out of view. Other kinds render now: they never reach
-    // syntect, so they are cheap, and their heights stay exact.
-    let mut rendered = vec![false; entry_count];
-    let mut heights = Vec::with_capacity(entry_count);
-    for (idx, entry) in chat.entries.iter().enumerate() {
-        let cache = &mut pane_render.entry_caches[idx];
-        let input = inputs[idx];
-        let lines_before = cache.lines.len();
-        if is_fresh(cache, input.key)
-            && entry.kind == ChatEntryKind::ToolCall
-            && !refresh_running_tool_heading(
-                &mut cache.lines,
-                cache.lead_rows,
-                cache.indent,
-                entry.action.as_ref(),
-                &mut cache.tool_heading,
-                avail,
-            )
-        {
-            cache.key = None;
-        }
-        realign_heading_meta(cache, lines_before);
-        if !is_fresh(cache, input.key) && entry.kind != ChatEntryKind::AssistantToken {
-            render_entry(entry, cache, input, avail, width, deadline);
-            rendered[idx] = true;
-        }
-        // The streaming heading's colour wave and elapsed count move every frame;
-        // the body stays cached.
-        if let (Some(live), ChatEntryKind::Thought { duration, expanded }) =
-            (input.live_thought, &entry.kind)
-            && let Some(heading) = cache.lines.get_mut(cache.lead_rows)
-        {
-            *heading = render_thought_heading(*duration, *expanded, Some(live));
-        }
-        heights.push(if is_fresh(cache, input.key) {
-            cache.lines.len()
-        } else {
-            input.lead_rows + estimated_rows(entry, cache, input.key, width, avail)
-        });
-    }
-
-    // Render what the viewport shows, then lay out again: the real heights
-    // move rows below them, and may pull more entries into view. Each pass
-    // renders at least one entry, and an entry renders once a frame.
-    let mut starts = transcript::entry_starts(&heights);
-    let mut requested = (!chat.auto_scroll).then(|| match pane_render.scroll_anchor {
-        Some(anchor) if anchor.scroll == chat.scroll && anchor.entry_idx < entry_count => {
-            transcript::anchored_scroll(&starts, anchor)
-        }
-        _ => chat.scroll,
-    });
-    // The current match's row sits a third of the way down the viewport.
-    if let Some((idx, range)) = reveal.filter(|(idx, _)| *idx < entry_count) {
-        let cache = &mut pane_render.entry_caches[idx];
-        if !is_fresh(cache, inputs[idx].key) {
-            render_entry(
-                &chat.entries[idx],
-                cache,
-                inputs[idx],
-                avail,
-                width,
-                deadline,
-            );
-            rendered[idx] = true;
-            heights[idx] = cache.lines.len();
-            starts = transcript::entry_starts(&heights);
-        }
-        let row = starts[idx] + search::match_row(cache, &range);
-        requested = Some(row.saturating_sub(track_lines / 3));
-        chat.auto_scroll = false;
-        // In transcript mode the cursor lands on the match.
-        if let Some(mode) = pane_render.transcript_mode.as_mut() {
-            mode.cursor = crate::app::TranscriptRow {
-                entry: idx,
-                line: row - starts[idx],
-            };
-            mode.reveal = false;
-        }
-    }
-    // A moved transcript cursor is laid out and scrolled just into view.
-    if let Some(mode) = pane_render
-        .transcript_mode
-        .as_mut()
-        .filter(|mode| mode.reveal && entry_count > 0)
-    {
-        mode.reveal = false;
-        let idx = mode.cursor.entry.min(entry_count - 1);
-        let cache = &mut pane_render.entry_caches[idx];
-        if !is_fresh(cache, inputs[idx].key) {
-            render_entry(
-                &chat.entries[idx],
-                cache,
-                inputs[idx],
-                avail,
-                width,
-                deadline,
-            );
-            rendered[idx] = true;
-            heights[idx] = cache.lines.len();
-            starts = transcript::entry_starts(&heights);
-        }
-        let line = if idx == mode.cursor.entry {
-            mode.cursor.line
-        } else {
-            usize::MAX
-        };
-        mode.cursor = crate::app::TranscriptRow {
-            entry: idx,
-            line: line.min(cache.lines.len().saturating_sub(1)),
-        };
-        let row = starts[idx] + mode.cursor.line;
-        // WHY: one row short of the track, so a pinned prompt header cannot
-        // cover the cursor's row.
-        let viewport = track_lines.saturating_sub(1).max(1);
-        let current = requested.unwrap_or_else(|| starts[entry_count].saturating_sub(track_lines));
-        let target = if row < current {
-            Some(row)
-        } else if row >= current + viewport {
-            Some(row + 1 - viewport)
-        } else {
-            None
-        };
-        if let Some(target) = target {
-            requested = Some(target);
-            chat.auto_scroll = false;
-        }
-    }
-    let (max_scroll, scroll_pos, pinned) = loop {
-        let user_msg_ranges = user_message_ranges(&chat.entries, &starts, &inputs);
-        let (max_scroll, scroll, pinned) = resolve_scroll(
-            starts[entry_count],
-            track_lines,
-            requested,
-            &user_msg_ranges,
-        );
-        let caches = &pane_render.entry_caches;
-        let stale: Vec<usize> = transcript::entries_in(&starts, scroll..scroll + track_lines)
-            .filter(|&idx| {
-                !rendered[idx]
-                    && (!is_fresh(&caches[idx], inputs[idx].key) || caches[idx].highlight_pending)
-            })
-            .collect();
-        if stale.is_empty() {
-            break (max_scroll, scroll, pinned);
-        }
-        let anchor = requested.map(|_| {
-            transcript::anchor_at(&starts, scroll, track_lines, |idx| {
-                is_fresh(&caches[idx], inputs[idx].key)
-            })
-        });
-        for idx in stale {
-            let cache = &mut pane_render.entry_caches[idx];
-            render_entry(
-                &chat.entries[idx],
-                cache,
-                inputs[idx],
-                avail,
-                width,
-                deadline,
-            );
-            rendered[idx] = true;
-            heights[idx] = cache.lines.len();
-        }
-        starts = transcript::entry_starts(&heights);
-        if let Some(anchor) = anchor {
-            requested = Some(transcript::anchored_scroll(&starts, anchor));
-        }
-    };
-
-    chat.scroll = scroll_pos;
-    if chat.scroll >= max_scroll {
-        chat.auto_scroll = true;
-    }
-    chat.max_scroll = max_scroll;
-    chat.viewport_rows = track_lines.saturating_sub(usize::from(pinned.is_some()));
-    pane_render.pending_detail_viewport_adjustment = None;
-    pane_render.scroll_anchor = Some(transcript::anchor_at(
-        &starts,
-        scroll_pos,
+    let TranscriptLayout {
+        starts,
+        scroll: scroll_pos,
+        max_scroll,
+        pinned,
+    } = lay_out_transcript(
+        chat,
+        pane_render,
+        thinking_wave_phase,
+        avail,
+        width,
         track_lines,
-        |_| true,
-    ));
+    );
     let in_view = transcript::entries_in(&starts, scroll_pos..scroll_pos + track_lines);
-    // A search still building texts needs frames too, as pending highlights do.
-    pane_render.highlight_pending = in_view
-        .clone()
-        .any(|idx| pane_render.entry_caches[idx].highlight_pending)
-        || pane_render
-            .search
-            .as_ref()
-            .is_some_and(|search| !search.complete);
-    retain_selection(pane_render, entry_count);
-    // Entries can shrink or leave under the cursor (compaction, `/clear`).
-    if entry_count == 0 {
-        pane_render.transcript_mode = None;
-    } else if let Some(mode) = pane_render.transcript_mode.as_mut() {
-        mode.cursor.entry = mode.cursor.entry.min(entry_count - 1);
-        let lines = pane_render.entry_caches[mode.cursor.entry].lines.len();
-        mode.cursor.line = mode.cursor.line.min(lines.saturating_sub(1));
-    }
 
     // The heading row toggles the entry; an expanded tool call also keeps its
     // trailing "show less" row clickable.

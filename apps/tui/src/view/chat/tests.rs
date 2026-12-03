@@ -1,4 +1,7 @@
-use super::entry_cache::{RenderKeyHasher, TOOL_RUN_INDENT, entry_agents, render_cache_key};
+use super::entry_cache::{
+    RenderKeyHasher, TOOL_RUN_INDENT, entry_agents, entry_render_inputs, render_cache_key,
+    render_entry,
+};
 use super::*;
 use crate::model::thinking::{ThinkingAnimation, ThinkingPattern};
 use async_trait::async_trait;
@@ -9,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-use crate::app::ChatWorkspaceRenderState;
+use crate::app::{ChatEntryRenderCache, ChatWorkspaceRenderState};
 use crate::model::chat::{AgentType, ChatEntry, ChatWorkspace, ToolActionState};
 
 struct NoopBackend;
