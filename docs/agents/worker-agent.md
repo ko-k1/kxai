@@ -325,10 +325,12 @@ result shows these lines again]`, through the tool loop's
 call id used twice never covers, and a call id used twice is never
 stubbed. A checkpoint saves the conversation as sent. The orchestration
 benchmark's *a large target read again and again is sent once* reads a
-165 KB target's 400-line window 13 times: it merges at 134,565 worker
-input tokens; with the stubbing turned off it overflowed the 32,000-token
-window after 8 reads and merged nothing. Its signals record the reads'
-lines (Option 6: 5,200 asked for, 4,800 again) and ranges.
+165 KB target's 400-line window 5 times and merges at 63,208 worker input
+tokens. It read it 13 times (134,565 tokens; with the stubbing turned off
+it overflowed the 32,000-token window after 8 reads) until the same call a
+third time became a stall that warns the worker and ends the attempt at the
+next one (I-083 F33). Its signals record the reads' lines (Option 6: 2,000
+asked for, 1,600 again) and ranges.
 
 With a large target preloaded as an outline, a worker reads what it needs
 with `read_file`, and every result stays in the conversation, re-sent on

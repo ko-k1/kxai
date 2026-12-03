@@ -530,9 +530,11 @@ fn scenarios() -> Vec<Scenario> {
                 reviews: 0,
             },
         },
-        // WHY 13 reads of 400 lines: the live run's worst scenario read its
-        // outlined target 13 times in 14 calls (I-029). A stub keeps each
-        // read's lines in the prompt once.
+        // WHY 5 reads of 400 lines: the live run's worst scenario read its
+        // outlined target 13 times in 14 calls (I-029), but the same call a
+        // third time now stalls the attempt: the worker is warned, and a
+        // sixth ends it (I-083 F33). Five is the most that still finishes;
+        // a stub keeps each read's lines in the prompt once.
         Scenario {
             name: "a large target read again and again is sent once",
             targets: &[LARGE_TARGET],
@@ -543,7 +545,7 @@ fn scenarios() -> Vec<Scenario> {
                 find: "fn function_1200(",
                 old: LARGE_TARGET_OLD,
                 new: LARGE_TARGET_NEW,
-                reads: 13,
+                reads: 5,
                 limit: 400,
             },
             human_allows: true,
