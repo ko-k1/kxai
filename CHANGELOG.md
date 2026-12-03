@@ -2122,6 +2122,10 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A TUI thought fades in every terminal**: an expanded thought's body relied on the terminal's
+  DIM attribute, which WezTerm and some other terminals draw as a thinner font rather than a fainter
+  colour, so reasoning read as loud as the answer. Each colour is now washed halfway toward the
+  theme's muted grey, keeping its markdown and syntax hue; a palette (non-RGB) theme still uses DIM.
 - **A worker's change is validated when its token budget runs out** (I-083 F39, the user's choice):
   an attempt that ran out of tokens failed and its change was discarded unchecked, even a crate that
   already built. Now a change written before the budget ran out goes to validation; a failed check
