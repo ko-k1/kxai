@@ -547,7 +547,9 @@ def tui_boundary_errors() -> list[str]:
     for relative_root in ("model", "view", "update"):
         source_root = tui_root / relative_root
         for path in source_root.rglob("*.rs"):
-            if path.name == "test_support.rs":
+            # WHY: a `tests.rs` is a `#[cfg(test)] mod tests;` body with no
+            # attribute of its own for `production_part` to cut at.
+            if path.name in ("test_support.rs", "tests.rs"):
                 continue
             source = path.read_text(encoding="utf-8")
             production_source = production_part(source)

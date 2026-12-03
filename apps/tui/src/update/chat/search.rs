@@ -323,6 +323,48 @@ mod tests {
     }
 
     #[test]
+    fn revealing_a_match_lays_out_the_rows_below_its_estimated_answer() {
+        // WHY: one paragraph of short source lines is estimated a row per
+        // line but renders as one wrapped row, so laying the revealed answer
+        // out moves every row below it.
+        let answer = (0..12)
+            .map(|index| format!("word{index}"))
+            .chain(["zebra".to_owned()])
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut entries = vec![entry(ChatEntryKind::AssistantToken, &answer)];
+        for index in 0..40 {
+            entries.push(entry(
+                ChatEntryKind::UserMessage,
+                &format!("filler prompt {index}"),
+            ));
+        }
+        let (mut app, tab) = app_with("search-reveal-rows", entries);
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        draw(&mut terminal, &mut app);
+        let pane = &app.render.chat_panes[&tab];
+        let estimated = pane.transcript.entry_starts[1] - pane.transcript.entry_starts[0];
+
+        open(&mut app);
+        type_text(&mut app, "zebra");
+        draw(&mut terminal, &mut app);
+        let pane = &app.render.chat_panes[&tab];
+        let laid_out = pane.entry_caches[0].lines.len();
+        assert_ne!(
+            laid_out, estimated,
+            "the estimate must be off for this check"
+        );
+        let starts = &pane.transcript.entry_starts;
+        assert_eq!(starts[1] - starts[0], laid_out);
+        let rows: usize = pane
+            .entry_caches
+            .iter()
+            .map(|cache| cache.lines.len())
+            .sum();
+        assert_eq!(starts.last().copied(), Some(rows));
+    }
+
+    #[test]
     fn a_wide_grapheme_match_highlights_both_of_its_cells() {
         let (mut app, _) = app_with(
             "search-wide",
