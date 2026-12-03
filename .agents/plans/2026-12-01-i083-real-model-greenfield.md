@@ -316,3 +316,7 @@ named file present. Model quality stays UNVERIFIED beyond those runs.
     the chat delegates it and it is retried.
   - F35: a task that failed on Budget reports "Usage: … 0 tokens" though it
     spent 606 672.
+- 2026-12-03 — the user's choices: F33 warn the stalled worker once, naming
+  what it repeats, and end the attempt at the next stall; F34 add the
+  crate's entry file to a task that creates a `Cargo.toml` without one.
+  S9 (T-360) done; S10 (T-361) starts with F33.
