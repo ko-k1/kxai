@@ -22,6 +22,7 @@ Task execution and history. Which capability to work on comes from
 - **Status**: 🔄 in_progress | **Priority**: high | **Area**: agents (worker), docs
 - **Desc**: from live run S (Kilo free nemotron): F39 a worker's crate built, then the budget ran out on one more call and the change was discarded unvalidated. The user's choice (2026-12-03): hand a change written before the budget ran out to validation; an attempt that wrote nothing still fails on Budget.
 - **Acceptance**: a test seen failing first, the no-write guard seen failing under sabotage; the gate; the user's prompt rerun on Kilo free nemotron, the result built by hand.
+- **Progress** (2026-12-03): built; test seen failing first, the guard under sabotage; gate passed. Run T got only 429 `PROMOTION_MODEL_LIMIT_REACHED` from Kilo's keyless free tier: the rerun waits on that quota (or a key, or LM Studio).
 
 ## Backlog
 
