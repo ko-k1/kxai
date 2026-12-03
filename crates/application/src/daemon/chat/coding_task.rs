@@ -28,7 +28,9 @@ use koteli_core::validation::{ValidationResult, ValidationStatus};
 use koteli_protocol::{EventGap, EventGapReason};
 use koteli_shared::event::{Event, EventRecord};
 use koteli_shared::id::{AgentId, TaskId};
-use koteli_shared::task::{RiskLevel, Task, TaskBudget, TaskState, ToolPermissions};
+use koteli_shared::task::{
+    RiskLevel, Task, TaskBudget, TaskState, ToolPermissions, target_includes_path,
+};
 use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio::time::{Instant, MissedTickBehavior};
@@ -1321,10 +1323,14 @@ impl RunCodingTask {
 
     async fn delegate_with(&self, args: &Value, progress: &ProgressSink) -> Result<String, String> {
         let mut args = CodingTaskArgs::parse(args)?;
-        let targets = without_covered(
-            self.with_directory_form(args.targets.clone(), &args.description)
-                .await,
-        );
+        let targets = self
+            .with_entry_file(
+                self.with_directory_form(args.targets.clone(), &args.description)
+                    .await,
+                &args.description,
+            )
+            .await;
+        let targets = without_covered(targets);
         if self.all_new(&targets).await {
             args.acceptance_criteria =
                 tests_as_prose(std::mem::take(&mut args.acceptance_criteria));
@@ -1526,6 +1532,46 @@ impl RunCodingTask {
             });
         }
         resolved
+    }
+
+    /// `targets` with the crate's entry file added for each `Cargo.toml`
+    /// whose crate has none on disk and none among the targets:
+    /// `src/lib.rs` when `description` names it, else `src/main.rs`.
+    ///
+    /// WHY (I-083 F34, the user's choice of 2026-12-03): live, a task whose
+    /// only target was a new `Cargo.toml` failed every check ("can't find
+    /// bin") because its worker could not write the source the manifest
+    /// needs; one worker now writes a crate that can build.
+    async fn with_entry_file(&self, mut targets: Vec<String>, description: &str) -> Vec<String> {
+        let manifests: Vec<String> = targets
+            .iter()
+            .filter(|target| *target == "Cargo.toml" || target.ends_with("/Cargo.toml"))
+            .cloned()
+            .collect();
+        for manifest in manifests {
+            let crate_dir = manifest.strip_suffix("Cargo.toml").unwrap_or_default();
+            let entries = [
+                format!("{crate_dir}src/main.rs"),
+                format!("{crate_dir}src/lib.rs"),
+            ];
+            let mut has_entry = false;
+            for entry in &entries {
+                has_entry |= tokio::fs::metadata(self.root.join(entry)).await.is_ok()
+                    || targets
+                        .iter()
+                        .any(|target| target_includes_path(target, Path::new(entry)));
+            }
+            if has_entry {
+                continue;
+            }
+            let [main, lib] = entries;
+            targets.push(if description.contains(&lib) {
+                lib
+            } else {
+                main
+            });
+        }
+        targets
     }
 
     /// Refuse targets covering a path this turn has already staged.

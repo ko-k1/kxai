@@ -335,6 +335,55 @@ async fn a_new_target_whose_description_names_files_under_it_is_a_directory() {
     }
 }
 
+/// WHY (I-083 F34, the user's choice of 2026-12-03): live, a task whose
+/// only target was a new `Cargo.toml` failed every check ("can't find bin")
+/// because its worker could not write the crate's entry file. A manifest
+/// with no entry file on disk or among the targets brings one; the harness
+/// root already has `src/lib.rs`, so its own manifest brings none.
+#[tokio::test]
+async fn a_manifest_without_an_entry_file_brings_one_as_a_target() {
+    for (description, given, granted) in [
+        (
+            "Create the CLI tool.",
+            vec!["tool/Cargo.toml"],
+            vec!["tool/Cargo.toml", "tool/src/main.rs"],
+        ),
+        (
+            "Create the library: tool/Cargo.toml and tool/src/lib.rs.",
+            vec!["tool/Cargo.toml"],
+            vec!["tool/Cargo.toml", "tool/src/lib.rs"],
+        ),
+        ("Add a dependency.", vec!["Cargo.toml"], vec!["Cargo.toml"]),
+        (
+            "Create the CLI tool.",
+            vec!["tool/Cargo.toml", "tool/src/"],
+            vec!["tool/Cargo.toml", "tool/src/"],
+        ),
+        (
+            "Create the CLI tool.",
+            vec!["tool/Cargo.toml", "tool/src/main.rs"],
+            vec!["tool/Cargo.toml", "tool/src/main.rs"],
+        ),
+    ] {
+        let harness = harness(vec![reading(TaskState::Merged)], |task_id| {
+            vec![(Event::TaskCompleted(task_id, Ok(())), None)]
+        });
+
+        harness
+            .tool
+            .call(json!({ "description": description, "targets": given }))
+            .await;
+
+        let submitted = harness.runtime.submitted.lock().unwrap();
+        let targets: Vec<_> = submitted[0]
+            .context_refs
+            .iter()
+            .map(|context| context.id.as_str())
+            .collect();
+        assert_eq!(targets, granted, "{given:?}: {description}");
+    }
+}
+
 /// I-083 S6: on a delegation whose every target is new, the chat model
 /// named tests (`test: qol::tests::…`) the worker never wrote, and each
 /// attempt failed Criteria; such a criterion is kept as prose there. A
