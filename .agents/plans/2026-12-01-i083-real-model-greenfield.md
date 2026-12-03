@@ -346,3 +346,9 @@ named file present. Model quality stays UNVERIFIED beyond those runs.
     `StrFuzzyMatcher`, none exists): its read tools stay inside the
     project, so no call can show it a dependency's source or docs.
   S10 (T-361) done; I-083's exit criterion is not met.
+- 2026-12-03 — the user's "go with the recommendations, start S11": F36
+  `write_file` refuses content that is only the written stub; F37 a failed
+  `Lint` lints the project without the change, and a project that already
+  fails `-D warnings` judges the change without it. F38 is deferred: no
+  option was recommended, and reading dependency sources outside the
+  project widens the security boundary. S11 (T-362) starts.
