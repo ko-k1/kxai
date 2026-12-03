@@ -18,7 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-362: I-083 S11 — the written stub is never written; a project that already warns keeps its own lint bar
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: agents (repository tools), infrastructure (validation), docs
+- **Desc**: from live run R (LM Studio 35B), the user's "go with the recommendations" (2026-12-03): F36 refuse a `write_file` whose content is only the `[written: …]` stub; F37 when `Lint` fails, lint the project without the change, and if that fails too, judge the change without `-D warnings`. F38 (a worker cannot read a dependency's API) is deferred: reading outside the project widens the security boundary, and no option was recommended.
+- **Acceptance**: tests seen failing first or under sabotage; the gate; the user's prompt rerun on LM Studio 35B (32k), the result built by hand.
+- **Progress** (2026-12-03): both built, F36 seen failing first, F37 seen failing first and under sabotage; gate passed. The rerun waits on the LM Studio host: it refuses to load the 35B ("Failed to load model" at 32k and 24k).
 
 ## Backlog
 

@@ -99,8 +99,9 @@ pub(super) fn stub_superseded_reads(messages: &mut [ChatMessage]) -> usize {
     replaced
 }
 
-/// The start of a written file's stubbed content.
-const WRITTEN_PREFIX: &str = "[written: ";
+/// The start of a written file's stubbed content; `write_file` refuses
+/// content that is only such a stub.
+use crate::repository_tools::WRITTEN_STUB_PREFIX as WRITTEN_PREFIX;
 /// The start of a stale read's stub.
 const STALE_PREFIX: &str = "[stale: read_file ";
 /// Written content shorter than this is left whole: its stub saves nothing.

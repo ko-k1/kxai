@@ -460,6 +460,14 @@ impl Tool for RepositoryWriteFile {
         if !path_is_writable(&self.writable_paths, &path) {
             return refuse_unwritable(self.recorder.as_ref(), &path, &self.writable_paths).await;
         }
+        if is_written_stub(content) {
+            return ToolResult::Error(format!(
+                "write_file error: the content is the note that stands in for an earlier \
+                 write's text in this conversation, not file text; {} is unchanged. Send \
+                 the file's whole text",
+                path.display()
+            ));
+        }
 
         match self.repo.write_file(&path, content.as_bytes()).await {
             Ok(()) => ToolResult::Text(format!(
@@ -473,6 +481,21 @@ impl Tool for RepositoryWriteFile {
             }
         }
     }
+}
+
+/// The start of the one-line note that stands in for an earlier
+/// `write_file` call's content once the model has seen it answered.
+pub(crate) const WRITTEN_STUB_PREFIX: &str = "[written: ";
+
+/// Whether `content` is only that note, so writing it would replace a file
+/// with the note.
+///
+/// WHY (I-083 F36): live, a worker copied the note it saw in its own
+/// earlier calls as the whole content of new files, and rewrote them only
+/// after reading them back.
+fn is_written_stub(content: &str) -> bool {
+    let content = content.trim();
+    content.starts_with(WRITTEN_STUB_PREFIX) && content.ends_with(']') && !content.contains('\n')
 }
 
 fn path_is_writable(writable_paths: &[PathBuf], path: &std::path::Path) -> bool {
@@ -1703,6 +1726,43 @@ mod tests {
             "got: {message}"
         );
         assert!(message.contains("offset=201"), "got: {message}");
+    }
+
+    #[tokio::test]
+    async fn a_write_of_the_written_stub_is_refused_and_real_text_is_written() {
+        let repo = Arc::new(TestRepository::new());
+        let tools = code_repository_tools_recorded(
+            repo.clone(),
+            true,
+            vec![Path::new("src/lib.rs").to_path_buf()],
+            None,
+        );
+        let write = tools
+            .iter()
+            .find(|tool| tool.def().name == "write_file")
+            .unwrap();
+
+        // I-083 F36: live, a worker copied the stub that stands for its
+        // earlier writes' content into new writes, as the whole file.
+        for stub in [
+            "[written: 40 lines to src/main.rs; read_file shows its current text]",
+            "[written: ...]\n",
+        ] {
+            let result = write
+                .call(serde_json::json!({ "path": "src/lib.rs", "content": stub }))
+                .await;
+            let ToolResult::Error(message) = &result else {
+                panic!("a stub was written: {stub}");
+            };
+            assert!(message.contains("whole text"), "{message}");
+            assert!(repo.read_file(Path::new("src/lib.rs")).await.is_err());
+        }
+        let result = write
+            .call(
+                serde_json::json!({ "path": "src/lib.rs", "content": "[written: a]\nfn f() {}\n" }),
+            )
+            .await;
+        assert!(matches!(result, ToolResult::Text(_)), "{result:?}");
     }
 
     #[tokio::test]
