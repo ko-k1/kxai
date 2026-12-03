@@ -18,11 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-363: I-083 S12 — a change made before the budget ran out is validated
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: agents (worker), docs
-- **Desc**: from live run S (Kilo free nemotron): F39 a worker's crate built, then the budget ran out on one more call and the change was discarded unvalidated. The user's choice (2026-12-03): hand a change written before the budget ran out to validation; an attempt that wrote nothing still fails on Budget.
-- **Acceptance**: a test seen failing first, the no-write guard seen failing under sabotage; the gate; the user's prompt rerun on Kilo free nemotron, the result built by hand.
-- **Progress** (2026-12-03): built; test seen failing first, the guard under sabotage; gate passed. Run T got only 429 `PROMOTION_MODEL_LIMIT_REACHED` from Kilo's keyless free tier: the rerun waits on that quota (or a key, or LM Studio).
+None.
 
 ## Backlog
 
@@ -31,6 +27,13 @@ None.
 ## Completed
 
 ### I-083: a real model builds a new tool from one sentence
+
+#### T-363: I-083 S12 — a change made before the budget ran out is validated
+- **Status**: ✅ done | **Priority**: high | **Area**: agents (worker), docs
+- **Desc**: from live run S (Kilo free nemotron): F39 a worker's crate built, then the budget ran out on one more call and the change was discarded unvalidated. The user's choice (2026-12-03): hand a change written before the budget ran out to validation; an attempt that wrote nothing still fails on Budget.
+- **Acceptance passed** (2026-12-04, live in part): a test seen failing first, the no-write guard seen failing under sabotage; the gate; the user's prompt rerun, on LM Studio 35B once the Kilo free quota ran out, the result built by hand.
+- **Progress** (2026-12-03): built; test seen failing first, the guard under sabotage; gate passed. Run T got only 429 `PROMOTION_MODEL_LIMIT_REACHED` from Kilo's keyless free tier: the rerun waits on that quota (or a key, or LM Studio).
+- **Live** (2026-12-04): run U on LM Studio 35B merged `qcmd`, which builds and runs by hand; no budget ran out, so F39 is UNVERIFIED live; F36 seen live.
 
 #### T-362: I-083 S11 — the written stub is never written; a project that already warns keeps its own lint bar
 - **Status**: ✅ done | **Priority**: high | **Area**: agents (repository tools), infrastructure (validation), docs
