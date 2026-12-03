@@ -172,6 +172,35 @@ impl AgentBehavior for CodeWorkerAgent {
         {
             return Err(AgentError::Stalled(reason).into());
         }
+        // WHY (I-083 F39, the user's choice of 2026-12-03): live, a worker's
+        // crate built when the budget ran out on one more call, and the
+        // whole change was discarded unvalidated. A change made before the
+        // budget ran out goes on to validation, which still rejects
+        // anything broken; an attempt that wrote nothing still fails.
+        let outcome = match outcome {
+            Err(koteli_core::model::ChatFailure {
+                error: LLMError::TokenLimit { requested, max },
+                ..
+            }) if !observer.has_no_changes() => {
+                info!(
+                    agent = %agent_id,
+                    task = %task.id,
+                    spent = requested,
+                    budget = max,
+                    "token budget ran out; the change so far goes to validation"
+                );
+                Ok(koteli_core::tool_loop::ToolLoopOutcome {
+                    final_content: format!(
+                        "The token budget ran out ({requested} of {max} tokens spent); \
+                         the change made so far goes to validation."
+                    ),
+                    token_usage: requested,
+                    turns: 0,
+                    hit_turn_limit: false,
+                })
+            }
+            other => other,
+        };
         let outcome = outcome.map_err(|failure| match failure.error {
             LLMError::TokenLimit { requested, max } => {
                 SystemError::Task(TaskError::BudgetExceeded {
