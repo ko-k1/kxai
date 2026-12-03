@@ -727,3 +727,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-03 | review | approve change P48, applied by hand | used: - | helped: - | misled: - | changed: P48
 - 2026-12-03 | task | I-083 live runs P (20B makes no tool calls) and Q (35B: stall runs on to budget); F33-F35 recorded | used: live-check-delegation | helped: live-check-delegation | misled: - | changed: -
 - 2026-12-03 | task | I-083 S10 done: F33-F35 fixed; run R on the 35B built a crate whose subcommands are stubs; F36-F38 recorded | used: live-check-delegation, rules/workers, select-work | helped: live-check-delegation | misled: - | changed: -
+- 2026-12-03 | task | I-083 S11 built: write_file refuses the written stub; a project that already warns keeps its own lint bar; live rerun waits on LM Studio | used: plan-change, rules/rust, rules/workers, select-work, verify-change | helped: verify-change | misled: - | changed: -

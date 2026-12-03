@@ -352,3 +352,6 @@ named file present. Model quality stays UNVERIFIED beyond those runs.
   fails `-D warnings` judges the change without it. F38 is deferred: no
   option was recommended, and reading dependency sources outside the
   project widens the security boundary. S11 (T-362) starts.
+- 2026-12-03 — S11 built: tests seen failing first (F37 also under
+  sabotage), gate passed. The live rerun is UNVERIFIED: LM Studio again
+  refuses to load the 35B ("Failed to load model" at 32k and 24k).
