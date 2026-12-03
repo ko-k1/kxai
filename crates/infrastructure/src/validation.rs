@@ -2024,7 +2024,8 @@ mod tests {
 
         // A clean project keeps the bar: the change's warning fails Lint.
         let clean = rust_project();
-        let pipeline = CommandValidationPipeline::new(clean.path().to_path_buf(), lint_only.clone());
+        let pipeline =
+            CommandValidationPipeline::new(clean.path().to_path_buf(), lint_only.clone());
         let report = pipeline
             .validate(
                 &modify(b"pub fn value() -> u8 { 1 }\n", WARNS_TOO),

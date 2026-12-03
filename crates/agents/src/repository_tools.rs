@@ -1758,7 +1758,9 @@ mod tests {
             assert!(repo.read_file(Path::new("src/lib.rs")).await.is_err());
         }
         let result = write
-            .call(serde_json::json!({ "path": "src/lib.rs", "content": "[written: a]\nfn f() {}\n" }))
+            .call(
+                serde_json::json!({ "path": "src/lib.rs", "content": "[written: a]\nfn f() {}\n" }),
+            )
             .await;
         assert!(matches!(result, ToolResult::Text(_)), "{result:?}");
     }
