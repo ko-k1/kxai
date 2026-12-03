@@ -2131,6 +2131,18 @@ Highlights since 0.1.0:
   containing `std::process::Command`, so a terminal tool that runs `df` or `git` could not be
   written; a worker spent its attempt rewriting around it. Processes are confined by the sandbox
   and the task's grants; SourcePolicy still refuses `unsafe {` and API-key names.
+- **A task stopped by its token budget reports what it spent** (I-083 F35): the delegation
+  report said "0 tokens" for an attempt that failed at 606 672 of its 600 000 tokens, because only
+  a completed worker reported its spend. The spend in the budget error is now counted.
+- **A new `Cargo.toml` brings its entry file** (I-083 F34, the user's choice): a delegated task
+  whose only target was a new manifest failed every check ("can't find bin") because its worker
+  could not write the source the manifest needs, and was retried. A `Cargo.toml` target whose
+  crate has no `src/main.rs` or `src/lib.rs` now gets `src/main.rs` (or `src/lib.rs` when the
+  description names it) as a target too.
+- **A stalled worker with no stronger tier is warned, then stopped** (I-083 F33, the user's
+  choice): a worker that kept repeating one call, with no stronger model to move to, ran on to
+  the end of its budget; live, one read 50 more times, 480 000 tokens. It is now told once what it
+  repeats and that the attempt ends at the next stall, and a second stall ends the attempt.
 - **A `test:` criterion on a crate below the project root is checked** (I-083 F30): its tests
   were listed at the root, where there is no manifest, so the criterion was reported as not
   checked though the crate's `Tests` passed. They are now listed on the crate's own manifest.

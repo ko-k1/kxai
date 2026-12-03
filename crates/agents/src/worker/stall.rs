@@ -2,7 +2,8 @@
 //! failing, it repeats one call, or a writer makes no change for long.
 //!
 //! Deterministic counts over the loop's own events, never a model's
-//! judgement; a stalled attempt continues on a stronger tier.
+//! judgement; a stalled attempt continues on a stronger tier, or, with none
+//! to move to, is warned once and ends at its next stall.
 //!
 //! [design]: ../../../../docs/operations/model-router.md
 
@@ -93,6 +94,11 @@ impl StallWatch {
     /// Why the attempt stalled, once it has.
     pub fn reason(&self) -> Option<&str> {
         self.reason.as_deref()
+    }
+
+    /// Start counting again, after the worker was warned of its stall.
+    pub fn clear(&mut self) {
+        *self = Self::new(self.writes);
     }
 }
 

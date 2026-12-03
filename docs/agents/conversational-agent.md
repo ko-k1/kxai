@@ -392,7 +392,10 @@ the turn's profile on a delegation budget
 runs on a local provider, `lm-studio` or `ollama`, I-083 F31), is validated and committed by the workflow like any
 task, and several targets split into one sub-task per group of coupled
 targets ([execution plans](../core/adaptive-orchestration.md#what-exists-today)). A target is refused
-when the turn already changed that path or anything under it. The call waits —
+when the turn already changed that path or anything under it. A `Cargo.toml`
+target whose crate has no `src/main.rs` or `src/lib.rs`, on disk or among the
+targets, brings `src/main.rs` (`src/lib.rs` when the description names it) as
+a target too, so the crate can build (I-083 F34, the user's choice). The call waits —
 streaming the task's thinking steps, tool calls, and outputs into the
 conversation as display-only progress lines (check results come with the
 outcome: no build or test event is published yet; sampled at 1 Hz

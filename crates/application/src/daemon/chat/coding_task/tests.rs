@@ -335,6 +335,55 @@ async fn a_new_target_whose_description_names_files_under_it_is_a_directory() {
     }
 }
 
+/// WHY (I-083 F34, the user's choice of 2026-12-03): live, a task whose
+/// only target was a new `Cargo.toml` failed every check ("can't find bin")
+/// because its worker could not write the crate's entry file. A manifest
+/// with no entry file on disk or among the targets brings one; the harness
+/// root already has `src/lib.rs`, so its own manifest brings none.
+#[tokio::test]
+async fn a_manifest_without_an_entry_file_brings_one_as_a_target() {
+    for (description, given, granted) in [
+        (
+            "Create the CLI tool.",
+            vec!["tool/Cargo.toml"],
+            vec!["tool/Cargo.toml", "tool/src/main.rs"],
+        ),
+        (
+            "Create the library: tool/Cargo.toml and tool/src/lib.rs.",
+            vec!["tool/Cargo.toml"],
+            vec!["tool/Cargo.toml", "tool/src/lib.rs"],
+        ),
+        ("Add a dependency.", vec!["Cargo.toml"], vec!["Cargo.toml"]),
+        (
+            "Create the CLI tool.",
+            vec!["tool/Cargo.toml", "tool/src/"],
+            vec!["tool/Cargo.toml", "tool/src/"],
+        ),
+        (
+            "Create the CLI tool.",
+            vec!["tool/Cargo.toml", "tool/src/main.rs"],
+            vec!["tool/Cargo.toml", "tool/src/main.rs"],
+        ),
+    ] {
+        let harness = harness(vec![reading(TaskState::Merged)], |task_id| {
+            vec![(Event::TaskCompleted(task_id, Ok(())), None)]
+        });
+
+        harness
+            .tool
+            .call(json!({ "description": description, "targets": given }))
+            .await;
+
+        let submitted = harness.runtime.submitted.lock().unwrap();
+        let targets: Vec<_> = submitted[0]
+            .context_refs
+            .iter()
+            .map(|context| context.id.as_str())
+            .collect();
+        assert_eq!(targets, granted, "{given:?}: {description}");
+    }
+}
+
 /// I-083 S6: on a delegation whose every target is new, the chat model
 /// named tests (`test: qol::tests::…`) the worker never wrote, and each
 /// attempt failed Criteria; such a criterion is kept as prose there. A
@@ -443,6 +492,70 @@ async fn a_merged_task_reports_its_commit_usage_and_agent_report() {
         harness.runtime.cancelled.lock().unwrap().is_empty(),
         "a finished task is not cancelled"
     );
+}
+
+/// WHY (I-083 F35): live, an attempt stopped by its token budget reported
+/// "0 tokens": its worker never completes, so no `AIThinkCompleted` carries
+/// what it spent, but the budget error does.
+#[tokio::test]
+async fn a_task_stopped_by_its_token_budget_reports_what_it_spent() {
+    let harness = harness(vec![reading(TaskState::Failed)], |task_id| {
+        vec![
+            (
+                Event::AgentNodeThinking {
+                    id: AgentId::new(),
+                    task_id,
+                    step: "plan".into(),
+                },
+                None,
+            ),
+            (
+                Event::TaskFailed(
+                    task_id,
+                    SystemError::Task(TaskError::BudgetExceeded {
+                        kind: koteli_shared::error::BudgetKind::Tokens,
+                        limit: 600_000,
+                        actual: 606_672,
+                    }),
+                ),
+                None,
+            ),
+        ]
+    });
+
+    let result = harness.tool.call(call_args(json!(["src/lib.rs"]))).await;
+
+    let ToolResult::Error(text) = result else {
+        panic!("a failed task is an error: {result:?}");
+    };
+    assert!(
+        text.contains("Usage: 1 model turn, 0 tool calls, 606672 tokens"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn a_task_stopped_by_its_time_limit_adds_no_tokens() {
+    let harness = harness(vec![reading(TaskState::Failed)], |task_id| {
+        vec![(
+            Event::TaskFailed(
+                task_id,
+                SystemError::Task(TaskError::BudgetExceeded {
+                    kind: koteli_shared::error::BudgetKind::Duration,
+                    limit: 600,
+                    actual: 601,
+                }),
+            ),
+            None,
+        )]
+    });
+
+    let result = harness.tool.call(call_args(json!(["src/lib.rs"]))).await;
+
+    let ToolResult::Error(text) = result else {
+        panic!("a failed task is an error: {result:?}");
+    };
+    assert!(!text.contains("Usage:"), "seconds are no tokens: {text}");
 }
 
 #[tokio::test]

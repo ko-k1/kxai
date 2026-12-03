@@ -14,7 +14,7 @@ use koteli_core::verification::{Verification, VerificationState, assess};
 
 use crate::agent::{PlanRecord, reviews};
 use koteli_shared::context::truncate_chars;
-use koteli_shared::error::SystemError;
+use koteli_shared::error::{BudgetKind, SystemError, TaskError};
 use koteli_shared::event::{Event, EventRecord};
 use koteli_shared::id::TaskId;
 use koteli_shared::task::{RiskAssessment, RiskLevel, TaskBrief, TaskState};
@@ -186,6 +186,17 @@ impl TaskStory {
                     }
                 }
                 Event::TaskFailed(task_id, error) | Event::TaskCompleted(task_id, Err(error)) => {
+                    // WHY (I-083 F35): an attempt its token budget stopped
+                    // never completes, so no `AIThinkCompleted` carries what
+                    // it spent; the budget error does.
+                    if let SystemError::Task(TaskError::BudgetExceeded {
+                        kind: BudgetKind::Tokens,
+                        actual,
+                        ..
+                    }) = error
+                    {
+                        self.tokens = self.tokens.saturating_add(*actual);
+                    }
                     if let SystemError::LLM(error) = error
                         && error.is_provider_unavailable()
                     {

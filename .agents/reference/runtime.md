@@ -44,3 +44,4 @@ Read these before starting any real process by hand.
 - On Windows a running `kotelid` or `koteli` locks its `.exe`: stop it before `cargo build` and restart it after — otherwise the build fails or clients keep talking to the old binary.
 - `RepoError::InterruptedTransaction` at startup means retained state under `.koteli/store/transactions/`; inspect it before anything else ([security model](../../docs/core/security-model.md)).
 - Never delete `.koteli/` or `~/.koteli/` state to make an error go away — it is the evidence.
+- An LM Studio model loaded at its default context (262k) can abort; load it explicitly with `POST <server>/api/v1/models/load {"model": <id>, "context_length": 65536}` (32768 for a ~20B model), unload with `/api/v1/models/unload {"instance_id": <id>}`, and read the state at `/api/v0/models` before a run.
