@@ -2122,6 +2122,11 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A project that already warns is linted by its own bar** (I-083 F37, the user's choice): a change
+  to an existing project failed `Lint` on any clippy warning, even when the project's own code had
+  warnings before it, so a compiling change to a crate an earlier task created was discarded for one
+  style lint. When `Lint` fails, validation now lints the project without the change; if that fails
+  too, the change is judged without `-D warnings`, and the result says so.
 - **A worker cannot overwrite a file with the written stub** (I-083 F36): `write_file` refuses
   content that is only the `[written: …]` note standing in for an earlier write's text, and says
   the file is unchanged. Live, a model copied that note as the whole content of new files.

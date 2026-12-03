@@ -927,6 +927,54 @@ impl CommandValidationPipeline {
         ValidationResult::skipped(name, hard, "check disabled by validation configuration")
     }
 
+    /// Whether the project as it is, without the change, fails
+    /// `cargo clippy -- -D warnings`: then that is not the project's bar.
+    ///
+    /// WHY (I-083 F37, the user's choice of 2026-12-03): live, a crate an
+    /// earlier task of the same turn created already had warnings, and a
+    /// compiling 148-line change to it was rejected for one style lint; its
+    /// retry started from the base and brought back fixed compile errors.
+    /// Run only after Lint failed, so a clean change costs nothing more.
+    async fn base_denies_warnings(
+        &self,
+        site: &BuildSite<'_>,
+        project: &CargoProject,
+        change_root: &Path,
+        task: &Task,
+    ) -> Result<bool, SystemError> {
+        let empty = WorkspaceView::try_new(Vec::new())
+            .map_err(|error| SystemError::Internal(format!("empty workspace: {error}")))?;
+        let base = self.materialize(&empty).await?;
+        if !base.root().join(project.manifest()).is_file() {
+            return Ok(false);
+        }
+        let result = match site.slot {
+            // INVARIANT: the slot's checkout holds the change again before
+            // any later check builds it.
+            Some(_) => {
+                mirror_into(base.root(), site.root).await?;
+                let result = self
+                    .run_check(site, "Lint", "cargo", &project.args(LINT_ARGS), false)
+                    .await;
+                mirror_into(change_root, site.root).await?;
+                result
+            }
+            None => {
+                let base_site = BuildSite {
+                    root: base.root(),
+                    target: base.root().join("target"),
+                    timeout: site.timeout,
+                    resumable: false,
+                    slot: None,
+                    grant: self.grant_of(task),
+                };
+                self.run_check(&base_site, "Lint", "cargo", &project.args(LINT_ARGS), false)
+                    .await
+            }
+        };
+        Ok(result.is_failed() && !result.timed_out())
+    }
+
     async fn materialize(
         &self,
         workspace: &WorkspaceView,
@@ -1053,14 +1101,36 @@ impl ValidationPipeline for CommandValidationPipeline {
             } else if fetch_failure.is_some() {
                 unfetched("Lint", false)
             } else if self.cargo_available {
-                self.run_check(
-                    &site,
-                    "Lint",
-                    "cargo",
-                    &project.args(lint_args(workspace.changes(), &project)),
-                    false,
-                )
-                .await
+                let args = lint_args(workspace.changes(), &project);
+                let result = self
+                    .run_check(&site, "Lint", "cargo", &project.args(args), false)
+                    .await;
+                if result.is_failed()
+                    && !result.timed_out()
+                    && args == LINT_ARGS
+                    && self
+                        .base_denies_warnings(&site, &project, materialized.root(), task)
+                        .await?
+                {
+                    let mut lenient = self
+                        .run_check(
+                            &site,
+                            "Lint",
+                            "cargo",
+                            &project.args(NEW_PROJECT_LINT_ARGS),
+                            false,
+                        )
+                        .await;
+                    let note = "the project already fails `cargo clippy -- -D warnings` \
+                                without this change, so its warnings do not fail it";
+                    lenient.message = Some(match lenient.message.take() {
+                        Some(message) => format!("{note}\n{message}"),
+                        None => note.to_owned(),
+                    });
+                    lenient
+                } else {
+                    result
+                }
             } else {
                 self.unavailable_result("Lint", false)
             }
@@ -1919,6 +1989,76 @@ mod tests {
             super::lint_args(&[change("clipq/src/main.rs", ChangeType::Modify)], &nested),
             super::LINT_ARGS
         );
+    }
+
+    /// I-083 F37: an existing project whose own code already fails
+    /// `-D warnings` judges a change on clippy's errors only; a project that
+    /// lints clean keeps `-D warnings`.
+    #[tokio::test]
+    async fn a_project_that_already_warns_lints_a_change_without_denying_warnings() {
+        // `needless_return` is a clippy warning, not an error.
+        const WARNS: &[u8] = b"pub fn value() -> u8 { return 1; }\n";
+        const WARNS_TOO: &[u8] = b"pub fn value() -> u8 { return 2; }\n";
+        let lint_only = ValidationConfig {
+            run_typecheck: false,
+            run_lint: true,
+            ..typecheck_only()
+        };
+        let lint_of = |report: &koteli_core::validation::ValidationReport| {
+            report
+                .results
+                .iter()
+                .find(|result| result.check_name == "Lint")
+                .unwrap()
+                .clone()
+        };
+        let modify = |base: &[u8], content: &[u8]| {
+            WorkspaceView::try_new(vec![FileChange {
+                path: "src/lib.rs".into(),
+                old_hash: Some(content_hash(base)),
+                new_content: content.to_vec(),
+                change_type: ChangeType::Modify,
+            }])
+            .unwrap()
+        };
+
+        // A clean project keeps the bar: the change's warning fails Lint.
+        let clean = rust_project();
+        let pipeline = CommandValidationPipeline::new(clean.path().to_path_buf(), lint_only.clone());
+        let report = pipeline
+            .validate(
+                &modify(b"pub fn value() -> u8 { 1 }\n", WARNS_TOO),
+                &task(),
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap();
+        assert!(lint_of(&report).is_failed(), "{report:?}");
+
+        // A project that warns already: the same kind of warning passes,
+        // with and without a warm slot.
+        for warm in [false, true] {
+            let warning = rust_project();
+            fs::write(warning.path().join("src/lib.rs"), WARNS).unwrap();
+            let slot = tempfile::tempdir().unwrap();
+            let mut pipeline =
+                CommandValidationPipeline::new(warning.path().to_path_buf(), lint_only.clone());
+            if warm {
+                pipeline = pipeline.with_warm_slot(slot.path());
+            }
+            let report = pipeline
+                .validate(&modify(WARNS, WARNS_TOO), &task(), &WaitClock::default())
+                .await
+                .unwrap();
+            let lint = lint_of(&report);
+            assert!(!lint.is_failed(), "warm {warm}: {lint:?}");
+            assert!(
+                lint.message
+                    .as_deref()
+                    .is_some_and(|message| message.contains("already fails")),
+                "warm {warm}: {lint:?}"
+            );
+        }
     }
 
     /// I-083 F30: which manifest a change's checks build, and their line.

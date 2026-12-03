@@ -181,7 +181,10 @@ since a model fixes the error it is shown and a new crate that failed to
 compile once ended its task live; a step's compile error stays fatal, for
 its parent's re-plan. A change that creates the manifest it builds (a new
 project) runs `Lint` without `-D warnings`, so style lints do not fail it;
-an existing project keeps `cargo clippy -- -D warnings`. A failed compile's
+an existing project keeps `cargo clippy -- -D warnings`, unless its code
+without the change already fails that line: when `Lint` fails, validation
+lints the project as it was, and if that fails too it judges the change
+without `-D warnings` and says why (I-083 S11). A failed compile's
 message leaves out warnings when the output holds an error. An
 accepted change returns `WorkflowResult::Committed { commit, checks }` with
 every result it was accepted on, skipped ones included. The runtime keeps each
