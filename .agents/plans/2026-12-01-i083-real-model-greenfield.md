@@ -355,3 +355,23 @@ named file present. Model quality stays UNVERIFIED beyond those runs.
 - 2026-12-03 — S11 built: tests seen failing first (F37 also under
   sabotage), gate passed. The live rerun is UNVERIFIED: LM Studio again
   refuses to load the 35B ("Failed to load model" at 32k and 24k).
+- 2026-12-03 — live run S (the user's "use kilo free model for test"; Kilo
+  `nvidia/nemotron-3.5-super-vl:free`, keyless login, S11 built): 27 min,
+  exit 5 (five failed tasks), and a working tool. Two whole-crate tasks
+  (`Cargo.toml`, `src/main.rs`, `README.md`) and two `src/main.rs` tasks
+  failed Budget at 200 000 (the cloud limit) after 10–13 worker turns of
+  ~16k tokens each; one coordinated child failed Budget at 99 995; a crate
+  task, a `src/main.rs` task (Tests failed once, then VERIFIED), and a
+  README task merged. Built by hand: `wd` (225 lines, no dependencies)
+  builds with no clippy warning, its 3 tests pass, and `wd add`, `wd
+  <name>`, `wd list`, and a missing name (exit 2) work, a path with a space
+  included; `wd rm` was not run by hand (a safety check reads it as a file
+  removal) but its test passes. The README's shell wrapper lists `remove`,
+  which the binary does not accept. No write was refused as the stub and no
+  Lint was judged on the base's bar: F36 and F37 are UNVERIFIED live.
+  Found:
+  - F39: the first task's worker reported "Builds cleanly" after the 85%
+    budget warning, called once more to run the tests, and the attempt
+    ended on Budget with "Nothing was applied": a change that compiles is
+    discarded when the budget runs out, without validation.
+- 2026-12-03 — S11 (T-362) done; I-083's exit criterion is met on Kilo (run S) but not on LM Studio, which cannot load the 35B now.
