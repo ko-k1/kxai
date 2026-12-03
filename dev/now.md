@@ -1,7 +1,7 @@
 ---
 title: Now
 description: The single active development Initiative and its slice queue, or None.
-last_updated: 2026-12-02
+last_updated: 2026-12-04
 ---
 
 # Now
@@ -15,37 +15,23 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-083
-- **Status**: approved (by the user 2026-12-01, "approve", with `Task.model_profile` and both security-boundary changes)
-- **Outcome**: **a real model builds a new tool from one sentence**: the user's prompt "create some useful cli for linux terminal qol", in an empty non-git directory, ends with a tool that builds and runs, on LM Studio and on Kilo `nvidia/nemotron-3.5-super-vl:free`, on the model the user picked. Judged by the result, not by whether the system's records agree. Full plan, live evidence, and root causes: [I-083 plan](../.agents/plans/2026-12-01-i083-real-model-greenfield.md).
-- **Why now**: the user's request (2026-12-01), an [override](../docs/quality/agent-development-flow.md#overrides): I-082 closed on consistency checks while the user's own prompt failed; live runs found workers on `mock` after a profile pick, new crates split into per-file children that cannot build, targets that drop new files and directories, retries with no budget, and a keyless provider refused.
-- **Source gaps**: Adaptive Orchestration (Spawn conditions, Done; reopened where R2 lives), Interaction routing (Partial). Owning pages: [adaptive orchestration](../docs/core/adaptive-orchestration.md), [interaction routing](../docs/semantic/interaction-routing.md), [configuration](../docs/architecture/configuration.md).
-- **Scope**: S1 the picked profile runs the delegated work, and a manifest keeps its package together; S2 new paths and directory targets; S3 a whole token budget per attempt; S4 keyless login and the `/v1` URL; S5 cheaper attempts; S6 a fair first try for a new project (the user's choices of 2026-12-02); S7 live run J's findings (the user's "yes", 2026-12-02); S8 checks for a crate below the root (run L, the user's go, 2026-12-02); S9 longer limits for local providers and processes allowed (the user's choices of 2026-12-02 on F31, F32); S10 run Q's findings (the user's choices of 2026-12-03 on F33, F34); S11 run R's findings (the user's "go with the recommendations", 2026-12-03); S12 run S's F39 (the user's "yes", 2026-12-03).
-- **Non-goals**: the deferred findings in the plan (memory of failures, world answers, Merged children of a failed parent, `--yes` answering questions, non-Cargo checks, clippy on new projects); assertions on model quality beyond the live outcome runs.
-- **First Vertical Slice**: S1.
-- **Dependencies**: LM Studio at `192.168.0.200:1234`; the Kilo gateway.
-- **Verification**: unit and linked tests, each seen failing first; the gate; live outcome runs of the user's prompt on both models, the produced tool built and run by hand.
-- **Exit criteria**: S1–S4 done; the user's prompt yields a tool that builds and runs on both models, or each remaining blocker is named and deferred by the user.
-- **Deferred**: see the plan's Out list.
-
-## Queue
-
-| Slice | Observable acceptance | Task | State |
-|---|---|---|---|
-| S1 | A delegation from a turn on a profile runs its workers on that profile's model (linked, today `mock-backend`); `[td/Cargo.toml, td/src/main.rs]` plans Single and a new crate merges and builds on the stub. | T-352 | done |
-| S2 | "create src/stats.rs …" routes with `src/stats.rs` as a target; target `jump` lets a worker write `jump/Cargo.toml`; a refusal names the writable paths. | T-353 | done |
-| S3 | Each attempt gets the whole token budget (the user's choice A); a failed compile names its error before its warnings. | T-354 | done |
-| S4 | `login kilo --base-url …` with no key reaches the provider with no `Authorization`; `login lm-studio --base-url http://h:1234` stores `/v1`. | T-355 | done |
-| S5 | A worker re-sends a written file's content and a read a later change made stale as one-line stubs, from the call after the next. | T-356 | done |
-| S6 | A compile error of a task that is no split step is retried; a new project's Lint drops `-D warnings`; an all-new delegation keeps `test:` criteria as prose. | T-357 | done |
-| S7 | Run J's findings: a write or target with a `.git` component at any depth is refused (F27); a turn stops after repeated refused calls (F28). | T-358 | done |
-| S8 | A crate below the root (`clipq/Cargo.toml`, no root manifest) gets TypeCheck, Lint, and Tests on its own manifest, so a compile error fails the task and it retries (F30); rerun on LM Studio 35B and 20B. | T-359 | done |
-| S9 | A task delegated on a local provider (`lm-studio`, `ollama`) gets 1800 s and 600 000 tokens, a cloud one keeps 600 s and 200 000 (F31); a file using `std::process::Command` passes SourcePolicy (F32); rerun on LM Studio 35B. | T-360 | done |
-| S10 | A worker that stalls with no stronger tier is warned once with what it repeats and ends at the next stall (F33); a task creating a `Cargo.toml` with no entry file gets `src/main.rs` (or `src/lib.rs`) as a target (F34); a Budget failure reports the tokens spent (F35); rerun on LM Studio 35B, the result built by hand. | T-361 | done |
-| S11 | A `write_file` whose content is only the `[written: …]` stub is refused and the file stays (F36); a change to a project whose code already fails `-D warnings` is linted without it, a clean project keeps it (F37); rerun on LM Studio 35B, the result built by hand. | T-362 | done |
-| S12 | A worker whose token budget runs out after it wrote a file hands that change to validation; one that wrote nothing still fails on Budget (F39); rerun on Kilo free nemotron, the result built by hand. | T-363 | done |
+None
 
 ## Last closed
+
+I-083 (a real model builds a new tool from one sentence) closed 2026-12-04
+by the user ("run kilo too, then close") on its exit criteria: S1–S12
+(T-352 to T-363) done, and the user's prompt in an empty directory yielded
+a tool that builds and runs, built and run by hand, on LM Studio 35B (run
+U, `qcmd`: command history, aliases, presets) and on Kilo nemotron (run S,
+keyless, `wd`: directory bookmarks; run V, the user's key, `tqol`: notes,
+cheat sheets, timer, sysinfo). Each such run still ended in exit 5, its
+earlier tasks failing on a limit. Seen live: S10's Budget usage (F35),
+S11's stub refusal (F36), S12's budget-stopped change validated (F39).
+Still UNVERIFIED live: F33 (a stall warning), F34 (an entry-file target),
+F37 (a project's own lint bar). Left as found: F38 (a worker cannot read a
+dependency's API), F40 (a time-limited task reports 0 tokens), and the 20B,
+which makes no tool calls through LM Studio.
 
 I-082 (alpha hardening: what a user runs works, proven by linked tests)
 closed 2026-12-01 by the user ("close") on its exit criteria: the linked
