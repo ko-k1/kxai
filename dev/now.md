@@ -41,7 +41,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S7 | Run J's findings: a write or target with a `.git` component at any depth is refused (F27); a turn stops after repeated refused calls (F28). | T-358 | done |
 | S8 | A crate below the root (`clipq/Cargo.toml`, no root manifest) gets TypeCheck, Lint, and Tests on its own manifest, so a compile error fails the task and it retries (F30); rerun on LM Studio 35B and 20B. | T-359 | done |
 | S9 | A task delegated on a local provider (`lm-studio`, `ollama`) gets 1800 s and 600 000 tokens, a cloud one keeps 600 s and 200 000 (F31); a file using `std::process::Command` passes SourcePolicy (F32); rerun on LM Studio 35B. | T-360 | done |
-| S10 | A worker that stalls with no stronger tier is warned once with what it repeats and ends at the next stall (F33); a task creating a `Cargo.toml` with no entry file gets `src/main.rs` (or `src/lib.rs`) as a target (F34); a Budget failure reports the tokens spent (F35); rerun on LM Studio 35B, the result built by hand. | T-361 | in_progress |
+| S10 | A worker that stalls with no stronger tier is warned once with what it repeats and ends at the next stall (F33); a task creating a `Cargo.toml` with no entry file gets `src/main.rs` (or `src/lib.rs`) as a target (F34); a Budget failure reports the tokens spent (F35); rerun on LM Studio 35B, the result built by hand. | T-361 | done |
 
 ## Last closed
 

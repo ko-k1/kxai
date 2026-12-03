@@ -320,3 +320,29 @@ named file present. Model quality stays UNVERIFIED beyond those runs.
   what it repeats, and end the attempt at the next stall; F34 add the
   crate's entry file to a task that creates a `Cargo.toml` without one.
   S9 (T-360) done; S10 (T-361) starts with F33.
+- 2026-12-03 — live run R (35B, 32k, S10): cancelled at 3600 s (exit 3).
+  A whole-crate task (`Cargo.toml`, `src/`) failed Budget at 600 000 and
+  reported "609140 tokens" (F35 seen live); a skeleton task merged; a
+  coordinated `src/cd.rs` + `src/main.rs` failed Budget at 300 000; a last
+  `src/cd.rs` task was cut by the turn's timeout. No worker stalled and no
+  task targeted `Cargo.toml` alone (F33, F34 UNVERIFIED live). Built by
+  hand: `qol` compiles (four unused-dependency warnings) and `qol --help`
+  lists `cd`, `hist`, `alias-gen`, `clip`, `sysmon`, but each only prints
+  its arguments ("sysmon: monitoring (interval=2.0s)"): no useful tool.
+  Found:
+  - F36: the first worker wrote the literal `[written: …]` stub, S5's
+    placeholder for a past write's content, as the content of new writes
+    (`lib.rs`, `main.rs`, `clip.rs` "wrote 1 lines"), saw it on reading
+    back, and rewrote them: the model imitates the stub it sees in its own
+    earlier calls.
+  - F37: the last `src/cd.rs` attempt compiled (148 lines changed) and
+    failed only Lint (`-D warnings`, a `println!` literal argument); S6's
+    leniency covers only the change that creates the manifest, not a crate
+    an earlier task of the same turn created. The retry rewrote the file
+    from the base and brought back compile errors its first attempt had
+    fixed.
+  - F38: the 300 000-token `src/cd.rs` attempt spent most of its turns
+    guessing `fuzzy-matcher`'s API (`PerlRegex`, `fuzzy_matcher::regex`,
+    `StrFuzzyMatcher`, none exists): its read tools stay inside the
+    project, so no call can show it a dependency's source or docs.
+  S10 (T-361) done; I-083's exit criterion is not met.

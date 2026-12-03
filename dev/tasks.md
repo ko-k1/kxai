@@ -18,10 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-361: I-083 S10 — a stall ends after one warning; a new manifest brings its entry file; Budget usage reported
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: agents (stall watch), application (delegation targets), core or application (delegation report), docs
-- **Desc**: from live run Q (LM Studio 35B): F33 a stall with no stronger tier runs on to the budget; the user's choice of 2026-12-03: warn the worker once, naming what it repeats, and end the attempt at the next stall. F34 a task whose only Rust target is a new `Cargo.toml` cannot pass its checks; the user's choice: add the crate's entry file (`src/main.rs`, or `src/lib.rs` for a library) to its targets. F35 a Budget failure reports 0 tokens.
-- **Acceptance**: tests seen failing first for each; the gate; the user's prompt rerun on LM Studio 35B (32k), the result built by hand.
+None.
 
 ## Backlog
 
@@ -30,6 +27,12 @@ None.
 ## Completed
 
 ### I-083: a real model builds a new tool from one sentence
+
+#### T-361: I-083 S10 — a stall ends after one warning; a new manifest brings its entry file; Budget usage reported
+- **Status**: ✅ done | **Priority**: high | **Area**: agents (stall watch), application (delegation targets), core or application (delegation report), docs
+- **Desc**: from live run Q (LM Studio 35B): F33 a stall with no stronger tier runs on to the budget; the user's choice of 2026-12-03: warn the worker once, naming what it repeats, and end the attempt at the next stall. F34 a task whose only Rust target is a new `Cargo.toml` cannot pass its checks; the user's choice: add the crate's entry file (`src/main.rs`, or `src/lib.rs` for a library) to its targets. F35 a Budget failure reports 0 tokens.
+- **Acceptance passed** (2026-12-03, live in part): tests seen failing first for each; the gate; the user's prompt rerun on LM Studio 35B (32k), the result built by hand.
+- **Live** (2026-12-03): run R reported a Budget failure's tokens ("609140 tokens", F35); no worker stalled and no task targeted `Cargo.toml` alone, so F33 and F34 are UNVERIFIED live. The hand-built `qol` crate compiles and runs, but its five subcommands only print their arguments: no useful tool, for F36–F38.
 
 #### T-360: I-083 S9 — longer limits for local providers; processes allowed
 - **Status**: ✅ done | **Priority**: high | **Area**: application (delegation limits, backend resolution), infrastructure (source policy), docs
