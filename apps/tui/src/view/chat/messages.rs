@@ -194,18 +194,45 @@ pub(super) fn render_thought_block(
     let width = avail.saturating_sub(ASSISTANT_RAIL.chars().count()).max(1);
     let rail_style = Style::default().fg(theme().muted);
     let mut body = parts.layout(text, width, mode, crate::render::active_profile());
-    // WHY: reasoning is background, not answer. Dimming keeps every markdown
-    // and syntax colour, unlike replacing them with one muted grey, while the
-    // terminal's DIM attribute lets the prose recede behind the answer.
+    // WHY: reasoning is background, not answer. Washing each colour toward
+    // muted keeps every markdown and syntax hue, unlike replacing them with
+    // one grey, and fades the same in every terminal: the DIM attribute does
+    // not (WezTerm draws it as a thinner font, not a fainter colour).
     for line in &mut body.lines {
         for span in &mut line.line.spans {
-            span.style = span.style.add_modifier(Modifier::DIM);
+            span.style = thought_style(span.style);
         }
     }
-    // The rail is already muted; dimming it too made it disappear.
+    // The rail is already muted; washing it too made it disappear.
     let mut body = body.prefixed(|_| Span::styled(ASSISTANT_RAIL, rail_style));
     body.lines.insert(0, heading);
     body
+}
+
+/// Percent of the way a thought's colours move toward `theme().muted`.
+const THOUGHT_WASH_PERCENT: u32 = 50;
+
+/// `color` faded and desaturated for a thought body: mixed halfway toward the
+/// theme's muted grey, so a hue stays recognisable but recedes. A palette
+/// colour has no channels to mix and comes back unchanged.
+fn thought_wash(color: Color) -> Color {
+    match (color, theme().muted) {
+        (Color::Rgb(..), muted @ Color::Rgb(..)) => mix_colors(color, muted, THOUGHT_WASH_PERCENT),
+        _ => color,
+    }
+}
+
+/// `style` for a thought body span: an RGB foreground (plain text counts as
+/// `theme().text`) is washed; any other falls back to the terminal's DIM.
+fn thought_style(style: Style) -> Style {
+    let fg = style
+        .fg
+        .filter(|fg| *fg != Color::Reset)
+        .unwrap_or(theme().text);
+    match (fg, theme().muted) {
+        (Color::Rgb(..), Color::Rgb(..)) => style.fg(thought_wash(fg)),
+        _ => style.add_modifier(Modifier::DIM),
+    }
 }
 
 /// The footer (ADR-0011): its text is selectable, so an error can be copied.
@@ -832,7 +859,7 @@ mod tests {
     }
 
     #[test]
-    fn a_thought_body_is_dimmed_but_keeps_its_colours() {
+    fn a_thought_body_is_washed_but_keeps_its_colours() {
         let mut parts = crate::render::MarkdownLayoutCache::default();
         let text = "# Plan\n\nCheck **cache** and [docs](https://example.com).\n\n```rust\nlet x = 1;\n```";
         let layout = render_thought_block(
@@ -846,52 +873,98 @@ mod tests {
         let spans: Vec<_> = layout.lines[1..]
             .iter()
             .flat_map(|line| line.line.spans.iter().skip(1))
+            .filter(|span| !span.content.trim().is_empty())
             .collect();
         assert!(!spans.is_empty());
         for line in &layout.lines[1..] {
-            let (rail, content) = line
+            let rail = line
                 .line
                 .spans
-                .split_first()
+                .first()
                 .expect("every body row carries its rail");
             assert_eq!(rail.content, ASSISTANT_RAIL);
             assert_eq!(rail.style.fg, Some(theme().muted));
+        }
+        // WHY: the terminal's DIM attribute is drawn per terminal (WezTerm
+        // thins the font instead of fading it), so the fade is in the colour.
+        let width = 60 - ASSISTANT_RAIL.chars().count();
+        let plain = crate::render::MarkdownLayoutCache::default().layout(
+            text,
+            width,
+            markdown::MarkdownRenderMode::Final,
+            crate::render::active_profile(),
+        );
+        let plain: Vec<_> = plain
+            .lines
+            .iter()
+            .flat_map(|line| line.line.spans.iter())
+            .filter(|span| !span.content.trim().is_empty())
+            .collect();
+        assert_eq!(plain.len(), spans.len());
+        for (span, plain) in spans.iter().zip(&plain) {
+            let fg = span.style.fg.expect("every body span carries a colour");
             assert!(
-                !rail.style.add_modifier.contains(Modifier::DIM),
-                "the rail keeps its muted colour without the extra dimming"
+                ![theme().text, theme().warn, theme().link].contains(&fg),
+                "{:?} keeps its full colour {fg:?}",
+                span.content
             );
-            for span in content {
-                assert!(
-                    span.style.add_modifier.contains(Modifier::DIM),
-                    "{:?} is not dimmed",
-                    span.content
-                );
-            }
+            assert_eq!(
+                span.style.add_modifier, plain.style.add_modifier,
+                "{:?} gains the terminal's DIM attribute instead of a washed colour",
+                span.content
+            );
         }
         let colours: std::collections::HashSet<_> =
             spans.iter().filter_map(|span| span.style.fg).collect();
         assert!(
             colours.len() > 1,
-            "the body keeps its markdown and syntax colours: {colours:?}"
+            "the body keeps its markdown and syntax hues: {colours:?}"
         );
         assert!(
-            colours.contains(&theme().warn),
-            "the heading keeps its colour"
+            colours.contains(&thought_wash(theme().warn)),
+            "the heading keeps a washed form of its colour"
         );
-        assert!(colours.contains(&theme().link), "the link keeps its colour");
+        assert!(
+            colours.contains(&thought_wash(theme().link)),
+            "the link keeps a washed form of its colour"
+        );
+        assert!(
+            colours.contains(&thought_wash(theme().text)),
+            "plain prose is washed text colour"
+        );
         assert!(
             spans
                 .iter()
                 .any(|span| span.style.add_modifier.contains(Modifier::BOLD)),
-            "emphasis survives the dimming"
+            "emphasis survives the wash"
         );
-        // The heading is not part of the dimmed body.
+        // The heading is not part of the washed body.
         assert_eq!(layout.lines[0].line.spans[0].style.fg, Some(theme().accent));
-        assert!(
-            !layout.lines[0].line.spans[0]
-                .style
-                .add_modifier
-                .contains(Modifier::DIM)
+    }
+
+    #[test]
+    fn a_thought_wash_fades_toward_muted_and_dims_palette_colours() {
+        let (Color::Rgb(tr, tg, tb), Color::Rgb(mr, mg, mb)) = (theme().text, theme().muted) else {
+            panic!("the default theme is RGB");
+        };
+        let Color::Rgb(wr, wg, wb) = thought_wash(theme().text) else {
+            panic!("an RGB colour washes to an RGB colour");
+        };
+        for (washed, full, muted) in [(wr, tr, mr), (wg, tg, mg), (wb, tb, mb)] {
+            assert!(
+                washed < full && washed > muted,
+                "{washed} not between {muted} and {full}"
+            );
+        }
+        // A palette colour has no channels to mix; the terminal dims it.
+        assert_eq!(thought_wash(Color::Yellow), Color::Yellow);
+        assert_eq!(
+            thought_style(Style::default().fg(Color::Yellow)).add_modifier,
+            Modifier::DIM
+        );
+        assert_eq!(
+            thought_style(Style::default().fg(theme().warn)).add_modifier,
+            Modifier::empty()
         );
     }
 
