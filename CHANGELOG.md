@@ -2131,6 +2131,10 @@ Highlights since 0.1.0:
   containing `std::process::Command`, so a terminal tool that runs `df` or `git` could not be
   written; a worker spent its attempt rewriting around it. Processes are confined by the sandbox
   and the task's grants; SourcePolicy still refuses `unsafe {` and API-key names.
+- **A stalled worker with no stronger tier is warned, then stopped** (I-083 F33, the user's
+  choice): a worker that kept repeating one call, with no stronger model to move to, ran on to
+  the end of its budget; live, one read 50 more times, 480 000 tokens. It is now told once what it
+  repeats and that the attempt ends at the next stall, and a second stall ends the attempt.
 - **A `test:` criterion on a crate below the project root is checked** (I-083 F30): its tests
   were listed at the root, where there is no manifest, so the criterion was reported as not
   checked though the crate's `Tests` passed. They are now listed on the crate's own manifest.

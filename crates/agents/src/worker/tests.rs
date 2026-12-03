@@ -451,10 +451,12 @@ async fn worker_succeeds_after_tool_turn_continuation() {
         responses.push(response(
             &format!("checking {turn}"),
             1,
+            // WHY a new write each turn: a repeated call, or turns without
+            // an edit, stall the attempt (I-083 F33); these tests count turns.
             vec![tool_call_with_id(
                 &format!("call_{turn}"),
-                "read_file",
-                json!({"path": "src/lib.rs"}),
+                "write_file",
+                json!({"path": "src/lib.rs", "content": format!("pub fn v{turn}() {{}}")}),
             )],
         ));
     }
@@ -464,8 +466,7 @@ async fn worker_succeeds_after_tool_turn_continuation() {
 
     assert_eq!(output.reasoning, "completed after continuation");
     assert_eq!(output.token_usage, 26);
-    // The 27th answers the push-back: the script writes no file.
-    assert_eq!(backend.conversations.lock().unwrap().len(), 27);
+    assert_eq!(backend.conversations.lock().unwrap().len(), 26);
 }
 
 #[tokio::test]
@@ -480,10 +481,12 @@ async fn worker_errors_when_total_turn_guard_is_exhausted() {
         responses.push(response(
             &format!("checking {turn}"),
             1,
+            // WHY a new write each turn: a repeated call, or turns without
+            // an edit, stall the attempt (I-083 F33); these tests count turns.
             vec![tool_call_with_id(
                 &format!("call_{turn}"),
-                "read_file",
-                json!({"path": "src/lib.rs"}),
+                "write_file",
+                json!({"path": "src/lib.rs", "content": format!("pub fn v{turn}() {{}}")}),
             )],
         ));
     }
@@ -2944,35 +2947,84 @@ async fn a_worker_that_repeats_one_call_fails_stalled_before_its_next_model_call
     );
 }
 
-#[tokio::test]
-async fn a_stall_with_no_stronger_tier_only_runs_on() {
+/// A worker on `backend` for `src/lib.rs`, with no stronger tier to move a
+/// stall to.
+async fn worker_with_nowhere_to_move(backend: Arc<ScriptedBackend>) -> (AgentId, CodeWorkerAgent) {
     let repo = Arc::new(TestRepository::new());
     repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
         .await
         .unwrap();
-    let read = || {
-        response(
-            "",
-            3,
-            vec![tool_call("read_file", json!({"path": "src/lib.rs"}))],
-        )
-    };
-    let backend = Arc::new(ScriptedBackend::new(vec![
-        read(),
-        read(),
-        read(),
-        response("done reading", 3, vec![]),
-        response("done", 3, vec![]),
-    ]));
     let agent_id = AgentId::new();
-    let agent = build_worker(task("src/lib.rs"), agent_id, backend.clone(), repo)
+    let agent = build_worker(task("src/lib.rs"), agent_id, backend, repo)
         .await
         .unwrap();
+    (agent_id, agent)
+}
+
+fn repeated_read() -> Response {
+    response(
+        "",
+        3,
+        vec![tool_call("read_file", json!({"path": "src/lib.rs"}))],
+    )
+}
+
+/// WHY (I-083 F33, the user's choice of 2026-12-03): live, a worker with no
+/// stronger tier repeated one read 50 more times after its stall was seen;
+/// told once what it repeats, a model that recovers still finishes.
+#[tokio::test]
+async fn a_stall_with_no_stronger_tier_is_warned_once_and_may_recover() {
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        repeated_read(),
+        repeated_read(),
+        repeated_read(),
+        response("done", 3, vec![]),
+        response("done", 3, vec![]),
+    ]));
+    let (agent_id, agent) = worker_with_nowhere_to_move(backend.clone()).await;
 
     let result = agent
         .execute(&mut Mailbox::new(agent_id), &EventBus::new())
         .await;
 
-    assert!(result.is_ok(), "nowhere to move, so it runs on: {result:?}");
-    assert!(backend.conversations.lock().unwrap().len() >= 4);
+    assert!(result.is_ok(), "warned, it recovered: {result:?}");
+    let conversations = backend.conversations.lock().unwrap();
+    let fourth = &conversations[3].messages.last().unwrap().content;
+    assert!(
+        fourth.contains("the same read_file call 3 times")
+            && fourth.contains("ends at the next stall"),
+        "the turn after the stall carries the warning: {fourth}"
+    );
+}
+
+/// WHY (I-083 F33): a worker that stalls again after the warning would
+/// otherwise spend the rest of its budget on the loop.
+#[tokio::test]
+async fn a_stall_after_the_warning_ends_the_attempt() {
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        repeated_read(),
+        repeated_read(),
+        repeated_read(),
+        repeated_read(),
+        repeated_read(),
+        repeated_read(),
+        response("never asked", 3, vec![]),
+    ]));
+    let (agent_id, agent) = worker_with_nowhere_to_move(backend.clone()).await;
+
+    let result = agent
+        .execute(&mut Mailbox::new(agent_id), &EventBus::new())
+        .await;
+
+    match result {
+        Err(koteli_shared::error::SystemError::Agent(
+            koteli_shared::error::AgentError::Stalled(reason),
+        )) => assert_eq!(reason, "the same read_file call 3 times"),
+        other => panic!("a stall after the warning: {other:?}"),
+    }
+    assert_eq!(
+        backend.conversations.lock().unwrap().len(),
+        6,
+        "no model call after the second stall"
+    );
 }

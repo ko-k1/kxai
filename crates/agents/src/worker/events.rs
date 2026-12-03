@@ -34,6 +34,16 @@ fn pinned_read_notice(paths: &[String]) -> String {
     )
 }
 
+/// What a worker that stalled with no stronger tier is told, once per
+/// attempt (I-083 F33).
+fn stall_notice(reason: &str) -> String {
+    format!(
+        "Your attempt stalled: {reason}. Repeating a step gives the same result. \
+         Read what its last result says (a file window ends by naming the offset \
+         to read next) and take a different step. This attempt ends at the next stall."
+    )
+}
+
 /// What the worker is told, once per attempt, when it answers with no file
 /// written (I-025): its targets, and that the change itself is its result.
 fn no_file_written_notice(targets: &[String]) -> String {
@@ -74,7 +84,8 @@ pub struct WorkerLoopObserver {
     stall: super::stall::StallWatch,
     /// Whether a stall ends the attempt; else it is logged once.
     stall_ends: bool,
-    stall_logged: bool,
+    /// Whether the worker was warned of a stall it could not be moved off.
+    stall_warned: bool,
     pub(super) stalled: Option<String>,
     background_checks: Option<Arc<crate::check_change::BackgroundChecks>>,
     background_answers: Option<Arc<crate::ask_human::BackgroundAnswers>>,
@@ -123,7 +134,7 @@ impl WorkerLoopObserver {
             budget_told: None,
             stall: super::stall::StallWatch::default(),
             stall_ends: false,
-            stall_logged: false,
+            stall_warned: false,
             stalled: None,
             background_checks: None,
             background_answers: None,
@@ -223,19 +234,21 @@ impl ToolLoopObserver for WorkerLoopObserver {
         // WHY at a turn's start: the last turn's calls and results are all
         // in, and a stalled attempt should not spend another model call.
         self.stall.on_turn(self.change_tracker.revision());
-        if let Some(reason) = self.stall.reason() {
-            if self.stall_ends {
+        if let Some(reason) = self.stall.reason().map(str::to_owned) {
+            // WHY a warning first with no stronger tier (I-083 F33, the
+            // user's choice of 2026-12-03): ending at once would fail a task
+            // that may still finish here, while running on let a live worker
+            // repeat one read 50 more times to the end of its budget.
+            if !self.stall_ends && !self.stall_warned {
+                self.stall_warned = true;
+                self.stall.clear();
+                info!(agent = %self.agent_id, task = %self.task_id, reason, "the attempt stalled; no stronger tier, so the worker is warned");
+                self.steering.add_notice(stall_notice(&reason));
+            } else {
                 warn!(agent = %self.agent_id, task = %self.task_id, reason, "the attempt stalled");
-                self.stalled = Some(reason.to_owned());
-                return Err(ChatFailure::invalid(format!(
-                    "the attempt stalled: {reason}"
-                )));
-            }
-            // WHY on: with no stronger tier to move to, ending it would fail
-            // a task that may still finish here (I-075 S2).
-            if !self.stall_logged {
-                self.stall_logged = true;
-                info!(agent = %self.agent_id, task = %self.task_id, reason, "the attempt stalled; no stronger tier, so it runs on");
+                let failure = ChatFailure::invalid(format!("the attempt stalled: {reason}"));
+                self.stalled = Some(reason);
+                return Err(failure);
             }
         }
         // WHY after the mailbox: the stale notices it applied name the

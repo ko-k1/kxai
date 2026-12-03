@@ -195,9 +195,13 @@ picks the next declared tier above the attempt's (`fast` → `balanced` →
 records it as the task's route, and the task continues from its checkpoint
 on it, once per task beside the context-window move. `task status` shows
 `Routed: balanced, routed from fast: stalled on <model> (<reason>);
-continued on balanced`. With nowhere to move, a stall is logged once and the
-attempt runs on, so a task that would finish on its own model still does
-(this refines decision 3, with the user's agreement during S2).
+continued on balanced`. With nowhere to move, the first stall warns the
+worker once, naming what it repeated and that the attempt ends at the next
+stall, and its counts start again; a second stall ends the attempt with
+`AgentError::Stalled(<reason>)`, so a worker that recovers still finishes and
+one that does not stops before its budget (I-083 F33, the user's choice of
+2026-12-03; until then such an attempt ran on, and live a worker repeated one
+read 50 more times to the end of its budget).
 
 A non-Rust target (Python, JavaScript/TypeScript, Go, C/C++, Java/Kotlin,
 Ruby) scores its dependents, public API, and coverage gap from one scan by
@@ -613,7 +617,7 @@ of different models, windows, prices, and capabilities.
 
 ## Re-routing a stalled attempt (design, I-075)
 
-**Accepted by the user 2026-11-29 (I-075 S1), with every recommendation below; built by S2 ([what exists today](#what-exists-today)), decision 3 refined: with no stronger tier a stall only logs and the attempt runs on.**
+**Accepted by the user 2026-11-29 (I-075 S1), with every recommendation below; built by S2 ([what exists today](#what-exists-today)), decision 3 refined: with no stronger tier a stall warns the worker once and ends the attempt at the next stall (I-083 F33).**
 
 ### Evidence
 
