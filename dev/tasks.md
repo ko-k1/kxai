@@ -18,11 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-362: I-083 S11 — the written stub is never written; a project that already warns keeps its own lint bar
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: agents (repository tools), infrastructure (validation), docs
-- **Desc**: from live run R (LM Studio 35B), the user's "go with the recommendations" (2026-12-03): F36 refuse a `write_file` whose content is only the `[written: …]` stub; F37 when `Lint` fails, lint the project without the change, and if that fails too, judge the change without `-D warnings`. F38 (a worker cannot read a dependency's API) is deferred: reading outside the project widens the security boundary, and no option was recommended.
-- **Acceptance**: tests seen failing first or under sabotage; the gate; the user's prompt rerun on LM Studio 35B (32k), the result built by hand.
-- **Progress** (2026-12-03): both built, F36 seen failing first, F37 seen failing first and under sabotage; gate passed. The rerun waits on the LM Studio host: it refuses to load the 35B ("Failed to load model" at 32k and 24k).
+None.
 
 ## Backlog
 
@@ -31,6 +27,13 @@ None.
 ## Completed
 
 ### I-083: a real model builds a new tool from one sentence
+
+#### T-362: I-083 S11 — the written stub is never written; a project that already warns keeps its own lint bar
+- **Status**: ✅ done | **Priority**: high | **Area**: agents (repository tools), infrastructure (validation), docs
+- **Desc**: from live run R (LM Studio 35B), the user's "go with the recommendations" (2026-12-03): F36 refuse a `write_file` whose content is only the `[written: …]` stub; F37 when `Lint` fails, lint the project without the change, and if that fails too, judge the change without `-D warnings`. F38 (a worker cannot read a dependency's API) is deferred: reading outside the project widens the security boundary, and no option was recommended.
+- **Acceptance passed** (2026-12-03, live in part): tests seen failing first or under sabotage; the gate; the user's prompt rerun, on Kilo free nemotron at the user's request since LM Studio could not load the 35B, the result built by hand.
+- **Progress** (2026-12-03): both built, F36 seen failing first, F37 seen failing first and under sabotage; gate passed. The rerun waits on the LM Studio host: it refuses to load the 35B ("Failed to load model" at 32k and 24k).
+- **Live** (2026-12-03, on Kilo free nemotron at the user's request): run S built `wd`, a directory-bookmark CLI that builds and runs by hand; F36 and F37 did not trigger (UNVERIFIED live); F39 found.
 
 #### T-361: I-083 S10 — a stall ends after one warning; a new manifest brings its entry file; Budget usage reported
 - **Status**: ✅ done | **Priority**: high | **Area**: agents (stall watch), application (delegation targets), core or application (delegation report), docs
