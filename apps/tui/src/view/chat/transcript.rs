@@ -1,9 +1,19 @@
-//! Row arithmetic for the virtual transcript: entry offsets and the scroll
-//! anchor that keeps the visible rows still while heights change.
+//! The virtual transcript: row arithmetic (entry offsets and the scroll
+//! anchor that keeps the visible rows still while heights change), and
+//! drawing the rows in view with hover, selection, and search marks.
 
 use std::ops::Range;
 
-use crate::app::ScrollAnchor;
+use ratatui::{
+    Frame,
+    layout::Rect,
+    style::{Modifier, Style},
+};
+
+use crate::app::{ChatEntryRenderCache, ScrollAnchor};
+use crate::theme::*;
+
+use super::selection::selected_bytes;
 
 /// Start row of every entry, plus the total row count at the end.
 pub(super) fn entry_starts(heights: &[usize]) -> Vec<usize> {
@@ -110,4 +120,186 @@ mod tests {
         let after = entry_starts(&[2, 6, 4]);
         assert_eq!(anchored_scroll(&after, anchor), 7, "its last row stays");
     }
+}
+
+/// Where the pointer rests over the transcript.
+#[derive(Clone, Copy)]
+pub(super) struct TranscriptHover {
+    /// A hovered toggle row, highlighted across.
+    pub(super) toggle_row: Option<u16>,
+    /// The hovered cell, which lifts a copy button under it.
+    pub(super) cell: Option<ratatui::layout::Position>,
+}
+
+/// What paints over the transcript text: the transcript mode's cursor row,
+/// the selection, and search matches.
+#[derive(Clone, Copy)]
+pub(super) struct TranscriptMarks<'a> {
+    pub(super) selection: Option<(crate::render::Anchor, crate::render::Anchor)>,
+    pub(super) search: Option<&'a crate::app::TranscriptSearch>,
+    pub(super) cursor: Option<crate::app::TranscriptRow>,
+}
+
+/// Draw the rows `scroll..` of the transcript from the entries in view.
+///
+/// INVARIANT: every entry with a row in view is rendered at this width
+/// (`starts` come from its real line count); entries out of view may hold
+/// stale lines and are never read.
+pub(super) fn render_transcript(
+    f: &mut Frame,
+    area: Rect,
+    entries: &[ChatEntryRenderCache],
+    starts: &[usize],
+    scroll: usize,
+    hover: TranscriptHover,
+    marks: TranscriptMarks<'_>,
+) {
+    if area.is_empty() {
+        return;
+    }
+    let TranscriptMarks {
+        selection,
+        search,
+        cursor,
+    } = marks;
+    let cursor_style = Style::default().bg(theme().cursor_line);
+    let selection_style = Style::default().bg(theme().selection);
+    let match_style = Style::default().bg(theme().search_match);
+    let current_style = Style::default()
+        .bg(theme().search_current)
+        .add_modifier(Modifier::BOLD);
+    let current = search.and_then(|search| search.current);
+
+    f.buffer_mut().set_style(area, Style::default());
+    let visible_end = scroll.saturating_add(area.height as usize);
+    let mut y = area.y;
+    for idx in entries_in(starts, scroll..visible_end) {
+        // WHY: matches index the expanded projection; a collapsed tool shows
+        // a different one, and its hidden matches have nothing to paint.
+        let matches = search
+            .filter(|search| {
+                search
+                    .texts
+                    .get(idx)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|(_, _, text)| *text == entries[idx].projection)
+            })
+            .map(|search| {
+                let first = search.matches.partition_point(|found| found.entry < idx);
+                let count = search.matches[first..]
+                    .iter()
+                    .take_while(|found| found.entry == idx)
+                    .count();
+                (first, &search.matches[first..first + count])
+            });
+        let lines = &entries[idx].lines;
+        let offset = starts[idx];
+        let end = (visible_end - offset).min(lines.len());
+        let start = scroll.saturating_sub(offset).min(end);
+        for (index, line) in lines.iter().enumerate().take(end).skip(start) {
+            f.buffer_mut().set_line(area.x, y, line, area.width);
+            // A hovered toggle row brightens its text; its background stays.
+            if Some(y) == hover.toggle_row {
+                brighten_text(f.buffer_mut(), area.x, y, line.width() as u16);
+            }
+            if let Some((style, columns)) = line_fill(&entries[idx], index) {
+                let fill = Rect::new(
+                    area.x.saturating_add(columns.start),
+                    y,
+                    columns.end.saturating_sub(columns.start),
+                    1,
+                )
+                .intersection(area);
+                f.buffer_mut().set_style(fill, *style);
+            }
+            // The cursor row spans the pane, under the selection and matches.
+            if cursor
+                == Some(crate::app::TranscriptRow {
+                    entry: idx,
+                    line: index,
+                })
+            {
+                f.buffer_mut()
+                    .set_style(Rect::new(area.x, y, area.width, 1), cursor_style);
+            }
+            // A hovered copy button lifts like a hovered toggle row.
+            if let Some(button) = entries[idx]
+                .meta
+                .get(index)
+                .and_then(|meta| meta.copy.as_ref())
+                .filter(|button| {
+                    hover.cell.is_some_and(|cell| {
+                        cell.y == y && button.columns.contains(&cell.x.saturating_sub(area.x))
+                    })
+                })
+            {
+                let style = Style::default().bg(hover_bg(theme().code_bg));
+                crate::render::paint(
+                    f.buffer_mut(),
+                    area.x,
+                    y,
+                    std::slice::from_ref(&button.columns),
+                    style,
+                );
+            }
+            if let Some(range) =
+                selection.and_then(|(from, to)| selected_bytes(idx, &entries[idx], from, to))
+                && let Some(meta) = entries[idx].meta.get(index)
+            {
+                let columns = crate::render::columns(
+                    &meta.segments,
+                    &entries[idx].projection,
+                    &range,
+                    crate::render::active_profile(),
+                );
+                crate::render::paint(f.buffer_mut(), area.x, y, &columns, selection_style);
+            }
+            if let Some((first, found)) = matches
+                && let Some(meta) = entries[idx].meta.get(index)
+            {
+                for (offset, found) in found.iter().enumerate() {
+                    let columns = crate::render::columns(
+                        &meta.segments,
+                        &entries[idx].projection,
+                        &found.range,
+                        crate::render::active_profile(),
+                    );
+                    let style = if current == Some(first + offset) {
+                        current_style
+                    } else {
+                        match_style
+                    };
+                    crate::render::paint(f.buffer_mut(), area.x, y, &columns, style);
+                }
+            }
+            y += 1;
+        }
+    }
+}
+
+/// Brighten the text of the `width` columns at (`x`, `y`): each colored
+/// character moves halfway toward the theme's text color, so dim parts (a
+/// duration, a status) brighten most and every color keeps its hue. A named
+/// terminal color has no channels to mix, so it turns bold instead.
+fn brighten_text(buffer: &mut ratatui::buffer::Buffer, x: u16, y: u16, width: u16) {
+    let text = theme().text;
+    let area = Rect::new(x, y, width, 1).intersection(buffer.area);
+    for column in area.left()..area.right() {
+        let cell = &mut buffer[(column, y)];
+        if cell.symbol().trim().is_empty() {
+            continue;
+        }
+        match (cell.fg, text) {
+            (ratatui::style::Color::Rgb(..), ratatui::style::Color::Rgb(..)) => {
+                cell.fg = mix_colors(cell.fg, text, 50);
+            }
+            (ratatui::style::Color::Reset, _) => {}
+            _ => cell.modifier.insert(Modifier::BOLD),
+        }
+    }
+}
+
+/// The style-only fill painted after an entry's line (ADR-0011 spike).
+fn line_fill(entry: &ChatEntryRenderCache, index: usize) -> Option<&(Style, std::ops::Range<u16>)> {
+    entry.meta.get(index).and_then(|meta| meta.fill.as_ref())
 }
