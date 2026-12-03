@@ -432,7 +432,11 @@ the one that first showed them whole:
   A-B: a later change to PATH replaced this text; …]`.
 
 WHY one call late: a model often works on the text it just wrote or read in
-its very next call. Tokens per attempt after the change are UNVERIFIED until
+its very next call.
+
+`write_file` refuses content that is only a `[written: …]` stub and names
+the file as unchanged (I-083 S11): live, a worker copied the stub it saw in
+its own earlier calls as the whole content of new files. Tokens per attempt after the change are UNVERIFIED until
 a live run measures them.
 
 ## Verified Behavior

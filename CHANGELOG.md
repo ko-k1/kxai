@@ -2122,6 +2122,9 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A worker cannot overwrite a file with the written stub** (I-083 F36): `write_file` refuses
+  content that is only the `[written: …]` note standing in for an earlier write's text, and says
+  the file is unchanged. Live, a model copied that note as the whole content of new files.
 - **A local model gets time to build a project** (I-083 F31, the user's choice): a task delegated
   on LM Studio or Ollama ran under the same 600 s and 200 000 tokens as a cloud model, and a
   whole-crate attempt was discarded at the limit after writing six files. A task whose turn runs on
