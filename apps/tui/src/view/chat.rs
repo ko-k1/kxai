@@ -502,61 +502,13 @@ fn draw_chat_pane(
         return;
     }
 
-    let input_inner = (area.width.saturating_sub(2) as usize).max(1);
-    pane_render.input_width = input_inner;
-    // While the user answers an interactive `bash` prompt, the composer shows
-    // the ephemeral input buffer instead of the chat draft (kept underneath).
-    let input_text = if chat.interactive_call_id.is_some() {
-        &chat.interactive_buffer
-    } else {
-        &chat.input
-    };
-    let input_wrapped = if input_text.is_empty() {
-        1
-    } else {
-        wrap_line_raw(&Line::from(Span::raw(input_text.clone())), input_inner).len()
-    };
-    let searching = pane_render
-        .search
-        .as_ref()
-        .is_some_and(|search| !search.parked);
-    // The Find bar and the transcript mode bar each take the composer's place.
-    let composer_hidden = searching || pane_render.transcript_mode.is_some();
-    let input_height = if composer_hidden {
-        3
-    } else {
-        (input_wrapped + 2)
-            .min(area.height.saturating_sub(3) as usize)
-            .max(3) as u16
-    };
-    let show_slash = composer_focused && !composer_hidden && should_show_slash_pane(chat);
-    let show_mention = composer_focused && !composer_hidden && should_show_mention_pane(chat);
-    let confirmation_height = if is_focused {
-        confirmation_pane_height(chat, area, input_height)
-    } else {
-        0
-    };
-
-    let layout_constraints = if confirmation_height > 0 {
-        vec![
-            Constraint::Min(1),
-            Constraint::Length(confirmation_height),
-            Constraint::Length(input_height),
-        ]
-    } else {
-        vec![Constraint::Min(1), Constraint::Length(input_height)]
-    };
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints(layout_constraints)
-        .split(area);
-    let chat_area = chunks[0];
-    let confirmation_area = if confirmation_height > 0 {
-        Some(chunks[1])
-    } else {
-        None
-    };
-    let input_area = chunks[chunks.len().saturating_sub(1)];
+    let PaneRegions {
+        chat_area,
+        confirmation_area,
+        input_area,
+        show_slash,
+        show_mention,
+    } = pane_regions(chat, pane_render, area, is_focused, composer_focused);
 
     // WHY: Two gutter columns, the gap before the scrollbar, and the scrollbar
     // column; wrap width must match `content_area` or lines clip.
@@ -599,25 +551,7 @@ fn draw_chat_pane(
     );
     let in_view = transcript::entries_in(&starts, scroll_pos..scroll_pos + track_lines);
 
-    // The heading row toggles the entry; an expanded tool call also keeps its
-    // trailing "show less" row clickable.
-    let mut detail_toggle_lines = Vec::new();
-    for idx in in_view {
-        let entry = &chat.entries[idx];
-        let cache = &pane_render.entry_caches[idx];
-        let lines = &cache.lines;
-        let heading_toggles = match &entry.kind {
-            ChatEntryKind::Thought { .. } => !entry.text.trim().is_empty(),
-            ChatEntryKind::ToolCall => tool_call_is_expandable(entry),
-            _ => false,
-        };
-        if heading_toggles {
-            detail_toggle_lines.push((idx, starts[idx] + cache.lead_rows));
-        }
-        if entry.kind == ChatEntryKind::ToolCall && lines.last().is_some_and(is_tool_toggle_line) {
-            detail_toggle_lines.push((idx, starts[idx + 1] - 1));
-        }
-    }
+    let detail_toggle_lines = detail_toggle_rows(chat, pane_render, in_view, &starts);
     let has_scrollbar = max_scroll > 0;
     // A blank column keeps the transcript off the scrollbar.
     let scrollbar_columns = if has_scrollbar { 1 } else { 0 };
@@ -697,29 +631,12 @@ fn draw_chat_pane(
             .map(|hit| hit.area.y)
     });
 
-    // The pinned prompt is clickable, so hovering lifts its background a shade
-    // to read as a hoverable row without the noise of an underline.
     if let Some(line) = &sticky_line {
         let hovered = pane_render
             .hovered_position
             .zip(sticky_area)
             .is_some_and(|(position, area)| area.contains(position));
-        let line = if hovered {
-            // WHY: every span carries the prompt background, so a line-level
-            // patch alone would be painted over — each span needs the tint too.
-            let hover = Style::default().bg(sticky_hover_bg());
-            &Line::from(
-                line.spans
-                    .iter()
-                    .map(|span| span.clone().patch_style(hover))
-                    .collect::<Vec<_>>(),
-            )
-            .style(line.style.patch(hover))
-        } else {
-            line
-        };
-        f.buffer_mut()
-            .set_line(content_area.x, content_area.y, line, content_area.width);
+        paint_sticky_header(f, line, hovered, content_area);
     }
 
     render_transcript(
@@ -750,58 +667,17 @@ fn draw_chat_pane(
     };
 
     if let Some(status_rect) = status_area {
-        let elapsed = chat
-            .elapsed_while_thinking()
-            .map(ChatModel::format_elapsed_short)
-            .unwrap_or_default();
-        let left_text = if chat.is_interrupt_armed() {
-            let remaining = chat
-                .interrupt_arm_at
-                .map(|t| {
-                    let rem = 2.0 - t.elapsed().as_secs_f64();
-                    if rem > 0.0 { rem } else { 0.0 }
-                })
-                .unwrap_or(0.0);
-            format!("■ esc to confirm {remaining:.1}s")
-        } else {
-            "■ esc to interrupt".to_string()
-        };
-        let right_text = elapsed;
-        let pad = status_rect
-            .width
-            .saturating_sub(left_text.len() as u16 + right_text.len() as u16 + 1);
-        let status_line = Line::from(vec![
-            Span::styled(left_text, Style::default().fg(theme().warn)),
-            Span::raw(" ".repeat(pad as usize)),
-            Span::styled(right_text, Style::default().fg(theme().muted)),
-        ]);
-        f.render_widget(Paragraph::new(Text::from(vec![status_line])), status_rect);
+        render_busy_status(f, chat, status_rect);
     }
 
     if has_scrollbar {
-        let track_h = scrollbar_area.height as usize;
-        let (thumb_h, thumb_pos) = scrollbar_thumb_geometry(
+        render_scrollbar(
+            f,
+            scrollbar_area,
             transcript_content_area.height as usize,
             max_scroll,
-            track_h,
             scroll_pos,
         );
-
-        let mut scroll_lines: Vec<Line> = Vec::with_capacity(track_h);
-        for i in 0..track_h {
-            let ch = if i >= thumb_pos && i < thumb_pos + thumb_h {
-                Span::styled(
-                    "█",
-                    Style::default()
-                        .fg(theme().accent)
-                        .add_modifier(Modifier::BOLD),
-                )
-            } else {
-                Span::styled("█", Style::default().fg(theme().border))
-            };
-            scroll_lines.push(Line::from(ch));
-        }
-        f.render_widget(Paragraph::new(Text::from(scroll_lines)), scrollbar_area);
     }
 
     render_notification_pane(f, &chat.notifications, transcript_content_area);
@@ -836,6 +712,199 @@ fn draw_chat_pane(
     if is_focused {
         render_chat_overlays(f, chat, pane_render, sessions, area);
     }
+}
+
+/// Where a chat pane's transcript, confirmation, and composer go, and which
+/// composer popups show.
+struct PaneRegions {
+    chat_area: Rect,
+    confirmation_area: Option<Rect>,
+    input_area: Rect,
+    show_slash: bool,
+    show_mention: bool,
+}
+
+/// Split `area` into the transcript, the confirmation pane when one asks,
+/// and the composer sized to its wrapped draft.
+fn pane_regions(
+    chat: &ChatModel,
+    pane_render: &mut ChatPaneRenderState,
+    area: Rect,
+    is_focused: bool,
+    composer_focused: bool,
+) -> PaneRegions {
+    let input_inner = (area.width.saturating_sub(2) as usize).max(1);
+    pane_render.input_width = input_inner;
+    // While the user answers an interactive `bash` prompt, the composer shows
+    // the ephemeral input buffer instead of the chat draft (kept underneath).
+    let input_text = if chat.interactive_call_id.is_some() {
+        &chat.interactive_buffer
+    } else {
+        &chat.input
+    };
+    let input_wrapped = if input_text.is_empty() {
+        1
+    } else {
+        wrap_line_raw(&Line::from(Span::raw(input_text.clone())), input_inner).len()
+    };
+    let searching = pane_render
+        .search
+        .as_ref()
+        .is_some_and(|search| !search.parked);
+    // The Find bar and the transcript mode bar each take the composer's place.
+    let composer_hidden = searching || pane_render.transcript_mode.is_some();
+    let input_height = if composer_hidden {
+        3
+    } else {
+        (input_wrapped + 2)
+            .min(area.height.saturating_sub(3) as usize)
+            .max(3) as u16
+    };
+    let show_slash = composer_focused && !composer_hidden && should_show_slash_pane(chat);
+    let show_mention = composer_focused && !composer_hidden && should_show_mention_pane(chat);
+    let confirmation_height = if is_focused {
+        confirmation_pane_height(chat, area, input_height)
+    } else {
+        0
+    };
+
+    let layout_constraints = if confirmation_height > 0 {
+        vec![
+            Constraint::Min(1),
+            Constraint::Length(confirmation_height),
+            Constraint::Length(input_height),
+        ]
+    } else {
+        vec![Constraint::Min(1), Constraint::Length(input_height)]
+    };
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints(layout_constraints)
+        .split(area);
+    let chat_area = chunks[0];
+    let confirmation_area = if confirmation_height > 0 {
+        Some(chunks[1])
+    } else {
+        None
+    };
+    let input_area = chunks[chunks.len().saturating_sub(1)];
+    PaneRegions {
+        chat_area,
+        confirmation_area,
+        input_area,
+        show_slash,
+        show_mention,
+    }
+}
+
+/// Transcript rows in view that toggle their entry, as `(entry, row)`.
+fn detail_toggle_rows(
+    chat: &ChatModel,
+    pane_render: &ChatPaneRenderState,
+    in_view: std::ops::Range<usize>,
+    starts: &[usize],
+) -> Vec<(usize, usize)> {
+    // The heading row toggles the entry; an expanded tool call also keeps its
+    // trailing "show less" row clickable.
+    let mut detail_toggle_lines = Vec::new();
+    for idx in in_view {
+        let entry = &chat.entries[idx];
+        let cache = &pane_render.entry_caches[idx];
+        let lines = &cache.lines;
+        let heading_toggles = match &entry.kind {
+            ChatEntryKind::Thought { .. } => !entry.text.trim().is_empty(),
+            ChatEntryKind::ToolCall => tool_call_is_expandable(entry),
+            _ => false,
+        };
+        if heading_toggles {
+            detail_toggle_lines.push((idx, starts[idx] + cache.lead_rows));
+        }
+        if entry.kind == ChatEntryKind::ToolCall && lines.last().is_some_and(is_tool_toggle_line) {
+            detail_toggle_lines.push((idx, starts[idx + 1] - 1));
+        }
+    }
+    detail_toggle_lines
+}
+
+/// Paint the pinned prompt on the content area's top row. The prompt is
+/// clickable, so a hover lifts its background a shade to read as a hoverable
+/// row without the noise of an underline.
+fn paint_sticky_header(f: &mut Frame, line: &Line<'static>, hovered: bool, content_area: Rect) {
+    let line = if hovered {
+        // WHY: every span carries the prompt background, so a line-level
+        // patch alone would be painted over — each span needs the tint too.
+        let hover = Style::default().bg(sticky_hover_bg());
+        &Line::from(
+            line.spans
+                .iter()
+                .map(|span| span.clone().patch_style(hover))
+                .collect::<Vec<_>>(),
+        )
+        .style(line.style.patch(hover))
+    } else {
+        line
+    };
+    f.buffer_mut()
+        .set_line(content_area.x, content_area.y, line, content_area.width);
+}
+
+/// The busy row under the transcript: how to interrupt, and how long the
+/// turn has run.
+fn render_busy_status(f: &mut Frame, chat: &ChatModel, status_rect: Rect) {
+    let elapsed = chat
+        .elapsed_while_thinking()
+        .map(ChatModel::format_elapsed_short)
+        .unwrap_or_default();
+    let left_text = if chat.is_interrupt_armed() {
+        let remaining = chat
+            .interrupt_arm_at
+            .map(|t| {
+                let rem = 2.0 - t.elapsed().as_secs_f64();
+                if rem > 0.0 { rem } else { 0.0 }
+            })
+            .unwrap_or(0.0);
+        format!("■ esc to confirm {remaining:.1}s")
+    } else {
+        "■ esc to interrupt".to_string()
+    };
+    let right_text = elapsed;
+    let pad = status_rect
+        .width
+        .saturating_sub(left_text.len() as u16 + right_text.len() as u16 + 1);
+    let status_line = Line::from(vec![
+        Span::styled(left_text, Style::default().fg(theme().warn)),
+        Span::raw(" ".repeat(pad as usize)),
+        Span::styled(right_text, Style::default().fg(theme().muted)),
+    ]);
+    f.render_widget(Paragraph::new(Text::from(vec![status_line])), status_rect);
+}
+
+/// The scrollbar track and thumb for a `viewport_rows`-row view at `scroll`.
+fn render_scrollbar(
+    f: &mut Frame,
+    scrollbar_area: Rect,
+    viewport_rows: usize,
+    max_scroll: usize,
+    scroll: usize,
+) {
+    let track_h = scrollbar_area.height as usize;
+    let (thumb_h, thumb_pos) = scrollbar_thumb_geometry(viewport_rows, max_scroll, track_h, scroll);
+
+    let mut scroll_lines: Vec<Line> = Vec::with_capacity(track_h);
+    for i in 0..track_h {
+        let ch = if i >= thumb_pos && i < thumb_pos + thumb_h {
+            Span::styled(
+                "█",
+                Style::default()
+                    .fg(theme().accent)
+                    .add_modifier(Modifier::BOLD),
+            )
+        } else {
+            Span::styled("█", Style::default().fg(theme().border))
+        };
+        scroll_lines.push(Line::from(ch));
+    }
+    f.render_widget(Paragraph::new(Text::from(scroll_lines)), scrollbar_area);
 }
 
 fn render_new_session_page(
