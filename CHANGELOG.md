@@ -2122,6 +2122,10 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A worker's change is validated when its token budget runs out** (I-083 F39, the user's choice):
+  an attempt that ran out of tokens failed and its change was discarded unchecked, even a crate that
+  already built. Now a change written before the budget ran out goes to validation; a failed check
+  retries as before, and an attempt that wrote nothing still fails on Budget.
 - **A project that already warns is linted by its own bar** (I-083 F37, the user's choice): a change
   to an existing project failed `Lint` on any clippy warning, even when the project's own code had
   warnings before it, so a compiling change to a crate an earlier task created was discarded for one

@@ -357,6 +357,44 @@ async fn a_worker_may_not_spend_the_tokens_it_gave_its_sub_tasks() {
     );
 }
 
+/// I-083 F39 (the user's choice of 2026-12-03): live, a worker's crate
+/// built when the budget ran out on one more call, and the whole change was
+/// discarded unvalidated; a change made before the budget ran out goes on
+/// to validation, which still rejects anything broken.
+#[tokio::test]
+async fn a_worker_out_of_budget_hands_on_the_change_it_made() {
+    let repo = Arc::new(TestRepository::new());
+    let mut budgeted = task("src/new.rs");
+    budgeted.budget.max_tokens = 100;
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        response(
+            "creating",
+            60,
+            vec![tool_call(
+                "write_file",
+                json!({"path": "src/new.rs", "content": "pub fn new_item() {}\n"}),
+            )],
+        ),
+        response(
+            "running the tests",
+            60,
+            vec![tool_call("read_file", json!({"path": "src/new.rs"}))],
+        ),
+    ]));
+
+    let (output, _) = run_worker(budgeted, backend, repo).await;
+
+    assert_eq!(output.changes.len(), 1);
+    assert_eq!(output.changes[0].path, "src/new.rs");
+    assert_eq!(output.changes[0].new_content, b"pub fn new_item() {}\n");
+    assert_eq!(output.token_usage, 120);
+    assert!(
+        output.reasoning.contains("token budget ran out"),
+        "{}",
+        output.reasoning
+    );
+}
+
 #[tokio::test]
 async fn worker_latency_uses_the_injected_monotonic_clock() {
     let repo = Arc::new(TestRepository::new());

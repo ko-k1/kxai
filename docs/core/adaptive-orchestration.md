@@ -1196,7 +1196,12 @@ What a run works on:
   spent of the budget and to write its change now; the daemon logs
   `budget warning sent`. The budget is the one the tool loop enforces, so
   a resumed attempt counts against what it has left. Whether a model acts
-  on it is not measured offline.
+  on it is not measured offline. When the budget runs out after the
+  attempt wrote a file, the change so far goes to validation as the
+  attempt's output instead of being discarded (I-083 S12, the user's
+  choice): the daemon logs `token budget ran out; the change so far goes
+  to validation`, and a failed check retries as any other. An attempt
+  that wrote nothing still fails on Budget.
   The same trigger refuses a retry the budget cannot cover (I-034 S4):
   before a retry is queued, when the time the task has left is less than
   its cheapest attempt took to the end of its workflow, human waits aside

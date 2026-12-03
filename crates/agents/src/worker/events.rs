@@ -212,6 +212,11 @@ impl WorkerLoopObserver {
         self
     }
 
+    /// Whether the attempt has written no file yet.
+    pub fn has_no_changes(&self) -> bool {
+        self.change_tracker.is_empty()
+    }
+
     pub fn into_change_tracker(self) -> ChangeTracker {
         self.change_tracker
     }
