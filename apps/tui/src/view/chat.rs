@@ -5,6 +5,7 @@ mod overlays;
 mod search;
 mod separators;
 mod shell_surface;
+mod shimmer;
 mod sidebar;
 mod tool_calls;
 mod transcript;
