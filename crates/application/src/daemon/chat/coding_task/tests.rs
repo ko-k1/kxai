@@ -494,6 +494,70 @@ async fn a_merged_task_reports_its_commit_usage_and_agent_report() {
     );
 }
 
+/// WHY (I-083 F35): live, an attempt stopped by its token budget reported
+/// "0 tokens": its worker never completes, so no `AIThinkCompleted` carries
+/// what it spent, but the budget error does.
+#[tokio::test]
+async fn a_task_stopped_by_its_token_budget_reports_what_it_spent() {
+    let harness = harness(vec![reading(TaskState::Failed)], |task_id| {
+        vec![
+            (
+                Event::AgentNodeThinking {
+                    id: AgentId::new(),
+                    task_id,
+                    step: "plan".into(),
+                },
+                None,
+            ),
+            (
+                Event::TaskFailed(
+                    task_id,
+                    SystemError::Task(TaskError::BudgetExceeded {
+                        kind: koteli_shared::error::BudgetKind::Tokens,
+                        limit: 600_000,
+                        actual: 606_672,
+                    }),
+                ),
+                None,
+            ),
+        ]
+    });
+
+    let result = harness.tool.call(call_args(json!(["src/lib.rs"]))).await;
+
+    let ToolResult::Error(text) = result else {
+        panic!("a failed task is an error: {result:?}");
+    };
+    assert!(
+        text.contains("Usage: 1 model turn, 0 tool calls, 606672 tokens"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn a_task_stopped_by_its_time_limit_adds_no_tokens() {
+    let harness = harness(vec![reading(TaskState::Failed)], |task_id| {
+        vec![(
+            Event::TaskFailed(
+                task_id,
+                SystemError::Task(TaskError::BudgetExceeded {
+                    kind: koteli_shared::error::BudgetKind::Duration,
+                    limit: 600,
+                    actual: 601,
+                }),
+            ),
+            None,
+        )]
+    });
+
+    let result = harness.tool.call(call_args(json!(["src/lib.rs"]))).await;
+
+    let ToolResult::Error(text) = result else {
+        panic!("a failed task is an error: {result:?}");
+    };
+    assert!(!text.contains("Usage:"), "seconds are no tokens: {text}");
+}
+
 #[tokio::test]
 async fn a_failed_task_is_an_error_carrying_its_reason_and_committing_nothing() {
     let harness = harness(vec![reading(TaskState::Failed)], |task_id| {

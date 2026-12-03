@@ -2131,6 +2131,9 @@ Highlights since 0.1.0:
   containing `std::process::Command`, so a terminal tool that runs `df` or `git` could not be
   written; a worker spent its attempt rewriting around it. Processes are confined by the sandbox
   and the task's grants; SourcePolicy still refuses `unsafe {` and API-key names.
+- **A task stopped by its token budget reports what it spent** (I-083 F35): the delegation
+  report said "0 tokens" for an attempt that failed at 606 672 of its 600 000 tokens, because only
+  a completed worker reported its spend. The spend in the budget error is now counted.
 - **A new `Cargo.toml` brings its entry file** (I-083 F34, the user's choice): a delegated task
   whose only target was a new manifest failed every check ("can't find bin") because its worker
   could not write the source the manifest needs, and was retried. A `Cargo.toml` target whose
