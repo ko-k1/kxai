@@ -43,7 +43,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S9 | A task delegated on a local provider (`lm-studio`, `ollama`) gets 1800 s and 600 000 tokens, a cloud one keeps 600 s and 200 000 (F31); a file using `std::process::Command` passes SourcePolicy (F32); rerun on LM Studio 35B. | T-360 | done |
 | S10 | A worker that stalls with no stronger tier is warned once with what it repeats and ends at the next stall (F33); a task creating a `Cargo.toml` with no entry file gets `src/main.rs` (or `src/lib.rs`) as a target (F34); a Budget failure reports the tokens spent (F35); rerun on LM Studio 35B, the result built by hand. | T-361 | done |
 | S11 | A `write_file` whose content is only the `[written: …]` stub is refused and the file stays (F36); a change to a project whose code already fails `-D warnings` is linted without it, a clean project keeps it (F37); rerun on LM Studio 35B, the result built by hand. | T-362 | done |
-| S12 | A worker whose token budget runs out after it wrote a file hands that change to validation; one that wrote nothing still fails on Budget (F39); rerun on Kilo free nemotron, the result built by hand. | T-363 | in_progress |
+| S12 | A worker whose token budget runs out after it wrote a file hands that change to validation; one that wrote nothing still fails on Budget (F39); rerun on Kilo free nemotron, the result built by hand. | T-363 | done |
 
 ## Last closed
 

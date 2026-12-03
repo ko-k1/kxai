@@ -382,3 +382,24 @@ named file present. Model quality stays UNVERIFIED beyond those runs.
   `PROMOTION_MODEL_LIMIT_REACHED` ("Sign up for free to continue … or come
   back later"); the turn stopped after its retries, exit 1, no files.
   Kilo's keyless free quota is spent for now: S12's rerun is UNVERIFIED.
+- 2026-12-04 — LM Studio loads the 35B at 32k again. Live run U (35B,
+  S11 and S12 built), 49 min, exit 5: a whole-crate task (`Cargo.toml`,
+  `src/`) failed on its 1800 s time limit after 34 turns, reported as
+  "Usage: 34 model turns, 34 tool calls, 0 tokens"; a second crate task
+  merged VERIFIED. `write_file` refused the written stub three times across
+  both workers ("the content is the note that stands in for an earlier
+  write's text"), and the second worker went on to merge: F36 seen live. No
+  budget ran out and no Lint was judged on the base's bar (F39, F37
+  UNVERIFIED live). Built by hand: `qcmd` (544 lines; clap, serde,
+  chrono, crossterm, dirs) builds with no warning; `qcmd run "git
+  status"` records it, `history` lists with counts and times, `search git`
+  finds it, `alias add/list/remove` work, `preset add/list` work over five
+  built-in groups, and data lands in `~/.config/qcmd/*.json`. Rough edges:
+  `preset run` only lists a group's commands; a missing preset exits 0;
+  the interactive `search` with no query needs a terminal (ENXIO here, so
+  UNVERIFIED). Noted:
+  - F40: a task stopped by its time limit reports "0 tokens" after 34
+    model turns; the usage line shows a count it does not have.
+  With run S (Kilo nemotron, `wd`), the user's prompt has now yielded a
+  tool that builds and runs on both models: I-083's exit criterion.
+  S12 (T-363) done.
