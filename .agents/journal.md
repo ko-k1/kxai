@@ -731,3 +731,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-03 | task | I-083 run S on Kilo free nemotron: wd CLI builds and works by hand; F36/F37 untriggered; F39 found | used: live-check-delegation | helped: live-check-delegation | misled: - | changed: -
 - 2026-12-03 | task | I-083 S12 built: a budget-stopped worker's change goes to validation; Kilo free quota blocked the rerun | used: rules/rust, rules/workers, verify-change | helped: verify-change | misled: - | changed: -
 - 2026-12-04 | task | I-083 run U on LM Studio 35B: qcmd builds and works by hand; F36 seen live; exit criterion met on both models | used: live-check-delegation | helped: live-check-delegation | misled: - | changed: -
+- 2026-12-04 | task | TUI thought body washes colours toward muted instead of relying on DIM (WezTerm draws DIM as thin font); clients.md DIM rule now outdated, propose rewording | used: verify-change | helped: - | misled: - | changed: -
