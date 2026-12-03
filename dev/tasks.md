@@ -18,7 +18,10 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-363: I-083 S12 — a change made before the budget ran out is validated
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: agents (worker), docs
+- **Desc**: from live run S (Kilo free nemotron): F39 a worker's crate built, then the budget ran out on one more call and the change was discarded unvalidated. The user's choice (2026-12-03): hand a change written before the budget ran out to validation; an attempt that wrote nothing still fails on Budget.
+- **Acceptance**: a test seen failing first, the no-write guard seen failing under sabotage; the gate; the user's prompt rerun on Kilo free nemotron, the result built by hand.
 
 ## Backlog
 

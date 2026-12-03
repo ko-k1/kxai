@@ -375,3 +375,4 @@ named file present. Model quality stays UNVERIFIED beyond those runs.
     ended on Budget with "Nothing was applied": a change that compiles is
     discarded when the budget runs out, without validation.
 - 2026-12-03 — S11 (T-362) done; I-083's exit criterion is met on Kilo (run S) but not on LM Studio, which cannot load the 35B now.
+- 2026-12-03 — the user's "yes" on F39: a worker whose budget runs out after it wrote a file hands the change to validation. S12 (T-363) starts; test seen failing first, the no-write guard seen failing under sabotage.
