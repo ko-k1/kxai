@@ -738,3 +738,6 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-04 | task | TUI refactor row 3: on_mouse/hover targets to update/chat/mouse.rs, /preferences menu and its tests to update/chat/preferences.rs; verbatim, test list differs only by 3 moved paths | used: refactor-safely, verify-change | helped: - | misled: - | changed: -
 - 2026-12-04 | task | TUI refactor row 4: TerminalSession, TerminalControl, Windows console repair and 24 session tests to runtime/terminal_session.rs; Duration import cfg(windows)-gated; Windows build UNVERIFIED (no windows target, CI is linux/macos) | used: refactor-safely, verify-change | helped: - | misled: - | changed: -
 - 2026-12-04 | task | TUI tells a terminal without the kitty keyboard protocol that Shift+Enter will send; WezTerm config enables the protocol | used: debug-issue, plan-change, rules/clients, verify-change | helped: debug-issue | misled: rules/clients | changed: P49, P50, P51
+- 2026-12-04 | review | approve change P49, applied by hand | used: - | helped: - | misled: - | changed: P49, live-check-delegation
+- 2026-12-04 | review | approve change P50, applied by hand | used: - | helped: - | misled: - | changed: P50, rules/clients
+- 2026-12-04 | review | approve change P51, applied by hand | used: - | helped: - | misled: - | changed: P51, debug-issue
