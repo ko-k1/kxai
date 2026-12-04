@@ -20,7 +20,8 @@ pub use self::agent::AgentType;
 pub use self::editing::HistorySearch;
 pub use self::entry::{ChatEntry, ChatEntryKind};
 pub(crate) use self::entry::{
-    ToolActionState, duration_to_millis, running_elapsed, tool_expanded_by_default,
+    ToolActionState, duration_to_millis, running_elapsed, tool_call_entry_text,
+    tool_expanded_by_default,
 };
 pub use self::events::PendingConfirmation;
 #[cfg(test)]

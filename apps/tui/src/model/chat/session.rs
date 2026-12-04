@@ -525,8 +525,7 @@ impl ChatModel {
                         });
                     }
                     for call in &message.tool_calls {
-                        let args = serde_json::to_string_pretty(&call.args).unwrap_or_default();
-                        let text = format!("[{}] {args}", call.name);
+                        let text = super::tool_call_entry_text(&call.name, &call.args);
                         let action = results.get(call.id.as_str()).map(|(succeeded, output)| {
                             ToolActionState::Finished {
                                 duration: tool_duration(index, &call.id),

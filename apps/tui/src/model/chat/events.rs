@@ -786,7 +786,6 @@ impl ChatModel {
                     self.retry_status = None;
                     self.stream_attempt_entry_start = None;
                     self.active_turn_had_tool = true;
-                    let args_str = serde_json::to_string_pretty(&args).unwrap_or_default();
                     let interactive = args
                         .get("interactive")
                         .and_then(serde_json::Value::as_bool)
@@ -816,7 +815,7 @@ impl ChatModel {
                     }
                     self.entries.push(ChatEntry {
                         kind: ChatEntryKind::ToolCall,
-                        text: format!("[{name}] {args_str}"),
+                        text: super::tool_call_entry_text(&name, &args),
                         action: Some(action),
                     });
                 }
@@ -2748,6 +2747,64 @@ mod tests {
         assert!(chat.pending_retry_allowed());
         assert!(!chat.retry_turn_needs_sync());
         assert!(chat.entries.is_empty());
+    }
+
+    /// A tool call's row reads the same live and restored: `[name]` and its
+    /// arguments as pretty JSON, the text the turn log stores and the view
+    /// parses back.
+    #[test]
+    fn a_tool_call_row_reads_the_same_live_and_restored() {
+        use crate::session::StoredMessage;
+        use koteli_core::tool::ToolCall;
+
+        let args = serde_json::json!({ "path": "src/main.rs" });
+        let mut live = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        live.event_rx = rx;
+        tx.try_send(ChatEvent::ToolCallMade {
+            id: "call-1".into(),
+            name: "read_file".into(),
+            args: args.clone(),
+        })
+        .unwrap();
+        live.poll_events();
+
+        let stored = |message: ChatMessage| StoredMessage {
+            timestamp: chrono::Utc::now(),
+            message,
+            agent: "Ask".into(),
+            model: "mock".into(),
+            token_usage: 0,
+        };
+        let mut restored = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        restored.restore_session(
+            vec![
+                stored(ChatMessage::user("read it")),
+                stored(ChatMessage::assistant_with_tool_calls(
+                    String::new(),
+                    vec![ToolCall {
+                        id: "call-1".into(),
+                        name: "read_file".into(),
+                        args,
+                    }],
+                )),
+            ],
+            0,
+            None,
+            None,
+            Vec::new(),
+            0,
+        );
+
+        let row = |chat: &ChatModel| {
+            chat.entries
+                .iter()
+                .find(|entry| entry.kind == ChatEntryKind::ToolCall)
+                .map(|entry| entry.text.clone())
+        };
+        let expected = "[read_file] {\n  \"path\": \"src/main.rs\"\n}";
+        assert_eq!(row(&live).as_deref(), Some(expected));
+        assert_eq!(row(&restored).as_deref(), Some(expected));
     }
 
     #[test]

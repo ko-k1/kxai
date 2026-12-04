@@ -76,8 +76,19 @@ pub(crate) fn running_elapsed(
     started_at.elapsed().saturating_sub(waited + waiting)
 }
 
+/// A tool call's row text: `[name]`, then its arguments as pretty JSON.
+///
+/// INVARIANT: one format for a live call and a restored one. The turn log
+/// stores this text and the view parses it back (`parse_tool_call_entry`),
+/// so it never changes shape.
+pub(crate) fn tool_call_entry_text(name: &str, args: &serde_json::Value) -> String {
+    let args = serde_json::to_string_pretty(args).unwrap_or_default();
+    format!("[{name}] {args}")
+}
+
 /// File mutations keep their diff open once finished; other tools collapse to
-/// their heading. `entry_text` is the tool call row text (`[name] args`).
+/// their heading. `entry_text` is the tool call row text
+/// ([`tool_call_entry_text`]).
 pub(crate) fn tool_expanded_by_default(entry_text: &str) -> bool {
     entry_text.starts_with("[write_file]") || entry_text.starts_with("[edit_file]")
 }
