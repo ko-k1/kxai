@@ -3,7 +3,8 @@ use std::time::{Duration, Instant};
 
 use chrono::Local;
 use koteli_core::chat::{
-    CHAT_EVENT_CHANNEL_CAPACITY, ChatConfig, ChatEvent, ConfirmationAction, FailedTurn,
+    CHAT_EVENT_CHANNEL_CAPACITY, ChatConfig, ChatEvent, ChatRetryStatus, ConfirmationAction,
+    FailedTurn,
 };
 use koteli_core::tool::{ChatMessage, ToolDef};
 use tokio::sync::mpsc;
@@ -653,171 +654,16 @@ impl ChatModel {
 
         while let Ok(event) = self.event_rx.try_recv() {
             changed = true;
-            // WHY: the turn waits while it asks, so a later step of the turn
-            // means the question was settled elsewhere — another attached
-            // client, or the daemon's expiry. A prompt left open would answer
-            // nobody. Delegations running beside the question still report
-            // progress and finish; only the asked call's own result settles
-            // it then.
-            let settles = match &event {
-                ChatEvent::ConfirmRequest { .. }
-                | ChatEvent::ToolProgress { .. }
-                | ChatEvent::ToolOutput { .. }
-                | ChatEvent::UserMessage { .. } => false,
-                ChatEvent::ToolSuccess { id, .. }
-                | ChatEvent::ToolError { id, .. }
-                | ChatEvent::PromptResolved { id, .. } => self
-                    .pending_confirmation
-                    .as_ref()
-                    .is_some_and(|pending| pending.id == *id),
-                _ => true,
-            };
-            // WHY told: the prompt closes under the user's eyes; they should
-            // know it was answered elsewhere, and how, rather than ignored.
-            if settles
-                && let ChatEvent::PromptResolved {
-                    name, answer, by, ..
-                } = &event
-            {
-                self.notify_info(prompt_resolved_notice(name, answer.as_ref(), by.as_deref()));
-            }
-            if settles {
-                self.pending_confirmation = None;
-            }
+            self.settle_prompt_for(&event);
             match event {
-                ChatEvent::Retry(status) => {
-                    if status.reset_partial
-                        && let Some(start) = self.stream_attempt_entry_start.take()
-                    {
-                        self.entries.truncate(start);
-                    }
-                    self.stream_attempt_entry_start = None;
-                    self.retry_status = Some((status, Instant::now()));
-                    self.scroll_to_end();
-                }
-                ChatEvent::Token(text) => {
-                    self.retry_status = None;
-                    self.stream_attempt_entry_start
-                        .get_or_insert(self.entries.len());
-                    if let Some(last) = self.entries.last_mut()
-                        && matches!(last.kind, ChatEntryKind::AssistantToken)
-                    {
-                        last.text.push_str(&text);
-                        continue;
-                    }
-                    self.entries.push(ChatEntry {
-                        kind: ChatEntryKind::AssistantToken,
-                        text,
-                        action: None,
-                    });
-                    self.scroll_to_end();
-                }
-                ChatEvent::ThoughtDelta(text) => {
-                    self.retry_status = None;
-                    self.stream_attempt_entry_start
-                        .get_or_insert(self.entries.len());
-                    if let Some(last) = self.entries.last_mut()
-                        && matches!(
-                            last.kind,
-                            ChatEntryKind::Thought {
-                                duration: None,
-                                ..
-                            }
-                        )
-                    {
-                        last.text.push_str(&text);
-                        continue;
-                    }
-                    if !text.is_empty() {
-                        self.thought_started_at = Some(Instant::now());
-                        self.entries.push(ChatEntry {
-                            kind: ChatEntryKind::Thought {
-                                duration: None,
-                                expanded: true,
-                            },
-                            text,
-                            action: None,
-                        });
-                        self.scroll_to_end();
-                    }
-                }
+                ChatEvent::Retry(status) => self.on_retry(status),
+                ChatEvent::Token(text) => self.on_token(text),
+                ChatEvent::ThoughtDelta(text) => self.on_thought_delta(text),
                 ChatEvent::ThoughtCompleted { text, duration } => {
-                    if !text.trim().is_empty() {
-                        let details_expanded = self.details_expanded;
-                        if let Some(thought) = self.entries.iter_mut().rev().find(|entry| {
-                            matches!(
-                                entry.kind,
-                                ChatEntryKind::Thought {
-                                    duration: None,
-                                    ..
-                                }
-                            )
-                        }) {
-                            // A streamed thought starts expanded; if the user
-                            // collapsed it while it ran, keep that choice.
-                            // Otherwise a finished thought follows `/details`
-                            // and collapses by default.
-                            let expanded = matches!(
-                                thought.kind,
-                                ChatEntryKind::Thought {
-                                    expanded: true,
-                                    ..
-                                }
-                            ) && details_expanded;
-                            thought.kind = ChatEntryKind::Thought {
-                                duration: Some(duration),
-                                expanded,
-                            };
-                            thought.text = text;
-                            continue;
-                        }
-                        self.entries.push(ChatEntry {
-                            kind: ChatEntryKind::Thought {
-                                duration: Some(duration),
-                                expanded: details_expanded,
-                            },
-                            text,
-                            action: None,
-                        });
-                        self.scroll_to_end();
-                    }
+                    self.on_thought_completed(text, duration)
                 }
                 ChatEvent::ToolCallMade { id, name, args } => {
-                    self.retry_status = None;
-                    self.stream_attempt_entry_start = None;
-                    self.active_turn_had_tool = true;
-                    let interactive = args
-                        .get("interactive")
-                        .and_then(serde_json::Value::as_bool)
-                        .unwrap_or(false);
-                    let call_id = id.clone();
-                    let mut action = ToolActionState::running(id);
-                    if let ToolActionState::Running {
-                        expanded,
-                        interactive: flag,
-                        ..
-                    } = &mut action
-                    {
-                        *expanded = self.details_expanded;
-                        // Host-mode bash always runs in a real PTY, so any bash
-                        // call can prompt for input (sudo, passwd, read -p, y/n).
-                        // Route keyboard input to the command's terminal for
-                        // every bash call; the `interactive` flag only controls
-                        // auto-focus and secret masking. Only set it when no
-                        // call is already being answered, so an in-progress
-                        // answer is not stolen.
-                        if name == "bash" || interactive {
-                            *flag = true;
-                            if self.interactive_call_id.is_none() {
-                                self.interactive_call_id = Some(call_id);
-                            }
-                        }
-                    }
-                    self.entries.push(ChatEntry {
-                        kind: ChatEntryKind::ToolCall,
-                        text: super::tool_call_entry_text(&name, &args),
-                        action: Some(action),
-                    });
+                    self.on_tool_call_made(id, name, args)
                 }
                 ChatEvent::ToolSuccess { id, output } => {
                     if !self.finish_tool_action(&id, true, output.clone()) {
@@ -841,53 +687,9 @@ impl ChatModel {
                     id,
                     text,
                     total_lines,
-                } => {
-                    // Snapshots replace the live tail: a replay after a gap
-                    // still lands on the newest state, not a stitched one.
-                    if let Some(entry) = self.entries.iter_mut().rev().find(|entry| {
-                        matches!(
-                            &entry.action,
-                            Some(ToolActionState::Running { id: action_id, .. })
-                                if action_id == &id
-                        )
-                    }) {
-                        let was_interactive = matches!(
-                            &entry.action,
-                            Some(ToolActionState::Running { interactive: true, .. })
-                        );
-                        let mask_text = text.clone();
-                        if let Some(ToolActionState::Running {
-                            output,
-                            total_lines: live_lines,
-                            ..
-                        }) = &mut entry.action
-                        {
-                            *output = text;
-                            *live_lines = total_lines;
-                        }
-                        if was_interactive {
-                            self.refresh_interactive_mask(&mask_text);
-                        }
-                        self.scroll_to_end();
-                    }
-                }
+                } => self.on_tool_output(id, text, total_lines),
                 ChatEvent::ToolProgress { text, call_id, .. } => {
-                    // Attach to the running tool call so progress collapses
-                    // with it once the call finishes. Without one — the turn
-                    // ended first — the line is dropped, not orphaned. By id
-                    // when the daemon sends one: delegations may run at once.
-                    if let Some(entry) = self.entries.iter_mut().rev().find(|entry| {
-                        matches!(
-                            &entry.action,
-                            Some(ToolActionState::Running { id, .. })
-                                if call_id.as_ref().is_none_or(|call| call == id)
-                        )
-                    }) {
-                        entry.text.push_str("\n  … ");
-                        entry.text.push_str(&text);
-                        Self::trim_progress_lines(&mut entry.text);
-                        self.scroll_to_end();
-                    }
+                    self.on_tool_progress(text, call_id)
                 }
                 ChatEvent::TokenUsage(usage) => {
                     let delta = usage.saturating_sub(self.last_seen_token_usage);
@@ -911,22 +713,7 @@ impl ChatModel {
                     name,
                     details,
                     response,
-                } => {
-                    let mut prompt = PendingConfirmation {
-                        id,
-                        details,
-                        name,
-                        response_tx: response,
-                        selection: 0,
-                        ask_text: String::new(),
-                        ask_mode: false,
-                    };
-                    // WHY straight to the text box: a question wants an
-                    // answer, not an allow (ADR-0015 Decision 6).
-                    prompt.ask_mode = prompt.is_question();
-                    self.set_waiting(&prompt.id, true);
-                    self.pending_confirmation = Some(prompt);
-                }
+                } => self.on_confirm_request(id, name, details, response),
                 // Settled above: the notice and the closed prompt are all it does.
                 ChatEvent::PromptResolved { .. } => {}
                 // WHY a notice: the transcript is rebuilt from messages, so
@@ -948,6 +735,254 @@ impl ChatModel {
         }
         changed |= self.finish_pending_response();
         changed
+    }
+
+    /// Closes an open prompt that `event` shows was settled elsewhere.
+    fn settle_prompt_for(&mut self, event: &ChatEvent) {
+        // WHY: the turn waits while it asks, so a later step of the turn
+        // means the question was settled elsewhere — another attached
+        // client, or the daemon's expiry. A prompt left open would answer
+        // nobody. Delegations running beside the question still report
+        // progress and finish; only the asked call's own result settles
+        // it then.
+        let settles = match event {
+            ChatEvent::ConfirmRequest { .. }
+            | ChatEvent::ToolProgress { .. }
+            | ChatEvent::ToolOutput { .. }
+            | ChatEvent::UserMessage { .. } => false,
+            ChatEvent::ToolSuccess { id, .. }
+            | ChatEvent::ToolError { id, .. }
+            | ChatEvent::PromptResolved { id, .. } => self
+                .pending_confirmation
+                .as_ref()
+                .is_some_and(|pending| pending.id == *id),
+            _ => true,
+        };
+        // WHY told: the prompt closes under the user's eyes; they should
+        // know it was answered elsewhere, and how, rather than ignored.
+        if settles
+            && let ChatEvent::PromptResolved {
+                name, answer, by, ..
+            } = event
+        {
+            self.notify_info(prompt_resolved_notice(name, answer.as_ref(), by.as_deref()));
+        }
+        if settles {
+            self.pending_confirmation = None;
+        }
+    }
+
+    /// A provider retry: drops the partial stream it replaces and shows the
+    /// retry status.
+    fn on_retry(&mut self, status: ChatRetryStatus) {
+        if status.reset_partial
+            && let Some(start) = self.stream_attempt_entry_start.take()
+        {
+            self.entries.truncate(start);
+        }
+        self.stream_attempt_entry_start = None;
+        self.retry_status = Some((status, Instant::now()));
+        self.scroll_to_end();
+    }
+
+    /// An answer token: appended to the answer streaming in, or a new row.
+    fn on_token(&mut self, text: String) {
+        self.retry_status = None;
+        self.stream_attempt_entry_start
+            .get_or_insert(self.entries.len());
+        if let Some(last) = self.entries.last_mut()
+            && matches!(last.kind, ChatEntryKind::AssistantToken)
+        {
+            last.text.push_str(&text);
+            return;
+        }
+        self.entries.push(ChatEntry {
+            kind: ChatEntryKind::AssistantToken,
+            text,
+            action: None,
+        });
+        self.scroll_to_end();
+    }
+
+    /// A thinking token: appended to the thought streaming in, or a new
+    /// thought row.
+    fn on_thought_delta(&mut self, text: String) {
+        self.retry_status = None;
+        self.stream_attempt_entry_start
+            .get_or_insert(self.entries.len());
+        if let Some(last) = self.entries.last_mut()
+            && matches!(last.kind, ChatEntryKind::Thought { duration: None, .. })
+        {
+            last.text.push_str(&text);
+            return;
+        }
+        if !text.is_empty() {
+            self.thought_started_at = Some(Instant::now());
+            self.entries.push(ChatEntry {
+                kind: ChatEntryKind::Thought {
+                    duration: None,
+                    expanded: true,
+                },
+                text,
+                action: None,
+            });
+            self.scroll_to_end();
+        }
+    }
+
+    /// A finished thought: settles the streamed row with its duration, or adds
+    /// one.
+    fn on_thought_completed(&mut self, text: String, duration: Duration) {
+        if !text.trim().is_empty() {
+            let details_expanded = self.details_expanded;
+            if let Some(thought) =
+                self.entries.iter_mut().rev().find(|entry| {
+                    matches!(entry.kind, ChatEntryKind::Thought { duration: None, .. })
+                })
+            {
+                // A streamed thought starts expanded; if the user
+                // collapsed it while it ran, keep that choice.
+                // Otherwise a finished thought follows `/details`
+                // and collapses by default.
+                let expanded =
+                    matches!(thought.kind, ChatEntryKind::Thought { expanded: true, .. })
+                        && details_expanded;
+                thought.kind = ChatEntryKind::Thought {
+                    duration: Some(duration),
+                    expanded,
+                };
+                thought.text = text;
+                return;
+            }
+            self.entries.push(ChatEntry {
+                kind: ChatEntryKind::Thought {
+                    duration: Some(duration),
+                    expanded: details_expanded,
+                },
+                text,
+                action: None,
+            });
+            self.scroll_to_end();
+        }
+    }
+
+    /// A tool call: a running action row, which takes keyboard input when the
+    /// call may prompt.
+    fn on_tool_call_made(&mut self, id: String, name: String, args: serde_json::Value) {
+        self.retry_status = None;
+        self.stream_attempt_entry_start = None;
+        self.active_turn_had_tool = true;
+        let interactive = args
+            .get("interactive")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let call_id = id.clone();
+        let mut action = ToolActionState::running(id);
+        if let ToolActionState::Running {
+            expanded,
+            interactive: flag,
+            ..
+        } = &mut action
+        {
+            *expanded = self.details_expanded;
+            // Host-mode bash always runs in a real PTY, so any bash
+            // call can prompt for input (sudo, passwd, read -p, y/n).
+            // Route keyboard input to the command's terminal for
+            // every bash call; the `interactive` flag only controls
+            // auto-focus and secret masking. Only set it when no
+            // call is already being answered, so an in-progress
+            // answer is not stolen.
+            if name == "bash" || interactive {
+                *flag = true;
+                if self.interactive_call_id.is_none() {
+                    self.interactive_call_id = Some(call_id);
+                }
+            }
+        }
+        self.entries.push(ChatEntry {
+            kind: ChatEntryKind::ToolCall,
+            text: super::tool_call_entry_text(&name, &args),
+            action: Some(action),
+        });
+    }
+
+    /// A running call's live output: the newest snapshot of its tail.
+    fn on_tool_output(&mut self, id: String, text: String, total_lines: u64) {
+        // Snapshots replace the live tail: a replay after a gap
+        // still lands on the newest state, not a stitched one.
+        if let Some(entry) = self.entries.iter_mut().rev().find(|entry| {
+            matches!(
+                &entry.action,
+                Some(ToolActionState::Running { id: action_id, .. })
+                    if action_id == &id
+            )
+        }) {
+            let was_interactive = matches!(
+                &entry.action,
+                Some(ToolActionState::Running {
+                    interactive: true,
+                    ..
+                })
+            );
+            let mask_text = text.clone();
+            if let Some(ToolActionState::Running {
+                output,
+                total_lines: live_lines,
+                ..
+            }) = &mut entry.action
+            {
+                *output = text;
+                *live_lines = total_lines;
+            }
+            if was_interactive {
+                self.refresh_interactive_mask(&mask_text);
+            }
+            self.scroll_to_end();
+        }
+    }
+
+    /// A delegation's progress line, kept under its running call.
+    fn on_tool_progress(&mut self, text: String, call_id: Option<String>) {
+        // Attach to the running tool call so progress collapses
+        // with it once the call finishes. Without one — the turn
+        // ended first — the line is dropped, not orphaned. By id
+        // when the daemon sends one: delegations may run at once.
+        if let Some(entry) = self.entries.iter_mut().rev().find(|entry| {
+            matches!(
+                &entry.action,
+                Some(ToolActionState::Running { id, .. })
+                    if call_id.as_ref().is_none_or(|call| call == id)
+            )
+        }) {
+            entry.text.push_str("\n  … ");
+            entry.text.push_str(&text);
+            Self::trim_progress_lines(&mut entry.text);
+            self.scroll_to_end();
+        }
+    }
+
+    /// A destructive call or a worker's question: opens the prompt.
+    fn on_confirm_request(
+        &mut self,
+        id: String,
+        name: String,
+        details: String,
+        response: tokio::sync::oneshot::Sender<ConfirmationAction>,
+    ) {
+        let mut prompt = PendingConfirmation {
+            id,
+            details,
+            name,
+            response_tx: response,
+            selection: 0,
+            ask_text: String::new(),
+            ask_mode: false,
+        };
+        // WHY straight to the text box: a question wants an
+        // answer, not an allow (ADR-0015 Decision 6).
+        prompt.ask_mode = prompt.is_question();
+        self.set_waiting(&prompt.id, true);
+        self.pending_confirmation = Some(prompt);
     }
 
     fn start_processing(&mut self) {
