@@ -414,7 +414,8 @@ async fn session_tasks(
 }
 
 /// Write the turn's text to `out` and its steps to `err`, and answer each
-/// confirmation: allowed with `--yes`, otherwise denied and noted.
+/// confirmation: asked on the terminal with `--interactive`, allowed with
+/// `--yes`, otherwise denied and noted.
 #[allow(clippy::too_many_arguments)]
 async fn render_turn(
     gateway: &impl ChatAgentGateway,
@@ -444,64 +445,10 @@ async fn render_turn(
         ) {
             after_step = true;
         }
-        let written = match *event {
+        let rendered = match *event {
             ChatAgentEvent::Token { text } => {
-                let text =
-                    if after_step && !report.reply.is_empty() && !report.reply.ends_with('\n') {
-                        format!("\n{text}")
-                    } else {
-                        text
-                    };
-                after_step = false;
-                report.reply.push_str(&text);
-                if request.stream {
-                    write!(out, "{text}").and_then(|()| out.flush())
-                } else {
-                    Ok(())
-                }
-            }
-            // WHY end the reply's line first: stdout and stderr share a
-            // terminal, and a marker written after unterminated text was
-            // glued to it (I-082 F16).
-            ChatAgentEvent::ToolCallMade { name, .. } if request.stream => {
-                let ended = if report.reply.is_empty() || report.reply.ends_with('\n') {
-                    Ok(())
-                } else {
-                    report.reply.push('\n');
-                    writeln!(out).and_then(|()| out.flush())
-                };
-                ended.and_then(|()| writeln!(err, "⚙ {name}"))
-            }
-            // WHY skipped for a refusal: the `denied` line said it already.
-            ChatAgentEvent::ToolError { error, .. }
-                if request.stream
-                    && error.to_string().ends_with(koteli_core::chat::NOT_ALLOWED) =>
-            {
-                Ok(())
-            }
-            ChatAgentEvent::ToolError { id, name, error } if request.stream => {
-                writeln!(
-                    err,
-                    "✗ {name}: {}",
-                    tool_error_line(&id, &error.to_string())
-                )
-            }
-            // WHY shown: a turn waiting out a provider outage can sit for
-            // minutes, and silence reads as a hang.
-            ChatAgentEvent::Retry(status) if request.stream => writeln!(
-                err,
-                "retrying {}/{} in {} · {}",
-                status.attempt,
-                status.max_attempts,
-                super::chat::render::format_retry_delay(status.delay_ms),
-                status.message
-            ),
-            ChatAgentEvent::ToolProgress { task_id, text, .. } if request.stream => {
-                writeln!(
-                    err,
-                    "  {}",
-                    crate::output::format::progress_line(&task_id, &text)
-                )
+                let new_line = std::mem::take(&mut after_step);
+                write_reply(report, request.stream, new_line, &text, out)
             }
             // Asked on the terminal (`--interactive`): a typed prompt, or the
             // `ConfirmRequest` an older daemon sends instead.
@@ -512,128 +459,181 @@ async fn render_turn(
                 details,
                 ..
             } if request.interactive => {
-                let _ = write!(
-                    err,
-                    "{title}\n{details} {} ",
-                    super::chat::render::prompt_hint(&kind)
-                )
-                .and_then(|()| err.flush());
-                let line = match answers.read_answer().await {
-                    Ok(line) => line,
-                    Err(error) => {
-                        failure = Some(CliError::internal(error));
-                        continue;
-                    }
+                let question = format!("{title}\n{details}");
+                let asked = Asked {
+                    id,
+                    kind,
+                    question,
+                    label: title,
                 };
-                let action = super::chat::render::prompt_answer(&kind, &line);
-                if action == ChatConfirmationAction::Deny {
-                    report.denied.push(title.clone());
-                }
-                match gateway
-                    .confirm_agent_tool(ChatAgentConfirmParams {
-                        session_id: session_id.to_owned(),
-                        confirmation_id: id,
-                        action,
-                    })
-                    .await
-                {
-                    Ok(_) => Ok(()),
-                    Err(error) => {
-                        failure = Some(error);
-                        continue;
-                    }
-                }
+                answer_on_terminal(gateway, session_id, asked, answers, report, err).await
             }
             ChatAgentEvent::ConfirmRequest { id, name, details } if request.interactive => {
                 let kind = koteli_protocol::PromptKind::ToolPermission { tool: name.clone() };
-                let _ = write!(
-                    err,
-                    "{details} {} ",
-                    super::chat::render::prompt_hint(&kind)
-                )
-                .and_then(|()| err.flush());
-                let line = match answers.read_answer().await {
-                    Ok(line) => line,
-                    Err(error) => {
-                        failure = Some(CliError::internal(error));
-                        continue;
-                    }
+                let asked = Asked {
+                    id,
+                    kind,
+                    question: details,
+                    label: name,
                 };
-                let action = super::chat::render::prompt_answer(&kind, &line);
-                if action == ChatConfirmationAction::Deny {
-                    report.denied.push(name.clone());
-                }
-                match gateway
-                    .confirm_agent_tool(ChatAgentConfirmParams {
-                        session_id: session_id.to_owned(),
-                        confirmation_id: id,
-                        action,
-                    })
-                    .await
-                {
-                    Ok(_) => Ok(()),
-                    Err(error) => {
-                        failure = Some(error);
-                        continue;
-                    }
-                }
-            }
-            // WHY left unanswered: in `wait` a prompt this command would
-            // deny waits for another client instead (ADR-0015 Decision 4);
-            // the turn goes on once one answers.
-            ChatAgentEvent::ConfirmRequest { name, .. }
-                if !request.allow_destructive
-                    && request.unattended == Some(UnattendedMode::Wait) =>
-            {
-                if request.stream {
-                    writeln!(
-                        err,
-                        "{name} waits for an answer from another client (session {})",
-                        request.conversation_id
-                    )
-                } else {
-                    Ok(())
-                }
+                answer_on_terminal(gateway, session_id, asked, answers, report, err).await
             }
             ChatAgentEvent::ConfirmRequest { id, name, .. } => {
-                let action = if request.allow_destructive {
-                    ChatConfirmationAction::AllowOnce
-                } else {
-                    report.denied.push(name.clone());
-                    ChatConfirmationAction::Deny
-                };
-                if let Err(error) = gateway
-                    .confirm_agent_tool(ChatAgentConfirmParams {
-                        session_id: session_id.to_owned(),
-                        confirmation_id: id,
-                        action,
-                    })
-                    .await
-                {
-                    failure = Some(error);
-                    continue;
-                }
-                if request.allow_destructive || !request.stream {
-                    Ok(())
-                } else {
-                    writeln!(err, "denied {name}: rerun with --yes to allow it")
-                }
+                answer_unasked(gateway, session_id, request, id, name, report, err).await
             }
             ChatAgentEvent::Error(error) => {
                 report.status = "failed";
                 report.error = Some(error.to_string());
                 Ok(())
             }
+            event if request.stream => write_step(&event, report, out, err),
             _ => Ok(()),
         };
-        if let Err(error) = written {
-            failure = Some(CliError::internal(error));
+        if let Err(error) = rendered {
+            failure = Some(error);
         }
     }
     match failure {
         Some(error) => Err(error),
         None => Ok(()),
     }
+}
+
+/// Add `text` to the reply, on a line of its own after a tool step, and
+/// stream it to `out` when the command streams.
+fn write_reply(
+    report: &mut AskReport,
+    stream: bool,
+    after_step: bool,
+    text: &str,
+    out: &mut impl Write,
+) -> CliResult<()> {
+    if after_step && !report.reply.is_empty() && !report.reply.ends_with('\n') {
+        report.reply.push('\n');
+        if stream {
+            writeln!(out)?;
+        }
+    }
+    report.reply.push_str(text);
+    if stream {
+        write!(out, "{text}")?;
+        out.flush()?;
+    }
+    Ok(())
+}
+
+/// The line a streamed step of the turn writes to `err`.
+fn write_step(
+    event: &ChatAgentEvent,
+    report: &mut AskReport,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> CliResult<()> {
+    match event {
+        // WHY end the reply's line first: stdout and stderr share a
+        // terminal, and a marker written after unterminated text was
+        // glued to it (I-082 F16).
+        ChatAgentEvent::ToolCallMade { name, .. } => {
+            if !report.reply.is_empty() && !report.reply.ends_with('\n') {
+                report.reply.push('\n');
+                writeln!(out)?;
+                out.flush()?;
+            }
+            writeln!(err, "⚙ {name}")?;
+        }
+        // WHY skipped for a refusal: the `denied` line said it already.
+        ChatAgentEvent::ToolError { error, .. }
+            if error.to_string().ends_with(koteli_core::chat::NOT_ALLOWED) => {}
+        ChatAgentEvent::ToolError { id, name, error } => {
+            writeln!(err, "✗ {name}: {}", tool_error_line(id, &error.to_string()))?;
+        }
+        ChatAgentEvent::Retry(status) => {
+            writeln!(err, "{}", super::chat::render::retry_line(status))?;
+        }
+        ChatAgentEvent::ToolProgress { task_id, text, .. } => {
+            writeln!(err, "  {}", format::progress_line(task_id, text))?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// A prompt asked on the terminal: what is shown, and what a denial is
+/// noted as.
+struct Asked {
+    id: String,
+    kind: koteli_protocol::PromptKind,
+    question: String,
+    label: String,
+}
+
+/// Ask on `err`, answer the turn with the line typed, and note a denial.
+async fn answer_on_terminal(
+    gateway: &impl ChatAgentGateway,
+    session_id: &str,
+    asked: Asked,
+    answers: &mut (dyn AnswerInput + Send),
+    report: &mut AskReport,
+    err: &mut impl Write,
+) -> CliResult<()> {
+    let hint = super::chat::render::prompt_hint(&asked.kind);
+    let _ = write!(err, "{} {hint} ", asked.question).and_then(|()| err.flush());
+    let line = answers.read_answer().await.map_err(CliError::internal)?;
+    let action = super::chat::render::prompt_answer(&asked.kind, &line);
+    if action == ChatConfirmationAction::Deny {
+        report.denied.push(asked.label);
+    }
+    gateway
+        .confirm_agent_tool(ChatAgentConfirmParams {
+            session_id: session_id.to_owned(),
+            confirmation_id: asked.id,
+            action,
+        })
+        .await?;
+    Ok(())
+}
+
+/// Answer a confirmation without asking: allowed with `--yes`, left for
+/// another client in `wait`, otherwise denied and noted.
+async fn answer_unasked(
+    gateway: &impl ChatAgentGateway,
+    session_id: &str,
+    request: &AskRequest,
+    id: String,
+    name: String,
+    report: &mut AskReport,
+    err: &mut impl Write,
+) -> CliResult<()> {
+    // WHY left unanswered: in `wait` a prompt this command would deny waits
+    // for another client instead (ADR-0015 Decision 4); the turn goes on
+    // once one answers.
+    if !request.allow_destructive && request.unattended == Some(UnattendedMode::Wait) {
+        if request.stream {
+            writeln!(
+                err,
+                "{name} waits for an answer from another client (session {})",
+                request.conversation_id
+            )?;
+        }
+        return Ok(());
+    }
+    let action = if request.allow_destructive {
+        ChatConfirmationAction::AllowOnce
+    } else {
+        report.denied.push(name.clone());
+        ChatConfirmationAction::Deny
+    };
+    gateway
+        .confirm_agent_tool(ChatAgentConfirmParams {
+            session_id: session_id.to_owned(),
+            confirmation_id: id,
+            action,
+        })
+        .await?;
+    if !request.allow_destructive && request.stream {
+        writeln!(err, "denied {name}: rerun with --yes to allow it")?;
+    }
+    Ok(())
 }
 
 /// The agent profile `ask` runs: `--agent` when given, else the daemon's
