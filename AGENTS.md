@@ -50,6 +50,7 @@ Rows follow a task's order: choose, plan, implement, verify, review, close. Open
 | a provider error seen only live, before changing an adapter | skill [reproduce-provider-error](.agents/skills/reproduce-provider-error/SKILL.md) |
 | before calling any change done | skill [verify-change](.agents/skills/verify-change/SKILL.md) |
 | changed TUI terminal handling or daemon wiring | skill [run-terminal-acceptance](.agents/skills/run-terminal-acceptance/SKILL.md) |
+| changed what `koteli-cli chat` draws on a terminal (banner, input box, keys, log level) | skill [drive-cli-chat](.agents/skills/drive-cli-chat/SKILL.md) |
 | changed routing, workers, the coordinator, or `run_coding_task` and need a live check | skill [live-check-delegation](.agents/skills/live-check-delegation/SKILL.md) |
 | reviewing a diff or pull request | skill [review-change](.agents/skills/review-change/SKILL.md) |
 | committing, branching, opening a pull request, or editing `CHANGELOG.md` | rule [git](.agents/rules/git.md) |
