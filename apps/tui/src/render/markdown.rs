@@ -109,9 +109,9 @@ impl Walker {
             Event::End(tag) => self.end(tag),
             Event::Text(text) => self.push_text(&text),
             Event::Code(text) => {
-                let style = Style::default()
-                    .fg(theme().inline_code_fg)
-                    .bg(theme().inline_code_bg);
+                // WHY no background: a background of its own hid a table's
+                // stripe under the code; its colour alone sets it apart.
+                let style = Style::default().fg(theme().inline_code_fg);
                 self.push_content(&strip_terminal_controls(&text), style);
             }
             Event::SoftBreak => self.push_text(" "),

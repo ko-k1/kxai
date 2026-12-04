@@ -1559,6 +1559,9 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **Inline code in the TUI drops its background**: inline code in answers, and commands in tool-call
+  headings, keep their colour but no longer sit on a background of their own, so a striped table row
+  shows through them. A theme file's `inline_code_bg` is still accepted but no longer drawn.
 - **The TUI composer and its suggestion lists are quiet filled panels, not boxes**: the composer is
   drawn in the colour of a sent prompt, with no side bar, and the agent and model on its last row;
   the slash, `@` mention, and `Ctrl+R` lists open right above it on the same colour, the chosen row

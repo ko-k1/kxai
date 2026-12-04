@@ -412,6 +412,18 @@ fn table_columns_stay_aligned_beside_emoji_and_cjk() {
 }
 
 #[test]
+fn inline_code_keeps_its_colour_without_a_background() {
+    let lines = render("Run `cargo test` before you push.", 80);
+    let code = lines
+        .iter()
+        .flat_map(|line| line.line.spans.iter())
+        .find(|span| span.content == "cargo test")
+        .expect("the inline code span");
+    assert_eq!(code.style.fg, Some(theme().inline_code_fg));
+    assert_eq!(code.style.bg, None, "inline code draws no background");
+}
+
+#[test]
 fn stripes_every_second_table_body_row_across_the_table() {
     let lines = render(
         "| Header | Note |\n| --- | --- |\n| first | a |\n| second | b |\n| third | c |\n| fourth | d |",
@@ -461,9 +473,9 @@ fn stripes_every_second_table_body_row_across_the_table() {
 }
 
 #[test]
-fn striped_rows_fill_every_wrapped_line_and_keep_inline_code() {
+fn striped_rows_fill_every_wrapped_line_and_show_through_inline_code() {
     let lines = render(
-        "| Value |\n| --- |\n| first |\n| a striped row with enough words to wrap `code` |",
+        "| Value |\n| --- |\n| first `plain` |\n| a striped row with enough words to wrap `code` |",
         16,
     );
     let striped: Vec<_> = lines
@@ -479,14 +491,23 @@ fn striped_rows_fill_every_wrapped_line_and_keep_inline_code() {
         striped.len() > 1,
         "the striped row wraps onto several lines"
     );
+    let mut saw_code = false;
     for line in &striped {
         for span in line.line.spans.iter().filter(|span| span.content != "│") {
-            let expected = if span.content.contains("code") {
-                theme().inline_code_bg
-            } else {
-                theme().surface
-            };
-            assert_eq!(span.style.bg, Some(expected), "{:?}", span.content);
+            assert_eq!(span.style.bg, Some(theme().surface), "{:?}", span.content);
+            if span.content.contains("code") {
+                saw_code = true;
+                assert_eq!(span.style.fg, Some(theme().inline_code_fg));
+            }
         }
     }
+    assert!(saw_code, "the striped row's inline code was found");
+    // An unstriped row gives inline code no background either.
+    let plain = lines
+        .iter()
+        .flat_map(|line| line.line.spans.iter())
+        .find(|span| span.content.contains("plain"))
+        .expect("the first row's inline code");
+    assert_eq!(plain.style.fg, Some(theme().inline_code_fg));
+    assert_eq!(plain.style.bg, None, "no background of its own");
 }

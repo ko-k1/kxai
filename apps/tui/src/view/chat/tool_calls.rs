@@ -840,12 +840,12 @@ fn path_span(path: &str) -> Span<'static> {
     )
 }
 
+/// A command in a tool call's heading, drawn as inline code is: in its
+/// colour, with no background.
 fn command_span(command: &str) -> Span<'static> {
     Span::styled(
         markdown::strip_terminal_controls(command),
-        Style::default()
-            .fg(theme().inline_code_fg)
-            .bg(theme().inline_code_bg),
+        Style::default().fg(theme().inline_code_fg),
     )
 }
 
@@ -2513,7 +2513,9 @@ mod tests {
             None,
         );
         assert!(run[0].spans.iter().any(|span| {
-            span.content.as_ref() == "cargo test" && span.style.bg == Some(theme().inline_code_bg)
+            span.content.as_ref() == "cargo test"
+                && span.style.fg == Some(theme().inline_code_fg)
+                && span.style.bg.is_none()
         }));
         assert!(run[0].spans.iter().any(|span| {
             span.content.as_ref() == "apps/tui" && span.style.fg == Some(theme().link)
