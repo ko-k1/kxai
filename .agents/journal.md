@@ -743,3 +743,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-04 | review | approve change P51, applied by hand | used: - | helped: - | misled: - | changed: P51, debug-issue
 - 2026-12-04 | task | TUI composer and slash, mention, and history lists become filled panels instead of boxes | used: plan-change, rules/clients, rules/rust, verify-change | helped: rules/clients | misled: - | changed: -
 - 2026-12-04 | curate | curation: only rules/clients flagged (misled 1x); its revision is already queued as P50, nothing else to promote or retire | used: - | helped: - | misled: - | changed: P50
+- 2026-12-04 | task | client rule keeps the muted thought rail note as its own line | used: rules/clients | helped: - | misled: - | changed: -

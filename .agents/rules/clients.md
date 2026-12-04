@@ -13,6 +13,7 @@ What each client must not import or own: [architecture](architecture.md). The ru
 ## Rendering and input
 
 - TUI: fade a thought body by mixing each RGB foreground toward `theme().muted` (`thought_style`), which keeps its hue; use `Modifier::DIM` only for palette colours. Reason: WezTerm draws DIM as a thinner font, so DIM-only thoughts read as loud as the answer.
+- TUI: leave an already-muted thought rail at its default colour. Reason: `Modifier::DIM` on it makes the rail disappear.
 - TUI: `handle_key` and every per-mode `on_key` return `true` to quit the app, not to mean the key was consumed; a sub-handler's consumed flag must map to `false`.
 - GUI: a completion or command list mirrors the TUI picker — rendered above the composer, Up/Down move a wrapping highlight, Tab completes, and Esc trims the command before it stops a turn.
 - Before folding a log or command output, decide whether its head or its tail stays visible. Reason: a settled command first kept its first rows where the user wanted the last.
