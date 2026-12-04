@@ -405,29 +405,49 @@ impl SessionStore {
         self.remap_footers_for_undo(session_id, prev_head, raw_message_count, keep)
     }
 
+    /// Recovers a legacy orphaned turn from the log, read afresh.
+    ///
+    /// Test-only: opening a session scans the messages it already read
+    /// ([`Self::recover_orphaned_turn_in`] from `open_log`).
+    #[cfg(test)]
     pub fn recover_legacy_orphaned_turn(
         &mut self,
         session_id: Uuid,
     ) -> io::Result<Option<Vec<ChatMessage>>> {
         let stored = self.load_messages_result(session_id)?;
+        self.recover_orphaned_turn_in(session_id, &stored)
+    }
+
+    /// [`Self::recover_legacy_orphaned_turn`] over `stored`, the session's
+    /// messages after its compaction head as just read.
+    pub(super) fn recover_orphaned_turn_in(
+        &mut self,
+        session_id: Uuid,
+        stored: &[StoredMessage],
+    ) -> io::Result<Option<Vec<ChatMessage>>> {
+        let turn_start = stored
+            .iter()
+            .rposition(|stored| {
+                stored.message.role == ChatRole::Assistant && stored.message.tool_calls.is_empty()
+            })
+            .map_or(0, |index| index + 1);
+        let tail = &stored[turn_start..];
+        if tail.is_empty() || tail.iter().any(|stored| stored.message.role != ChatRole::User) {
+            return Ok(None);
+        }
+        let Some(latest_start) = tail
+            .iter()
+            .rposition(|stored| stored.message.is_direct_user_request())
+        else {
+            return Ok(None);
+        };
+        // WHY cloned only here: the scan above runs on every open, and a
+        // turn to recover is rare.
         let messages = stored
             .iter()
             .map(|stored| stored.message.clone())
             .collect::<Vec<_>>();
-        let turn_start = messages
-            .iter()
-            .rposition(|message| {
-                message.role == ChatRole::Assistant && message.tool_calls.is_empty()
-            })
-            .map_or(0, |index| index + 1);
-        let tail = &messages[turn_start..];
-        if tail.is_empty() || tail.iter().any(|message| message.role != ChatRole::User) {
-            return Ok(None);
-        }
-        let Some(latest_start) = tail.iter().rposition(ChatMessage::is_direct_user_request) else {
-            return Ok(None);
-        };
-        let prepared = tail[latest_start..].to_vec();
+        let prepared = messages[turn_start + latest_start..].to_vec();
         let valid = messages[..turn_start].to_vec();
         let info = self
             .sessions

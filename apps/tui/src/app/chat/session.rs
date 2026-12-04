@@ -213,8 +213,11 @@ impl App {
         .ok()?;
         // A staged retry sidecar (interrupt/error with no durable output)
         // wins; the legacy orphan scan only runs when none is staged.
-        let (recovered_turn, recovery_error) = self.session.store.load_recoverable_turn(session_id);
-        let messages = self.session.store.load_messages(session_id);
+        let crate::session::OpenedLog {
+            messages,
+            recovered_turn,
+            recovery_error,
+        } = self.session.store.open_log(session_id);
         let footers = self.session.store.load_turn_footers(session_id);
         let token_usage = info.token_usage;
         let compact_head = info.compact_head;

@@ -192,6 +192,16 @@ fn default_retry_allowed() -> bool {
     true
 }
 
+/// What opening a session reads from its log ([`SessionStore::open_log`]).
+#[derive(Debug)]
+pub struct OpenedLog {
+    /// The messages after the compaction head, as `load_messages` gives them.
+    pub messages: Vec<StoredMessage>,
+    /// The turn to offer for retry, as `load_recoverable_turn` gives it.
+    pub recovered_turn: Option<StagedRetry>,
+    pub recovery_error: Option<String>,
+}
+
 pub struct SessionStore {
     koteli_dir: PathBuf,
     sessions_dir: PathBuf,

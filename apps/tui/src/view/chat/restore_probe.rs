@@ -127,9 +127,9 @@ fn restore_probe() {
     let startup = started.elapsed();
 
     let started = Instant::now();
-    let (staged, error) = store.load_recoverable_turn(session_id);
-    assert!(staged.is_none() && error.is_none());
-    let stored = store.load_messages(session_id);
+    let opened = store.open_log(session_id);
+    assert!(opened.recovered_turn.is_none() && opened.recovery_error.is_none());
+    let stored = opened.messages;
     let open = started.elapsed();
     assert_eq!(stored.len(), messages.len());
 
