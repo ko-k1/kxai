@@ -2137,6 +2137,10 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **TUI `/compact` stops when the session log cannot be read**: a failed read of the log counted it
+  as empty, and the compaction (or `/undo`, or turn recovery) went on anchored at message 0, which
+  a log readable again by the time the summary returned would have stored. It now stops with a
+  warning.
 - **TUI prompts keep their dates after `/undo` and compaction**: redrawing a transcript (after
   `/undo`, a compaction, or picking up a turn that ran in the daemon) stamped every prompt with the
   current time, so the first date divider read today and the rest went blank. Each prompt now keeps

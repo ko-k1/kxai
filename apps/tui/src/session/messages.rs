@@ -333,14 +333,12 @@ impl SessionStore {
         Ok(contents)
     }
 
-    pub fn raw_message_count(&self, session_id: Uuid) -> usize {
-        match self.load_all_messages_result(session_id) {
-            Ok(messages) => messages.len(),
-            Err(error) => {
-                tracing::warn!(%session_id, %error, "failed to count raw session messages");
-                0
-            }
-        }
+    /// Messages in the session's whole log, compacted ones included.
+    ///
+    /// WHY a `Result`: the count anchors a compaction or `/undo`, so an
+    /// unreadable log must stop it rather than anchor it at message 0.
+    pub fn raw_message_count(&self, session_id: Uuid) -> io::Result<usize> {
+        Ok(self.load_all_messages_result(session_id)?.len())
     }
 
     /// Drop the active history from `keep` on (`/undo`). As turn recovery
@@ -370,7 +368,7 @@ impl SessionStore {
             .find(|session| session.id == session_id)
             .map(|session| session.compact_head)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "session not found"))?;
-        let raw_message_count = self.raw_message_count(session_id);
+        let raw_message_count = self.raw_message_count(session_id)?;
         self.persist_compaction(CompactionWrite {
             session_id,
             raw_message_count,
@@ -422,7 +420,7 @@ impl SessionStore {
             .cloned()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "session not found"))?;
         let prev_head = info.compact_head;
-        let raw_message_count = self.raw_message_count(session_id);
+        let raw_message_count = self.raw_message_count(session_id)?;
         self.persist_compaction(CompactionWrite {
             session_id,
             raw_message_count,

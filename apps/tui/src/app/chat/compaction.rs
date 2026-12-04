@@ -88,7 +88,17 @@ impl App {
         let Some(session_id) = self.focused_session_id() else {
             return false;
         };
-        let raw_message_count = self.session.store.raw_message_count(session_id);
+        let raw_message_count = match self.session.store.raw_message_count(session_id) {
+            Ok(count) => count,
+            Err(error) => {
+                if let Some(chat) = self.chat_model_mut() {
+                    chat.notify_warn(format!(
+                        "Compaction stopped: reading the session failed: {error}"
+                    ));
+                }
+                return false;
+            }
+        };
         let Some((
             messages,
             split,
@@ -527,6 +537,42 @@ mod tests {
         let reopened = SessionStore::new(&root).load_messages(session_id);
         assert_eq!(reopened[0].message.content, "daemon summary");
         assert_eq!(reopened.len(), 5);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A log that cannot be counted stops `/compact` before it starts:
+    /// counted as empty, the compaction would be anchored at message 0.
+    #[tokio::test]
+    async fn an_unreadable_log_stops_compaction_instead_of_counting_zero() {
+        let root = std::env::temp_dir().join(format!("koteli-compact-{}", Uuid::now_v7()));
+        let mut app = app_with_three_turns(&root);
+        let session_id = app.session.store.current_id.unwrap();
+        let log = app
+            .session
+            .store
+            .sessions_dir()
+            .join(session_id.to_string())
+            .join("messages.jsonl");
+        let mut contents = b"not json\n".to_vec();
+        contents.extend(std::fs::read(&log).unwrap());
+        std::fs::write(&log, &contents).unwrap();
+
+        assert!(app.session.store.raw_message_count(session_id).is_err());
+        app.compact_chat_session();
+
+        assert!(app.chat.pending_compactions.is_empty(), "no compaction started");
+        let chat = app.chat_model().unwrap();
+        assert!(
+            chat.notifications
+                .iter()
+                .any(|notice| notice.text.contains("reading the session failed")),
+            "{:?}",
+            chat.notifications
+                .iter()
+                .map(|notice| &notice.text)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(std::fs::read(&log).unwrap(), contents, "the log is untouched");
         let _ = std::fs::remove_dir_all(root);
     }
 }
