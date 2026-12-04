@@ -591,6 +591,13 @@ dropped messages in a compaction archive with method `undo`.
 restored first, and only then does the turn leave the history the next
 request sends, so a refusal prints its reason and changes nothing; it says
 `Nothing to undo.` once every turn of the session is taken back.
+The TUI composer is a filled panel in the colour of a sent prompt, with no
+frame: a bar in the agent's colour runs down its left edge (muted while a turn
+runs, the border colour while another pane has focus), and the agent and model
+sit on its last row, under the draft. The slash, `@` mention, and `Ctrl+R`
+lists open right above it on the same colour, also without a frame, with the
+chosen row filled in the accent colour and a scroll bar on the right when the
+list is longer than its rows.
 The slash list matches fuzzily, as in Claude Code and OpenCode: a prefix of
 the name first, then a part of it, then its letters in order (`/ctx` finds
 `/context`), then, for three or more letters, a word of its description
