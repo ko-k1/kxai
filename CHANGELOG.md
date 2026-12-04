@@ -2137,6 +2137,9 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **The TUI says when a failed compaction's token count is not saved either**: when a summary could
+  not be stored, the tokens it spent were saved with the result thrown away, so a failed save went
+  unnoticed. It is now shown beside the compaction error, or logged when the tab was closed.
 - **TUI `/compact` stops when the session log cannot be read**: a failed read of the log counted it
   as empty, and the compaction (or `/undo`, or turn recovery) went on anchored at message 0, which
   a log readable again by the time the summary returned would have stored. It now stops with a
