@@ -2189,20 +2189,14 @@ fn tool_full_width_line(
     line
 }
 
+/// `text` in exactly `width` terminal cells: cut with an ellipsis, or padded.
+///
+/// WHY cells, not chars: a wide (CJK) character fills two cells, so a cell
+/// counted by chars pushes the next column off the pane.
 fn fit_cell(text: &str, width: usize) -> String {
-    if width == 0 {
-        return String::new();
-    }
-
-    let mut out: String = text.chars().take(width).collect();
-    if text.chars().count() > width && width > 1 {
-        out.pop();
-        out.push('…');
-    }
-    let pad = width.saturating_sub(out.chars().count());
-    if pad > 0 {
-        out.push_str(&" ".repeat(pad));
-    }
+    let mut out = markdown::ellipsize(text, width);
+    let pad = width.saturating_sub(markdown::str_display_width(&out));
+    out.extend(std::iter::repeat_n(' ', pad));
     out
 }
 
@@ -3604,5 +3598,38 @@ mod tests {
         assert!(last.segments.is_empty());
         assert!(layout.text.contains("a\nb\n"));
         assert!(layout.text.contains("f\n"));
+    }
+
+    #[test]
+    fn a_side_by_side_row_of_wide_text_keeps_both_columns_in_the_pane() {
+        for (removed, added) in [
+            ("let 名前 = \"日本語のテキストがここに長く続きます\";", "let name = 1;"),
+            ("let a = 1;", "let 名前 = \"日本語のテキストがここに長く続きます\";"),
+            ("ok ▶️▶️▶️▶️▶️▶️▶️▶️▶️▶️▶️▶️▶️▶️▶️▶️▶️▶️▶️▶️", "ok"),
+        ] {
+            let line = tool_diff_row_line(
+                ToolDiffRow::Changed {
+                    removed_line: Some(3),
+                    added_line: Some(3),
+                    removed: format!("-{removed}"),
+                    added: format!("+{added}"),
+                },
+                60,
+                2,
+                None,
+            );
+            assert_eq!(line.width(), 60, "{removed:?} / {added:?}: {line:?}");
+            let text: String = line.spans.iter().map(|span| span.content.as_ref()).collect();
+            let (left, _, _) = diff_pair_widths(60);
+            let right_gutter = text
+                .char_indices()
+                .find(|(at, _)| crate::markdown::str_display_width(&text[..*at]) >= left + 2)
+                .map(|(at, _)| &text[at..])
+                .unwrap_or_default();
+            assert!(
+                right_gutter.trim_start().starts_with('3'),
+                "the right column starts at its own gutter: {right_gutter:?}"
+            );
+        }
     }
 }

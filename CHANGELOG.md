@@ -2137,6 +2137,9 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **Side-by-side diffs with wide characters stay inside the TUI pane**: a changed line holding CJK
+  text or emoji was cut by character count, not by the cells it fills, so the row ran past the pane
+  and pushed the right column out of line. Cells are now cut and padded by display width.
 - **The TUI says when a failed compaction's token count is not saved either**: when a summary could
   not be stored, the tokens it spent were saved with the result thrown away, so a failed save went
   unnoticed. It is now shown beside the compaction error, or logged when the tab was closed.
