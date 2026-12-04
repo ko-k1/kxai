@@ -1,9 +1,9 @@
 use clap::Parser;
 
-pub mod commands;
+pub(crate) mod commands;
 pub mod error;
-pub mod gateway;
-pub mod output;
+pub(crate) mod gateway;
+pub(crate) mod output;
 
 use error::CliResult;
 use output::format::OutputFormat;

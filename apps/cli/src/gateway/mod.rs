@@ -16,7 +16,7 @@ use crate::error::CliResult;
 mod daemon;
 mod local;
 
-pub use daemon::{DaemonChatGateway, DaemonGateway, select_remote, selected_remote, turn_root};
+pub use daemon::{DaemonGateway, select_remote, selected_remote, turn_root};
 pub use local::LocalGateway;
 
 #[async_trait]

@@ -91,10 +91,6 @@ pub fn render_table(headers: &[&str], rows: &[Vec<String>]) -> String {
     output
 }
 
-pub fn print_table(headers: &[&str], rows: &[Vec<String>]) {
-    print!("{}", render_table(headers, rows));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
