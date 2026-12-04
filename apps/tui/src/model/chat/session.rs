@@ -762,7 +762,11 @@ impl ChatModel {
         };
         // The undone prompt and any later one leave; sent again, it is timed anew.
         let hash = prompt_hash(&prompt);
-        if let Some(undone) = self.prompt_times.iter().rposition(|(kept, _)| *kept == hash) {
+        if let Some(undone) = self
+            .prompt_times
+            .iter()
+            .rposition(|(kept, _)| *kept == hash)
+        {
             self.prompt_times.truncate(undone);
         }
         self.messages.truncate(prompt_index);
@@ -1110,7 +1114,11 @@ mod tests {
         assert_eq!(separators(&chat), restored, "a re-render alone keeps them");
 
         chat.apply_undo(4);
-        assert_eq!(separators(&chat), restored[..2], "undo keeps the earlier dates");
+        assert_eq!(
+            separators(&chat),
+            restored[..2],
+            "undo keeps the earlier dates"
+        );
     }
 
     #[test]

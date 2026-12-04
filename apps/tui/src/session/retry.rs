@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::StagedRetry;
-use super::{OpenedLog, SessionStore};
 use super::persistence::{Replacement, TransactionTarget, commit_transaction};
+use super::{OpenedLog, SessionStore};
 
 const PENDING_RETRY_FORMAT_VERSION: u32 = 1;
 
@@ -261,7 +261,10 @@ mod tests {
         let loaded = old.load_messages(old_id);
         let opened = new.open_log(new_id);
 
-        assert_eq!(recovered.as_ref().unwrap().messages[0].content, "orphan prompt");
+        assert_eq!(
+            recovered.as_ref().unwrap().messages[0].content,
+            "orphan prompt"
+        );
         assert_eq!(opened.recovered_turn, recovered);
         assert_eq!(opened.recovery_error, error);
         assert_eq!(contents(&opened.messages), contents(&loaded));

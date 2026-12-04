@@ -3603,8 +3603,14 @@ mod tests {
     #[test]
     fn a_side_by_side_row_of_wide_text_keeps_both_columns_in_the_pane() {
         for (removed, added) in [
-            ("let 名前 = \"日本語のテキストがここに長く続きます\";", "let name = 1;"),
-            ("let a = 1;", "let 名前 = \"日本語のテキストがここに長く続きます\";"),
+            (
+                "let 名前 = \"日本語のテキストがここに長く続きます\";",
+                "let name = 1;",
+            ),
+            (
+                "let a = 1;",
+                "let 名前 = \"日本語のテキストがここに長く続きます\";",
+            ),
             ("ok ▶️▶️▶️▶️▶️▶️▶️▶️▶️▶️▶️▶️▶️▶️▶️▶️▶️▶️▶️▶️", "ok"),
         ] {
             let line = tool_diff_row_line(
@@ -3619,7 +3625,11 @@ mod tests {
                 None,
             );
             assert_eq!(line.width(), 60, "{removed:?} / {added:?}: {line:?}");
-            let text: String = line.spans.iter().map(|span| span.content.as_ref()).collect();
+            let text: String = line
+                .spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect();
             let (left, _, _) = diff_pair_widths(60);
             let right_gutter = text
                 .char_indices()

@@ -571,7 +571,10 @@ mod tests {
         assert!(app.session.store.raw_message_count(session_id).is_err());
         app.compact_chat_session();
 
-        assert!(app.chat.pending_compactions.is_empty(), "no compaction started");
+        assert!(
+            app.chat.pending_compactions.is_empty(),
+            "no compaction started"
+        );
         let chat = app.chat_model().unwrap();
         assert!(
             chat.notifications
@@ -583,13 +586,20 @@ mod tests {
                 .map(|notice| &notice.text)
                 .collect::<Vec<_>>()
         );
-        assert_eq!(std::fs::read(&log).unwrap(), contents, "the log is untouched");
+        assert_eq!(
+            std::fs::read(&log).unwrap(),
+            contents,
+            "the log is untouched"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
     /// A compaction whose summary returned for a session that spent 40
     /// tokens before it and 2 on it.
-    fn returned(session_id: Uuid, removed: Vec<ChatMessage>) -> (PendingCompaction, CompactorOutput) {
+    fn returned(
+        session_id: Uuid,
+        removed: Vec<ChatMessage>,
+    ) -> (PendingCompaction, CompactorOutput) {
         let (_, rx) = tokio::sync::oneshot::channel();
         let pending = PendingCompaction {
             session_id,
@@ -626,7 +636,10 @@ mod tests {
         let tab_id = app.chat.workspace.as_ref().unwrap().focused_tab_id();
         let notices = |app: &App| -> Vec<String> {
             let chat = app.chat_model().unwrap();
-            chat.notifications.iter().map(|notice| notice.text.clone()).collect()
+            chat.notifications
+                .iter()
+                .map(|notice| notice.text.clone())
+                .collect()
         };
 
         // An empty cut is refused, but its tokens are still saved.
@@ -634,7 +647,10 @@ mod tests {
         let (pending, result) = returned(session_id, Vec::new());
         app.finish_chat_compaction(tab_id, pending, result);
         let reopened = SessionStore::new(&root);
-        let stored = reopened.sessions.iter().find(|session| session.id == session_id);
+        let stored = reopened
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id);
         assert_eq!(stored.unwrap().token_usage, 42);
         let shown = notices(&app);
         assert_eq!(
@@ -698,8 +714,14 @@ mod tests {
         app.finish_chat_compaction(ChatTabId::MAX, pending, result);
 
         let logs = String::from_utf8_lossy(&logged.0.lock().unwrap()).into_owned();
-        assert!(logs.contains("could not store a closed tab's compaction"), "{logs}");
-        assert!(logs.contains("could not save a closed tab's compaction usage"), "{logs}");
+        assert!(
+            logs.contains("could not store a closed tab's compaction"),
+            "{logs}"
+        );
+        assert!(
+            logs.contains("could not save a closed tab's compaction usage"),
+            "{logs}"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 }

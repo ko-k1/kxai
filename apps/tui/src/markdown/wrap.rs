@@ -94,8 +94,12 @@ mod tests {
         assert_eq!(ellipsize("👨‍👩‍👧👨‍👩‍👧", 3), "👨‍👩‍👧…");
         assert_eq!(ellipsize("ab", 1), "…");
         assert_eq!(ellipsize("ab", 0), "");
-        for (text, width) in [("漢字漢字", 5), ("a👍🏽b👍🏽c", 4), ("🇯🇵🇯🇵🇯🇵", 5)] {
-            assert!(str_display_width(&ellipsize(text, width)) <= width, "{text:?}");
+        for (text, width) in [("漢字漢字", 5), ("a👍🏽b👍🏽c", 4), ("🇯🇵🇯🇵🇯🇵", 5)]
+        {
+            assert!(
+                str_display_width(&ellipsize(text, width)) <= width,
+                "{text:?}"
+            );
         }
     }
 }

@@ -70,9 +70,7 @@ fn turn_messages(turn: usize) -> Vec<ChatMessage> {
         .map(|line| format!("src/module_{turn}.rs:{line}: pub fn handler_{turn}_{line}\n"))
         .collect();
     vec![
-        ChatMessage::user(format!(
-            "Turn {turn}: inspect module {turn} and explain it"
-        )),
+        ChatMessage::user(format!("Turn {turn}: inspect module {turn} and explain it")),
         calls,
         ChatMessage::tool(read, code_file(turn)),
         ChatMessage::tool(bash, test_output),

@@ -319,9 +319,7 @@ impl ChatModel {
         if entry.is_none() {
             search.matched = None;
         }
-        let shown = entry
-            .cloned()
-            .unwrap_or_else(|| search.saved_input.clone());
+        let shown = entry.cloned().unwrap_or_else(|| search.saved_input.clone());
         let search = self.history_search.take();
         self.clear_input();
         self.insert_str_at_cursor(&shown);
@@ -557,6 +555,9 @@ mod tests {
         // The history shrank under an open search (as a restore replaces it).
         chat.input_history.clear();
         chat.history_search_step();
-        assert_eq!(chat.input, "draft", "a match no longer there shows the draft");
+        assert_eq!(
+            chat.input, "draft",
+            "a match no longer there shows the draft"
+        );
     }
 }
