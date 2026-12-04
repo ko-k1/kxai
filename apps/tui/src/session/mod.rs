@@ -1317,7 +1317,10 @@ mod tests {
             let reopened = SessionStore::try_from_koteli_dir(&root.join(".koteli"))
                 .expect("a torn final line does not fail startup");
             let listed: Vec<Uuid> = reopened.sessions.iter().map(|info| info.id).collect();
-            assert!(listed.contains(&sid) && listed.contains(&other), "{listed:?}");
+            assert!(
+                listed.contains(&sid) && listed.contains(&other),
+                "{listed:?}"
+            );
             assert_eq!(reopened.load_messages_result(sid).unwrap().len(), 2);
             assert_eq!(
                 std::fs::read(&path).unwrap(),
@@ -1346,7 +1349,10 @@ mod tests {
         let reopened = SessionStore::try_from_koteli_dir(&root.join(".koteli"))
             .expect("one corrupt log does not fail startup");
         let listed: Vec<Uuid> = reopened.sessions.iter().map(|info| info.id).collect();
-        assert!(listed.contains(&sid) && listed.contains(&other), "{listed:?}");
+        assert!(
+            listed.contains(&sid) && listed.contains(&other),
+            "{listed:?}"
+        );
         assert_eq!(reopened.load_messages_result(other).unwrap().len(), 1);
         assert!(
             reopened.load_messages_result(sid).is_err(),
@@ -1355,10 +1361,152 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), contents, "left untouched");
     }
 
+    /// The session's log and the index as written, with clock readings and
+    /// the session's id masked so two stores compare byte for byte.
+    fn masked_files(root: &std::path::Path, session_id: Uuid) -> String {
+        let sessions = root.join(".koteli").join("session");
+        let log = sessions.join(session_id.to_string()).join("messages.jsonl");
+        let mut text = std::fs::read_to_string(log).unwrap();
+        text.push_str(&std::fs::read_to_string(sessions.join("sessions.json")).unwrap());
+        let mut text = text.replace(&session_id.to_string(), "<id>");
+        for key in ["\"timestamp\":", "\"created_at\":", "\"updated_at\":"] {
+            let mut from = 0;
+            while let Some(at) = text[from..].find(key) {
+                let start = from + at + key.len();
+                let start = start + text[start..].find('"').unwrap() + 1;
+                let end = start + text[start..].find('"').unwrap();
+                text.replace_range(start..end, "<time>");
+                from = start;
+            }
+        }
+        text
+    }
+
+    /// A turn as sync saves it: two prompts (the first names the session),
+    /// a tool call and its result, and the answer.
+    fn a_turn() -> Vec<ChatMessage> {
+        let mut call = ChatMessage::assistant("");
+        call.tool_calls.push(ToolCall {
+            id: "call-1".into(),
+            name: "read".into(),
+            args: json!({"path": "a.rs"}),
+        });
+        vec![
+            ChatMessage::user("Fix the parser"),
+            call,
+            ChatMessage::tool("call-1", "fn main() {}"),
+            ChatMessage::user("and the lexer"),
+            ChatMessage::assistant("Both fixed."),
+        ]
+    }
+
+    /// A batch writes the bytes appending its messages one by one writes,
+    /// for a session with earlier lines and for one the batch must name.
+    #[test]
+    fn a_batch_writes_what_one_by_one_appends_write() {
+        for earlier in [true, false] {
+            let (one_root, batch_root) = (test_root(), test_root());
+            let mut one = SessionStore::new(&one_root);
+            let mut batch = SessionStore::new(&batch_root);
+            let one_id = one.try_create_session_with_title("Ask", "m", "").unwrap();
+            let batch_id = batch.try_create_session_with_title("Ask", "m", "").unwrap();
+            if earlier {
+                for (store, id) in [(&mut one, one_id), (&mut batch, batch_id)] {
+                    store
+                        .append_chat_message(id, ChatMessage::user("earlier"), "Ask", "m", 0)
+                        .unwrap();
+                }
+            }
+
+            for message in a_turn() {
+                one.append_chat_message(one_id, message, "Build", "m2", 7)
+                    .unwrap();
+            }
+            let (written, error) = batch.append_chat_messages(batch_id, a_turn(), "Build", "m2", 7);
+
+            assert_eq!(written, 5);
+            assert!(error.is_none(), "{error:?}");
+            assert_eq!(
+                masked_files(&batch_root, batch_id),
+                masked_files(&one_root, one_id),
+                "earlier lines: {earlier}"
+            );
+            let info = |store: &SessionStore, id: Uuid| {
+                let session = store.sessions.iter().find(|session| session.id == id);
+                let session = session.unwrap();
+                (session.title.clone(), session.message_count)
+            };
+            let expected = match earlier {
+                true => ("earlier".to_string(), 6),
+                false => ("Fix the parser".to_string(), 5),
+            };
+            assert_eq!(info(&batch, batch_id), expected);
+            assert_eq!(info(&one, one_id), expected);
+            let _ = std::fs::remove_dir_all(one_root);
+            let _ = std::fs::remove_dir_all(batch_root);
+        }
+    }
+
+    /// A batch that stops early counts, and indexes, exactly the messages
+    /// that reached the log; one that writes nothing leaves the index alone.
+    #[test]
+    fn a_batch_cut_short_counts_only_the_messages_on_disk() {
+        let root = test_root();
+        let mut store = SessionStore::new(&root);
+        let session_id = store.try_create_session_with_title("Ask", "m", "").unwrap();
+        store
+            .append_chat_message(session_id, ChatMessage::user("earlier"), "Ask", "m", 0)
+            .unwrap();
+        let log = store.get_messages_path(session_id);
+        let index_file = root.join(".koteli").join("session").join("sessions.json");
+        let stored_count = || {
+            let index: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&index_file).unwrap()).unwrap();
+            index["sessions"][0]["message_count"].as_u64().unwrap()
+        };
+
+        // Nothing to write: no log read, no index write.
+        let before = std::fs::read(&index_file).unwrap();
+        let (written, error) = store.append_chat_messages(session_id, Vec::new(), "Build", "m2", 0);
+        assert_eq!((written, error.is_none()), (0, true));
+        assert_eq!(std::fs::read(&index_file).unwrap(), before);
+
+        // WHY an iterator: the log turns into a directory between the second
+        // and third appends, so every append from there on fails.
+        let aside = log.with_file_name("messages.jsonl.aside");
+        let messages = (0..4).map(|n| {
+            if n == 2 {
+                std::fs::rename(&log, &aside).unwrap();
+                std::fs::create_dir(&log).unwrap();
+            }
+            ChatMessage::assistant(format!("part {n}"))
+        });
+        let (written, error) = store.append_chat_messages(session_id, messages, "Build", "m2", 0);
+
+        assert_eq!(written, 2);
+        assert!(error.is_some());
+        let on_disk = std::fs::read_to_string(&aside).unwrap();
+        assert_eq!(on_disk.lines().count(), 3, "{on_disk}");
+        assert!(on_disk.ends_with("part 1\",\"trust\":\"assistant_output\",\"source\":\"assistant_response\"},\"agent\":\"Build\",\"model\":\"m2\",\"token_usage\":0}}\n"));
+        assert_eq!(store.sessions[0].message_count, 3);
+        assert_eq!(stored_count(), 3);
+
+        // The first append fails: nothing is counted or indexed.
+        let before = std::fs::read(&index_file).unwrap();
+        let (written, error) =
+            store.append_chat_messages(session_id, [ChatMessage::user("lost")], "Plan", "m3", 0);
+        assert_eq!((written, error.is_some()), (0, true));
+        assert_eq!(std::fs::read(&index_file).unwrap(), before);
+        assert_eq!(store.sessions[0].agent, "Build");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     /// A session whose log holds one canonical line, and that line.
     fn store_with_one_line(root: &std::path::Path) -> (SessionStore, Uuid, String) {
         let mut store = SessionStore::new(root);
-        let session_id = store.try_create_session_with_title("Ask", "m", "t").unwrap();
+        let session_id = store
+            .try_create_session_with_title("Ask", "m", "t")
+            .unwrap();
         let mut answer = ChatMessage::assistant("an answer");
         answer.tool_calls.push(ToolCall {
             id: "call-1".into(),
@@ -1379,15 +1527,15 @@ mod tests {
     fn each_stored_line_shape_parses_to_the_same_message() {
         let root = test_root();
         let (_, _, canonical) = store_with_one_line(&root);
-        let expected = serde_json::to_value(
-            SessionStore::parse_stored_message(&canonical).unwrap(),
-        )
-        .unwrap();
+        let expected =
+            serde_json::to_value(SessionStore::parse_stored_message(&canonical).unwrap()).unwrap();
         let document: serde_json::Value = serde_json::from_str(&canonical).unwrap();
         let stored = document["stored"].clone();
         let reordered = serde_json::to_string(&json!({"stored": stored, "version": 1})).unwrap();
-        let duplicate_key = canonical.replacen(r#"{"version":1,"#, r#"{"version":1,"version":1,"#, 1);
-        let extra_field = canonical.replacen(r#"{"version":1,"#, r#"{"version":1,"later":true,"#, 1);
+        let duplicate_key =
+            canonical.replacen(r#"{"version":1,"#, r#"{"version":1,"version":1,"#, 1);
+        let extra_field =
+            canonical.replacen(r#"{"version":1,"#, r#"{"version":1,"later":true,"#, 1);
         let bare = serde_json::to_string(&stored).unwrap();
         for (shape, line) in [
             ("canonical", canonical.as_str()),
@@ -1412,10 +1560,22 @@ mod tests {
 
         let newer = canonical.replacen(r#"{"version":1,"#, r#"{"version":2,"#, 1);
         for (shape, line, error) in [
-            ("newer version", newer.as_str(), "unsupported stored-message format version 2"),
-            ("unknown legacy role", r#"{"role":"system","content":"x"}"#, "unknown legacy chat role: system"),
+            (
+                "newer version",
+                newer.as_str(),
+                "unsupported stored-message format version 2",
+            ),
+            (
+                "unknown legacy role",
+                r#"{"role":"system","content":"x"}"#,
+                "unknown legacy chat role: system",
+            ),
             ("not json", "{not json", "key must be a string"),
-            ("versioned but malformed", r#"{"version":1,"stored":{"role":"user"}}"#, "missing field"),
+            (
+                "versioned but malformed",
+                r#"{"version":1,"stored":{"role":"user"}}"#,
+                "missing field",
+            ),
         ] {
             let error_text = SessionStore::parse_stored_message(line)
                 .map(|_| String::new())
@@ -1435,9 +1595,13 @@ mod tests {
         let document: serde_json::Value = serde_json::from_str(&canonical).unwrap();
         let reordered =
             serde_json::to_string(&json!({"stored": document["stored"], "version": 1})).unwrap();
-        let duplicate_key = canonical.replacen(r#"{"version":1,"#, r#"{"version":1,"version":1,"#, 1);
+        let duplicate_key =
+            canonical.replacen(r#"{"version":1,"#, r#"{"version":1,"version":1,"#, 1);
         let koteli_dir = root.join(".koteli");
-        let log = koteli_dir.join("session").join(session_id.to_string()).join("messages.jsonl");
+        let log = koteli_dir
+            .join("session")
+            .join(session_id.to_string())
+            .join("messages.jsonl");
         let versioned = format!("{canonical}\n{reordered}\n{duplicate_key}\n");
         std::fs::write(&log, &versioned).unwrap();
 
@@ -1450,8 +1614,17 @@ mod tests {
         let store = SessionStore::try_from_koteli_dir(&koteli_dir).unwrap();
         let migrated = std::fs::read_to_string(&log).unwrap();
         assert_eq!(migrated.lines().count(), 4);
-        assert!(migrated.lines().all(|line| line.starts_with(r#"{"version":1,"stored":"#)));
-        assert_eq!(store.load_messages_result(session_id).unwrap()[3].message.content, "old");
+        assert!(
+            migrated
+                .lines()
+                .all(|line| line.starts_with(r#"{"version":1,"stored":"#))
+        );
+        assert_eq!(
+            store.load_messages_result(session_id).unwrap()[3]
+                .message
+                .content,
+            "old"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 

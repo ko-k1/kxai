@@ -58,6 +58,10 @@ struct LegacyStoredMessage {
 }
 
 impl SessionStore {
+    /// [`Self::append_chat_messages`] for one message.
+    // WHY allowed unused: the TUI saves whole batches; tests and the session
+    // benchmarks append one message at a time.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn append_chat_message(
         &mut self,
         session_id: Uuid,
@@ -66,69 +70,91 @@ impl SessionStore {
         model: &str,
         token_usage: u64,
     ) -> io::Result<()> {
-        let title_candidate = if message.is_direct_user_request() {
-            Some(normalize_session_title(&message.content))
-        } else {
-            None
+        let (_, error) =
+            self.append_chat_messages(session_id, [message], agent, model, token_usage);
+        error.map_or(Ok(()), Err)
+    }
+
+    /// Appends `messages` in order and records them in the index, returning
+    /// how many reached the log and the error that stopped the rest.
+    ///
+    /// WHY one synced append per message: a failure then leaves exactly the
+    /// counted messages on disk, so a caller re-sends only the rest. The log
+    /// is read once to count its lines (a crash mid-append leaves at most a
+    /// torn final line, which `repair_torn_tail` handles), and the index is
+    /// written once for the batch, not once per message.
+    pub fn append_chat_messages(
+        &mut self,
+        session_id: Uuid,
+        messages: impl IntoIterator<Item = ChatMessage>,
+        agent: &str,
+        model: &str,
+        token_usage: u64,
+    ) -> (usize, Option<io::Error>) {
+        let mut messages = messages.into_iter().peekable();
+        if messages.peek().is_none() {
+            return (0, None);
+        }
+        let index = match self.session_index(session_id) {
+            Ok(index) => index,
+            Err(error) => return (0, Some(error)),
         };
-        let stored = StoredMessage {
-            timestamp: Self::now_ts(),
-            message,
-            agent: agent.to_string(),
-            model: model.to_string(),
-            token_usage,
+        let existing_count = match self.repair_torn_tail(session_id) {
+            Ok(existing) => existing
+                .split(|byte| *byte == b'\n')
+                .filter(|line| !line.trim_ascii().is_empty())
+                .count(),
+            Err(error) => return (0, Some(error)),
         };
-        let index = self.session_index(session_id)?;
+        let path = self.get_messages_path(session_id);
+        let untitled = self.sessions[index].title.is_empty();
+        let mut title = None;
+        let mut written = 0;
+        let mut failure = None;
+        for message in messages {
+            let candidate = (untitled && title.is_none() && message.is_direct_user_request())
+                .then(|| normalize_session_title(&message.content))
+                .filter(|candidate| !candidate.is_empty());
+            let stored = StoredMessage {
+                timestamp: Self::now_ts(),
+                message,
+                agent: agent.to_string(),
+                model: model.to_string(),
+                token_usage,
+            };
+            let appended = Self::serialize_stored_message(&stored).and_then(|mut line| {
+                line.push(b'\n');
+                append_synced(&path, &line)
+            });
+            if let Err(error) = appended {
+                failure = Some(error);
+                break;
+            }
+            written += 1;
+            title = title.or(candidate);
+        }
+        if written == 0 {
+            return (0, failure);
+        }
+
         let mut sessions = self.sessions.clone();
         let session = &mut sessions[index];
-        session.message_count = session.message_count.saturating_add(1);
+        session.message_count = existing_count + written;
         session.agent = agent.to_string();
         session.model = model.to_string();
         session.updated_at = Utc::now();
-        if session.title.is_empty()
-            && let Some(title) = title_candidate
-            && !title.is_empty()
-        {
+        if let Some(title) = title {
             session.title = title;
         }
-
-        session.message_count = self.append_message_lines(session_id, &[stored])?;
         let previous = std::mem::replace(&mut self.sessions, sessions);
-        // WHY: the message log is the source of truth and the line is already
-        // durable. Failing here would make the caller re-send the message and
-        // duplicate it; the in-memory index keeps the update, and the next
-        // index write (or an append's recount) heals the file on disk.
+        // WHY: the message log is the source of truth and the lines are
+        // already durable. Failing here would make the caller re-send them
+        // and duplicate them; the in-memory index keeps the update, and the
+        // next index write (or an append's recount) heals the file on disk.
         if let Err(error) = self.save_index_change(&previous) {
             tracing::warn!(%session_id, %error, "message appended but session index write failed");
         }
-        Ok(())
-    }
-
-    /// Append `messages` to the session's log in one synced write and return
-    /// the log's message count afterwards.
-    ///
-    /// WHY: appending replaces the read-validate-rewrite transaction that made
-    /// every message cost a whole-file rewrite. Only the cheap line count reads
-    /// the existing file; a crash mid-append leaves at most a torn final line,
-    /// which `repair_torn_tail` handles on the next write.
-    fn append_message_lines(
-        &self,
-        session_id: Uuid,
-        messages: &[StoredMessage],
-    ) -> io::Result<usize> {
-        let path = self.get_messages_path(session_id);
-        let existing = self.repair_torn_tail(session_id)?;
-        let existing_count = existing
-            .split(|byte| *byte == b'\n')
-            .filter(|line| !line.trim_ascii().is_empty())
-            .count();
-        let mut contents = Vec::new();
-        for stored in messages {
-            contents.extend(Self::serialize_stored_message(stored)?);
-            contents.push(b'\n');
-        }
-        append_synced(&path, &contents)?;
-        Ok(existing_count + messages.len())
+        (written, failure)
     }
 
     /// Read the session's log and make it end on a line boundary.
@@ -432,7 +458,11 @@ impl SessionStore {
             })
             .map_or(0, |index| index + 1);
         let tail = &stored[turn_start..];
-        if tail.is_empty() || tail.iter().any(|stored| stored.message.role != ChatRole::User) {
+        if tail.is_empty()
+            || tail
+                .iter()
+                .any(|stored| stored.message.role != ChatRole::User)
+        {
             return Ok(None);
         }
         let Some(latest_start) = tail

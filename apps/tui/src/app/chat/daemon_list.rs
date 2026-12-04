@@ -306,11 +306,11 @@ impl App {
             .store
             .try_create_session_with_id(id, &agent, &model, &title)
             .and_then(|_| {
-                stored.messages.into_iter().try_for_each(|message| {
+                let (_, error) =
                     self.session
                         .store
-                        .append_chat_message(id, message, &agent, &model, 0)
-                })
+                        .append_chat_messages(id, stored.messages, &agent, &model, 0);
+                error.map_or(Ok(()), Err)
             });
         if let Err(error) = created {
             self.notify_focused_chat(format!("Saving the session failed: {error}"));
