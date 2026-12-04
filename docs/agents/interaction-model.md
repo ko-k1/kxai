@@ -598,8 +598,8 @@ frame or side bar: the agent and model sit on its last row, under the draft,
 the agent's name in its colour while the composer has focus and muted
 otherwise. The slash, `@` mention, and `Ctrl+R` lists open right above it on
 the same colour, also without a frame: the chosen row sits on a soft tint of
-the accent with its name in bold (a slash command's in the accent colour),
-other names are plain text with muted descriptions, and a thin muted thumb on the right shows the position when the
+the accent with its name in bold accent (a history entry in the accent, its
+match in bold), other names are plain text with muted descriptions, and a thin muted thumb on the right shows the position when the
 list is longer than its rows.
 The slash list matches fuzzily, as in Claude Code and OpenCode: a prefix of
 the name first, then a part of it, then its letters in order (`/ctx` finds
