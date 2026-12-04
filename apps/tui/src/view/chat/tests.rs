@@ -2494,7 +2494,9 @@ fn opening_and_closing_the_slash_list_repaints_cleanly_on_both_kinds_of_terminal
         check(&frame, "list closed");
         let composer = pane_render_input_rows(&frame, height);
         assert!(
-            composer.iter().all(|row| row.starts_with('▌')),
+            composer
+                .iter()
+                .all(|row| row.starts_with("  ") && !row.contains('▌')),
             "{composer:#?}"
         );
     }

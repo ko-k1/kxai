@@ -1559,10 +1559,11 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
-- **The TUI composer and its suggestion lists are filled panels, not boxes**: the composer is drawn
-  in the colour of a sent prompt with a bar in the agent's colour and the agent and model on its last
-  row, and the slash, `@` mention, and `Ctrl+R` lists open right above it on the same colour, with
-  the chosen row filled in the accent colour. Neither copies the draft into the list any more.
+- **The TUI composer and its suggestion lists are quiet filled panels, not boxes**: the composer is
+  drawn in the colour of a sent prompt, with no side bar, and the agent and model on its last row;
+  the slash, `@` mention, and `Ctrl+R` lists open right above it on the same colour, the chosen row
+  on a soft accent tint with its name in bold, other names in plain text, and only a thin muted
+  scroll thumb. Neither copies the draft into the list any more.
 - **A new project gets a fair first try** (I-083 S6): a compile error now sends the task back with
   the compiler's error instead of ending it (a step of a split task still leaves it to its
   parent's re-plan); a change that creates the root `Cargo.toml` is linted without `-D
