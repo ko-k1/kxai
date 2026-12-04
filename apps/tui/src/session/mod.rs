@@ -1345,6 +1345,106 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), contents, "left untouched");
     }
 
+    /// A session whose log holds one canonical line, and that line.
+    fn store_with_one_line(root: &std::path::Path) -> (SessionStore, Uuid, String) {
+        let mut store = SessionStore::new(root);
+        let session_id = store.try_create_session_with_title("Ask", "m", "t").unwrap();
+        let mut answer = ChatMessage::assistant("an answer");
+        answer.tool_calls.push(ToolCall {
+            id: "call-1".into(),
+            name: "read".into(),
+            args: json!({"path": "a.rs"}),
+        });
+        store
+            .append_chat_message(session_id, answer, "Ask", "m", 3)
+            .unwrap();
+        let log = store.get_messages_path(session_id);
+        let line = std::fs::read_to_string(log).unwrap().trim_end().to_string();
+        (store, session_id, line)
+    }
+
+    /// Every line shape the log has held parses to what it always did, by
+    /// whichever path reads it.
+    #[test]
+    fn each_stored_line_shape_parses_to_the_same_message() {
+        let root = test_root();
+        let (_, _, canonical) = store_with_one_line(&root);
+        let expected = serde_json::to_value(
+            SessionStore::parse_stored_message(&canonical).unwrap(),
+        )
+        .unwrap();
+        let document: serde_json::Value = serde_json::from_str(&canonical).unwrap();
+        let stored = document["stored"].clone();
+        let reordered = serde_json::to_string(&json!({"stored": stored, "version": 1})).unwrap();
+        let duplicate_key = canonical.replacen(r#"{"version":1,"#, r#"{"version":1,"version":1,"#, 1);
+        let extra_field = canonical.replacen(r#"{"version":1,"#, r#"{"version":1,"later":true,"#, 1);
+        let bare = serde_json::to_string(&stored).unwrap();
+        for (shape, line) in [
+            ("canonical", canonical.as_str()),
+            ("reordered keys", reordered.as_str()),
+            ("duplicate key", duplicate_key.as_str()),
+            ("unknown field", extra_field.as_str()),
+            ("unversioned stored message", bare.as_str()),
+        ] {
+            let parsed = SessionStore::parse_stored_message(line)
+                .unwrap_or_else(|error| panic!("{shape}: {error}"));
+            assert_eq!(serde_json::to_value(parsed).unwrap(), expected, "{shape}");
+        }
+
+        let legacy = SessionStore::parse_stored_message(
+            r#"{"timestamp":"2024-04-24T12:02:00Z","role":"Assistant","content":"old answer","token_usage":9}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.message.role, ChatRole::Assistant);
+        assert_eq!(legacy.message.content, "old answer");
+        assert_eq!(legacy.token_usage, 9);
+        assert_eq!(legacy.timestamp.to_rfc3339(), "2024-04-24T12:02:00+00:00");
+
+        let newer = canonical.replacen(r#"{"version":1,"#, r#"{"version":2,"#, 1);
+        for (shape, line, error) in [
+            ("newer version", newer.as_str(), "unsupported stored-message format version 2"),
+            ("unknown legacy role", r#"{"role":"system","content":"x"}"#, "unknown legacy chat role: system"),
+            ("not json", "{not json", "key must be a string"),
+            ("versioned but malformed", r#"{"version":1,"stored":{"role":"user"}}"#, "missing field"),
+        ] {
+            let error_text = SessionStore::parse_stored_message(line)
+                .map(|_| String::new())
+                .unwrap_or_else(|error| error.to_string());
+            assert!(error_text.contains(error), "{shape}: {error_text:?}");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The startup check rewrites a log only when a line predates the
+    /// versioned format: versioned lines it parses another way stay as
+    /// written, and one legacy line among them migrates the file.
+    #[test]
+    fn startup_rewrites_a_log_only_for_a_legacy_line() {
+        let root = test_root();
+        let (_, session_id, canonical) = store_with_one_line(&root);
+        let document: serde_json::Value = serde_json::from_str(&canonical).unwrap();
+        let reordered =
+            serde_json::to_string(&json!({"stored": document["stored"], "version": 1})).unwrap();
+        let duplicate_key = canonical.replacen(r#"{"version":1,"#, r#"{"version":1,"version":1,"#, 1);
+        let koteli_dir = root.join(".koteli");
+        let log = koteli_dir.join("session").join(session_id.to_string()).join("messages.jsonl");
+        let versioned = format!("{canonical}\n{reordered}\n{duplicate_key}\n");
+        std::fs::write(&log, &versioned).unwrap();
+
+        let store = SessionStore::try_from_koteli_dir(&koteli_dir).unwrap();
+        assert_eq!(store.sessions.len(), 1);
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), versioned);
+
+        let legacy = r#"{"timestamp":"2024-04-24T12:02:00Z","role":"user","content":"old"}"#;
+        std::fs::write(&log, format!("{versioned}{legacy}\n")).unwrap();
+        let store = SessionStore::try_from_koteli_dir(&koteli_dir).unwrap();
+        let migrated = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(migrated.lines().count(), 4);
+        assert!(migrated.lines().all(|line| line.starts_with(r#"{"version":1,"stored":"#)));
+        assert_eq!(store.load_messages_result(session_id).unwrap()[3].message.content, "old");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn unterminated_but_valid_final_line_is_kept() {
         let root = test_root();

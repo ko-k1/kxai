@@ -242,25 +242,27 @@ impl SessionStore {
             .collect()
     }
 
-    fn parse_stored_message(line: &str) -> io::Result<StoredMessage> {
+    pub(super) fn parse_stored_message(line: &str) -> io::Result<StoredMessage> {
+        Self::parse_stored_line(line).map(|(stored, _)| stored)
+    }
+
+    /// A stored-message line, and whether it is in the versioned format.
+    fn parse_stored_line(line: &str) -> io::Result<(StoredMessage, bool)> {
+        // WHY typed first: every line written since the versioned format is
+        // one document, and parsing it straight into its type skips building
+        // a `Value` per line. A line it refuses takes the old path unchanged,
+        // so every shape parses as it always did.
+        if let Ok(document) = serde_json::from_str::<StoredMessageDocument>(line) {
+            return Self::current_version(document).map(|stored| (stored, true));
+        }
         let value: serde_json::Value = serde_json::from_str(line).map_err(io::Error::other)?;
         if value.get("version").is_some() {
-            let document: StoredMessageDocument =
-                serde_json::from_value(value).map_err(io::Error::other)?;
-            if document.version != STORED_MESSAGE_FORMAT_VERSION {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!(
-                        "unsupported stored-message format version {}",
-                        document.version
-                    ),
-                ));
-            }
-            return Ok(document.stored);
+            let document = serde_json::from_value(value).map_err(io::Error::other)?;
+            return Self::current_version(document).map(|stored| (stored, true));
         }
 
         if let Ok(stored) = serde_json::from_value::<StoredMessage>(value.clone()) {
-            return Ok(stored);
+            return Ok((stored, false));
         }
 
         let legacy: LegacyStoredMessage =
@@ -276,7 +278,7 @@ impl SessionStore {
                 ));
             }
         };
-        Ok(StoredMessage {
+        let stored = StoredMessage {
             timestamp: legacy.timestamp.unwrap_or_else(Self::now_ts),
             message: ChatMessage {
                 role,
@@ -294,7 +296,21 @@ impl SessionStore {
             agent: legacy.agent.unwrap_or_default(),
             model: legacy.model.unwrap_or_default(),
             token_usage: legacy.token_usage.unwrap_or(0),
-        })
+        };
+        Ok((stored, false))
+    }
+
+    fn current_version(document: StoredMessageDocument) -> io::Result<StoredMessage> {
+        if document.version != STORED_MESSAGE_FORMAT_VERSION {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "unsupported stored-message format version {}",
+                    document.version
+                ),
+            ));
+        }
+        Ok(document.stored)
     }
 
     fn serialize_stored_message(stored: &StoredMessage) -> io::Result<Vec<u8>> {
@@ -563,7 +579,7 @@ impl SessionStore {
             if line.trim().is_empty() {
                 continue;
             }
-            let value: serde_json::Value = serde_json::from_str(line).map_err(|error| {
+            let (_, versioned) = Self::parse_stored_line(line).map_err(|error| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!(
@@ -573,8 +589,7 @@ impl SessionStore {
                     ),
                 )
             })?;
-            needs_migration |= value.get("version").is_none();
-            Self::parse_stored_message(line)?;
+            needs_migration |= !versioned;
         }
         if !needs_migration {
             return Ok(());
