@@ -8,7 +8,6 @@ Commands:
   chat       Interactive chat with conversational agent (default)
   ask        Ask the running daemon's chat for work in one turn, for scripts
   session    List the running daemon's sessions (resume one with `chat --resume`)
-  start      Run runtime in daemon mode
   login      Log in to a model provider (stores its key or base URL), or list the ones you are in
   logout     Forget a provider's stored key and base URL
   models     List the models your providers serve, as provider/model

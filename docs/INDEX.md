@@ -178,6 +178,7 @@ Breaking-change migration contracts (consolidated guides only; remove once super
 | [Auto mode by default migration](migrations/2026-11-auto-mode-default.md) | Current | 2026-11-29 | required | 13 | migration, compatibility, config, agents, routing, behavior |
 | [State outside the repository migration](migrations/2026-11-state-outside-repository.md) | Current | 2026-11-12 | required | 11 | migration, compatibility, repository, store, cache, persisted-state |
 | [Turns outlive the TUI migration](migrations/2026-11-turns-outlive-the-tui.md) | Current | 2026-11-20 | required | 12 | migration, compatibility, tui, daemon, conversations, behavior |
+| [Removed CLI commands migration](migrations/2026-12-cli-commands.md) | Current | 2026-12-05 | required | 15 | migration, compatibility, cli |
 | [Models leave koteli.toml migration](migrations/2026-12-models-leave-koteli-toml.md) | Current | 2026-12-01 | required | 14 | migration, compatibility, config, providers, models |
 | [Session namespace migration](migrations/2026-12-session-namespace.md) | Current | 2026-11-30 | required | 12 | migration, compatibility, protocol, rpc, sessions |
 | [Phase 12 compatibility release migration](migrations/phase-12-compatibility-release.md) | Current | 2026-07-26 | required | 9 | migration, compatibility, rust-api, protocol, endpoint, config, session |

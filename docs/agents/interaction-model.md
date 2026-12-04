@@ -276,9 +276,6 @@ Interactive:
 Scripted (one turn in the running daemon's chat):
   koteli-cli ask "<prompt>" | - [--yes | --interactive] [--unattended wait|automate] [--agent <name>] [--model <provider/model>] [--root <dir>] [--timeout <secs>]
 
-Daemon Control:
-  koteli-cli start [--workers] [--repo-path] [--llm-*]
-
 System:
   koteli-cli status | koteli-cli trace <task-id> | koteli-cli log <task-id>
                                        # a task's retained events, then live ones, until it ends
@@ -358,7 +355,7 @@ agent re-delegated after a failure still counts as failed.
 
 
 JSON list/status/config/result commands emit one document; `trace`/`log`
-and `audit` emit NDJSON. Interactive `chat`/`start` reject JSON. Exits: `0` success,
+and `audit` emit NDJSON. Interactive `chat` rejects JSON. Exits: `0` success,
 `1` internal, `2` invalid input, `3` unavailable, `4` unsupported,
 `5` operation failed.
 

@@ -2130,6 +2130,9 @@ Highlights since 0.1.0:
   drives; `Agent` was never constructed. Both are removed in a later release.
 
 ### Removed
+- **`koteli-cli start`**: it ran a runtime with no listener, which no client could reach and nothing
+  gave work. For one release any old invocation says to run `kotelid` and exits 2
+  ([migration](docs/migrations/2026-12-cli-commands.md)).
 - **Breaking: the model keys of `koteli.toml` (I-082 S10)**: `llm_provider`, `llm_model`, `llm_api_key`,
   and `llm_base_url` are refused with the way to move them; log in with `koteli-cli login` or `/login`,
   pick a model with `/models` or `ask --model`, and the daemon starts on the model chosen last

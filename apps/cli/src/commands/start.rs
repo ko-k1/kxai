@@ -1,82 +1,55 @@
-use std::path::PathBuf;
-use std::time::Duration;
+//! `koteli-cli start` was removed: it ran a runtime with no listener, which
+//! no client could reach and nothing gave work. For one migration release the
+//! command still parses any old invocation and says what to do instead,
+//! exiting with the invalid-input status.
 
 use clap::Args;
-use tracing::info;
 
-use crate::commands::init::{CliConfig, initialize_runtime, join_run_and_shutdown};
 use crate::error::{CliError, CliResult};
 
+/// Any old invocation, whatever its flags.
 #[derive(Args)]
 pub struct StartCommand {
-    #[arg(long)]
-    pub workers: Option<usize>,
-
-    #[arg(long)]
-    pub repo_path: Option<PathBuf>,
-
-    #[arg(long)]
-    pub llm_provider: Option<String>,
-
-    #[arg(long, env = "KOTELI_LLM_API_KEY")]
-    pub llm_api_key: Option<String>,
-
-    #[arg(long)]
-    pub llm_model: Option<String>,
-
-    #[arg(long)]
-    pub llm_base_url: Option<String>,
-
-    #[arg(long)]
-    pub llm_temperature: Option<f64>,
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
+    args: Vec<String>,
 }
 
-pub async fn handle_start(cmd: StartCommand) -> CliResult<()> {
-    let config = CliConfig {
-        llm_provider: cmd.llm_provider,
-        llm_api_key: cmd.llm_api_key,
-        llm_model: cmd.llm_model,
-        llm_base_url: cmd.llm_base_url,
-        llm_temperature: cmd.llm_temperature,
-        repo_path: cmd.repo_path,
-        workers: cmd.workers,
-    };
+pub fn handle_start(_: StartCommand) -> CliResult<()> {
+    Err(CliError::InvalidInput(
+        "`koteli-cli start` was removed: it ran a runtime no client could reach. Run `kotelid` \
+         for the daemon every client connects to. See docs/migrations/2026-12-cli-commands.md"
+            .into(),
+    ))
+}
 
-    let runtime = initialize_runtime(config).await?;
-    let application = runtime.application();
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
 
-    info!("daemon started, waiting for ctrl-c");
-    let run_result: CliResult<()> = async {
-        let mut interval = tokio::time::interval(Duration::from_secs(30));
-        let mut count = 0u64;
-        loop {
-            tokio::select! {
-                signal = tokio::signal::ctrl_c() => {
-                    signal.map_err(CliError::internal)?;
-                    info!("received ctrl-c, shutting down daemon");
-                    break;
-                }
-                _ = interval.tick() => {
-                    count += 1;
-                    let status = application.status().await.map_err(CliError::internal)?;
-                    info!(
-                        "[heartbeat #{count}] running={} queued={} total_events={}",
-                        status.running_tasks,
-                        status.queued_tasks,
-                        status.total_events
-                    );
-                }
-            }
-        }
-        Ok(())
+    use super::*;
+
+    #[derive(Parser)]
+    struct Start {
+        #[command(flatten)]
+        command: StartCommand,
     }
-    .await;
 
-    join_run_and_shutdown(
-        run_result,
-        runtime.shutdown().await.map_err(CliError::internal),
-    )
-    .map(|()| {
-        info!("runtime shut down cleanly");
-    })
+    #[test]
+    fn starting_is_refused_with_guidance_whatever_the_flags() {
+        let old = [
+            "start",
+            "--workers",
+            "2",
+            "--llm-api-key",
+            "k",
+            "--repo-path",
+            ".",
+        ];
+        let command = Start::try_parse_from(old).unwrap().command;
+
+        let error = handle_start(command).unwrap_err();
+
+        assert!(matches!(error, CliError::InvalidInput(_)));
+        assert!(error.to_string().contains("kotelid"), "{error}");
+    }
 }
