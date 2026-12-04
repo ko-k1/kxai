@@ -5,12 +5,11 @@ use koteli_application::daemon::{
     ChatSessionError, DaemonApplication, DaemonApplicationError, DaemonRuntime,
 };
 use koteli_core::chat::ChatBackend;
-use koteli_protocol::{DaemonStatusResult, TaskSummary};
-use koteli_shared::id::TaskId;
+use koteli_protocol::DaemonStatusResult;
 
 use crate::error::{CliError, CliResult};
 
-use super::{ChatAgentGateway, ChatGateway, StatusGateway, TaskGateway};
+use super::{ChatAgentGateway, ChatGateway, StatusGateway};
 
 /// In-process implementation backed by the same application services as
 /// `kotelid`; it owns runtime shutdown as part of the adapter lifecycle.
@@ -35,52 +34,6 @@ impl LocalGateway {
             .shutdown()
             .await
             .map_err(CliError::internal)
-    }
-}
-
-#[async_trait]
-impl TaskGateway for LocalGateway {
-    async fn list_tasks(&mut self) -> CliResult<Vec<TaskSummary>> {
-        self.application
-            .tasks()
-            .list_tasks()
-            .await
-            .map_err(map_application_error)
-    }
-
-    async fn get_task(&mut self, task_id: &TaskId) -> CliResult<TaskSummary> {
-        self.application
-            .tasks()
-            .get_task(*task_id)
-            .await
-            .map_err(map_application_error)
-    }
-
-    async fn cancel_task(&mut self, task_id: &TaskId) -> CliResult<()> {
-        self.application
-            .tasks()
-            .cancel_task(*task_id)
-            .await
-            .map_err(map_application_error)
-    }
-
-    async fn retry_task(&mut self, task_id: &TaskId, fresh: bool) -> CliResult<super::Retry> {
-        self.application
-            .tasks()
-            .retry_task_with(*task_id, fresh)
-            .await
-            .map(|retried| super::Retry {
-                new_task_id: retried.task_id,
-                resume: retried.resume,
-            })
-            .map_err(map_application_error)
-    }
-
-    async fn approve_task(&mut self, task_id: &TaskId, deny: bool) -> CliResult<bool> {
-        self.application
-            .chat()
-            .answer_task_approval(*task_id, deny)
-            .map_err(map_application_error)
     }
 }
 
