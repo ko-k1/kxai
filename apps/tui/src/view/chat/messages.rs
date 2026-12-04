@@ -316,7 +316,7 @@ pub(super) fn render_thought_heading(
         Span::raw(" "),
     ];
     match live {
-        Some(live) => heading.extend(super::overlays::thinking_wave_spans(
+        Some(live) => heading.extend(super::shimmer::thinking_wave_spans(
             "Thinking", live.phase, 0, 8,
         )),
         None => heading.push(Span::styled(

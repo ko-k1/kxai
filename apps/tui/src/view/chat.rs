@@ -7,6 +7,7 @@ mod search;
 mod selection;
 mod separators;
 mod shell_surface;
+mod shimmer;
 mod sidebar;
 mod tab_bar;
 mod tool_calls;
