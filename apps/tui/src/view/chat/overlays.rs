@@ -15,7 +15,7 @@ use crate::theme::*;
 use super::shimmer::thinking_wave_spans;
 use super::{truncate_to_width, wrap_line_raw};
 
-/// Columns before the composer's text: its bar and one space.
+/// Columns of padding before the composer's text.
 const COMPOSER_TEXT_INDENT: u16 = 2;
 const SLASH_COMMAND_VISIBLE_ROWS: usize = 11;
 /// The widest the slash list's command column grows.
@@ -1353,17 +1353,10 @@ pub(super) fn render_slash_pane(
         .take(visible)
         .map(|(i, cmd)| {
             let chosen = i == sel;
-            let (name_style, rest_style) = match chosen {
-                true => (
-                    chosen_row_style().add_modifier(Modifier::BOLD),
-                    chosen_row_style(),
-                ),
-                false => (
-                    Style::default()
-                        .fg(theme().accent)
-                        .add_modifier(Modifier::BOLD),
-                    Style::default().fg(theme().muted),
-                ),
+            let name_style = suggestion_name_style(chosen);
+            let rest_style = match chosen {
+                true => chosen_row_style(),
+                false => Style::default().fg(theme().muted),
             };
             let args = match cmd.args.is_empty() {
                 true => String::new(),
@@ -1405,21 +1398,18 @@ fn scroll_thumb(total: usize, start: usize, visible: usize) -> std::ops::Range<u
     position..position + height
 }
 
-/// A scroll bar in the last column of a suggestion list's first `visible`
-/// rows: the thumb in the accent, the track in the border colour.
+/// A thin, muted scroll thumb in the last column of a suggestion list's
+/// first `visible` rows. WHY no track: a column of solid blocks down the
+/// edge drew the eye more than the list did.
 fn paint_scroll_thumb(f: &mut Frame, area: Rect, thumb: std::ops::Range<usize>, visible: usize) {
     let Some(x) = area.right().checked_sub(1) else {
         return;
     };
     let buffer = f.buffer_mut();
-    for row in 0..visible.min(area.height as usize) {
-        let color = match thumb.contains(&row) {
-            true => theme().accent,
-            false => theme().border,
-        };
+    for row in thumb.filter(|row| *row < visible.min(area.height as usize)) {
         buffer[(x, area.y + row as u16)]
-            .set_symbol("█")
-            .set_fg(color);
+            .set_symbol("▐")
+            .set_fg(theme().muted);
     }
 }
 
@@ -1429,14 +1419,34 @@ fn panel_style() -> Style {
     Style::default().fg(theme().text).bg(theme().user_bg)
 }
 
-/// A chosen suggestion: filled with the accent, its text in the screen's
-/// background colour so it reads on the fill.
+/// How far a chosen suggestion's background leans from the panel toward the
+/// accent. WHY so little: a solid accent fill glared; this is enough to find
+/// the row, and text stays readable on it in every built-in theme.
+const CHOSEN_TINT_PERCENT: u32 = 15;
+
+/// A chosen suggestion: the panel tinted toward the accent, its text in the
+/// text colour.
 fn chosen_row_style() -> Style {
-    let text = match theme().background {
-        Color::Reset => Color::Black,
-        background => background,
+    let tint = match (theme().user_bg, theme().accent) {
+        (panel @ Color::Rgb(..), accent @ Color::Rgb(..)) => {
+            mix_colors(panel, accent, CHOSEN_TINT_PERCENT)
+        }
+        // WHY: a palette theme cannot mix; its selection colour is the
+        // softest fill it has.
+        _ => theme().selected,
     };
-    Style::default().fg(text).bg(theme().accent)
+    Style::default().fg(theme().text).bg(tint)
+}
+
+/// A suggestion's name: bold on the chosen row's tint, else plain text.
+/// WHY not the accent: on a tinted row it reads poorly in low-contrast
+/// themes (solarized-dark's accent is 3.35:1 even on the bare panel), so the
+/// tint carries the accent and the weight marks the choice.
+fn suggestion_name_style(chosen: bool) -> Style {
+    match chosen {
+        true => chosen_row_style().add_modifier(Modifier::BOLD),
+        false => Style::default().fg(theme().text),
+    }
 }
 
 /// Paint `rows` as a borderless list on the panel colour, ending on the row
@@ -1591,17 +1601,10 @@ pub(super) fn render_mention_pane(
         .filter_map(|index| {
             let candidate = chat.mention_candidate_at(index)?;
             let chosen = index == selected;
-            let (name_style, detail_style) = match chosen {
-                true => (
-                    chosen_row_style().add_modifier(Modifier::BOLD),
-                    chosen_row_style(),
-                ),
-                false => (
-                    Style::default()
-                        .fg(theme().accent)
-                        .add_modifier(Modifier::BOLD),
-                    Style::default().fg(theme().muted),
-                ),
+            let name_style = suggestion_name_style(chosen);
+            let detail_style = match chosen {
+                true => chosen_row_style(),
+                false => Style::default().fg(theme().muted),
             };
             let detail = if candidate.description.is_empty() {
                 candidate.kind.label()
@@ -1666,20 +1669,8 @@ pub(super) fn render_input_with_focus(
         return;
     }
     let agent_color = chat.current_agent.color();
-    let bar_color = if !focused {
-        theme().border
-    } else if chat.agent_busy {
-        theme().muted
-    } else {
-        agent_color
-    };
     let panel = panel_style();
     f.render_widget(Block::default().style(panel), area);
-    for y in area.top()..area.bottom() {
-        f.buffer_mut()[(area.x, y)]
-            .set_symbol("▌")
-            .set_fg(bar_color);
-    }
 
     // WHY the old title's place: with no frame, the agent and model move to
     // the panel's last row, under the draft.
@@ -1699,6 +1690,7 @@ pub(super) fn render_input_with_focus(
             label_style,
         ))
     } else {
+        // WHY: the name is the composer's only mark of focus.
         let name_color = if !focused || chat.agent_busy {
             theme().muted
         } else {
@@ -2149,7 +2141,7 @@ mod tests {
     }
 
     #[test]
-    fn the_composer_is_a_filled_panel_with_an_agent_bar_and_its_model_below() {
+    fn the_composer_is_a_filled_panel_with_its_agent_and_model_below() {
         for width in [80, 140] {
             let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
             chat.model_name = "mock-model".into();
@@ -2160,30 +2152,81 @@ mod tests {
             for y in area.top()..area.bottom() {
                 for x in 0..width {
                     assert_eq!(buffer[(x, y)].bg, theme().user_bg, "({x}, {y}) at {width}");
+                    assert_ne!(buffer[(x, y)].symbol(), "▌", "no side bar at ({x}, {y})");
                 }
-                assert_eq!(buffer[(0, y)].symbol(), "▌", "bar on row {y} at {width}");
-                assert_eq!(buffer[(0, y)].fg, chat.current_agent.color());
             }
             assert!(
-                row_text(&buffer, 21).trim_end() == "▌",
+                row_text(&buffer, 21).trim().is_empty(),
                 "a padding row first"
             );
             assert!(
-                row_text(&buffer, 22).starts_with("▌ hello"),
+                row_text(&buffer, 22).starts_with("  hello"),
                 "{}",
                 row_text(&buffer, 22)
             );
             let meta = row_text(&buffer, 23);
+            let agent = chat.current_agent.name();
             assert!(
-                meta.starts_with(&format!("▌ {}", chat.current_agent.name()))
-                    && meta.contains("mock-model"),
+                meta.starts_with(&format!("  {agent}")) && meta.contains("mock-model"),
                 "{meta}"
             );
             assert_eq!((cursor.x, cursor.y), (7, 22), "after the draft at {width}");
-
+            // WHY: with no bar, the agent's name carries the focus.
+            assert_eq!(buffer[(2, 23)].fg, chat.current_agent.color());
             let (buffer, _) = draw_composer(&chat, width, area, false);
-            assert_eq!(buffer[(0, 22)].fg, theme().border, "an unfocused bar");
+            assert_eq!(buffer[(2, 23)].fg, theme().muted, "an unfocused composer");
         }
+    }
+
+    /// WCAG relative luminance of an RGB colour.
+    fn luminance(color: Color) -> f64 {
+        let Color::Rgb(r, g, b) = color else {
+            panic!("{color:?} is not RGB");
+        };
+        let channel = |value: u8| {
+            let value = f64::from(value) / 255.0;
+            if value <= 0.03928 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+    }
+
+    /// WCAG contrast ratio: 1 for the same colour, 21 for black on white.
+    fn contrast(a: Color, b: Color) -> f64 {
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// The user found the solid accent fill glaring: in every built-in RGB
+    /// theme the chosen row stays a soft tint of the panel, yet shows, and
+    /// its name still reads on it.
+    #[test]
+    fn a_chosen_suggestion_is_a_soft_tint_in_every_theme() {
+        let original = (active_theme_name(), theme());
+        for name in builtin_theme_names() {
+            set_theme_preview(name, preview_theme(name).unwrap());
+            let (panel, accent) = (theme().user_bg, theme().accent);
+            let tint = chosen_row_style().bg.unwrap();
+            if ![panel, accent, tint]
+                .iter()
+                .all(|color| matches!(color, Color::Rgb(..)))
+            {
+                continue;
+            }
+            assert_ne!(tint, panel, "{name}: the chosen row shows");
+            let soft = contrast(tint, panel);
+            assert!(
+                soft <= 1.5,
+                "{name}: {tint:?} on {panel:?} glares ({soft:.2})"
+            );
+            let chosen_name = suggestion_name_style(true).fg.unwrap();
+            let reads = contrast(chosen_name, tint);
+            assert!(reads >= 3.0, "{name}: the chosen name reads ({reads:.2})");
+        }
+        set_theme_preview(&original.0, original.1);
     }
 
     #[test]
@@ -2202,12 +2245,9 @@ mod tests {
             assert_no_box_glyphs(&buffer, Rect::new(0, 0, width, 24));
             let top = 21 - shown;
             assert!(row_text(&buffer, top - 1).trim().is_empty(), "{text}");
+            let tint = chosen_row_style().bg.unwrap();
             for y in top..21 {
-                let fill = if y == top {
-                    theme().accent
-                } else {
-                    theme().user_bg
-                };
+                let fill = if y == top { tint } else { theme().user_bg };
                 for x in 0..width {
                     assert_eq!(buffer[(x, y)].bg, fill, "({x}, {y}) at {width}: {text}");
                 }
@@ -2216,14 +2256,18 @@ mod tests {
                 let row = row_text(&buffer, top + offset as u16);
                 assert!(row[2..].starts_with(command.name), "{row}");
             }
-            assert_ne!(
-                buffer[(2, top)].fg,
-                theme().accent,
-                "the chosen name reads on its fill"
-            );
+            assert_eq!(buffer[(2, top)].fg, theme().text, "the chosen name");
             assert!(buffer[(2, top)].modifier.contains(Modifier::BOLD));
+            assert_eq!(buffer[(2, top + 1)].fg, theme().text, "another name");
+            assert!(!buffer[(2, top + 1)].modifier.contains(Modifier::BOLD));
+            // A thin thumb, with no track down the edge.
+            let edge: Vec<&str> = (top..21).map(|y| buffer[(width - 1, y)].symbol()).collect();
+            assert!(!edge.contains(&"█"), "{edge:?}");
+            let thumb = edge.iter().filter(|symbol| **symbol == "▐").count();
+            assert!(thumb > 0 && thumb < shown as usize, "{edge:?}");
+            assert_eq!(buffer[(width - 1, top)].fg, theme().muted, "{edge:?}");
             assert!(
-                row_text(&buffer, 22).starts_with("▌ /"),
+                row_text(&buffer, 22).starts_with("  /"),
                 "the composer stays: {text}"
             );
             assert_eq!((cursor.x, cursor.y), (3, 22), "in the composer: {text}");
@@ -2241,7 +2285,12 @@ mod tests {
             .collect();
         let text = rows.join("\n");
         for row in &rows {
-            assert!(row.ends_with(" █"), "a gap before the scroll bar: {text}");
+            let before_edge = row.chars().rev().nth(1);
+            assert_eq!(
+                before_edge,
+                Some(' '),
+                "a gap before the scroll bar: {text}"
+            );
         }
         assert!(text.contains('…'), "a cut description says so: {text}");
         let agent = rows.iter().find(|row| row.contains("/agent")).expect(&text);
@@ -2265,13 +2314,13 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         let chosen = (0..4)
-            .find(|&y| buffer[(40, y)].bg == theme().accent)
+            .find(|&y| buffer[(40, y)].bg == chosen_row_style().bg.unwrap())
             .expect(&text);
         assert!(
             row_text(&buffer, chosen)[2..].starts_with(display[6].name),
             "{text}"
         );
-        assert!(row_text(&buffer, 5).starts_with("▌ /"), "{text}");
+        assert!(row_text(&buffer, 5).starts_with("  /"), "{text}");
 
         chat.insert_str_at_cursor("zzz");
         let (buffer, _) = draw_composer(&chat, 80, Rect::new(0, 21, 80, 3), true);
@@ -2505,8 +2554,13 @@ mod tests {
         let chosen = rows[test][..chosen].chars().count() as u16;
         assert_eq!(
             buffer[(chosen + 6, test as u16)].bg,
-            theme().accent,
-            "the chosen match is filled with the accent: {text}"
+            chosen_row_style().bg.unwrap(),
+            "the chosen match is tinted: {text}"
+        );
+        assert_eq!(
+            buffer[(chosen, test as u16)].fg,
+            theme().text,
+            "the chosen match reads in the text colour: {text}"
         );
         assert_eq!(
             buffer[(39, build as u16)].bg,
