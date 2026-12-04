@@ -1,3 +1,7 @@
+mod diff;
+mod heading;
+mod output;
+
 use ratatui::{
     style::Style,
     text::{Line, Span},
@@ -9,10 +13,6 @@ use crate::model::chat::ToolActionState;
 use crate::theme::*;
 
 use super::messages::render_labeled_plain_entry;
-
-mod diff;
-mod heading;
-mod output;
 
 use self::diff::build_file_mutation_body;
 use self::heading::{render_tool_heading, semantic_tool_heading};
