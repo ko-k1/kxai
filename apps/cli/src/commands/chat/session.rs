@@ -305,7 +305,7 @@ async fn stream_turn<W: std::io::Write>(
     view: &mut ChatView<W>,
 ) -> CliResult<TurnOutcome> {
     let (tx, mut rx) = mpsc::channel(DELTA_CHANNEL_CAPACITY);
-    let attach = gateway.attach_session(session_id, cursor, tx);
+    let attach = gateway.attach(session_id, cursor, &[], tx);
     let render = render_deltas(gateway, session_id, &mut rx, input, view);
 
     let (attached, rendered) = tokio::join!(attach, render);
@@ -524,10 +524,11 @@ mod tests {
             })
         }
 
-        async fn attach_session(
+        async fn attach(
             &self,
             _session_id: &str,
             _cursor: u64,
+            _events: &[&str],
             _deltas: mpsc::Sender<ChatSessionDelta>,
         ) -> CliResult<()> {
             Ok(())

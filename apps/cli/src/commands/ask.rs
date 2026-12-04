@@ -347,8 +347,7 @@ pub(crate) async fn run_ask_answering(
     } else {
         &[]
     };
-    let attach =
-        gateway.attach_session_with_events(&started.session_id, started.next_cursor, events, tx);
+    let attach = gateway.attach(&started.session_id, started.next_cursor, events, tx);
     let render = render_turn(
         gateway,
         &started.session_id,
@@ -706,10 +705,11 @@ mod tests {
             })
         }
 
-        async fn attach_session(
+        async fn attach(
             &self,
             session_id: &str,
             _cursor: u64,
+            _events: &[&str],
             deltas: mpsc::Sender<ChatSessionDelta>,
         ) -> CliResult<()> {
             for (cursor, event) in self.events.iter().cloned().enumerate() {

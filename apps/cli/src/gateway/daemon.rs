@@ -123,31 +123,21 @@ impl ChatAgentGateway for DaemonChatGateway {
             .map_err(map_request_error)
     }
 
-    async fn attach_session(
-        &self,
-        session_id: &str,
-        cursor: u64,
-        deltas: tokio::sync::mpsc::Sender<ChatSessionDelta>,
-    ) -> CliResult<()> {
-        let stream = DaemonClient::connect_endpoint(self.endpoint.clone())
-            .await
-            .map_err(|error| map_stream_connection_error(&self.endpoint, error))?;
-        stream
-            .chat_session_attach_sequenced(session_id, cursor, deltas)
-            .await
-            .map(|_| ())
-            .map_err(map_request_error)
-    }
-
-    async fn attach_session_with_events(
+    async fn attach(
         &self,
         session_id: &str,
         cursor: u64,
         events: &[&str],
         deltas: tokio::sync::mpsc::Sender<ChatSessionDelta>,
     ) -> CliResult<()> {
-        super::ConversationGateway::attach_with_events(self, session_id, cursor, events, deltas)
+        let stream = DaemonClient::connect_endpoint(self.endpoint.clone())
             .await
+            .map_err(|error| map_stream_connection_error(&self.endpoint, error))?;
+        stream
+            .chat_session_attach_with_events(session_id, cursor, events, deltas)
+            .await
+            .map(|_| ())
+            .map_err(map_request_error)
     }
 
     async fn confirm_agent_tool(
@@ -244,23 +234,6 @@ impl super::ConversationGateway for DaemonChatGateway {
             }) => Ok(None),
             Err(error) => Err(map_request_error(error)),
         }
-    }
-
-    async fn attach_with_events(
-        &self,
-        session_id: &str,
-        cursor: u64,
-        events: &[&str],
-        deltas: tokio::sync::mpsc::Sender<ChatSessionDelta>,
-    ) -> CliResult<()> {
-        let stream = DaemonClient::connect_endpoint(self.endpoint.clone())
-            .await
-            .map_err(|error| map_stream_connection_error(&self.endpoint, error))?;
-        stream
-            .chat_session_attach_with_events(session_id, cursor, events, deltas)
-            .await
-            .map(|_| ())
-            .map_err(map_request_error)
     }
 }
 

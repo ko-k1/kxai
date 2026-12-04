@@ -71,10 +71,13 @@ impl ChatAgentGateway for LocalGateway {
             .map_err(map_chat_session_error)
     }
 
-    async fn attach_session(
+    /// WHY `events` unused: the in-process turn's stream has no other
+    /// client, so it sends none of the shared events.
+    async fn attach(
         &self,
         session_id: &str,
         cursor: u64,
+        _events: &[&str],
         deltas: tokio::sync::mpsc::Sender<koteli_protocol::ChatSessionDelta>,
     ) -> CliResult<()> {
         self.application

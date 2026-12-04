@@ -164,7 +164,7 @@ async fn follow<W: std::io::Write>(
     send_to: SendTo<'_>,
 ) -> bool {
     let (tx, mut rx) = mpsc::channel(super::session::DELTA_CHANNEL_CAPACITY);
-    let attach = gateway.attach_with_events(
+    let attach = gateway.attach(
         session_id,
         cursor,
         &[EVENT_USER_MESSAGE, EVENT_PROMPT_RESOLVED, EVENT_PROMPT],
@@ -461,8 +461,17 @@ mod tests {
                 oldest_cursor: 0,
             }))
         }
+    }
 
-        async fn attach_with_events(
+    #[async_trait]
+    impl ChatAgentGateway for FakeDaemon {
+        async fn start_agent_turn(
+            &self,
+            _: ChatAgentStartParams,
+        ) -> CliResult<ChatSessionStartResult> {
+            unreachable!("a resumed chat never imports its history")
+        }
+        async fn attach(
             &self,
             session_id: &str,
             cursor: u64,
@@ -488,24 +497,6 @@ mod tests {
                 .send(delta(session_id, 1, ChatAgentEvent::Done))
                 .await;
             Ok(())
-        }
-    }
-
-    #[async_trait]
-    impl ChatAgentGateway for FakeDaemon {
-        async fn start_agent_turn(
-            &self,
-            _: ChatAgentStartParams,
-        ) -> CliResult<ChatSessionStartResult> {
-            unreachable!("a resumed chat never imports its history")
-        }
-        async fn attach_session(
-            &self,
-            _: &str,
-            _: u64,
-            _: mpsc::Sender<ChatSessionDelta>,
-        ) -> CliResult<()> {
-            unreachable!("a resumed chat attaches asking for the shared events")
         }
         async fn confirm_agent_tool(
             &self,
