@@ -150,7 +150,36 @@ fn self_contained_chat_bootstraps_and_exits_cleanly_on_eof() {
         .unwrap();
 
     assert!(output.status.success());
-    assert!(normalized(&output.stdout).contains("koteli chat"));
+    // Piped, the banner is its status rows alone, without styling, and
+    // input is read as `> ` lines.
+    let stdout = normalized(&output.stdout);
+    let lines: Vec<&str> = stdout.lines().collect();
+    let banner = lines
+        .iter()
+        .position(|line| line.starts_with("koteli cli v"))
+        .unwrap_or_else(|| panic!("no banner row in {stdout:?}"));
+    assert_eq!(
+        lines[banner],
+        format!("koteli cli v{}", env!("CARGO_PKG_VERSION"))
+    );
+    assert!(
+        lines[banner + 1].starts_with("provider mock · model "),
+        "{stdout:?}"
+    );
+    assert!(lines[banner + 2].starts_with("agent "), "{stdout:?}");
+    assert!(lines[banner + 2].ends_with("workspace"), "{stdout:?}");
+    assert!(
+        lines[banner..=banner + 2]
+            .iter()
+            .all(|line| !line.contains('\x1b')),
+        "{stdout:?}"
+    );
+    assert!(
+        lines[banner + 3..]
+            .iter()
+            .any(|line| line.starts_with("> ")),
+        "{stdout:?}"
+    );
 }
 
 #[test]

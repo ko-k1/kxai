@@ -1,21 +1,14 @@
+//! How each chat event reaches the terminal.
+//!
+//! WHY: the REPL loop owns input/turn scheduling while this module owns
+//! per-event terminal rendering; retry delays and confirmation prompts change
+//! for UX reasons, turn scheduling changes for protocol reasons.
+
 use koteli_protocol::{ChatAgentEvent, ChatConfirmationAction, PromptKind};
 use koteli_shared::context::truncate_chars;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt};
 
 use crate::error::{CliError, CliResult};
-
-/// WHY: the REPL loop owns input/turn scheduling while this module owns
-/// per-event terminal rendering; retry delays and confirmation prompts change
-/// for UX reasons, turn scheduling changes for protocol reasons.
-pub(super) fn render_banner(provider_name: &str) {
-    println!("╭─ koteli chat ─────────────────────────────────╮");
-    println!("│  /exit to quit   Ctrl+C to interrupt         │");
-    println!(
-        "│  provider: {}                                ",
-        provider_name
-    );
-    println!("╰──────────────────────────────────────────────╯");
-}
 
 /// A decision the daemon is still holding open, addressed by `confirmation_id`.
 ///
