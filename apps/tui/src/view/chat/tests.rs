@@ -2512,3 +2512,37 @@ fn pane_render_input_rows(frame: &ratatui::buffer::Buffer, height: u16) -> Vec<S
         })
         .collect()
 }
+
+#[test]
+fn the_pane_records_its_scrollbar_thumb_where_it_draws_it() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    let mut chat = chat();
+    chat.notifications.clear();
+    chat.entries.push(ChatEntry {
+        kind: ChatEntryKind::AssistantToken,
+        text: (0..60)
+            .map(|item| format!("- item {item}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        action: None,
+    });
+    let area = Rect::new(0, 0, 60, 24);
+    let mut pane_render = ChatPaneRenderState::default();
+    let mut terminal = Terminal::new(TestBackend::new(60, 24)).unwrap();
+    for scrolled in [false, true] {
+        if scrolled {
+            chat.auto_scroll = false;
+            chat.scroll = chat.max_scroll / 3;
+        }
+        let frame = draw_pane(&mut terminal, &mut chat, &mut pane_render, area);
+        let track = pane_render.scrollbar_area;
+        let rows: Vec<u16> = (track.top()..track.bottom())
+            .filter(|&y| frame[(track.x, y)].fg == theme().accent)
+            .collect();
+        assert!(!rows.is_empty(), "scrolled {scrolled}: a thumb is drawn");
+        let drawn = Rect::new(track.x, rows[0], 1, rows.len() as u16);
+        assert_eq!(pane_render.scrollbar_thumb, drawn, "scrolled {scrolled}");
+    }
+}

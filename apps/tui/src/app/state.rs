@@ -367,9 +367,13 @@ pub struct ChatPaneRenderState {
     pub agent_picker_area: Rect,
     pub session_picker_area: Rect,
     pub scrollbar_area: Rect,
-    /// A left press landed on the scrollbar and is still held: the drag
-    /// follows the pointer's row wherever its column goes.
-    pub scrollbar_dragging: bool,
+    /// Where the scrollbar's thumb was last drawn, inside `scrollbar_area`;
+    /// empty while there is nothing to scroll.
+    pub scrollbar_thumb: Rect,
+    /// A left press landed on the scrollbar and is still held: the row of
+    /// the thumb it holds, kept under the pointer while the drag follows the
+    /// pointer's row wherever its column goes.
+    pub scrollbar_grab: Option<u16>,
     pub detail_toggle_areas: Vec<DetailToggleHitArea>,
     pub pending_detail_viewport_adjustment: Option<usize>,
     /// WHY: When the most recent user message is scrolled fully out of view,
@@ -525,7 +529,8 @@ impl Default for ChatPaneRenderState {
             agent_picker_area: Rect::default(),
             session_picker_area: Rect::default(),
             scrollbar_area: Rect::default(),
-            scrollbar_dragging: false,
+            scrollbar_thumb: Rect::default(),
+            scrollbar_grab: None,
             detail_toggle_areas: Vec::new(),
             pending_detail_viewport_adjustment: None,
             sticky_user_msg_area: None,

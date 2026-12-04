@@ -2679,11 +2679,12 @@ mod tests {
                 .unwrap();
             second.chat.max_scroll = 100;
         }
-        app.render
-            .chat_panes
-            .entry(second_id)
-            .or_default()
-            .scrollbar_area = Rect::new(79, 1, 1, 20);
+        {
+            let render = app.render.chat_panes.entry(second_id).or_default();
+            render.scrollbar_area = Rect::new(79, 1, 1, 20);
+            // As drawn at the top: four rows, so the thumb travels sixteen.
+            render.scrollbar_thumb = Rect::new(79, 1, 1, 4);
+        }
 
         on_mouse(
             &mut app,
@@ -2708,8 +2709,10 @@ mod tests {
                 modifiers: KeyModifiers::NONE,
             },
         );
+        // A press on the track centres the thumb on the pointer: its top
+        // lands two rows above row 11, at 8 of 16, which is 50 of 100.
         let second = app.chat_workspace().unwrap().tab(second_id).unwrap();
-        assert_eq!(second.chat.scroll, 52);
+        assert_eq!(second.chat.scroll, 50);
         assert!(!second.chat.auto_scroll);
 
         on_mouse(
@@ -2725,8 +2728,9 @@ mod tests {
         assert_eq!(second.chat.scroll, 100);
         assert!(second.chat.auto_scroll);
 
-        // A drag that starts on the track keeps scrolling off its column,
-        // clamped to the track's ends, until release.
+        // A press on the thumb holds it where it lands and moves nothing;
+        // the drag keeps that row under the pointer off the column, clamped
+        // to the track's ends, until release.
         fn mouse(app: &mut App, kind: MouseEventKind, column: u16, row: u16) {
             on_mouse(
                 app,
@@ -2738,10 +2742,23 @@ mod tests {
                 },
             );
         }
-        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 79, 1);
-        mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 50, 11);
+        // As drawn at the bottom, where the last press left it.
+        app.render
+            .chat_panes
+            .get_mut(&second_id)
+            .unwrap()
+            .scrollbar_thumb = Rect::new(79, 17, 1, 4);
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 79, 18);
         let second = app.chat_workspace().unwrap().tab(second_id).unwrap();
-        assert_eq!(second.chat.scroll, 52);
+        assert_eq!(
+            second.chat.scroll, 100,
+            "a press on the thumb moves nothing"
+        );
+        assert_eq!(app.render.chat_panes[&second_id].scrollbar_grab, Some(1));
+        mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 50, 11);
+        // The thumb's top one row above row 11: 9 of 16, which is 57 of 100.
+        let second = app.chat_workspace().unwrap().tab(second_id).unwrap();
+        assert_eq!(second.chat.scroll, 57);
         mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 10, 40);
         let second = app.chat_workspace().unwrap().tab(second_id).unwrap();
         assert_eq!(second.chat.scroll, 100);
@@ -2749,7 +2766,7 @@ mod tests {
         mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 50, 1);
         let second = app.chat_workspace().unwrap().tab(second_id).unwrap();
         assert_eq!(second.chat.scroll, 100, "a drag after release is free");
-        assert!(!app.render.chat_panes[&second_id].scrollbar_dragging);
+        assert!(app.render.chat_panes[&second_id].scrollbar_grab.is_none());
 
         {
             let second = app

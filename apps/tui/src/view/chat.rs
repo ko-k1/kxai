@@ -573,6 +573,7 @@ fn draw_chat_pane(
     };
 
     pane_render.scrollbar_area = scrollbar_area;
+    pane_render.scrollbar_thumb = Rect::default();
 
     let sticky_line = pinned.map(|range| {
         render_sticky_user_line(
@@ -672,7 +673,7 @@ fn draw_chat_pane(
     }
 
     if has_scrollbar {
-        render_scrollbar(
+        pane_render.scrollbar_thumb = render_scrollbar(
             f,
             scrollbar_area,
             transcript_content_area.height as usize,
@@ -881,13 +882,15 @@ fn render_busy_status(f: &mut Frame, chat: &ChatModel, status_rect: Rect) {
 }
 
 /// The scrollbar track and thumb for a `viewport_rows`-row view at `scroll`.
+/// Draws the scrollbar and returns where its thumb landed, so a press can
+/// tell the thumb from the track and a drag can hold the thumb's row.
 fn render_scrollbar(
     f: &mut Frame,
     scrollbar_area: Rect,
     viewport_rows: usize,
     max_scroll: usize,
     scroll: usize,
-) {
+) -> Rect {
     let track_h = scrollbar_area.height as usize;
     let (thumb_h, thumb_pos) = scrollbar_thumb_geometry(viewport_rows, max_scroll, track_h, scroll);
 
@@ -906,6 +909,12 @@ fn render_scrollbar(
         scroll_lines.push(Line::from(ch));
     }
     f.render_widget(Paragraph::new(Text::from(scroll_lines)), scrollbar_area);
+    Rect::new(
+        scrollbar_area.x,
+        scrollbar_area.y + thumb_pos as u16,
+        scrollbar_area.width,
+        thumb_h as u16,
+    )
 }
 
 fn render_new_session_page(
@@ -923,6 +932,7 @@ fn render_new_session_page(
     let layout = new_session::layout(area, input_height);
     pane_render.input_width = layout.input_area.width.saturating_sub(2).max(1) as usize;
     pane_render.scrollbar_area = Rect::default();
+    pane_render.scrollbar_thumb = Rect::default();
     chat.max_scroll = 0;
 
     if let (Some(logo_area), Some(logo)) = (layout.logo_area, layout.logo) {
