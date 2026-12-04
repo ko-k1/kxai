@@ -1567,6 +1567,15 @@ Highlights since 0.1.0:
   clears the box or, when it is empty, ends the chat, and a sent message stays in the transcript as
   a gray block. Piped input or output still reads `> ` lines and prints the status rows without
   styling; `chat --resume` keeps its `> ` prompt.
+- **`koteli-cli chat` shows a turn one row per step**: a thought folds to `◆ thinking` and its
+  first line, each tool call is one `✓` or `✗` row with what it works on and a few words of result
+  (`✓ grep_code "fn send" src/**/*.rs   3 matches`) instead of its arguments as JSON and its whole
+  output, a confirmation sits on its call's row (`? bash cargo test   allow? [y/N]`), and the turn
+  ends with `● done` and the files it changed, its tokens, and its time. On a terminal the running
+  call's row has a turning spinner and is replaced by its result; piped, rows print once and
+  uncoloured. The new `/thinking` command shows the model's thinking in full or folds it again;
+  `chat --resume` draws the same rows. The result wording is the TUI's, now shared through
+  `koteli_protocol::tool_summary`.
 - **`koteli-cli chat` on a terminal logs only warnings and errors by default**: its in-process
   runtime no longer prints its startup and per-turn `info` lines above the banner and through the
   input box. `RUST_LOG=info` brings them back; piped runs and every other command keep `info`.

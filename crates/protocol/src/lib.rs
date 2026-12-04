@@ -25,6 +25,7 @@ pub mod status;
 pub mod subscription;
 pub mod task;
 pub mod task_stats;
+pub mod tool_summary;
 pub mod wording;
 pub mod workspace;
 pub mod world;

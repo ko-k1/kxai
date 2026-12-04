@@ -376,7 +376,16 @@ failed, interrupted, and `task retry` runs it again
 
 Chat runs a tool-capable REPL (`koteli-cli chat [--provider <name>]
 [--allow-destructive]`); see
-[`conversational-agent.md`](conversational-agent.md). `koteli-cli chat
+[`conversational-agent.md`](conversational-agent.md). It shows a turn one
+row per step: a thought folded to its first line (`◆ thinking …`), each
+tool call with what it works on and its result in the TUI's words
+(`✓ grep_code "fn send" src/**/*.rs   3 matches`, `✗` when it failed), a
+question about a call on that call's row (`? bash cargo test   allow?
+[y/N]`), then the answer and `● done` with the files the turn's writes and
+merged coding tasks changed, its tokens, and, for a turn this terminal sent,
+its time. On a terminal the running call is one row whose spinner turns in
+place; piped, each row is written once, uncoloured. `/thinking` shows
+thinking in full, the last turn's at once, or folds it again. `koteli-cli chat
 --resume <id>` instead connects to the running daemon (exit 3 without one, 2
 for an unknown id, 4 for a daemon without `conversation.*`), shows the
 session's title and last six messages, and sends each turn with

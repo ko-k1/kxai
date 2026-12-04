@@ -5,9 +5,9 @@
 //! for UX reasons, turn scheduling changes for protocol reasons.
 
 use koteli_protocol::{ChatAgentEvent, ChatConfirmationAction, PromptKind};
-use koteli_shared::context::truncate_chars;
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 
+use super::transcript::ChatView;
 use crate::error::{CliError, CliResult};
 
 /// A decision the daemon is still holding open, addressed by `confirmation_id`.
@@ -19,9 +19,6 @@ pub(super) struct ConfirmationAnswer {
     pub(super) confirmation_id: String,
     pub(super) action: ChatConfirmationAction,
 }
-
-/// Longest tool-argument preview shown inline, in characters.
-const TOOL_ARGS_PREVIEW_CHARS: usize = 200;
 
 pub(crate) fn format_retry_delay(delay_ms: u64) -> String {
     if delay_ms.is_multiple_of(1000) {
@@ -134,63 +131,39 @@ pub(crate) fn prompt_answer(kind: &PromptKind, line: &str) -> ChatConfirmationAc
 ///
 /// `input` is the REPL's own reader: a second reader over the same stdin would
 /// buffer lines the other never sees.
-pub(super) async fn render_chat_event(
+pub(super) async fn render_chat_event<W: std::io::Write>(
     event: ChatAgentEvent,
-    streamed_reasoning: &mut String,
+    view: &mut ChatView<W>,
     input: &mut impl AnswerInput,
 ) -> CliResult<Option<ConfirmationAnswer>> {
     match event {
         ChatAgentEvent::Retry(status) => {
             if status.reset_partial {
-                eprintln!("\n[discarded partial output]");
-                streamed_reasoning.clear();
+                view.discard_partial();
+                view.warn("[discarded partial output]")?;
             }
             let delay = format_retry_delay(status.delay_ms);
-            eprintln!(
+            view.warn(&format!(
                 "retrying {}/{} in {delay} · {}",
                 status.attempt, status.max_attempts, status.message
-            );
+            ))?;
         }
-        ChatAgentEvent::Token { text } => {
-            print!("{text}");
-            tokio::io::stdout().flush().await?;
-        }
-        ChatAgentEvent::ThoughtDelta { text } => {
-            streamed_reasoning.push_str(&text);
-            print!("{text}");
-            tokio::io::stdout().flush().await?;
-        }
-        ChatAgentEvent::ThoughtCompleted { text, .. } => {
-            print!(
-                "{}",
-                text.strip_prefix(streamed_reasoning.as_str())
-                    .unwrap_or(&text)
-            );
-            streamed_reasoning.clear();
-            tokio::io::stdout().flush().await?;
-        }
-        ChatAgentEvent::ToolCallMade { name, args, .. } => {
-            println!("\n\x1b[33m[tool: {name}]\x1b[0m");
-            if let Ok(args_str) = serde_json::to_string_pretty(&args) {
-                println!("{}", truncate_chars(&args_str, TOOL_ARGS_PREVIEW_CHARS));
-            }
-        }
-        ChatAgentEvent::ToolSuccess { output, .. } => {
-            println!("\x1b[32m✓ {output}\x1b[0m");
-        }
-        ChatAgentEvent::ToolError { error, .. } => {
-            println!("\x1b[31m✗ {error}\x1b[0m");
-        }
+        ChatAgentEvent::Token { text } => view.token(&text)?,
+        ChatAgentEvent::ThoughtDelta { text } => view.thought_delta(&text)?,
+        ChatAgentEvent::ThoughtCompleted { text, .. } => view.thought_completed(&text)?,
+        ChatAgentEvent::ToolCallMade { id, name, args } => view.tool_call(&id, &name, args)?,
+        ChatAgentEvent::ToolSuccess { id, output } => view.tool_success(&id, &output)?,
+        ChatAgentEvent::ToolError { id, name, error } => view.tool_error(&id, &name, &error)?,
         ChatAgentEvent::ToolProgress { task_id, text, .. } => {
             let line = crate::output::format::progress_line(&task_id, &text);
-            println!("  \x1b[2m… {line}\x1b[0m");
+            view.progress(&line)?;
         }
-        // The live block is a TUI design; the CLI prints the final output.
+        // The live block is a TUI design; the CLI shows the result's row.
         ChatAgentEvent::ToolOutput { .. } => {}
         ChatAgentEvent::ConfirmRequest { id, details, .. } => {
-            print!("\x1b[33m{details} {CONFIRMATION_HINT} \x1b[0m");
-            tokio::io::stdout().flush().await?;
+            view.ask(&id, "", &details, CONFIRMATION_HINT)?;
             let answer = input.read_answer().await?;
+            view.answered(&answer)?;
             return Ok(Some(ConfirmationAnswer {
                 confirmation_id: id,
                 action: confirmation_action(&answer),
@@ -203,24 +176,25 @@ pub(super) async fn render_chat_event(
             details,
             ..
         } => {
-            println!("\n\x1b[33m{title}\x1b[0m");
-            print!("\x1b[33m{details} {} \x1b[0m", prompt_hint(&kind));
-            tokio::io::stdout().flush().await?;
+            view.ask(&id, &title, &details, prompt_hint(&kind))?;
             let answer = input.read_answer().await?;
+            view.answered(&answer)?;
             return Ok(Some(ConfirmationAnswer {
                 confirmation_id: id,
                 action: prompt_answer(&kind, &answer),
             }));
         }
-        ChatAgentEvent::TokenUsage { .. } => {}
+        ChatAgentEvent::TokenUsage { tokens } => view.token_usage(tokens),
         ChatAgentEvent::LlmCallCompleted(_) => {}
         ChatAgentEvent::ContextWarning {
             estimated_tokens,
             percent,
-        } => eprintln!("warning: context at {percent}% ({estimated_tokens} estimated tokens)"),
+        } => view.warn(&format!(
+            "warning: context at {percent}% ({estimated_tokens} estimated tokens)"
+        ))?,
         // History is the REPL's concern, not the terminal's.
         ChatAgentEvent::Transcript { .. } => {}
-        ChatAgentEvent::Done => {}
+        ChatAgentEvent::Done => view.done()?,
         // WHY not here: whether to show them depends on whose turn and whose
         // answer it was, which the REPL knows (`session.rs`).
         ChatAgentEvent::UserMessage { .. } | ChatAgentEvent::PromptResolved { .. } => {}
@@ -292,22 +266,6 @@ mod tests {
         assert_eq!(format_retry_delay(250), "250ms");
     }
 
-    #[test]
-    fn previews_cut_on_character_boundaries() {
-        // Three bytes per character: a byte-offset cut at 200 lands mid-char.
-        let japanese = "あ".repeat(TOOL_ARGS_PREVIEW_CHARS + 50);
-
-        let shown = truncate_chars(&japanese, TOOL_ARGS_PREVIEW_CHARS);
-
-        assert_eq!(
-            shown,
-            format!("{}...", "あ".repeat(TOOL_ARGS_PREVIEW_CHARS))
-        );
-        assert_eq!(truncate_chars("short", TOOL_ARGS_PREVIEW_CHARS), "short");
-        let exact = "x".repeat(TOOL_ARGS_PREVIEW_CHARS);
-        assert_eq!(truncate_chars(&exact, TOOL_ARGS_PREVIEW_CHARS), exact);
-    }
-
     #[tokio::test]
     async fn delegation_progress_renders_without_prompting() {
         use koteli_shared::id::TaskId;
@@ -319,7 +277,7 @@ mod tests {
                 text: "worker thinking".into(),
                 call_id: None,
             },
-            &mut String::new(),
+            &mut ChatView::plain(Vec::new()),
             &mut input,
         )
         .await
@@ -341,12 +299,12 @@ mod tests {
         };
 
         let mut yes: &[u8] = b"y\nleft for the next prompt\n";
-        let allowed = render_chat_event(request(), &mut String::new(), &mut yes)
+        let allowed = render_chat_event(request(), &mut ChatView::plain(Vec::new()), &mut yes)
             .await
             .unwrap()
             .expect("a confirm request must produce an answer");
         let mut closed: &[u8] = b"";
-        let denied = render_chat_event(request(), &mut String::new(), &mut closed)
+        let denied = render_chat_event(request(), &mut ChatView::plain(Vec::new()), &mut closed)
             .await
             .unwrap()
             .expect("a closed input still answers");

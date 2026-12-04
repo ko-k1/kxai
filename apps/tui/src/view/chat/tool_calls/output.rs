@@ -14,7 +14,10 @@ use crate::view::chat::{messages::render_labeled_plain_entry, wrap_line_raw};
 use super::heading::path_span;
 use super::{ParsedToolCall, ToolPart};
 
-const TOOL_SUMMARY_MAX_CHARS: usize = 60;
+pub(super) use koteli_protocol::tool_summary::count_summary;
+use koteli_protocol::tool_summary::{
+    is_search_note_line, tool_failure_summary, tool_success_summary,
+};
 
 /// The finished tool result: its rendered body plus the one-line heading summary.
 pub(super) struct ToolOutput {
@@ -49,7 +52,7 @@ pub(super) fn build_tool_output(
             hidden_rows = hidden;
             part
         });
-        (part, success_output_summary(parsed, &clean))
+        (part, Some(tool_success_summary(parsed.name, &clean)))
     } else if matches!(parsed.name, "bash" | "run_command") {
         let part = render.then(|| {
             let preview = if expanded {
@@ -62,7 +65,7 @@ pub(super) fn build_tool_output(
             hidden_rows = hidden;
             ToolPart::Command(layout)
         });
-        (part, failure_output_summary(parsed, &clean))
+        (part, tool_failure_summary(parsed.name, &clean))
     } else {
         (
             render.then(|| {
@@ -73,7 +76,7 @@ pub(super) fn build_tool_output(
                     avail,
                 ))
             }),
-            failure_output_summary(parsed, &clean),
+            tool_failure_summary(parsed.name, &clean),
         )
     };
     Some(ToolOutput {
@@ -81,119 +84,6 @@ pub(super) fn build_tool_output(
         summary,
         hidden_rows,
     })
-}
-
-/// One-line description of the hidden tool result, shown in the heading.
-fn success_output_summary(parsed: &ParsedToolCall<'_>, output: &str) -> Option<String> {
-    let non_empty = || {
-        output
-            .lines()
-            .filter(|line| !line.trim().is_empty())
-            .count()
-    };
-    let summary = match parsed.name {
-        // The paging footer describes the file; it is not lines of it.
-        "read_file" => count_summary(
-            koteli_shared::text_window::split_footer(output)
-                .0
-                .lines()
-                .count(),
-            "line",
-            "lines",
-        ),
-        "grep_code" => count_summary(non_empty(), "match", "matches"),
-        "search_files" => count_summary(parse_search_file_paths(output).len(), "match", "matches"),
-        "bash" | "run_command" => command_output_summary(output),
-        "run_coding_task" => truncate_summary(
-            coding_task_outcome(first_line(output).unwrap_or_default()),
-            TOOL_SUMMARY_MAX_CHARS,
-        ),
-        // The first line already says what was found: "2 definitions of `x`".
-        "find_symbol" | "find_references" => truncate_summary(
-            first_line(output).unwrap_or_default().trim_end_matches(':'),
-            TOOL_SUMMARY_MAX_CHARS,
-        ),
-        "call_graph" => call_graph_summary(output),
-        "module_graph" => count_summary(
-            output.lines().filter(|line| line.starts_with("- ")).count(),
-            "module",
-            "modules",
-        ),
-        _ => count_summary(non_empty(), "line", "lines"),
-    };
-    Some(summary)
-}
-
-fn failure_output_summary(parsed: &ParsedToolCall<'_>, output: &str) -> Option<String> {
-    let first = first_line(output)?;
-    let first = match parsed.name {
-        "run_coding_task" => coding_task_outcome(first),
-        _ => first,
-    };
-    Some(truncate_summary(first, TOOL_SUMMARY_MAX_CHARS))
-}
-
-fn first_line(output: &str) -> Option<&str> {
-    output.lines().map(str::trim).find(|line| !line.is_empty())
-}
-
-/// The outcome in a `run_coding_task` headline, without its
-/// `Coding task <id> ` lead: the heading already names the task.
-fn coding_task_outcome(headline: &str) -> &str {
-    headline
-        .strip_prefix("Coding task ")
-        .and_then(|rest| rest.split_once(' '))
-        .map_or(headline, |(_, outcome)| outcome)
-}
-
-fn command_output_summary(output: &str) -> String {
-    let mut exit_code = None;
-    let mut rows = 0usize;
-    for line in output.lines() {
-        if let Some(code) = line.strip_prefix("exit code:") {
-            exit_code = Some(code.trim().to_string());
-        } else if line == "stdout:" || line == "stderr:" || line.trim().is_empty() {
-            continue;
-        } else {
-            rows += 1;
-        }
-    }
-    let rows = count_summary(rows, "line", "lines");
-    match exit_code {
-        Some(code) if code != "0" => format!("exit {code} · {rows}"),
-        _ => rows,
-    }
-}
-
-/// The edges a call graph lists (`- ` lines), noting any calls it summed
-/// up by method name (`+ ` lines) instead of listing.
-fn call_graph_summary(output: &str) -> String {
-    let lines = || output.lines().map(str::trim_start);
-    let listed = count_summary(
-        lines().filter(|line| line.starts_with("- ")).count(),
-        "edge",
-        "edges",
-    );
-    if lines().any(|line| line.starts_with("+ ")) {
-        format!("{listed}, more by name only")
-    } else {
-        listed
-    }
-}
-
-pub(super) fn count_summary(count: usize, one: &str, many: &str) -> String {
-    format!("{count} {}", if count == 1 { one } else { many })
-}
-
-fn truncate_summary(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        return text.to_string();
-    }
-    let kept = text
-        .chars()
-        .take(max_chars.saturating_sub(1))
-        .collect::<String>();
-    format!("{}…", kept.trim_end())
 }
 
 fn success_output_part(
@@ -494,13 +384,6 @@ impl FileTreeNode {
             node = node.children.entry(segment.to_string()).or_default();
         }
     }
-}
-
-fn is_search_note_line(trimmed: &str) -> bool {
-    trimmed.is_empty()
-        || trimmed.starts_with("No ")
-        || trimmed.starts_with("...")
-        || trimmed.contains(" matches for ")
 }
 
 fn parse_search_file_paths(output: &str) -> Vec<String> {
