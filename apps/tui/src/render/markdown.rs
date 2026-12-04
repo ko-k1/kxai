@@ -328,14 +328,20 @@ impl Walker {
                     self.flush();
                 }
             }
+            // WHY whole: a projection-only walk lays out no cells, so the piece
+            // goes in as one copy; per grapheme it was half the walk's time.
+            if self.width.is_none() {
+                if !piece.is_empty() {
+                    self.text.push_str(piece);
+                    self.line_open |= !in_cell;
+                }
+                continue;
+            }
             for grapheme in piece.graphemes(true) {
                 let start = self.text.len();
                 self.text.push_str(grapheme);
                 if !in_cell {
                     self.line_open = true;
-                }
-                if self.width.is_none() {
-                    continue;
                 }
                 let range = start..self.text.len();
                 let target = match &mut self.table {
