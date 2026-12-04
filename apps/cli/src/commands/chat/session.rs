@@ -13,6 +13,7 @@ use crate::gateway::{ChatAgentGateway, ChatGateway, StatusGateway};
 use super::banner::{BannerInfo, print_banner};
 use super::composer::{Composer, ComposerOutcome, SlashCommand};
 use super::render::{AnswerInput, prompt_resolved_line, render_chat_event, user_message_line};
+use super::transcript::{ChatView, SPIN_EVERY};
 
 /// Deltas buffered between the daemon's turn and the terminal.
 ///
@@ -29,6 +30,10 @@ const COMMANDS: &[SlashCommand] = &[
     SlashCommand {
         name: "/undo",
         about: "take back the last turn",
+    },
+    SlashCommand {
+        name: "/thinking",
+        about: "show the model's thinking in full, or fold it",
     },
     SlashCommand {
         name: "/exit",
@@ -118,6 +123,7 @@ pub(super) async fn run_chat_session(
     let stdin = tokio::io::stdin();
     let mut reader = tokio::io::BufReader::new(stdin);
     let mut prompt = Prompt::for_this_terminal();
+    let mut view = ChatView::for_this_terminal();
 
     loop {
         let Some(line) = prompt.next(&mut reader).await? else {
@@ -131,15 +137,22 @@ pub(super) async fn run_chat_session(
         match input.as_str() {
             "/exit" | "/quit" => break,
             "/help" => {
-                println!("/exit    Exit chat");
-                println!("/undo    Take back the last turn: its file changes, then its messages");
-                println!("/help    Show this message");
+                println!("/exit        Exit chat");
+                println!(
+                    "/undo        Take back the last turn: its file changes, then its messages"
+                );
+                println!("/thinking    Show the model's thinking in full, or fold it to one row");
+                println!("/help        Show this message");
                 continue;
             }
             "/undo" => {
                 let line =
                     undo_last_turn(&*gateway, &conversation_id, &mut turns, &mut history).await;
                 println!("{line}");
+                continue;
+            }
+            "/thinking" => {
+                view.toggle_thinking()?;
                 continue;
             }
             _ => {}
@@ -172,6 +185,7 @@ pub(super) async fn run_chat_session(
             &started.session_id,
             started.next_cursor,
             &mut reader,
+            &mut view,
         )
         .await?;
         history = outcome.into_history(history.into_iter().chain(turn).collect());
@@ -179,7 +193,6 @@ pub(super) async fn run_chat_session(
             session_id: started.session_id,
             history_len,
         });
-        println!();
     }
 
     Ok(())
@@ -284,37 +297,40 @@ impl TurnOutcome {
 }
 
 /// Render one daemon turn, answering confirmations by id.
-async fn stream_turn(
+async fn stream_turn<W: std::io::Write>(
     gateway: &impl ChatAgentGateway,
     session_id: &str,
     cursor: u64,
     input: &mut impl AnswerInput,
+    view: &mut ChatView<W>,
 ) -> CliResult<TurnOutcome> {
     let (tx, mut rx) = mpsc::channel(DELTA_CHANNEL_CAPACITY);
     let attach = gateway.attach_session(session_id, cursor, tx);
-    let render = render_deltas(gateway, session_id, &mut rx, input);
+    let render = render_deltas(gateway, session_id, &mut rx, input, view);
 
     let (attached, rendered) = tokio::join!(attach, render);
     attached?;
     rendered
 }
 
-async fn render_deltas(
+async fn render_deltas<W: std::io::Write>(
     gateway: &impl ChatAgentGateway,
     session_id: &str,
     deltas: &mut mpsc::Receiver<ChatSessionDelta>,
     input: &mut impl AnswerInput,
+    view: &mut ChatView<W>,
 ) -> CliResult<TurnOutcome> {
-    render_deltas_as(gateway, session_id, deltas, input, true).await
+    render_deltas_as(gateway, session_id, deltas, input, view, true).await
 }
 
 /// Render one turn's deltas. `own_turn` is whether this terminal sent the
 /// turn: another client's opening message is shown, its own is not.
-pub(super) async fn render_deltas_as(
+pub(super) async fn render_deltas_as<W: std::io::Write>(
     gateway: &impl ChatAgentGateway,
     session_id: &str,
     deltas: &mut mpsc::Receiver<ChatSessionDelta>,
     input: &mut impl AnswerInput,
+    view: &mut ChatView<W>,
     own_turn: bool,
 ) -> CliResult<TurnOutcome> {
     // The prompts this terminal's answer settled: their resolution needs
@@ -322,10 +338,24 @@ pub(super) async fn render_deltas_as(
     let mut answered = std::collections::HashSet::new();
     let mut reply = String::new();
     let mut transcript = None;
-    let mut streamed_reasoning = String::new();
     let mut failure = None;
+    view.begin_turn(own_turn);
+    let mut spin = tokio::time::interval(SPIN_EVERY);
+    spin.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
-    while let Some(delta) = deltas.recv().await {
+    loop {
+        let delta = tokio::select! {
+            delta = deltas.recv() => match delta {
+                Some(delta) => delta,
+                None => break,
+            },
+            // WHY ignored: a spinner that cannot draw must not stop the
+            // turn from draining.
+            _ = spin.tick(), if view.spinning() => {
+                let _ = view.spin();
+                continue;
+            }
+        };
         // Text-only deltas belong to the plain completion path; an agent turn
         // carries each step in `event`.
         let Some(event) = delta.event else { continue };
@@ -343,8 +373,10 @@ pub(super) async fn render_deltas_as(
             }
             shared @ (ChatAgentEvent::UserMessage { .. }
             | ChatAgentEvent::PromptResolved { .. }) => {
-                if let Some(line) = shared_event_line(&shared, own_turn, &answered) {
-                    println!("\n{line}");
+                if let Some(line) = shared_event_line(&shared, own_turn, &answered)
+                    && let Err(error) = view.note(&line)
+                {
+                    failure = Some(error.into());
                 }
                 continue;
             }
@@ -353,7 +385,7 @@ pub(super) async fn render_deltas_as(
         if let ChatAgentEvent::Token { text } = &event {
             reply.push_str(text);
         }
-        match render_chat_event(event, &mut streamed_reasoning, input).await {
+        match render_chat_event(event, view, input).await {
             Ok(None) => {}
             Ok(Some(answer)) => {
                 let confirmation_id = answer.confirmation_id.clone();
@@ -369,9 +401,11 @@ pub(super) async fn render_deltas_as(
                     // say so rather than let the user think the tool ran.
                     // WHY not "denied": another client may have answered
                     // first, either way.
-                    Ok(result) if !result.delivered => eprintln!(
-                        "your answer arrived after the prompt was settled; it was not used"
-                    ),
+                    Ok(result) if !result.delivered => {
+                        let _ = view.warn(
+                            "your answer arrived after the prompt was settled; it was not used",
+                        );
+                    }
                     Ok(_) => {
                         answered.insert(confirmation_id);
                     }
@@ -381,6 +415,8 @@ pub(super) async fn render_deltas_as(
             Err(error) => failure = Some(error),
         }
     }
+    // WHY ignored: the turn's own outcome is what the REPL needs.
+    let _ = view.end_turn();
 
     match failure {
         Some(error) => Err(error),
@@ -613,6 +649,52 @@ mod tests {
         b""
     }
 
+    fn view() -> ChatView<Vec<u8>> {
+        ChatView::plain(Vec::new())
+    }
+
+    #[tokio::test]
+    async fn a_turn_renders_as_rows_that_end_in_done() {
+        let mut rx = finished(vec![
+            delta(
+                0,
+                ChatAgentEvent::ToolCallMade {
+                    id: "t1".into(),
+                    name: "read_file".into(),
+                    args: serde_json::json!({"path": "src/lib.rs"}),
+                },
+            ),
+            delta(
+                1,
+                ChatAgentEvent::ToolSuccess {
+                    id: "t1".into(),
+                    output: "fn a() {}\nfn b() {}\n".into(),
+                },
+            ),
+            token(2, "Two functions."),
+            delta(3, ChatAgentEvent::TokenUsage { tokens: 1_234 }),
+            delta(4, ChatAgentEvent::Done),
+        ])
+        .await;
+        let mut shown = view();
+
+        render_deltas_as(
+            &RecordingGateway::new(),
+            "session",
+            &mut rx,
+            &mut no_input(),
+            &mut shown,
+            false,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            String::from_utf8(shown.written().clone()).unwrap(),
+            "✓ read_file src/lib.rs   2 lines\nTwo functions.\n\n● done · 1.2k tokens\n"
+        );
+    }
+
     #[tokio::test]
     async fn a_transcript_replaces_the_history_sent_with_the_turn() {
         let mut tool_result = ChatMessage::assistant("fn main() {}");
@@ -643,6 +725,7 @@ mod tests {
             "session",
             &mut rx,
             &mut no_input(),
+            &mut view(),
         )
         .await
         .expect("a completed turn renders without error");
@@ -667,6 +750,7 @@ mod tests {
             "session",
             &mut rx,
             &mut no_input(),
+            &mut view(),
         )
         .await
         .unwrap();
@@ -695,7 +779,7 @@ mod tests {
         .await;
         let mut input: &[u8] = b"yes\n";
 
-        render_deltas(&gateway, "session", &mut rx, &mut input)
+        render_deltas(&gateway, "session", &mut rx, &mut input, &mut view())
             .await
             .unwrap();
 
@@ -729,7 +813,7 @@ mod tests {
         .await;
         let mut input: &[u8] = b"y\n";
 
-        let outcome = render_deltas(&gateway, "session", &mut rx, &mut input)
+        let outcome = render_deltas(&gateway, "session", &mut rx, &mut input, &mut view())
             .await
             .expect("an expired question is the daemon's denial, not a CLI failure");
 
@@ -753,6 +837,7 @@ mod tests {
             "session",
             &mut rx,
             &mut no_input(),
+            &mut view(),
         )
         .await
         .unwrap();
@@ -783,6 +868,7 @@ mod tests {
             "session",
             &mut rx,
             &mut no_input(),
+            &mut view(),
         )
         .await
         .expect_err("an error event must fail the turn");

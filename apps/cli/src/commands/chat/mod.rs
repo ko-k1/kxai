@@ -10,6 +10,7 @@ pub(super) mod composer;
 pub(super) mod render;
 pub(super) mod resume;
 pub(super) mod session;
+pub(super) mod transcript;
 
 #[derive(Parser)]
 pub struct ChatCommand {
@@ -129,7 +130,14 @@ async fn resume_chat(conversation_id: &str, options: resume::ResumeOptions) -> C
     ));
     let gateway = daemon.into_chat();
     let mut lines = render::ForwardedLines(forward_stdin());
-    resume::run_resumed_chat(&gateway, conversation_id, &options, &mut lines).await
+    resume::run_resumed_chat(
+        &gateway,
+        conversation_id,
+        &options,
+        &mut lines,
+        &mut transcript::ChatView::for_this_terminal(),
+    )
+    .await
 }
 
 /// Lines typed on stdin, read by a thread of their own.

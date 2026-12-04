@@ -17,6 +17,7 @@ use crate::gateway::{ChatAgentGateway, ConversationGateway};
 
 use super::render::ForwardedLines;
 use super::session::render_deltas_as;
+use super::transcript::ChatView;
 
 /// How many stored messages are shown when a chat resumes.
 const SHOWN_ON_RESUME: usize = 6;
@@ -37,11 +38,12 @@ pub(super) struct ResumeOptions {
 /// Each turn sends only its new message; the daemon holds the history.
 /// While waiting for input, a turn another client sends on the
 /// conversation is shown, who sent it included, running or just finished.
-pub(super) async fn run_resumed_chat(
+pub(super) async fn run_resumed_chat<W: std::io::Write>(
     gateway: &(impl ChatAgentGateway + ConversationGateway),
     conversation_id: &str,
     options: &ResumeOptions,
     lines: &mut ForwardedLines,
+    view: &mut ChatView<W>,
 ) -> CliResult<()> {
     let stored = gateway.read_conversation(conversation_id).await?;
     print_resumed(&stored);
@@ -58,6 +60,7 @@ pub(super) async fn run_resumed_chat(
                 &turn.session_id,
                 turn.oldest_cursor,
                 lines,
+                view,
                 false,
                 (conversation_id, options),
             )
@@ -83,13 +86,18 @@ pub(super) async fn run_resumed_chat(
                     "" => continue,
                     "/exit" | "/quit" => break,
                     "/help" => {
-                        println!("/exit    Exit chat (the session stays in the daemon)");
-                        println!("/undo    Take back this terminal's last turn");
-                        println!("/help    Show this message");
+                        println!("/exit        Exit chat (the session stays in the daemon)");
+                        println!("/undo        Take back this terminal's last turn");
+                        println!("/thinking    Show the model's thinking in full, or fold it to one row");
+                        println!("/help        Show this message");
                         continue;
                     }
                     "/undo" => {
                         println!("{}", undo_own_turn(gateway, conversation_id, &mut own_turns).await);
+                        continue;
+                    }
+                    "/thinking" => {
+                        view.toggle_thinking()?;
                         continue;
                     }
                     _ => {}
@@ -112,7 +120,7 @@ pub(super) async fn run_resumed_chat(
                 }
                 seen.insert(started.session_id.clone());
                 own_turns.push(started.session_id.clone());
-                if follow(gateway, &started.session_id, started.next_cursor, lines, true, (conversation_id, options)).await {
+                if follow(gateway, &started.session_id, started.next_cursor, lines, view, true, (conversation_id, options)).await {
                     return Ok(());
                 }
             }
@@ -124,7 +132,7 @@ pub(super) async fn run_resumed_chat(
                 // between two checks; attaching replays what is kept.
                 if seen.insert(turn.session_id.clone()) {
                     prompted = false;
-                    if follow(gateway, &turn.session_id, turn.oldest_cursor, lines, false, (conversation_id, options)).await {
+                    if follow(gateway, &turn.session_id, turn.oldest_cursor, lines, view, false, (conversation_id, options)).await {
                         return Ok(());
                     }
                 }
@@ -146,11 +154,12 @@ type SendTo<'a> = (&'a str, &'a ResumeOptions);
 /// meanwhile answers the prompt the turn waits on, if any; otherwise it is
 /// sent to the conversation, where it joins a running task the turn
 /// delegated, or is refused (I-063, I-067 S2).
-async fn follow(
+async fn follow<W: std::io::Write>(
     gateway: &(impl ChatAgentGateway + ConversationGateway),
     session_id: &str,
     cursor: u64,
     lines: &mut ForwardedLines,
+    view: &mut ChatView<W>,
     own_turn: bool,
     send_to: SendTo<'_>,
 ) -> bool {
@@ -167,7 +176,7 @@ async fn follow(
         lines: answer_lines,
         asking: asking.clone(),
     };
-    let render = render_deltas_as(gateway, session_id, &mut rx, &mut prompt, own_turn);
+    let render = render_deltas_as(gateway, session_id, &mut rx, &mut prompt, view, own_turn);
     let turn = async { tokio::join!(attach, render) };
     tokio::pin!(turn);
     let mut input_open = true;
@@ -196,7 +205,6 @@ async fn follow(
     if let Err(error) = rendered.and(attached) {
         eprintln!("\n{error}");
     }
-    println!();
     exit
 }
 
@@ -513,6 +521,12 @@ mod tests {
         }
     }
 
+    /// Rows written where the test cannot see them, as the old `println!`
+    /// lines were captured.
+    fn quiet() -> ChatView<Vec<u8>> {
+        ChatView::plain(Vec::new())
+    }
+
     fn options() -> ResumeOptions {
         ResumeOptions {
             root: "/project".into(),
@@ -534,9 +548,15 @@ mod tests {
             .unwrap();
         typed.send("/exit".into()).await.unwrap();
 
-        run_resumed_chat(&daemon, "c1", &options(), &mut ForwardedLines(received))
-            .await
-            .unwrap();
+        run_resumed_chat(
+            &daemon,
+            "c1",
+            &options(),
+            &mut ForwardedLines(received),
+            &mut quiet(),
+        )
+        .await
+        .unwrap();
 
         let sent = daemon.sent.lock().unwrap();
         assert_eq!(sent[0].messages[0].content, "also handle the empty case");
@@ -558,9 +578,15 @@ mod tests {
         typed.send("next question".into()).await.unwrap();
         typed.send("/exit".into()).await.unwrap();
 
-        run_resumed_chat(&daemon, "c1", &options(), &mut ForwardedLines(received))
-            .await
-            .unwrap();
+        run_resumed_chat(
+            &daemon,
+            "c1",
+            &options(),
+            &mut ForwardedLines(received),
+            &mut quiet(),
+        )
+        .await
+        .unwrap();
 
         let sent = daemon.sent.lock().unwrap();
         assert_eq!(sent.len(), 1);
@@ -583,7 +609,8 @@ mod tests {
             let (typed, received) = mpsc::channel(4);
             let mut lines = ForwardedLines(received);
             let options = options();
-            let repl = run_resumed_chat(&daemon, "c1", &options, &mut lines);
+            let mut view = quiet();
+            let repl = run_resumed_chat(&daemon, "c1", &options, &mut lines, &mut view);
             let user = async {
                 for _ in 0..500 {
                     if !daemon.attached.lock().unwrap().is_empty() {
@@ -610,9 +637,15 @@ mod tests {
         daemon.known = false;
         let (_typed, received) = mpsc::channel(1);
 
-        let error = run_resumed_chat(&daemon, "nope", &options(), &mut ForwardedLines(received))
-            .await
-            .unwrap_err();
+        let error = run_resumed_chat(
+            &daemon,
+            "nope",
+            &options(),
+            &mut ForwardedLines(received),
+            &mut quiet(),
+        )
+        .await
+        .unwrap_err();
 
         assert_eq!(error.exit_status(), 2);
     }
