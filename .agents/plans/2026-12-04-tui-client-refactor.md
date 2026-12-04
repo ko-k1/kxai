@@ -1,6 +1,6 @@
 # TUI client refactor: verified bugs, session-load throughput, one copy of each rule, smaller modules
 
-Status: agreed — 2026-12-04
+Status: complete — 2026-12-04
 
 ## Goal
 
@@ -172,3 +172,63 @@ diffs with no logic change: moved verbatim, reviewed by `git diff --stat` and
   measured baselines; plan drafted.
 - 2026-12-04 — Agreed by the user: A, B, C, and D; B7 as the TUI crate at
   `opt-level = 3`; one PR with a commit per slice.
+- 2026-12-04 — A1-A6 built, each regression test seen failing before its
+  fix, each with a CHANGELOG `Fixed` entry. B1-B5 built: B3 also moved the
+  stored-message staging in `app/chat/stored.rs` onto the batch append; B3b
+  reads `sessions.json` typed first and falls back to the legacy array; B4
+  removed `with_daemon`, the `From` conversion, and `awaiting_by_id`. B7
+  shipped as agreed. `restore_probe` lives in `app/chat/restore_probe.rs`,
+  so it times the real open path from the app layer.
+- 2026-12-04 — C1-C3 built. Beyond the plan, C2 found three more places that
+  measured text in `char`s and fixed them, each with a view test at 80x24 and
+  wide and a CHANGELOG entry: the session picker's title padding, its search
+  and rename cursors, and the status bar's right-aligned part. Kept on
+  purpose: `truncate_summary` caps length in `char`s (a length, not a width);
+  the composer cursor was already width-correct.
+- 2026-12-04 — D1-D4 built without renames: each root file stays
+  (`tool_calls.rs`, `overlays.rs`, `events.rs`, `update/chat.rs`) and its
+  parts sit in a directory beside it, so the rename approval went unused.
+  Each move was compared with its parent commit line for line (as a
+  multiset) or token for token. `poll_events` dispatches to one handler per
+  event, bodies moved verbatim; a loop `continue` reads `return`, and with
+  `on_token`'s removed a turn-log test fails.
+- 2026-12-04 — Criterion medians at the shipping `"z"` level, base commit
+  against B5: projection 887k -48.8%, session load (64 messages) -33.9%,
+  compaction transaction -10.8%, append transaction -9.6%, final large
+  -3.0%, find 887k +1.6% (the one slower bench), the rest within 1%. The
+  means of draw viewport and resize 32 answers read +19% from a few slow
+  samples taken beside other builds; their medians did not move.
+- 2026-12-04 — Live, the real `koteli` in a pty rendered by pyte, a scratch
+  HOME, no daemon, its own network namespace: with a torn tail and a corrupt
+  middle line among four sessions, `/sessions` listed `4 of 4`, and the
+  corrupt one reported `Session recovery failed: invalid message at …:2`
+  when opened (A2). A CJK title row matched the ASCII rows at 80x24 (`Build`
+  at column 63 in each), and `ctx 0` ended at column 80 under a CJK working
+  directory (C2). After `/undo` the remaining separators read `11/28/2026`
+  and `11/30/2026` (A3). The markdown fixture opened at 140x40; `/quit`
+  exited 0.
+- 2026-12-04 — Found, not fixed. `main` builds the app, whose session store
+  runs the startup check, before `init_tracing`, so the A2 startup warning
+  never reaches `session/tui.log` (seen live): A2's "logged" holds only for
+  the error the session reports when opened. A regression test needs the
+  binary started off the developer's terminal, so it is left for its own
+  change. Pre-existing picker layout: titles pad to at least 24 cells and cut
+  at `width - 36`, so at wide sizes a longer title pushes the later columns
+  right, and at 80 columns each row's date wraps to a second line.
+- 2026-12-04 — Live against a scratch `kotelid` on the offline `mock`
+  provider, in the same namespace: two prompts answered `[mock response to:
+  …]`; the saved session's index said `message_count` 4 and its log held 4
+  lines (user, assistant, user, assistant) with no temp file left (B3); a
+  second TUI start listed it as `4 msg` and reopened both turns (B1, B2);
+  every TUI and the daemon exited 0 and no endpoint record was left.
+- 2026-12-04 — Verification: `python .agents/skills/verify-change/scripts/gate.py`
+  → `gate passed: 12 steps`, run after `cargo clean` with
+  `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0`
+  because the disk was full (the first run failed with `No space left on
+  device` in Clippy); `cargo test -p koteli` → 878 passed, 3 ignored. NOT
+  RUN: the release probes after D3 and D4 (an LTO release build was not
+  attempted with 3.7 GB free on a disk other work was filling; neither slice
+  touches the restore or render path, so the B7 numbers above stand). UNVERIFIED live: A1 (needs a second pane deleting
+  the session under an open Ctrl+R search; the reducer test covers it), A4,
+  A5, and A6 (their tests run the session store and the view directly); the
+  GUI shares no code with this change.
