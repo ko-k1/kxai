@@ -52,7 +52,7 @@ pub struct CompactionWrite<'a> {
     pub record: CompactionRecord,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionInfo {
     pub id: Uuid,
     pub title: String,
@@ -1498,6 +1498,84 @@ mod tests {
         assert_eq!((written, error.is_some()), (0, true));
         assert_eq!(std::fs::read(&index_file).unwrap(), before);
         assert_eq!(store.sessions[0].agent, "Build");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Every index file shape reads to what it always did, by whichever
+    /// path reads it.
+    #[test]
+    fn each_index_file_shape_reads_as_before() {
+        use index::IndexEncoding;
+        let root = test_root();
+        let mut store = SessionStore::new(&root);
+        store
+            .try_create_session_with_title("Ask", "m", "kept")
+            .unwrap();
+        let written = std::fs::read_to_string(&store.sessions_file).unwrap();
+        let document: serde_json::Value = serde_json::from_str(&written).unwrap();
+        let entry = document["sessions"][0].clone();
+        let shapes = [
+            ("current", written.clone()),
+            ("compact", serde_json::to_string(&document).unwrap()),
+            (
+                "legacy array",
+                serde_json::to_string(&json!([entry])).unwrap(),
+            ),
+            (
+                "duplicate key",
+                written.replacen("\"version\": 1,", "\"version\": 1, \"version\": 1,", 1),
+            ),
+            (
+                "unknown field",
+                written.replacen("\"version\": 1,", "\"version\": 1, \"later\": true,", 1),
+            ),
+            (
+                "newer version",
+                written.replacen("\"version\": 1,", "\"version\": 2,", 1),
+            ),
+            ("not json", "{\"version\": 1,".to_string()),
+            ("bad legacy entry", "[{\"id\": 3}]".to_string()),
+            (
+                "bad entry",
+                "{\"version\": 1, \"sessions\": [{\"id\": 3}]}".to_string(),
+            ),
+        ];
+        let path = root.join("index-shape.json");
+        let outcome = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            match SessionStore::load_index_result(&path) {
+                Ok((sessions, encoding)) => Ok((
+                    sessions
+                        .iter()
+                        .map(|session| session.title.clone())
+                        .collect::<Vec<_>>(),
+                    encoding,
+                )),
+                Err(error) => Err(error
+                    .to_string()
+                    .replace(&path.display().to_string(), "<path>")),
+            }
+        };
+        let kept = || vec!["kept".to_string()];
+        let expected = [
+            Ok((kept(), IndexEncoding::Current)),
+            Ok((kept(), IndexEncoding::Current)),
+            Ok((kept(), IndexEncoding::Legacy)),
+            Ok((kept(), IndexEncoding::Current)),
+            Ok((kept(), IndexEncoding::Current)),
+            Err("unsupported session index format version 2 in <path>".to_string()),
+            Err("invalid session index <path>: EOF while parsing a value at line 1 column 14".to_string()),
+            Err("invalid legacy session index <path>: invalid type: integer `3`, expected a formatted UUID string".to_string()),
+            Err("invalid session index <path>: invalid type: integer `3`, expected a formatted UUID string".to_string()),
+        ];
+        for ((shape, text), expected) in shapes.iter().zip(expected) {
+            assert_eq!(outcome(text), expected, "{shape}");
+        }
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(
+            SessionStore::load_index_result(&path).unwrap().1,
+            IndexEncoding::Missing
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 

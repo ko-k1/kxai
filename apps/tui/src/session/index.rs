@@ -19,7 +19,7 @@ struct SessionIndexDocument {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum IndexEncoding {
+pub(super) enum IndexEncoding {
     Current,
     Legacy,
     Missing,
@@ -159,22 +159,16 @@ impl SessionStore {
         previous: &[SessionInfo],
         next: &[SessionInfo],
     ) -> Vec<SessionInfo> {
-        let same = |left: &SessionInfo, right: &SessionInfo| {
-            serde_json::to_value(left).ok() == serde_json::to_value(right).ok()
-        };
+        // WHY `==`: every field serializes in full and none is a float, so
+        // it agrees with comparing the JSON each side writes, without
+        // building that JSON for every pair on every index write.
         let removed: HashSet<Uuid> = previous
             .iter()
             .filter(|old| !next.iter().any(|new| new.id == old.id))
             .map(|old| old.id)
             .collect();
-        let changed: Vec<&SessionInfo> = next
-            .iter()
-            .filter(|new| {
-                !previous
-                    .iter()
-                    .any(|old| old.id == new.id && same(old, new))
-            })
-            .collect();
+        let changed: Vec<&SessionInfo> =
+            next.iter().filter(|new| !previous.contains(new)).collect();
         // A missing file means no instance has written one, so nothing on
         // disk can be lost and `previous` is the catalog.
         let on_disk = self
@@ -208,7 +202,7 @@ impl SessionStore {
         atomic_write(&self.sessions_file, &Self::serialize_index(sessions)?)
     }
 
-    fn load_index_result(path: &Path) -> io::Result<(Vec<SessionInfo>, IndexEncoding)> {
+    pub(super) fn load_index_result(path: &Path) -> io::Result<(Vec<SessionInfo>, IndexEncoding)> {
         let contents = match std::fs::read(path) {
             Ok(contents) => contents,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -216,6 +210,13 @@ impl SessionStore {
             }
             Err(error) => return Err(error),
         };
+        // WHY typed first: the index is read before every index write, and a
+        // typed parse skips building a `Value` of the whole catalog. A file
+        // it refuses takes the old path unchanged, so each reads as it did.
+        if let Ok(document) = serde_json::from_slice::<SessionIndexDocument>(&contents) {
+            return Self::current_index(document, path)
+                .map(|sessions| (sessions, IndexEncoding::Current));
+        }
         let value: serde_json::Value = serde_json::from_slice(&contents).map_err(|error| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -238,6 +239,11 @@ impl SessionStore {
                 format!("invalid session index {}: {error}", path.display()),
             )
         })?;
+        Self::current_index(document, path).map(|sessions| (sessions, IndexEncoding::Current))
+    }
+
+    /// The sessions of an index document in the format this build writes.
+    fn current_index(document: SessionIndexDocument, path: &Path) -> io::Result<Vec<SessionInfo>> {
         if document.version != SESSION_INDEX_FORMAT_VERSION {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -248,7 +254,7 @@ impl SessionStore {
                 ),
             ));
         }
-        Ok((document.sessions, IndexEncoding::Current))
+        Ok(document.sessions)
     }
 
     fn recover_legacy_index_tmp(path: &Path) -> io::Result<()> {
