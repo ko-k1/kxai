@@ -2682,8 +2682,9 @@ mod tests {
         {
             let render = app.render.chat_panes.entry(second_id).or_default();
             render.scrollbar_area = Rect::new(79, 1, 1, 20);
-            // As drawn at the top: four rows, so the thumb travels sixteen.
-            render.scrollbar_thumb = Rect::new(79, 1, 1, 4);
+            // As drawn at the top, in half rows: four rows, so the thumb
+            // travels thirty-two half rows.
+            render.scrollbar_thumb = crate::app::ScrollbarThumb { top: 0, len: 8 };
         }
 
         on_mouse(
@@ -2709,10 +2710,11 @@ mod tests {
                 modifiers: KeyModifiers::NONE,
             },
         );
-        // A press on the track centres the thumb on the pointer: its top
-        // lands two rows above row 11, at 8 of 16, which is 50 of 100.
+        // A press on the track centres the thumb on the middle of row 11:
+        // its top lands three half rows above that row's top, at 17 of 32,
+        // which is 54 of 100.
         let second = app.chat_workspace().unwrap().tab(second_id).unwrap();
-        assert_eq!(second.chat.scroll, 50);
+        assert_eq!(second.chat.scroll, 54);
         assert!(!second.chat.auto_scroll);
 
         on_mouse(
@@ -2747,16 +2749,17 @@ mod tests {
             .chat_panes
             .get_mut(&second_id)
             .unwrap()
-            .scrollbar_thumb = Rect::new(79, 17, 1, 4);
+            .scrollbar_thumb = crate::app::ScrollbarThumb { top: 32, len: 8 };
         mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 79, 18);
         let second = app.chat_workspace().unwrap().tab(second_id).unwrap();
         assert_eq!(
             second.chat.scroll, 100,
             "a press on the thumb moves nothing"
         );
-        assert_eq!(app.render.chat_panes[&second_id].scrollbar_grab, Some(1));
+        assert_eq!(app.render.chat_panes[&second_id].scrollbar_grab, Some(2));
         mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 50, 11);
-        // The thumb's top one row above row 11: 9 of 16, which is 57 of 100.
+        // The thumb's top two half rows above row 11's: 18 of 32, which is
+        // 57 of 100.
         let second = app.chat_workspace().unwrap().tab(second_id).unwrap();
         assert_eq!(second.chat.scroll, 57);
         mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 10, 40);

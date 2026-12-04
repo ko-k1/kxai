@@ -26,7 +26,9 @@ use std::time::Duration;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-use crate::app::{App, ChatPaneRenderState, DetailToggleHitArea, HitArea, SessionCatalogView};
+use crate::app::{
+    App, ChatPaneRenderState, DetailToggleHitArea, HitArea, ScrollbarThumb, SessionCatalogView,
+};
 use crate::markdown;
 use crate::model::chat::{ChatEntryKind, ChatModel, ChatRegion, PaneLayout, RegionSeparator};
 use crate::theme::*;
@@ -59,35 +61,45 @@ fn tool_call_is_expandable(entry: &crate::model::chat::ChatEntry) -> bool {
     }
 }
 
+/// The scrollbar thumb for a `viewport_lines`-line view `scroll_position`
+/// lines into `viewport_lines + max_scroll`, in half rows of a
+/// `track_rows`-row track. WHY half rows: the thumb moves twice as finely,
+/// drawn with a half block where it starts or ends inside a row. It stays
+/// at least a row long, so it shows and can be grabbed.
 fn scrollbar_thumb_geometry(
     viewport_lines: usize,
     max_scroll: usize,
-    track_height: usize,
+    track_rows: usize,
     scroll_position: usize,
-) -> (usize, usize) {
-    if track_height == 0 {
-        return (0, 0);
+) -> ScrollbarThumb {
+    let track = track_rows.saturating_mul(2);
+    if track == 0 {
+        return ScrollbarThumb::default();
     }
 
     let total_lines = viewport_lines.saturating_add(max_scroll);
-    let thumb_height = if total_lines == 0 {
-        track_height
+    let len = if total_lines == 0 {
+        track
     } else {
         viewport_lines
-            .saturating_mul(track_height)
+            .saturating_mul(track)
             .checked_div(total_lines)
             .unwrap_or(0)
-            .max(1)
-            .min(track_height)
+            .max(2)
+            .min(track)
     };
-    let thumb_travel = track_height.saturating_sub(thumb_height);
-    let thumb_position = scroll_position
+    let travel = track.saturating_sub(len);
+    let top = scroll_position
         .min(max_scroll)
-        .saturating_mul(thumb_travel)
+        .saturating_mul(travel)
         .checked_div(max_scroll)
         .unwrap_or(0);
 
-    (thumb_height, thumb_position)
+    // WHY the casts hold: the track is a pane's rows, twice over.
+    ScrollbarThumb {
+        top: top as u32,
+        len: len as u32,
+    }
 }
 
 fn wrap_line(line: &Line<'static>, max_width: usize) -> Vec<Line<'static>> {
@@ -573,7 +585,7 @@ fn draw_chat_pane(
     };
 
     pane_render.scrollbar_area = scrollbar_area;
-    pane_render.scrollbar_thumb = Rect::default();
+    pane_render.scrollbar_thumb = ScrollbarThumb::default();
 
     let sticky_line = pinned.map(|range| {
         render_sticky_user_line(
@@ -881,40 +893,65 @@ fn render_busy_status(f: &mut Frame, chat: &ChatModel, status_rect: Rect) {
     f.render_widget(Paragraph::new(Text::from(vec![status_line])), status_rect);
 }
 
-/// The scrollbar track and thumb for a `viewport_rows`-row view at `scroll`.
-/// Draws the scrollbar and returns where its thumb landed, so a press can
-/// tell the thumb from the track and a drag can hold the thumb's row.
+/// Draws the scrollbar track and thumb for a `viewport_rows`-row view at
+/// `scroll`, and returns where the thumb landed, so a press can tell the
+/// thumb from the track and a drag can hold its place.
 fn render_scrollbar(
     f: &mut Frame,
     scrollbar_area: Rect,
     viewport_rows: usize,
     max_scroll: usize,
     scroll: usize,
-) -> Rect {
-    let track_h = scrollbar_area.height as usize;
-    let (thumb_h, thumb_pos) = scrollbar_thumb_geometry(viewport_rows, max_scroll, track_h, scroll);
-
-    let mut scroll_lines: Vec<Line> = Vec::with_capacity(track_h);
-    for i in 0..track_h {
-        let ch = if i >= thumb_pos && i < thumb_pos + thumb_h {
-            Span::styled(
-                "█",
-                Style::default()
-                    .fg(theme().accent)
-                    .add_modifier(Modifier::BOLD),
-            )
-        } else {
-            Span::styled("█", Style::default().fg(theme().border))
-        };
-        scroll_lines.push(Line::from(ch));
-    }
+) -> ScrollbarThumb {
+    let track_rows = scrollbar_area.height as usize;
+    let thumb = scrollbar_thumb_geometry(viewport_rows, max_scroll, track_rows, scroll);
+    let halves = thumb.top as usize..(thumb.top + thumb.len) as usize;
+    let thumb_style = Style::default()
+        .fg(theme().accent)
+        .add_modifier(Modifier::BOLD);
+    let scroll_lines: Vec<Line> = (0..track_rows)
+        .map(|row| {
+            let span = match (halves.contains(&(2 * row)), halves.contains(&(2 * row + 1))) {
+                (true, true) => Span::styled("█", thumb_style),
+                // WHY a half block: the thumb ends or starts inside this row,
+                // and the row's other half shows the track.
+                (true, false) => Span::styled("▀", thumb_style.bg(theme().border)),
+                (false, true) => Span::styled("▄", thumb_style.bg(theme().border)),
+                (false, false) => Span::styled("█", Style::default().fg(theme().border)),
+            };
+            Line::from(span)
+        })
+        .collect();
     f.render_widget(Paragraph::new(Text::from(scroll_lines)), scrollbar_area);
-    Rect::new(
-        scrollbar_area.x,
-        scrollbar_area.y + thumb_pos as u16,
-        scrollbar_area.width,
-        thumb_h as u16,
-    )
+    thumb
+}
+
+/// The thumb a frame drew in `track`'s column, in half rows from the
+/// track's top: its accent cells, a half block counting for its half.
+/// Empty when none is drawn.
+#[cfg(test)]
+pub(crate) fn drawn_scrollbar_thumb(
+    buffer: &ratatui::buffer::Buffer,
+    track: Rect,
+) -> ScrollbarThumb {
+    let halves: Vec<u32> = (track.top()..track.bottom())
+        .filter(|&y| buffer[(track.x, y)].fg == theme().accent)
+        .flat_map(|y| {
+            let upper = 2 * u32::from(y - track.y);
+            match buffer[(track.x, y)].symbol() {
+                "▀" => vec![upper],
+                "▄" => vec![upper + 1],
+                _ => vec![upper, upper + 1],
+            }
+        })
+        .collect();
+    match (halves.first(), halves.last()) {
+        (Some(&top), Some(&last)) => ScrollbarThumb {
+            top,
+            len: last + 1 - top,
+        },
+        _ => ScrollbarThumb::default(),
+    }
 }
 
 fn render_new_session_page(
@@ -932,7 +969,7 @@ fn render_new_session_page(
     let layout = new_session::layout(area, input_height);
     pane_render.input_width = layout.input_area.width.saturating_sub(2).max(1) as usize;
     pane_render.scrollbar_area = Rect::default();
-    pane_render.scrollbar_thumb = Rect::default();
+    pane_render.scrollbar_thumb = ScrollbarThumb::default();
     chat.max_scroll = 0;
 
     if let (Some(logo_area), Some(logo)) = (layout.logo_area, layout.logo) {

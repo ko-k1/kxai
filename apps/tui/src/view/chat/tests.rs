@@ -309,14 +309,15 @@ fn truncation_uses_display_width_and_preserves_emoji_graphemes() {
 
 #[test]
 fn scrollbar_thumb_reaches_both_track_ends() {
-    let (thumb_height, top) = scrollbar_thumb_geometry(10, 90, 10, 0);
-    let (_, middle) = scrollbar_thumb_geometry(10, 90, 10, 45);
-    let (_, bottom) = scrollbar_thumb_geometry(10, 90, 10, 90);
+    // In half rows of a ten-row track, and at least a whole row long.
+    let top = scrollbar_thumb_geometry(10, 90, 10, 0);
+    let middle = scrollbar_thumb_geometry(10, 90, 10, 45);
+    let bottom = scrollbar_thumb_geometry(10, 90, 10, 90);
 
-    assert_eq!(thumb_height, 1);
-    assert_eq!(top, 0);
-    assert_eq!(middle, 4);
-    assert_eq!(bottom + thumb_height, 10);
+    assert_eq!(top.len, 2);
+    assert_eq!(top.top, 0);
+    assert_eq!(middle.top, 9, "halfway through a row");
+    assert_eq!(bottom.top + bottom.len, 20);
 }
 
 #[test]
@@ -2537,12 +2538,64 @@ fn the_pane_records_its_scrollbar_thumb_where_it_draws_it() {
             chat.scroll = chat.max_scroll / 3;
         }
         let frame = draw_pane(&mut terminal, &mut chat, &mut pane_render, area);
-        let track = pane_render.scrollbar_area;
-        let rows: Vec<u16> = (track.top()..track.bottom())
-            .filter(|&y| frame[(track.x, y)].fg == theme().accent)
-            .collect();
-        assert!(!rows.is_empty(), "scrolled {scrolled}: a thumb is drawn");
-        let drawn = Rect::new(track.x, rows[0], 1, rows.len() as u16);
+        let drawn = drawn_scrollbar_thumb(&frame, pane_render.scrollbar_area);
+        assert!(drawn.len > 0, "scrolled {scrolled}: a thumb is drawn");
         assert_eq!(pane_render.scrollbar_thumb, drawn, "scrolled {scrolled}");
     }
+}
+
+#[test]
+fn the_scrollbar_thumb_moves_half_a_row_at_a_time() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    let mut chat = chat();
+    chat.notifications.clear();
+    chat.entries.push(ChatEntry {
+        kind: ChatEntryKind::AssistantToken,
+        text: (0..60)
+            .map(|item| format!("- item {item}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        action: None,
+    });
+    let area = Rect::new(0, 0, 60, 24);
+    let mut pane_render = ChatPaneRenderState::default();
+    let mut terminal = Terminal::new(TestBackend::new(60, 24)).unwrap();
+    draw_pane(&mut terminal, &mut chat, &mut pane_render, area);
+    chat.auto_scroll = false;
+    let (mut thumbs, mut half_blocks) = (Vec::new(), 0);
+    for scroll in 0..=chat.max_scroll {
+        chat.scroll = scroll;
+        let frame = draw_pane(&mut terminal, &mut chat, &mut pane_render, area);
+        let track = pane_render.scrollbar_area;
+        half_blocks += (track.top()..track.bottom())
+            .filter(|&y| {
+                let cell = &frame[(track.x, y)];
+                cell.fg == theme().accent && matches!(cell.symbol(), "▀" | "▄")
+            })
+            .count();
+        thumbs.push(drawn_scrollbar_thumb(&frame, track));
+    }
+    let track = pane_render.scrollbar_area;
+    let len = thumbs[0].len;
+    assert!(
+        thumbs.iter().all(|thumb| thumb.len == len),
+        "the thumb keeps its length: {thumbs:?}"
+    );
+    assert_eq!(thumbs[0].top, 0);
+    assert_eq!(
+        thumbs[thumbs.len() - 1].top + len,
+        2 * u32::from(track.height)
+    );
+    assert!(
+        thumbs
+            .windows(2)
+            .all(|pair| pair[0].top <= pair[1].top && pair[1].top <= pair[0].top + 1),
+        "line by line, the thumb moves half a row at most: {thumbs:?}"
+    );
+    assert!(
+        thumbs.iter().any(|thumb| thumb.top % 2 == 1) && half_blocks > 0,
+        "it stops halfway through a row, drawn there with a half block: {thumbs:?}"
+    );
 }

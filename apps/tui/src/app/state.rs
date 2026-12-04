@@ -358,6 +358,17 @@ pub struct HitArea {
     pub area: Rect,
 }
 
+/// Where a scrollbar's thumb is drawn, in half rows from the top of its
+/// track. WHY half rows: the thumb moves twice as finely, drawn with a half
+/// block where it starts or ends inside a row.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ScrollbarThumb {
+    /// Half rows from the track's top to the thumb's top.
+    pub top: u32,
+    /// The thumb's length in half rows; 0 while none is drawn.
+    pub len: u32,
+}
+
 pub struct ChatPaneRenderState {
     pub input_width: usize,
     pub entry_caches: Vec<ChatEntryRenderCache>,
@@ -367,13 +378,14 @@ pub struct ChatPaneRenderState {
     pub agent_picker_area: Rect,
     pub session_picker_area: Rect,
     pub scrollbar_area: Rect,
-    /// Where the scrollbar's thumb was last drawn, inside `scrollbar_area`;
-    /// empty while there is nothing to scroll.
-    pub scrollbar_thumb: Rect,
-    /// A left press landed on the scrollbar and is still held: the row of
-    /// the thumb it holds, kept under the pointer while the drag follows the
-    /// pointer's row wherever its column goes.
-    pub scrollbar_grab: Option<u16>,
+    /// Where the scrollbar's thumb was last drawn in `scrollbar_area`; empty
+    /// while there is nothing to scroll.
+    pub scrollbar_thumb: ScrollbarThumb,
+    /// A left press landed on the scrollbar and is still held: how many half
+    /// rows the pressed row's top lies below the thumb's top (-1 when the
+    /// thumb starts in that row's lower half), kept while the drag follows
+    /// the pointer's row wherever its column goes.
+    pub scrollbar_grab: Option<i64>,
     pub detail_toggle_areas: Vec<DetailToggleHitArea>,
     pub pending_detail_viewport_adjustment: Option<usize>,
     /// WHY: When the most recent user message is scrolled fully out of view,
@@ -529,7 +541,7 @@ impl Default for ChatPaneRenderState {
             agent_picker_area: Rect::default(),
             session_picker_area: Rect::default(),
             scrollbar_area: Rect::default(),
-            scrollbar_thumb: Rect::default(),
+            scrollbar_thumb: ScrollbarThumb::default(),
             scrollbar_grab: None,
             detail_toggle_areas: Vec::new(),
             pending_detail_viewport_adjustment: None,
