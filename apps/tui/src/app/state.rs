@@ -136,51 +136,64 @@ pub struct SessionListItem {
 }
 
 impl SessionCatalogView {
-    /// The picker's catalog: local sessions and the daemon's conversations
-    /// (`sessions`, as [`App::picker_sessions`] merges them), each marked with
-    /// the prompt it waits on.
-    pub fn with_daemon(
-        sessions: &[crate::session::SessionInfo],
-        awaiting: &std::collections::HashMap<Uuid, String>,
+    /// The picker's catalog: the local sessions, then each conversation only
+    /// the daemon has, each marked with the prompt it waits on there
+    /// (ADR-0015 Decision 8). A conversation whose id is not a UUID cannot
+    /// name a local session, so it is left out.
+    ///
+    /// WHY from borrows: it is built every frame, and merging owned sessions
+    /// first cloned each one whole, its telemetry manifest included.
+    pub fn build(
+        local: &[crate::session::SessionInfo],
+        daemon: &[koteli_protocol::SessionSummary],
         current_id: Option<Uuid>,
     ) -> Self {
-        Self {
-            sessions: sessions
-                .iter()
-                .map(|session| SessionListItem {
-                    id: session.id,
-                    title: session.title.clone(),
-                    updated_at: session.updated_at,
-                    token_usage: session.token_usage,
-                    message_count: session.message_count,
-                    agent: session.agent.clone(),
-                    model: session.model.clone(),
-                    awaiting: awaiting.get(&session.id).cloned(),
-                })
-                .collect(),
-            current_id,
+        let local_ids: std::collections::HashSet<Uuid> =
+            local.iter().map(|session| session.id).collect();
+        let mut awaiting = HashMap::new();
+        let mut daemon_only = Vec::new();
+        for summary in daemon {
+            let Ok(id) = Uuid::parse_str(&summary.session_id) else {
+                continue;
+            };
+            if let Some(prompt) = summary.awaiting.as_deref() {
+                awaiting.insert(id, prompt);
+            }
+            if !local_ids.contains(&id) {
+                daemon_only.push((id, summary));
+            }
         }
-    }
-}
-
-impl From<&SessionStore> for SessionCatalogView {
-    fn from(store: &SessionStore) -> Self {
+        let awaiting_on = |id: &Uuid| awaiting.get(id).map(|prompt| prompt.to_string());
+        let mut sessions: Vec<SessionListItem> = local
+            .iter()
+            .map(|session| SessionListItem {
+                id: session.id,
+                title: session.title.clone(),
+                updated_at: session.updated_at,
+                token_usage: session.token_usage,
+                message_count: session.message_count,
+                agent: session.agent.clone(),
+                model: session.model.clone(),
+                awaiting: awaiting_on(&session.id),
+            })
+            .collect();
+        sessions.extend(
+            daemon_only
+                .into_iter()
+                .map(|(id, summary)| SessionListItem {
+                    id,
+                    title: summary.title.clone().unwrap_or_default(),
+                    updated_at: crate::model::chat::daemon_list::summary_time(&summary.updated_at),
+                    token_usage: 0,
+                    message_count: usize::try_from(summary.message_count).unwrap_or(usize::MAX),
+                    agent: crate::model::chat::daemon_list::DAEMON_AGENT.into(),
+                    model: String::new(),
+                    awaiting: awaiting_on(&id),
+                }),
+        );
         Self {
-            sessions: store
-                .sessions
-                .iter()
-                .map(|session| SessionListItem {
-                    id: session.id,
-                    title: session.title.clone(),
-                    updated_at: session.updated_at,
-                    token_usage: session.token_usage,
-                    message_count: session.message_count,
-                    agent: session.agent.clone(),
-                    model: session.model.clone(),
-                    awaiting: None,
-                })
-                .collect(),
-            current_id: store.current_id,
+            sessions,
+            current_id,
         }
     }
 }

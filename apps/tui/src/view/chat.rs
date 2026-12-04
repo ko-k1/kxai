@@ -264,11 +264,7 @@ fn new_session_input_height(input: &str, input_width: u16, max_height: u16) -> u
 }
 
 pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
-    let sessions = SessionCatalogView::with_daemon(
-        &app.picker_sessions(),
-        &app.picker_awaiting(),
-        app.session.store.current_id,
-    );
+    let sessions = app.session_catalog();
     let Some(workspace) = app.chat.workspace.as_mut() else {
         app.render.chat_workspace.clear();
         return;

@@ -3,8 +3,6 @@
 //! WHY merged here: the picker's view and its keys filter one list, so the
 //! daemon's conversations join it once, the same way for both.
 
-use std::collections::HashMap;
-
 use chrono::{DateTime, Utc};
 use koteli_protocol::SessionSummary;
 use uuid::Uuid;
@@ -31,16 +29,11 @@ pub(crate) fn merge_daemon_conversations(
         if local.iter().any(|session| session.id == id) {
             continue;
         }
-        let parse = |at: &str| {
-            DateTime::parse_from_rfc3339(at)
-                .map(|at| at.with_timezone(&Utc))
-                .unwrap_or_default()
-        };
         merged.push(SessionInfo {
             id,
             title: summary.title.clone().unwrap_or_default(),
-            created_at: parse(&summary.created_at),
-            updated_at: parse(&summary.updated_at),
+            created_at: summary_time(&summary.created_at),
+            updated_at: summary_time(&summary.updated_at),
             compact_head: 0,
             token_usage: 0,
             message_count: usize::try_from(summary.message_count).unwrap_or(usize::MAX),
@@ -57,15 +50,11 @@ pub(crate) fn merge_daemon_conversations(
     merged
 }
 
-/// The prompt each daemon conversation waits on, by id.
-pub(crate) fn awaiting_by_id(daemon: &[SessionSummary]) -> HashMap<Uuid, String> {
-    daemon
-        .iter()
-        .filter_map(|summary| {
-            let id = Uuid::parse_str(&summary.session_id).ok()?;
-            Some((id, summary.awaiting.clone()?))
-        })
-        .collect()
+/// A summary's RFC 3339 time; one that does not parse reads as the epoch.
+pub(crate) fn summary_time(at: &str) -> DateTime<Utc> {
+    DateTime::parse_from_rfc3339(at)
+        .map(|at| at.with_timezone(&Utc))
+        .unwrap_or_default()
 }
 
 /// Whether `id` is a conversation only the daemon has.
@@ -128,10 +117,5 @@ mod tests {
         assert_eq!(only.updated_at.to_rfc3339(), "2026-11-24T02:00:00+00:00");
         assert!(daemon_only(&[local(mine)], &daemon, theirs));
         assert!(!daemon_only(&[local(mine)], &daemon, mine));
-
-        let awaiting = awaiting_by_id(&daemon);
-        assert_eq!(awaiting.get(&mine).map(String::as_str), Some("write_file"));
-        assert_eq!(awaiting.get(&theirs).map(String::as_str), Some("ask_human"));
-        assert_eq!(awaiting.len(), 2);
     }
 }
