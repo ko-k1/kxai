@@ -518,7 +518,9 @@ sit 2 columns in from its prose with a blank row above and below; a code
 block's background is as wide as its longest line
 or label (at least 8 columns, at most the width less a column; longer lines
 wrap), and tables keep
-their box, header rule, column separators, and striped rows. A tool call's
+their box, header rule, column separators, and striped rows. Inline code,
+like a command in a tool call's heading, keeps its own colour but no
+background, so a table's stripe shows through it. A tool call's
 arguments, diffs, and `read_file` output sit 2 columns in under its heading,
 a column short of the edge, set apart by a blank row above and below; the
 heading keeps the title and duration on the left and puts the status (such
