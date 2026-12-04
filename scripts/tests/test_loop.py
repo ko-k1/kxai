@@ -104,6 +104,11 @@ class LoopTest(unittest.TestCase):
         self.assertIn("0 days and 0 tasks since the last curation", output)
         self.assertNotIn("curation due", output)
 
+    def test_the_scratch_loop_starts_without_the_checkouts_skill_drafts(self) -> None:
+        output = self.assert_ok(self.repo.loop("status"))
+        self.assertFalse(self.repo.path(".agents/pending/skills").exists())
+        self.assertIn("proposals waiting for approval: 0", output)
+
     def test_nudge_reminds_announces_and_flags(self) -> None:
         self.seed()
         self.repo.add_proposals("- P1: rules/rust.md: add a lesson.")

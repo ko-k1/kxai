@@ -5,6 +5,8 @@ use crate::gateway::{ChatGateway, DaemonGateway, LocalGateway, StatusGateway};
 
 use super::init::{self, CliConfig};
 
+pub(super) mod banner;
+pub(super) mod composer;
 pub(super) mod render;
 pub(super) mod resume;
 pub(super) mod session;
@@ -118,8 +120,14 @@ pub async fn handle_chat(cmd: ChatCommand) -> CliResult<()> {
 /// conversation, not an in-process runtime.
 async fn resume_chat(conversation_id: &str, options: resume::ResumeOptions) -> CliResult<()> {
     let root = std::path::Path::new(&options.root);
-    let gateway = DaemonGateway::connect(root).await?.into_chat();
-    render::render_banner("the running daemon");
+    let mut daemon = DaemonGateway::connect(root).await?;
+    let status = daemon.status().await?;
+    banner::print_banner(&banner::BannerInfo::resumed(
+        &status,
+        conversation_id,
+        &options.root,
+    ));
+    let gateway = daemon.into_chat();
     let mut lines = render::ForwardedLines(forward_stdin());
     resume::run_resumed_chat(&gateway, conversation_id, &options, &mut lines).await
 }
@@ -145,20 +153,18 @@ pub(crate) fn forward_stdin() -> tokio::sync::mpsc::Receiver<String> {
     received
 }
 
-/// Resolve the provider for the banner, failing before the first prompt when
-/// it is unreachable.
+/// Read the status the banner reports, failing before the first prompt when
+/// the provider is unreachable.
 ///
 /// WHY: the turn itself runs daemon-side and builds its own tools, so nothing
 /// here is used to execute anything. Probing the backend up front turns a
 /// missing provider into an exit before the user types, instead of a failed
 /// turn after.
-async fn prepare_chat(gateway: &mut (impl ChatGateway + StatusGateway)) -> CliResult<String> {
+async fn prepare_chat(
+    gateway: &mut (impl ChatGateway + StatusGateway),
+) -> CliResult<koteli_protocol::DaemonStatusResult> {
     let _backend = gateway.chat_backend().await?;
-    Ok(gateway
-        .status()
-        .await?
-        .llm_provider
-        .unwrap_or_else(|| "unknown".into()))
+    gateway.status().await
 }
 
 #[cfg(test)]

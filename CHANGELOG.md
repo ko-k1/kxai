@@ -1559,6 +1559,17 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **`koteli-cli chat` opens with a banner and takes input in a gray box**: on a terminal, the chat
+  opens with the koteli mark beside three status rows (`koteli cli` and its version; provider and
+  model; agent and project directory; `chat --resume` shows its session instead of the agent). Input
+  goes into a gray box at least three rows tall, with a placeholder and a hint line under it. Typing
+  `/` lists the commands, Tab completes one, Up and Down step through earlier messages, Ctrl+C
+  clears the box or, when it is empty, ends the chat, and a sent message stays in the transcript as
+  a gray block. Piped input or output still reads `> ` lines and prints the status rows without
+  styling; `chat --resume` keeps its `> ` prompt.
+- **`koteli-cli chat` on a terminal logs only warnings and errors by default**: its in-process
+  runtime no longer prints its startup and per-turn `info` lines above the banner and through the
+  input box. `RUST_LOG=info` brings them back; piped runs and every other command keep `info`.
 - **The release TUI is built for speed rather than size**: the `koteli` crate now compiles at
   `opt-level = 3` while its dependencies stay at `"z"`. A tool-heavy session draws its first frame
   in 12 ms instead of 32 ms and a long transcript resizes in 2.3 ms instead of 6.7 ms; the binary

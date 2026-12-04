@@ -2,21 +2,92 @@ use koteli_protocol::{
     ChatAgentConfirmParams, ChatAgentEvent, ChatAgentStartParams, ChatAgentUndoParams, ChatMessage,
     ChatSessionDelta,
 };
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+use std::io::IsTerminal;
+
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
-use crate::error::CliResult;
+use crate::error::{CliError, CliResult};
 use crate::gateway::{ChatAgentGateway, ChatGateway, StatusGateway};
 
-use super::render::{
-    AnswerInput, prompt_resolved_line, render_banner, render_chat_event, user_message_line,
-};
+use super::banner::{BannerInfo, print_banner};
+use super::composer::{Composer, ComposerOutcome, SlashCommand};
+use super::render::{AnswerInput, prompt_resolved_line, render_chat_event, user_message_line};
 
 /// Deltas buffered between the daemon's turn and the terminal.
 ///
 /// WHY: bounded so a slow terminal — or a user staring at a confirmation
 /// prompt — applies backpressure to the daemon instead of growing a queue.
 pub(super) const DELTA_CHANNEL_CAPACITY: usize = 64;
+
+/// The commands the input box lists and completes as they are typed.
+const COMMANDS: &[SlashCommand] = &[
+    SlashCommand {
+        name: "/help",
+        about: "show the commands",
+    },
+    SlashCommand {
+        name: "/undo",
+        about: "take back the last turn",
+    },
+    SlashCommand {
+        name: "/exit",
+        about: "leave the chat",
+    },
+];
+
+/// Where the REPL reads the next message from.
+enum Prompt {
+    /// The gray input box, when stdin and stdout are both a terminal.
+    Composer(Composer),
+    /// A `> ` line, when either is piped: scripts and tests type whole lines.
+    Line,
+}
+
+impl Prompt {
+    fn for_this_terminal() -> Self {
+        if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+            Self::Composer(Composer::default())
+        } else {
+            Self::Line
+        }
+    }
+
+    /// The next message, or `None` once the user leaves or input ends.
+    async fn next(
+        &mut self,
+        reader: &mut (impl AsyncBufRead + Unpin),
+    ) -> CliResult<Option<String>> {
+        match self {
+            Self::Line => {
+                print!("\n> ");
+                tokio::io::stdout().flush().await?;
+                let mut line = String::new();
+                if reader.read_line(&mut line).await? == 0 {
+                    return Ok(None);
+                }
+                Ok(Some(line))
+            }
+            Self::Composer(composer) => {
+                println!();
+                // WHY off the runtime: the box blocks on the terminal until
+                // the user sends, and the in-process runtime keeps working.
+                let mut owned = std::mem::take(composer);
+                let (owned, outcome) = tokio::task::spawn_blocking(move || {
+                    let outcome = owned.read(COMMANDS);
+                    (owned, outcome)
+                })
+                .await
+                .map_err(|error| CliError::internal(anyhow::anyhow!(error)))?;
+                *composer = owned;
+                match outcome? {
+                    ComposerOutcome::Submit(message) => Ok(Some(message)),
+                    ComposerOutcome::Exit => Ok(None),
+                }
+            }
+        }
+    }
+}
 
 /// WHY: the REPL owns input scheduling and conversation history while the
 /// daemon owns the agent loop and every tool it runs. Closing the CLI mid-turn
@@ -27,9 +98,8 @@ pub(super) async fn run_chat_session(
     allow_destructive: bool,
     system_prompt: Option<String>,
 ) -> CliResult<()> {
-    let provider_name = super::prepare_chat(gateway).await?;
-
-    render_banner(&provider_name);
+    let status = super::prepare_chat(gateway).await?;
+    print_banner(&BannerInfo::new_chat(&status, root));
 
     // One id for the whole REPL so the daemon can resolve and cancel the turn
     // this process is watching. A pid is unique among live processes, which is
@@ -41,20 +111,18 @@ pub(super) async fn run_chat_session(
     // The turns `/undo` may take back, newest last.
     let mut turns: Vec<UndoableTurn> = Vec::new();
 
-    // The only reader over stdin: confirmation answers are read through it
-    // too, so neither side buffers a line the other needed.
+    // The only line reader over stdin: confirmation answers are read through
+    // it too, so neither side buffers a line the other needed. The input box
+    // reads keys only while it is open, between turns, when this reader is
+    // not reading.
     let stdin = tokio::io::stdin();
     let mut reader = tokio::io::BufReader::new(stdin);
+    let mut prompt = Prompt::for_this_terminal();
 
     loop {
-        print!("\n> ");
-        tokio::io::stdout().flush().await?;
-
-        let mut line = String::new();
-        let n = reader.read_line(&mut line).await?;
-        if n == 0 {
+        let Some(line) = prompt.next(&mut reader).await? else {
             break;
-        }
+        };
         let input = line.trim().to_string();
         if input.is_empty() {
             continue;
