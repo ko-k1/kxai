@@ -2141,6 +2141,11 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **The TUI logs what it finds wrong while it starts**: a session list that failed to load, a
+  session log left unmigrated, and invalid settings in `tui.toml` were reported before the TUI
+  opened its log, so `~/.koteli/session/tui.log` never showed them (the settings warning is given
+  once per run, so it was never logged at all). Logging now starts before the TUI loads its
+  sessions and settings.
 - **The TUI session picker and status bar measure wide text in cells**: a CJK session title was
   padded by character count, pushing its row's message count out of line with the others; the
   search and rename cursor sat inside the text typed before it; and a working directory with wide

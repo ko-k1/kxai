@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -45,9 +45,14 @@ impl SessionStore {
         }
     }
 
+    /// Where a store opened on `koteli_dir` keeps its sessions.
+    pub fn sessions_dir_in(koteli_dir: &Path) -> PathBuf {
+        koteli_dir.join("session")
+    }
+
     pub fn try_from_koteli_dir(koteli_dir: &Path) -> io::Result<Self> {
         let koteli_dir = koteli_dir.to_path_buf();
-        let sessions_dir = koteli_dir.join("session");
+        let sessions_dir = Self::sessions_dir_in(&koteli_dir);
         let sessions_file = sessions_dir.join("sessions.json");
         recover_transactions(&sessions_dir)?;
         Self::recover_legacy_index_tmp(&sessions_file)?;
@@ -81,7 +86,7 @@ impl SessionStore {
 
     fn empty(koteli_dir: &Path) -> Self {
         let koteli_dir = koteli_dir.to_path_buf();
-        let sessions_dir = koteli_dir.join("session");
+        let sessions_dir = Self::sessions_dir_in(&koteli_dir);
         Self {
             sessions_file: sessions_dir.join("sessions.json"),
             koteli_dir,
@@ -95,6 +100,7 @@ impl SessionStore {
         &self.koteli_dir
     }
 
+    #[cfg(test)]
     pub fn sessions_dir(&self) -> &Path {
         &self.sessions_dir
     }
