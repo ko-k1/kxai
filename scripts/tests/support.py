@@ -38,9 +38,11 @@ class ScratchRepo:
         # WHY: tests start from a loop with no lessons, proposals, or IDs in
         # its history. Copying the live loop state would make them depend on
         # what this checkout has approved so far, e.g. an approved L1 makes
-        # the next proposal L2.
+        # the next proposal L2, and a skill draft waiting in the checkout
+        # counts as one more proposal.
         self.clear_between("AGENTS.md", "<!-- learned:start -->\n", "<!-- learned:end -->")
         self.clear_between(".agents/pending.md", "<!-- pending:start -->\n", "<!-- pending:end -->")
+        shutil.rmtree(self.root / ".agents" / "pending" / "skills", ignore_errors=True)
         self.set_journal(SEED_JOURNAL_ENTRY)
 
     def path(self, relative: str) -> Path:
