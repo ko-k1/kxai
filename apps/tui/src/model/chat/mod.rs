@@ -147,6 +147,12 @@ pub struct ChatModel {
     task_handle: Option<JoinHandle<()>>,
     pub last_separator_date: Option<String>,
     pub last_separator_text: Option<String>,
+    /// When each prompt was sent, oldest first, keyed by a hash of its text.
+    ///
+    /// WHY: `messages` keeps no times, so a re-render (`render_transcript`)
+    /// dates each prompt's separator from here, matching prompts in order;
+    /// one it cannot match shows the current time.
+    pub(crate) prompt_times: Vec<(u64, chrono::DateTime<chrono::Utc>)>,
 
     pub pending_confirmation: Option<PendingConfirmation>,
     /// The id of the running interactive `bash` call whose input the user is
@@ -591,6 +597,7 @@ impl ChatModel {
             task_handle: None,
             last_separator_date: None,
             last_separator_text: None,
+            prompt_times: Vec::new(),
             pending_confirmation: None,
             interactive_call_id: None,
             interactive_buffer: String::new(),

@@ -106,7 +106,18 @@ impl ChatModel {
 
         let input = turn.visible_prompt;
 
-        self.push_prompt_separator(Local::now());
+        let sent_at = chrono::Utc::now();
+        self.push_prompt_separator(sent_at.with_timezone(&Local));
+        // The re-rendered transcript keys a prompt by the request it renders.
+        if let Some(request) = turn
+            .messages
+            .iter()
+            .rev()
+            .find(|message| message.is_direct_user_request())
+        {
+            self.prompt_times
+                .push((super::session::prompt_hash(&request.content), sent_at));
+        }
 
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::UserMessage,

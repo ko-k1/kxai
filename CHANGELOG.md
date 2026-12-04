@@ -2137,6 +2137,10 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **TUI prompts keep their dates after `/undo` and compaction**: redrawing a transcript (after
+  `/undo`, a compaction, or picking up a turn that ran in the daemon) stamped every prompt with the
+  current time, so the first date divider read today and the rest went blank. Each prompt now keeps
+  the time it was sent.
 - **One damaged session log no longer hides every TUI session**: a crash mid-save leaves a torn
   final line, which loading skips, but the startup check of each log failed on it and the TUI started
   with no sessions listed. Startup now skips a torn line as loading does (backing it up if the log is

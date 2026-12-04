@@ -19,6 +19,14 @@ fn restored_tool_result(content: &str) -> (bool, &str) {
         .map_or((true, content), |error| (false, error))
 }
 
+/// The key a prompt's send time is kept under in `ChatModel::prompt_times`.
+pub(super) fn prompt_hash(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
 impl ChatModel {
     pub fn restore_session(
         &mut self,
@@ -36,6 +44,11 @@ impl ChatModel {
             .collect();
         // An open Ctrl+R search indexes the history it opened on.
         self.history_search = None;
+        self.prompt_times = stored
+            .iter()
+            .filter(|stored| stored.message.is_direct_user_request())
+            .map(|stored| (prompt_hash(&stored.message.content), stored.timestamp))
+            .collect();
         let anchors = anchor_stored_footers(&footers, compact_head, stored.len());
         self.turn_tool_durations_ms.clear();
         self.rebuild_entries_from_stored_messages(&stored, &anchors);
@@ -207,6 +220,7 @@ impl ChatModel {
         self.history_index = None;
         self.history_saved_input.clear();
         self.history_search = None;
+        self.prompt_times.clear();
         self.last_separator_date = None;
         self.last_separator_text = None;
         self.token_usage = 0;
@@ -564,18 +578,40 @@ impl ChatModel {
     /// Re-render the whole transcript: `messages`, then any unsent retry
     /// prompt, with every turn footer back at its anchor.
     pub(crate) fn render_transcript(&mut self) {
-        let timestamp = Utc::now();
+        let now = Utc::now();
+        // INVARIANT: prompts appear in `messages` in the order they were sent,
+        // so each takes the next time kept under its text; one with none (a
+        // prompt another client sent) takes `now` and skips no kept time.
+        let mut next_time = 0;
         let stored = self
             .messages
             .iter()
             .chain(self.unsent_retry_prompt())
             .cloned()
-            .map(|message| StoredMessage {
-                timestamp,
-                message,
-                agent: String::new(),
-                model: String::new(),
-                token_usage: 0,
+            .map(|message| {
+                let timestamp = match message.is_direct_user_request() {
+                    true => {
+                        let hash = prompt_hash(&message.content);
+                        match self.prompt_times[next_time..]
+                            .iter()
+                            .position(|(kept, _)| *kept == hash)
+                        {
+                            Some(offset) => {
+                                next_time += offset + 1;
+                                self.prompt_times[next_time - 1].1
+                            }
+                            None => now,
+                        }
+                    }
+                    false => now,
+                };
+                StoredMessage {
+                    timestamp,
+                    message,
+                    agent: String::new(),
+                    model: String::new(),
+                    token_usage: 0,
+                }
             })
             .collect::<Vec<_>>();
         // Stable: equal anchors keep their recorded order, and the vector
@@ -724,6 +760,11 @@ impl ChatModel {
         let Some(prompt) = self.messages.get(prompt_index).map(|m| m.content.clone()) else {
             return;
         };
+        // The undone prompt and any later one leave; sent again, it is timed anew.
+        let hash = prompt_hash(&prompt);
+        if let Some(undone) = self.prompt_times.iter().rposition(|(kept, _)| *kept == hash) {
+            self.prompt_times.truncate(undone);
+        }
         self.messages.truncate(prompt_index);
         self.undoable_turns
             .retain(|turn| turn.prompt_index < prompt_index);
@@ -1030,6 +1071,56 @@ mod tests {
             model: "test".into(),
             token_usage: 0,
         }
+    }
+
+    fn separators(chat: &ChatModel) -> Vec<String> {
+        chat.entries
+            .iter()
+            .filter(|entry| entry.kind == ChatEntryKind::Separator)
+            .map(|entry| entry.text.clone())
+            .collect()
+    }
+
+    /// Three prompts on three days, each answered.
+    fn three_day_records() -> Vec<StoredMessage> {
+        let day = |day: u32| {
+            Local
+                .with_ymd_and_hms(2026, 7, day, 9, 30, 0)
+                .single()
+                .unwrap()
+        };
+        vec![
+            stored(day(1), ChatMessage::user("first")),
+            stored(day(1), ChatMessage::assistant("one")),
+            stored(day(2), ChatMessage::user("second")),
+            stored(day(2), ChatMessage::assistant("two")),
+            stored(day(3), ChatMessage::user("third")),
+            stored(day(3), ChatMessage::assistant("three")),
+        ]
+    }
+
+    #[test]
+    fn a_rerendered_transcript_keeps_each_prompts_date() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.restore_session(three_day_records(), 0, None, None, Vec::new(), 0);
+        let restored = separators(&chat);
+        assert_eq!(restored, ["07/01/2026", "07/02/2026", "07/03/2026"]);
+
+        chat.render_transcript();
+        assert_eq!(separators(&chat), restored, "a re-render alone keeps them");
+
+        chat.apply_undo(4);
+        assert_eq!(separators(&chat), restored[..2], "undo keeps the earlier dates");
+    }
+
+    #[test]
+    fn a_persisted_compaction_keeps_the_kept_prompts_dates() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.restore_session(three_day_records(), 0, None, None, Vec::new(), 0);
+
+        let kept = chat.messages[2..].to_vec();
+        chat.apply_persisted_compaction("summary".into(), kept);
+        assert_eq!(separators(&chat), ["07/02/2026", "07/03/2026"]);
     }
 
     /// A notice the daemon added about a resumed task (ADR-0017) shows as a
