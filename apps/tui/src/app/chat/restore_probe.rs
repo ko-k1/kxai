@@ -5,14 +5,11 @@
 
 use std::time::{Duration, Instant};
 
-use koteli_core::tool::{ChatMessage, ToolCall};
+use koteli_core::tool::ToolCall;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use ratatui::layout::Rect;
 
-use super::tests::chat;
 use super::*;
-use crate::session::SessionStore;
 
 const TURNS: usize = 120;
 const OTHER_SESSIONS: usize = 40;
@@ -96,23 +93,22 @@ fn restore_probe() {
     let directory = tempfile::tempdir().unwrap();
     let koteli_dir = directory.path().join(".koteli");
     let mut store = SessionStore::from_koteli_dir(&koteli_dir);
-    let messages: Vec<ChatMessage> = (0..TURNS).flat_map(turn_messages).collect();
+    let message_count = TURNS * turn_messages(0).len();
 
+    // Saved a turn at a time, as turn sync saves them.
     let started = Instant::now();
     let session_id = store.create_session("Ask", "mock");
-    for message in &messages {
-        store
-            .append_chat_message(session_id, message.clone(), "Ask", "mock", 0)
-            .unwrap();
+    for turn in 0..TURNS {
+        let (_, error) =
+            store.append_chat_messages(session_id, turn_messages(turn), "Ask", "mock", 0);
+        assert!(error.is_none(), "{error:?}");
     }
-    let append = started.elapsed();
+    let save = started.elapsed();
     for other in 0..OTHER_SESSIONS {
         let id = store.create_session("Ask", "mock");
-        for message in turn_messages(other).into_iter().cycle().take(60) {
-            store
-                .append_chat_message(id, message, "Ask", "mock", 0)
-                .unwrap();
-        }
+        let messages = turn_messages(other).into_iter().cycle().take(60);
+        let (_, error) = store.append_chat_messages(id, messages, "Ask", "mock", 0);
+        assert!(error.is_none(), "{error:?}");
     }
     let log_path = store
         .sessions_dir()
@@ -126,42 +122,41 @@ fn restore_probe() {
 
     let started = Instant::now();
     let opened = store.open_log(session_id);
+    let read = started.elapsed();
     assert!(opened.recovered_turn.is_none() && opened.recovery_error.is_none());
-    let stored = opened.messages;
-    let open = started.elapsed();
-    assert_eq!(stored.len(), messages.len());
+    assert_eq!(opened.messages.len(), message_count);
 
-    let mut chat = chat();
-    chat.notifications.clear();
+    let mut app = App::new_disconnected();
+    app.session.store = store;
     let started = Instant::now();
-    chat.restore_session(stored, 0, None, None, Vec::new(), 0);
-    let restore = started.elapsed();
+    let (chat, _, _) = app.load_chat_session_model(session_id).unwrap();
+    let open = started.elapsed();
+    app.set_chat_model(chat);
+    app.session.store.current_id = Some(session_id);
+    if let Some(chat) = app.chat_model_mut() {
+        chat.notifications.clear();
+    }
 
-    let area = Rect::new(0, 0, 140, 45);
-    let mut pane_render = ChatPaneRenderState::default();
     let mut terminal = Terminal::new(TestBackend::new(140, 45)).unwrap();
-    let mut timed = |chat: &mut ChatModel, pane: &mut ChatPaneRenderState| {
+    let mut timed = |app: &mut App| {
         let started = Instant::now();
-        super::tests::draw_pane(&mut terminal, chat, pane, area);
+        terminal
+            .draw(|frame| crate::view::draw(frame, app))
+            .unwrap();
         started.elapsed()
     };
-    let first = timed(&mut chat, &mut pane_render);
-    let mut settle: Vec<Duration> = (0..10)
-        .map(|_| timed(&mut chat, &mut pane_render))
-        .collect();
-    let mut warm: Vec<Duration> = (0..50)
-        .map(|_| timed(&mut chat, &mut pane_render))
-        .collect();
-    chat.auto_scroll = false;
+    let first = timed(&mut app);
+    let mut settle: Vec<Duration> = (0..10).map(|_| timed(&mut app)).collect();
+    let mut warm: Vec<Duration> = (0..50).map(|_| timed(&mut app)).collect();
     let mut scroll = Vec::new();
-    while chat.scroll >= 10 && scroll.len() < 400 {
-        chat.scroll -= 10;
-        scroll.push(timed(&mut chat, &mut pane_render));
+    app.chat_model_mut().unwrap().auto_scroll = false;
+    while app.chat_model().unwrap().scroll >= 10 && scroll.len() < 400 {
+        app.chat_model_mut().unwrap().scroll -= 10;
+        scroll.push(timed(&mut app));
     }
 
     eprintln!(
-        "restore_probe turns={TURNS} messages={} log_bytes={log_bytes} other_sessions={OTHER_SESSIONS}\n  append one by one {append:?}\n  store startup {startup:?}\n  open (recover + load) {open:?}\n  restore_session {restore:?}\n  first draw {first:?}, settle max {:?}\n  warm p50 {:?} p99 {:?}\n  scroll n={} p50 {:?} max {:?}",
-        messages.len(),
+        "restore_probe turns={TURNS} messages={message_count} log_bytes={log_bytes} other_sessions={OTHER_SESSIONS}\n  save a turn at a time {save:?}\n  store startup {startup:?}\n  read the log {read:?}\n  open the session (read + restore) {open:?}\n  first draw {first:?}, settle max {:?}\n  warm p50 {:?} p99 {:?}\n  scroll n={} p50 {:?} max {:?}",
         settle.iter().max().copied().unwrap_or_default(),
         percentile(&mut warm, 50),
         percentile(&mut warm, 99),

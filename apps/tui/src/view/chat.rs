@@ -1027,6 +1027,3 @@ fn render_new_session_page(
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod restore_probe;

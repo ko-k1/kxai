@@ -536,7 +536,7 @@ fn misestimated_answers(count: usize) -> ChatModel {
     chat
 }
 
-pub(super) fn draw_pane(
+fn draw_pane(
     terminal: &mut ratatui::Terminal<ratatui::backend::TestBackend>,
     chat: &mut ChatModel,
     pane_render: &mut ChatPaneRenderState,
