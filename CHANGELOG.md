@@ -1559,6 +1559,9 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **The TUI scroll bar's thumb moves in half-row steps**: where it starts or ends halfway through
+  a row it is drawn with a half block, so it moves twice as finely while you scroll or output
+  streams. A drag still keeps the grabbed spot under the pointer.
 - **Inline code in the TUI drops its background**: inline code in answers, and commands in tool-call
   headings, keep their colour but no longer sit on a background of their own, so a striped table row
   shows through them. A theme file's `inline_code_bg` is still accepted but no longer drawn.

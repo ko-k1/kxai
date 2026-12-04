@@ -315,10 +315,11 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
 }
 
 /// A press on `tab`'s scrollbar at screen `row`. On the thumb it holds the
-/// row it landed on and moves nothing; on the track it centres the thumb on
-/// the pointer. Returns the held row, counted from the thumb's top, or
-/// `None` when the pane has nothing to scroll.
-fn press_scrollbar(app: &mut App, tab: crate::model::chat::ChatTabId, row: u16) -> Option<u16> {
+/// place it landed on and moves nothing; on the track it centres the thumb
+/// on the pointer. Returns the hold: how many half rows the pressed row's
+/// top lies below the thumb's top, -1 when the thumb starts in its lower
+/// half. `None` when the pane has nothing to scroll.
+fn press_scrollbar(app: &mut App, tab: crate::model::chat::ChatTabId, row: u16) -> Option<i64> {
     let render = app.render.chat_panes.get(&tab)?;
     let (track, thumb) = (render.scrollbar_area, render.scrollbar_thumb);
     let scrollable = app
@@ -328,23 +329,28 @@ fn press_scrollbar(app: &mut App, tab: crate::model::chat::ChatTabId, row: u16) 
     if !scrollable || track.height == 0 {
         return None;
     }
-    if (thumb.top()..thumb.bottom()).contains(&row) {
+    // WHY half rows: the thumb can start or end halfway through a row, but
+    // a terminal reports the pointer by whole rows.
+    let pressed = 2 * i64::from(row.saturating_sub(track.y));
+    let (top, len) = (i64::from(thumb.top), i64::from(thumb.len));
+    if pressed + 1 >= top && pressed < top + len {
         // WHY nothing moves: the thumb stays where the hand caught it.
-        return Some(row - thumb.y);
+        return Some(pressed - top);
     }
-    let grab = thumb.height / 2;
+    // Centred: the thumb's middle on the middle of the pressed row.
+    let grab = len / 2 - 1;
     drag_scrollbar(app, tab, row, grab);
     Some(grab)
 }
 
-/// Scrolls `tab` so the thumb row it holds, `grab` rows below the thumb's
-/// top, sits at screen `row`, the thumb clamped to its track. WHY this
-/// inverse: the view puts the thumb's top at `scroll × travel / max_scroll`
-/// rounded down, so the smallest scroll that puts it at `top` is
-/// `top × max_scroll / travel` rounded up. A drag that keeps the thumb on
-/// its row keeps the scroll, so the transcript does not creep under a still
-/// thumb. False when the pane has nothing to scroll.
-fn drag_scrollbar(app: &mut App, tab: crate::model::chat::ChatTabId, row: u16, grab: u16) -> bool {
+/// Scrolls `tab` so the thumb's top sits `grab` half rows above the top of
+/// screen `row`, clamped to its track. WHY this inverse: the view puts the
+/// thumb's top at `scroll × travel / max_scroll` half rows, rounded down,
+/// so the smallest scroll that puts it at `top` is `top × max_scroll /
+/// travel` rounded up. A drag that leaves the thumb in place keeps the
+/// scroll, so the transcript does not creep under a still thumb. False when
+/// the pane has nothing to scroll.
+fn drag_scrollbar(app: &mut App, tab: crate::model::chat::ChatTabId, row: u16, grab: i64) -> bool {
     let Some(render) = app.render.chat_panes.get(&tab) else {
         return false;
     };
@@ -356,11 +362,13 @@ fn drag_scrollbar(app: &mut App, tab: crate::model::chat::ChatTabId, row: u16, g
     else {
         return false;
     };
-    let travel = usize::from(track.height.saturating_sub(thumb.height));
+    let travel = (2 * u32::from(track.height)).saturating_sub(thumb.len) as usize;
     if chat.max_scroll == 0 || travel == 0 {
         return false;
     }
-    let top = usize::from(row.saturating_sub(track.y).saturating_sub(grab)).min(travel);
+    let pressed = 2 * i64::from(row.saturating_sub(track.y));
+    // WHY the cast holds: clamped into the track's half rows.
+    let top = (pressed - grab).clamp(0, travel as i64) as usize;
     let current = chat.scroll.min(chat.max_scroll) * travel / chat.max_scroll;
     if top != current {
         chat.scroll = (top * chat.max_scroll)
@@ -379,9 +387,9 @@ mod tests {
 
     use super::super::test_support::{test_app, test_root};
     use super::on_mouse;
-    use crate::app::App;
+    use crate::app::{App, ScrollbarThumb};
     use crate::model::chat::{ChatEntry, ChatEntryKind, ChatModel, ChatTabId};
-    use crate::theme::theme;
+    use crate::view::chat::drawn_scrollbar_thumb;
 
     /// An 80x24 app whose pane holds one answer of `items` list rows, drawn
     /// once, scrolled to its end.
@@ -434,14 +442,24 @@ mod tests {
         );
     }
 
-    /// The thumb's rows as drawn: the accent cells in the track's column.
-    fn thumb(app: &App, tab: ChatTabId, buffer: &Buffer) -> std::ops::Range<u16> {
+    /// The thumb as drawn, in half rows from the track's top.
+    fn thumb(app: &App, tab: ChatTabId, buffer: &Buffer) -> ScrollbarThumb {
         let track = app.render.chat_panes[&tab].scrollbar_area;
-        let rows: Vec<u16> = (track.top()..track.bottom())
-            .filter(|&y| buffer[(track.x, y)].fg == theme().accent)
-            .collect();
-        assert!(!rows.is_empty(), "no thumb drawn in {track:?}");
-        rows[0]..rows[rows.len() - 1] + 1
+        let thumb = drawn_scrollbar_thumb(buffer, track);
+        assert!(thumb.len > 0, "no thumb drawn in {track:?}");
+        thumb
+    }
+
+    /// How many half rows the top of screen `row` lies below the thumb's top.
+    fn below_top(app: &App, tab: ChatTabId, row: u16, thumb: ScrollbarThumb) -> i64 {
+        let track = app.render.chat_panes[&tab].scrollbar_area;
+        2 * i64::from(row - track.y) - i64::from(thumb.top)
+    }
+
+    /// A row the thumb covers whole, one below the first it covers whole.
+    fn inside(app: &App, tab: ChatTabId, thumb: ScrollbarThumb) -> u16 {
+        let track = app.render.chat_panes[&tab].scrollbar_area;
+        track.y + thumb.top.div_ceil(2) as u16 + 1
     }
 
     #[test]
@@ -450,10 +468,11 @@ mod tests {
         let track = app.render.chat_panes[&tab].scrollbar_area;
         let at_rest = thumb(&app, tab, &buffer);
         assert!(
-            at_rest.len() >= 3 && at_rest.start >= track.y + 6,
+            at_rest.len >= 6 && at_rest.top >= 12,
             "a thumb to grab inside, with room above: {at_rest:?} in {track:?}"
         );
-        let grab = at_rest.start + 2;
+        let grab = inside(&app, tab, at_rest);
+        let held = below_top(&app, tab, grab, at_rest);
         mouse(
             &mut app,
             MouseEventKind::Down(MouseButton::Left),
@@ -477,32 +496,77 @@ mod tests {
             );
             let buffer = draw(&mut terminal, &mut app);
             let now = thumb(&app, tab, &buffer);
-            assert_eq!(now.len(), at_rest.len(), "step {step}");
+            assert_eq!(now.len, at_rest.len, "step {step}");
             assert_eq!(
-                pointer - now.start,
-                2,
-                "step {step}: the grabbed row stays under the pointer at {pointer}: {now:?}"
+                below_top(&app, tab, pointer, now),
+                held,
+                "step {step}: the grabbed spot stays under the pointer at {pointer}: {now:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_press_on_a_row_the_thumb_half_covers_holds_it_too() {
+        let (mut app, tab, mut terminal, _) = scrolled_app("scrollbar-half", 60);
+        let track = app.render.chat_panes[&tab].scrollbar_area;
+        chat_mut(&mut app, tab).auto_scroll = false;
+        let max = chat(&app, tab).max_scroll;
+        let (buffer, at) = (0..max)
+            .find_map(|scroll| {
+                chat_mut(&mut app, tab).scroll = scroll;
+                let buffer = draw(&mut terminal, &mut app);
+                let at = thumb(&app, tab, &buffer);
+                (at.top % 2 == 1 && at.top >= 5).then_some((buffer, at))
+            })
+            .expect("a thumb that starts halfway through a row");
+        let row = track.y + (at.top / 2) as u16;
+        assert_eq!(buffer[(track.x, row)].symbol(), "▄", "{at:?}");
+        let scroll = chat(&app, tab).scroll;
+        mouse(
+            &mut app,
+            MouseEventKind::Down(MouseButton::Left),
+            track.x,
+            row,
+        );
+        assert_eq!(chat(&app, tab).scroll, scroll, "the press moves nothing");
+        mouse(
+            &mut app,
+            MouseEventKind::Drag(MouseButton::Left),
+            track.x,
+            row - 1,
+        );
+        let buffer = draw(&mut terminal, &mut app);
+        let now = thumb(&app, tab, &buffer);
+        assert_eq!(
+            now.top,
+            at.top - 2,
+            "a row up moves it a row: {now:?} from {at:?}"
+        );
+        assert_eq!(
+            buffer[(track.x, row - 1)].symbol(),
+            "▄",
+            "its start stays under the pointer"
+        );
     }
 
     #[test]
     fn a_hold_on_the_thumbs_row_keeps_the_transcript_still() {
         let (mut app, tab, mut terminal, buffer) = scrolled_app("scrollbar-still", 60);
         let track = app.render.chat_panes[&tab].scrollbar_area;
-        let height = thumb(&app, tab, &buffer).len();
-        let travel = usize::from(track.height) - height;
+        let len = thumb(&app, tab, &buffer).len as usize;
+        let travel = 2 * usize::from(track.height) - len;
         let max = chat(&app, tab).max_scroll;
-        // WHY this scroll: one of the several a thumb row stands for, but
-        // not the first, so re-deriving it from the row would move the text.
-        let held = (1..max)
+        // WHY this scroll: one of the several a thumb position stands for,
+        // but not the first, so re-deriving it from the position would move
+        // the text; and mid-track, where no track end hides a drift.
+        let held = (max / 2..max)
             .find(|&scroll| (scroll * travel / max * max).div_ceil(travel) != scroll)
-            .expect("a thumb row standing for several scrolls");
+            .expect("a thumb position standing for several scrolls");
         let chat_state = chat_mut(&mut app, tab);
         chat_state.auto_scroll = false;
         chat_state.scroll = held;
         let buffer = draw(&mut terminal, &mut app);
-        let grabbed = thumb(&app, tab, &buffer).start + 1;
+        let grabbed = inside(&app, tab, thumb(&app, tab, &buffer));
         mouse(
             &mut app,
             MouseEventKind::Down(MouseButton::Left),
@@ -523,9 +587,12 @@ mod tests {
         let (mut app, tab, mut terminal, buffer) = scrolled_app("scrollbar-track", 60);
         let track = app.render.chat_panes[&tab].scrollbar_area;
         let at_rest = thumb(&app, tab, &buffer);
-        let half = (at_rest.len() / 2) as u16;
-        let pointer = at_rest.start - 3;
-        assert!(pointer >= track.y + half, "{at_rest:?} in {track:?}");
+        let pointer = track.y + (at_rest.top / 2) as u16 - 3;
+        let middle = 2 * u32::from(pointer - track.y) + 1;
+        assert!(
+            middle >= at_rest.len / 2,
+            "room to centre: {at_rest:?} in {track:?}"
+        );
         mouse(
             &mut app,
             MouseEventKind::Down(MouseButton::Left),
@@ -534,7 +601,11 @@ mod tests {
         );
         let buffer = draw(&mut terminal, &mut app);
         let now = thumb(&app, tab, &buffer);
-        assert_eq!(now.start + half, pointer, "{now:?} centred on {pointer}");
+        assert_eq!(
+            now.top + now.len / 2,
+            middle,
+            "the thumb's middle on the middle of row {pointer}: {now:?}"
+        );
         assert!(!chat(&app, tab).auto_scroll);
     }
 
@@ -542,12 +613,12 @@ mod tests {
     fn a_dragged_thumb_stops_at_the_track_ends_and_the_bottom_follows_new_output() {
         let (mut app, tab, mut terminal, buffer) = scrolled_app("scrollbar-ends", 60);
         let track = app.render.chat_panes[&tab].scrollbar_area;
-        let at_rest = thumb(&app, tab, &buffer);
+        let grab = inside(&app, tab, thumb(&app, tab, &buffer));
         mouse(
             &mut app,
             MouseEventKind::Down(MouseButton::Left),
             track.x,
-            at_rest.start + 1,
+            grab,
         );
         mouse(
             &mut app,
@@ -556,7 +627,7 @@ mod tests {
             0,
         );
         let buffer = draw(&mut terminal, &mut app);
-        assert_eq!(thumb(&app, tab, &buffer).start, track.y);
+        assert_eq!(thumb(&app, tab, &buffer).top, 0);
         assert_eq!(chat(&app, tab).scroll, 0);
         assert!(!chat(&app, tab).auto_scroll);
 
@@ -567,7 +638,8 @@ mod tests {
             200,
         );
         let buffer = draw(&mut terminal, &mut app);
-        assert_eq!(thumb(&app, tab, &buffer).end, track.bottom());
+        let end = thumb(&app, tab, &buffer);
+        assert_eq!(end.top + end.len, 2 * u32::from(track.height));
         let chat = chat(&app, tab);
         assert_eq!(chat.scroll, chat.max_scroll);
         assert!(chat.auto_scroll, "the bottom follows new output again");
