@@ -1559,6 +1559,9 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **`koteli-cli chat` on a terminal logs only warnings and errors by default**: its in-process
+  runtime no longer prints its startup and per-turn `info` lines above the banner and through the
+  input box. `RUST_LOG=info` brings them back; piped runs and every other command keep `info`.
 - **The release TUI is built for speed rather than size**: the `koteli` crate now compiles at
   `opt-level = 3` while its dependencies stay at `"z"`. A tool-heavy session draws its first frame
   in 12 ms instead of 32 ms and a long transcript resizes in 2.3 ms instead of 6.7 ms; the binary

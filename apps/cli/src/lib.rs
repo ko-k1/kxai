@@ -162,15 +162,33 @@ pub async fn run(cli: Cli) -> CliResult<()> {
     }
 }
 
-/// Initialize process logging. Application configuration owns environment
-/// file loading so CLI and daemon behavior cannot drift.
-pub fn initialize_process() {
+/// Initialize process logging at `default_level` unless `RUST_LOG` says
+/// otherwise. Application configuration owns environment file loading so CLI
+/// and daemon behavior cannot drift.
+pub fn initialize_process(default_level: &str) {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(default_level)),
         )
         .try_init();
+}
+
+/// The log level `cli` runs at when `RUST_LOG` is unset.
+pub fn default_log_level(cli: &Cli) -> &'static str {
+    use std::io::IsTerminal;
+    let typed_into = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    log_level_for(cli.command.as_ref(), typed_into)
+}
+
+/// WHY `warn` for a chat typed into on a terminal: its in-process runtime
+/// logs its startup and every turn at `info` to stdout, above the banner and
+/// through the input box. Scripts and piped runs keep `info`.
+fn log_level_for(command: Option<&Command>, typed_into: bool) -> &'static str {
+    match command {
+        None | Some(Command::Chat(_)) if typed_into => "warn",
+        _ => "info",
+    }
 }
 
 #[cfg(test)]
@@ -178,6 +196,21 @@ mod tests {
     use clap::CommandFactory;
 
     use super::*;
+
+    #[test]
+    fn only_a_chat_typed_into_on_a_terminal_logs_below_info() {
+        let level = |args: &[&str], typed_into| {
+            let cli = Cli::try_parse_from(args).unwrap();
+            log_level_for(cli.command.as_ref(), typed_into)
+        };
+
+        assert_eq!(level(&["koteli-cli"], true), "warn");
+        assert_eq!(level(&["koteli-cli", "chat"], true), "warn");
+        assert_eq!(level(&["koteli-cli", "chat"], false), "info");
+        assert_eq!(level(&["koteli-cli"], false), "info");
+        assert_eq!(level(&["koteli-cli", "start"], true), "info");
+        assert_eq!(level(&["koteli-cli", "status"], true), "info");
+    }
 
     /// Bare `session` (and its old name `conversation`) and `remote` list,
     /// as `clients` does, and `ask` takes `--agent` with `--profile` kept as
