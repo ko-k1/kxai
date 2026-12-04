@@ -1353,13 +1353,7 @@ pub(super) fn render_slash_pane(
         .take(visible)
         .map(|(i, cmd)| {
             let chosen = i == sel;
-            // WHY the accent here alone: the user wants the chosen command
-            // in the theme's accent. Bold keeps it legible where the accent
-            // sits dim on the tint (solarized-dark: 2.8:1).
-            let name_style = match chosen {
-                true => suggestion_name_style(true).fg(theme().accent),
-                false => suggestion_name_style(false),
-            };
+            let name_style = suggestion_name_style(chosen);
             let rest_style = match chosen {
                 true => chosen_row_style(),
                 false => Style::default().fg(theme().muted),
@@ -1444,14 +1438,15 @@ fn chosen_row_style() -> Style {
     Style::default().fg(theme().text).bg(tint)
 }
 
-/// A suggestion's name: bold on the chosen row's tint, else plain text.
-/// WHY not the accent: on a tinted row it reads poorly in low-contrast
-/// themes (solarized-dark's accent is 3.35:1 even on the bare panel), so the
-/// tint carries the accent and the weight marks the choice. The slash list
-/// colours its chosen command with the accent anyway, at the user's request.
+/// A suggestion's name: bold accent on the chosen row's tint, else plain
+/// text. WHY the accent: the user wants the chosen name in the theme's
+/// accent in every list. Bold keeps it legible where the accent sits dim on
+/// the tint (solarized-dark: 2.8:1).
 fn suggestion_name_style(chosen: bool) -> Style {
     match chosen {
-        true => chosen_row_style().add_modifier(Modifier::BOLD),
+        true => chosen_row_style()
+            .fg(theme().accent)
+            .add_modifier(Modifier::BOLD),
         false => Style::default().fg(theme().text),
     }
 }
@@ -1539,9 +1534,11 @@ fn history_search_line(entry: &str, query: &str, width: usize, chosen: bool) -> 
     let flat = entry.trim_end().replace('\n', " ⏎ ");
     let shown = truncate_to_width(&format!(" {flat}"), width);
     let (base, marked) = match chosen {
+        // WHY the accent: the chosen entry reads as a chosen name does in
+        // the other lists, and the bold match still marks the query.
         true => (
-            chosen_row_style(),
-            chosen_row_style().add_modifier(Modifier::BOLD),
+            chosen_row_style().fg(theme().accent),
+            suggestion_name_style(true),
         ),
         false => (
             Style::default().fg(theme().muted_light),
@@ -2209,7 +2206,9 @@ mod tests {
 
     /// The user found the solid accent fill glaring: in every built-in RGB
     /// theme the chosen row stays a soft tint of the panel, yet shows, and
-    /// its name still reads on it.
+    /// its name is in bold accent. WHY no contrast floor for the name: the
+    /// user wants the accent even where it reads under 3:1 on the tint
+    /// (solarized-dark); bold carries it there.
     #[test]
     fn a_chosen_suggestion_is_a_soft_tint_in_every_theme() {
         let original = (active_theme_name(), theme());
@@ -2229,9 +2228,9 @@ mod tests {
                 soft <= 1.5,
                 "{name}: {tint:?} on {panel:?} glares ({soft:.2})"
             );
-            let chosen_name = suggestion_name_style(true).fg.unwrap();
-            let reads = contrast(chosen_name, tint);
-            assert!(reads >= 3.0, "{name}: the chosen name reads ({reads:.2})");
+            let chosen_name = suggestion_name_style(true);
+            assert_eq!(chosen_name.fg, Some(accent), "{name}: the chosen name");
+            assert!(chosen_name.add_modifier.contains(Modifier::BOLD), "{name}");
         }
         set_theme_preview(&original.0, original.1);
     }
@@ -2383,6 +2382,58 @@ mod tests {
         assert_eq!(buffer[(29, 19)].bg, theme().user_bg, "{rendered}");
         // The draft is drawn once, in the composer, not copied into the list.
         assert_eq!(rendered.matches("@x").count(), 1, "{rendered}");
+    }
+
+    #[test]
+    fn the_chosen_mention_is_named_in_bold_accent() {
+        use crate::model::chat::{MentionCandidate, MentionKind};
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.insert_at_cursor('@');
+        chat.set_mention_candidates(
+            ["src/alpha.rs", "src/beta.rs"]
+                .into_iter()
+                .map(|target| MentionCandidate {
+                    kind: MentionKind::File,
+                    target: target.into(),
+                    description: String::new(),
+                })
+                .collect(),
+        );
+        let area = Rect::new(0, 20, 40, 4);
+        let mut terminal = Terminal::new(TestBackend::new(40, 24)).unwrap();
+        let buffer = terminal
+            .draw(|frame| {
+                render_input_with_focus(frame, &chat, 0.0, area, true);
+                render_mention_pane(frame, &chat, 0.0, area);
+            })
+            .unwrap()
+            .buffer
+            .clone();
+        let rows: Vec<String> = (0..24)
+            .map(|y| (0..40).map(|x| buffer[(x, y)].symbol()).collect())
+            .collect();
+        let text = rows.join("\n");
+        let name_at = |needle: &str| {
+            let y = rows
+                .iter()
+                .position(|row| row.contains(needle))
+                .expect(&text);
+            let x = rows[y][..rows[y].find(needle).unwrap()].chars().count() as u16;
+            buffer[(x, y as u16)].clone()
+        };
+        let tint = chosen_row_style().bg.unwrap();
+        let (alpha, beta) = (name_at("@src/alpha.rs"), name_at("@src/beta.rs"));
+        let (chosen, other) = match alpha.bg == tint {
+            true => (alpha, beta),
+            false => (beta, alpha),
+        };
+        assert_eq!(chosen.bg, tint, "one mention is chosen: {text}");
+        assert_eq!(chosen.fg, theme().accent, "the chosen name: {text}");
+        assert!(chosen.modifier.contains(Modifier::BOLD), "{text}");
+        assert_eq!(other.fg, theme().text, "another name stays plain: {text}");
+        assert!(!other.modifier.contains(Modifier::BOLD), "{text}");
     }
 
     #[test]
@@ -2566,8 +2617,23 @@ mod tests {
         );
         assert_eq!(
             buffer[(chosen, test as u16)].fg,
-            theme().text,
-            "the chosen match reads in the text colour: {text}"
+            theme().accent,
+            "the chosen match is in the accent: {text}"
+        );
+        assert_eq!(
+            buffer[(chosen + 6, test as u16)].fg,
+            theme().accent,
+            "so is the rest of the chosen entry: {text}"
+        );
+        let other = rows[build].find("Cargo build").unwrap();
+        let other = rows[build][..other].chars().count() as u16;
+        assert_eq!(
+            (
+                buffer[(other, build as u16)].fg,
+                buffer[(other + 6, build as u16)].fg
+            ),
+            (theme().accent, theme().muted_light),
+            "another entry keeps its muted text and accent match: {text}"
         );
         assert_eq!(
             buffer[(39, build as u16)].bg,
