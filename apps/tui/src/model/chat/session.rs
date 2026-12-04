@@ -4,9 +4,7 @@ use std::time::Duration;
 use chrono::{DateTime, Local, Utc};
 use koteli_core::tool::{ChatMessage, ChatRole};
 
-use crate::session::{
-    AutoCompactOverride, SessionInfo, StagedRetry, StoredMessage, StoredTurnFooter,
-};
+use crate::session::{AutoCompactOverride, StagedRetry, StoredMessage, StoredTurnFooter};
 
 use super::{
     ChatEntry, ChatEntryKind, ChatModel, PendingTurnFooter, ToolActionState, TurnFooterAnchor,
@@ -798,61 +796,6 @@ impl ChatModel {
                 .session_picker_selection
                 .min(session_count.saturating_sub(1));
         }
-    }
-
-    pub fn session_picker_sessions<'a>(&self, sessions: &'a [SessionInfo]) -> Vec<&'a SessionInfo> {
-        let mut filtered: Vec<&SessionInfo> = sessions
-            .iter()
-            .filter(|info| self.session_matches_search(info))
-            .collect();
-        filtered.sort_by_key(|info| info.updated_at);
-        filtered.reverse();
-        filtered
-    }
-
-    pub fn session_picker_ids(&self, sessions: &[SessionInfo]) -> Vec<uuid::Uuid> {
-        self.session_picker_sessions(sessions)
-            .into_iter()
-            .map(|info| info.id)
-            .collect()
-    }
-
-    pub fn session_picker_title(info: &SessionInfo) -> String {
-        let title = info.title.trim();
-        if title.is_empty() {
-            "Untitled".to_string()
-        } else {
-            title.to_string()
-        }
-    }
-
-    pub fn session_picker_short_id(id: uuid::Uuid) -> String {
-        id.to_string().chars().take(8).collect()
-    }
-
-    pub fn session_picker_timestamp(ts: DateTime<Utc>) -> String {
-        ts.with_timezone(&Local)
-            .format("%Y-%m-%d %H:%M")
-            .to_string()
-    }
-
-    fn session_matches_search(&self, info: &SessionInfo) -> bool {
-        let query = self.session_search.trim().to_ascii_lowercase();
-        if query.is_empty() {
-            return true;
-        }
-
-        let fields = [
-            Self::session_picker_title(info),
-            info.id.to_string(),
-            Self::session_picker_short_id(info.id),
-            info.agent.clone(),
-            info.model.clone(),
-            Self::session_picker_timestamp(info.updated_at),
-        ];
-        fields
-            .iter()
-            .any(|field| field.to_ascii_lowercase().contains(&query))
     }
 }
 

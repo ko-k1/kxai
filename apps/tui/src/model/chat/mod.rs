@@ -773,14 +773,12 @@ impl Drop for ChatModel {
 mod tests {
     use super::*;
     use async_trait::async_trait;
-    use chrono::{DateTime, Utc};
     use koteli_core::chat::ChatBackend;
     use koteli_core::chat::ChatResponse;
     use koteli_core::tool::{ChatRole, ToolCall, ToolDef};
     use std::time::Duration;
 
     use super::notifications::MAX_CHAT_NOTIFICATIONS;
-    use crate::session::SessionInfo;
 
     struct NoopBackend;
 
@@ -801,32 +799,6 @@ mod tests {
                 token_usage: 0,
                 telemetry: None,
             })
-        }
-    }
-
-    fn session_info_for_test(
-        id: uuid::Uuid,
-        title: &str,
-        agent: &str,
-        model: &str,
-        updated_at: DateTime<Utc>,
-    ) -> SessionInfo {
-        SessionInfo {
-            id,
-            title: title.to_string(),
-            created_at: updated_at,
-            updated_at,
-            compact_head: 0,
-            token_usage: 0,
-            message_count: 0,
-            agent: agent.to_string(),
-            model: model.to_string(),
-            last_telemetry: None,
-            auto_compact_override: None,
-            last_compaction: None,
-            model_profile: None,
-            model_id: None,
-            reasoning_effort: None,
         }
     }
 
@@ -861,38 +833,6 @@ mod tests {
             Some(AgentType::Auto)
         );
         assert!(!AgentType::Auto.allows_write());
-    }
-
-    #[test]
-    fn session_picker_filters_by_visible_fields() {
-        use chrono::TimeZone;
-
-        let backend = Arc::new(NoopBackend);
-        let mut chat = ChatModel::new(backend, Vec::new(), ChatConfig::default());
-        let alpha_id = uuid::Uuid::parse_str("01890abc-def0-7000-8000-000000000001").unwrap();
-        let beta_id = uuid::Uuid::parse_str("02890abc-def0-7000-8000-000000000002").unwrap();
-        let alpha_ts = Utc.with_ymd_and_hms(2026, 7, 4, 12, 30, 0).unwrap();
-        let beta_ts = Utc.with_ymd_and_hms(2026, 7, 3, 8, 0, 0).unwrap();
-        let sessions = vec![
-            session_info_for_test(alpha_id, "Deploy Alpha", "Build", "gpt-alpha", alpha_ts),
-            session_info_for_test(beta_id, "Review Beta", "Ask", "gpt-beta", beta_ts),
-        ];
-        let alpha_visible_ts = ChatModel::session_picker_timestamp(alpha_ts);
-
-        for query in [
-            "deploy",
-            "01890abc-def0-7000-8000-000000000001",
-            "01890abc",
-            "build",
-            "gpt-alpha",
-            alpha_visible_ts.as_str(),
-        ] {
-            chat.session_search = query.to_string();
-            assert_eq!(chat.session_picker_ids(&sessions), vec![alpha_id]);
-        }
-
-        chat.session_search.clear();
-        assert_eq!(chat.session_picker_ids(&sessions), vec![alpha_id, beta_id]);
     }
 
     #[test]

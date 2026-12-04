@@ -1,7 +1,7 @@
 //! The daemon's conversations in the session picker (ADR-0015 Decision 8).
 //!
-//! WHY merged here: the picker's view and its keys filter one list, so the
-//! daemon's conversations join it once, the same way for both.
+//! The picker's catalog (`SessionCatalogView::build`) lists them after the
+//! local sessions; its view and its keys filter that one list.
 
 use chrono::{DateTime, Utc};
 use koteli_protocol::SessionSummary;
@@ -11,44 +11,6 @@ use crate::session::SessionInfo;
 
 /// What the picker shows for a conversation only the daemon has.
 pub(crate) const DAEMON_AGENT: &str = "daemon";
-
-/// The local sessions, and each daemon conversation this TUI has no session
-/// for, as one list.
-///
-/// A conversation whose id is not a UUID cannot name a local session, so it
-/// is left out; the daemon's own list still has it.
-pub(crate) fn merge_daemon_conversations(
-    local: &[SessionInfo],
-    daemon: &[SessionSummary],
-) -> Vec<SessionInfo> {
-    let mut merged = local.to_vec();
-    for summary in daemon {
-        let Ok(id) = Uuid::parse_str(&summary.session_id) else {
-            continue;
-        };
-        if local.iter().any(|session| session.id == id) {
-            continue;
-        }
-        merged.push(SessionInfo {
-            id,
-            title: summary.title.clone().unwrap_or_default(),
-            created_at: summary_time(&summary.created_at),
-            updated_at: summary_time(&summary.updated_at),
-            compact_head: 0,
-            token_usage: 0,
-            message_count: usize::try_from(summary.message_count).unwrap_or(usize::MAX),
-            agent: DAEMON_AGENT.into(),
-            model: String::new(),
-            last_telemetry: None,
-            auto_compact_override: None,
-            last_compaction: None,
-            model_profile: None,
-            model_id: None,
-            reasoning_effort: None,
-        });
-    }
-    merged
-}
 
 /// A summary's RFC 3339 time; one that does not parse reads as the epoch.
 pub(crate) fn summary_time(at: &str) -> DateTime<Utc> {
@@ -86,13 +48,27 @@ mod tests {
     }
 
     fn local(id: Uuid) -> SessionInfo {
-        let mut info = merge_daemon_conversations(&[], &[summary(&id.to_string(), None)]).remove(0);
-        info.agent = "Build".into();
-        info
+        SessionInfo {
+            id,
+            title: String::new(),
+            created_at: summary_time("2026-11-24T01:00:00+00:00"),
+            updated_at: summary_time("2026-11-24T02:00:00+00:00"),
+            compact_head: 0,
+            token_usage: 0,
+            message_count: 4,
+            agent: "Build".into(),
+            model: String::new(),
+            last_telemetry: None,
+            auto_compact_override: None,
+            last_compaction: None,
+            model_profile: None,
+            model_id: None,
+            reasoning_effort: None,
+        }
     }
 
     #[test]
-    fn a_conversation_only_the_daemon_has_joins_the_list_once() {
+    fn only_a_conversation_without_a_local_session_is_the_daemons_alone() {
         let mine = Uuid::now_v7();
         let theirs = Uuid::now_v7();
         let daemon = [
@@ -101,21 +77,12 @@ mod tests {
             summary("koteli-cli-123", None),
         ];
 
-        let merged = merge_daemon_conversations(&[local(mine)], &daemon);
-
-        assert_eq!(
-            merged.len(),
-            2,
-            "the shared one once, the non-UUID left out"
-        );
-        assert_eq!(merged[0].agent, "Build", "the local session stays as it is");
-        let only = &merged[1];
-        assert_eq!(only.id, theirs);
-        assert_eq!(only.agent, DAEMON_AGENT);
-        assert_eq!(only.title, format!("{theirs} title"));
-        assert_eq!(only.message_count, 4);
-        assert_eq!(only.updated_at.to_rfc3339(), "2026-11-24T02:00:00+00:00");
         assert!(daemon_only(&[local(mine)], &daemon, theirs));
         assert!(!daemon_only(&[local(mine)], &daemon, mine));
+        assert!(!daemon_only(&[local(mine)], &daemon, Uuid::now_v7()));
+        assert_eq!(
+            summary_time("not a time").to_rfc3339(),
+            "1970-01-01T00:00:00+00:00"
+        );
     }
 }

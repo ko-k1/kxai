@@ -259,7 +259,10 @@ impl App {
         chat.session_search.clear();
         chat.session_picker_selection =
             session_selection_index(&self.session.store.sessions, session_id);
-        chat.notify_info(format!("Loaded session: {}", session_display_title(&info)));
+        chat.notify_info(format!(
+            "Loaded session: {}",
+            session_display_title(&info.title, info.id)
+        ));
         let agent_name = chat.current_agent.name().to_string();
         let model_name = chat.model_name.clone();
         Some((chat, agent_name, model_name))
@@ -365,10 +368,10 @@ impl App {
         self.refresh_daemon_conversations();
         let current_id = self.focused_session_id();
         let selection = {
-            let sessions = self.picker_sessions();
+            let catalog = self.session_catalog();
             let ids = self
                 .chat_model()
-                .map(|chat| chat.session_picker_ids(&sessions))
+                .map(|chat| catalog.filtered_ids(&chat.session_search))
                 .unwrap_or_default();
             ids.iter()
                 .position(|id| Some(*id) == current_id)
@@ -427,11 +430,7 @@ impl App {
 
         self.sync_chat_session();
 
-        if !self
-            .picker_sessions()
-            .iter()
-            .any(|session| session.id == session_id)
-        {
+        if self.session_catalog().find(session_id).is_none() {
             self.session_gone();
             return;
         }
@@ -450,10 +449,9 @@ impl App {
     /// none.
     pub(super) fn finish_session_delete(&mut self, session_id: Uuid) {
         let Some(title) = self
-            .picker_sessions()
-            .iter()
-            .find(|session| session.id == session_id)
-            .map(session_display_title)
+            .session_catalog()
+            .find(session_id)
+            .map(|session| session_display_title(&session.title, session.id))
         else {
             self.session_gone();
             return;
@@ -519,11 +517,7 @@ impl App {
             }
             return;
         }
-        if !self
-            .picker_sessions()
-            .iter()
-            .any(|session| session.id == session_id)
-        {
+        if self.session_catalog().find(session_id).is_none() {
             self.session_gone();
             return;
         }
@@ -582,10 +576,10 @@ impl App {
     }
 
     pub(super) fn clamp_session_picker_to_filter(&mut self) {
-        let sessions = self.picker_sessions();
+        let catalog = self.session_catalog();
         let count = self
             .chat_model()
-            .map(|chat| chat.session_picker_ids(&sessions).len())
+            .map(|chat| catalog.filtered(&chat.session_search).len())
             .unwrap_or(0);
         if let Some(chat) = self.chat_model_mut() {
             chat.clamp_session_picker_selection(count);
@@ -629,10 +623,11 @@ fn session_selection_index(sessions: &[crate::session::SessionInfo], session_id:
         .unwrap_or(0)
 }
 
-fn session_display_title(info: &crate::session::SessionInfo) -> String {
-    let title = info.title.trim();
+/// A session's title, or its whole id when it has none.
+fn session_display_title(title: &str, id: Uuid) -> String {
+    let title = title.trim();
     if title.is_empty() {
-        info.id.to_string()
+        id.to_string()
     } else {
         title.to_string()
     }

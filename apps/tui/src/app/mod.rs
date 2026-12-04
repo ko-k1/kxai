@@ -28,7 +28,7 @@ pub(crate) use self::state::{
     ChatEntryRenderCache, ChatPaneRenderState, ChatWorkspaceRenderState, DetailToggleHitArea,
     HitArea, PagerRequest, ScrollAnchor, ScrollbarThumb, SearchMatch, SelectionEnd,
     SessionCatalogView, SessionListItem, ToolHeadingRenderCache, TranscriptGeometry,
-    TranscriptMode, TranscriptRow, TranscriptSearch, TranscriptSelection,
+    TranscriptMode, TranscriptRow, TranscriptSearch, TranscriptSelection, short_session_id,
 };
 use self::state::{
     ChatWorkspaceState, ConnectionState, OverlayState, RenderState, SessionState,

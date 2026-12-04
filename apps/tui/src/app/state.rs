@@ -196,6 +196,77 @@ impl SessionCatalogView {
             current_id,
         }
     }
+
+    /// The sessions the picker lists for `search`, newest first: what it
+    /// draws and what its keys move through.
+    pub fn filtered(&self, search: &str) -> Vec<&SessionListItem> {
+        let query = search.trim().to_ascii_lowercase();
+        let mut filtered: Vec<&SessionListItem> = self
+            .sessions
+            .iter()
+            .filter(|item| item.matches(&query))
+            .collect();
+        // WHY sorted up, then reversed: sessions changed at the same moment
+        // list in reverse catalog order, as the picker always listed them.
+        filtered.sort_by_key(|item| item.updated_at);
+        filtered.reverse();
+        filtered
+    }
+
+    /// The ids of [`Self::filtered`], in its order.
+    pub fn filtered_ids(&self, search: &str) -> Vec<Uuid> {
+        self.filtered(search)
+            .into_iter()
+            .map(|item| item.id)
+            .collect()
+    }
+
+    pub fn find(&self, id: Uuid) -> Option<&SessionListItem> {
+        self.sessions.iter().find(|item| item.id == id)
+    }
+}
+
+impl SessionListItem {
+    /// The title the picker shows: the session's own, or "Untitled".
+    pub fn picker_title(&self) -> String {
+        let title = self.title.trim();
+        if title.is_empty() {
+            "Untitled".to_string()
+        } else {
+            title.to_string()
+        }
+    }
+
+    /// When the session last changed, in local time, as the picker shows it.
+    pub fn updated_label(&self) -> String {
+        self.updated_at
+            .with_timezone(&chrono::Local)
+            .format("%Y-%m-%d %H:%M")
+            .to_string()
+    }
+
+    /// Whether `query`, trimmed and lower case, is in a field the picker
+    /// shows.
+    fn matches(&self, query: &str) -> bool {
+        if query.is_empty() {
+            return true;
+        }
+        [
+            self.picker_title(),
+            self.id.to_string(),
+            short_session_id(self.id),
+            self.agent.clone(),
+            self.model.clone(),
+            self.updated_label(),
+        ]
+        .iter()
+        .any(|field| field.to_ascii_lowercase().contains(query))
+    }
+}
+
+/// The first eight characters of a session id, as the picker shows it.
+pub fn short_session_id(id: Uuid) -> String {
+    id.to_string().chars().take(8).collect()
 }
 
 #[derive(Default)]

@@ -1,4 +1,3 @@
-use chrono::{DateTime, Utc};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -8,7 +7,7 @@ use ratatui::{
 };
 use unicode_width::UnicodeWidthStr;
 
-use crate::app::{ChatPaneRenderState, SessionCatalogView, SessionListItem};
+use crate::app::{ChatPaneRenderState, SessionCatalogView, SessionListItem, short_session_id};
 use crate::model::chat::{ChatModel, SLASH_COMMANDS, displayed_slash_commands};
 use crate::theme::*;
 
@@ -1002,7 +1001,7 @@ fn render_session_picker(
 
     let popup_area = super::super::centered_rect(area, 70, 62);
     *session_picker_area = popup_area;
-    let sessions = session_picker_sessions(chat, &catalog.sessions);
+    let sessions = catalog.filtered(&chat.session_search);
     chat.clamp_session_picker_selection(sessions.len());
 
     let block = Block::default()
@@ -1101,7 +1100,7 @@ fn render_session_picker(
             ),
             Span::styled("  Updated: ", Style::default().fg(theme().muted)),
             Span::styled(
-                format_ts(selected_info.updated_at),
+                selected_info.updated_label(),
                 Style::default().fg(theme().text),
             ),
         ]));
@@ -1139,13 +1138,11 @@ fn render_session_delete_confirmation(
     catalog: &SessionCatalogView,
     area: Rect,
 ) {
-    let info = catalog.sessions.iter().find(|info| info.id == session_id);
-    let title = info
-        .map(session_title)
+    let title = catalog
+        .find(session_id)
+        .map(SessionListItem::picker_title)
         .unwrap_or_else(|| session_id.to_string());
-    let short_id = info
-        .map(|info| short_session_id(info.id))
-        .unwrap_or_else(|| short_session_id(session_id));
+    let short_id = short_session_id(session_id);
 
     let popup_area = super::super::centered_rect(area, 56, 24);
     let block = Block::default()
@@ -1220,8 +1217,8 @@ fn session_line(
     max_width: usize,
 ) -> Line<'static> {
     let marker = if is_current { "*" } else { " " };
-    let title = truncate_to_width(&session_title(info), max_width.saturating_sub(36).max(12));
-    let updated = format_ts(info.updated_at);
+    let title = truncate_to_width(&info.picker_title(), max_width.saturating_sub(36).max(12));
+    let updated = info.updated_label();
     let style = if selected {
         Style::default().bg(theme().selected)
     } else {
@@ -1271,51 +1268,6 @@ fn awaiting_label(awaiting: Option<&str>) -> String {
         Some(prompt) => format!("  awaiting you: {prompt}"),
         None => String::new(),
     }
-}
-
-fn session_title(info: &SessionListItem) -> String {
-    let title = info.title.trim();
-    if title.is_empty() {
-        "Untitled".to_string()
-    } else {
-        title.to_string()
-    }
-}
-
-fn short_session_id(id: uuid::Uuid) -> String {
-    id.to_string().chars().take(8).collect()
-}
-
-fn session_picker_sessions<'a>(
-    chat: &ChatModel,
-    sessions: &'a [SessionListItem],
-) -> Vec<&'a SessionListItem> {
-    let query = chat.session_search.trim().to_ascii_lowercase();
-    let mut filtered = sessions
-        .iter()
-        .filter(|info| {
-            if query.is_empty() {
-                return true;
-            }
-            [
-                session_title(info),
-                info.id.to_string(),
-                short_session_id(info.id),
-                info.agent.clone(),
-                info.model.clone(),
-                format_ts(info.updated_at),
-            ]
-            .iter()
-            .any(|field| field.to_ascii_lowercase().contains(&query))
-        })
-        .collect::<Vec<_>>();
-    filtered.sort_by_key(|info| info.updated_at);
-    filtered.reverse();
-    filtered
-}
-
-fn format_ts(ts: DateTime<Utc>) -> String {
-    ChatModel::session_picker_timestamp(ts)
 }
 
 pub(super) fn render_slash_pane(

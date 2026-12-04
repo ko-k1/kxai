@@ -4,19 +4,17 @@ use crate::app::App;
 use crate::model::chat::SessionRenameState;
 
 fn session_picker_count(app: &App) -> usize {
-    let sessions = app.picker_sessions();
     app.chat_model()
-        .map(|chat| chat.session_picker_ids(&sessions).len())
+        .map(|chat| app.session_catalog().filtered(&chat.session_search).len())
         .unwrap_or(0)
 }
 
 fn selected_session_picker_id(app: &App) -> Option<Uuid> {
-    let sessions = app.picker_sessions();
-    app.chat_model().and_then(|chat| {
-        chat.session_picker_ids(&sessions)
-            .get(chat.session_picker_selection)
-            .copied()
-    })
+    let chat = app.chat_model()?;
+    app.session_catalog()
+        .filtered_ids(&chat.session_search)
+        .get(chat.session_picker_selection)
+        .copied()
 }
 
 fn clamp_session_picker_to_filter(app: &mut App) {
@@ -191,9 +189,8 @@ pub(super) fn handle_session_picker_key(
             clamp_session_picker_to_filter(app);
             if let Some(session_id) = selected_session_picker_id(app)
                 && let Some(title) = app
-                    .picker_sessions()
-                    .iter()
-                    .find(|session| session.id == session_id)
+                    .session_catalog()
+                    .find(session_id)
                     .map(|session| session.title.clone())
                 && let Some(chat) = app.chat_model_mut()
             {
@@ -372,9 +369,8 @@ mod tests {
             .unwrap()
             .add_tab(Some(third_session), third_chat);
         let selection = app
-            .chat_model()
-            .unwrap()
-            .session_picker_ids(&app.session.store.sessions)
+            .session_catalog()
+            .filtered_ids(&app.chat_model().unwrap().session_search)
             .iter()
             .position(|id| *id == third_session)
             .unwrap();
@@ -422,9 +418,8 @@ mod tests {
             .unwrap()
             .add_tab(Some(second_session), second_chat);
         let selection = app
-            .chat_model()
-            .unwrap()
-            .session_picker_ids(&app.session.store.sessions)
+            .session_catalog()
+            .filtered_ids(&app.chat_model().unwrap().session_search)
             .iter()
             .position(|id| *id == second_session)
             .unwrap();
@@ -495,9 +490,8 @@ mod tests {
             .unwrap()
             .add_tab(Some(third_session), third_chat);
         let selection = app
-            .chat_model()
-            .unwrap()
-            .session_picker_ids(&app.session.store.sessions)
+            .session_catalog()
+            .filtered_ids(&app.chat_model().unwrap().session_search)
             .iter()
             .position(|id| *id == third_session)
             .unwrap();
@@ -949,7 +943,8 @@ mod tests {
         assert_eq!(chat.session_search, "Old");
         assert!(chat.session_rename.is_none());
         assert!(
-            chat.session_picker_ids(&app.session.store.sessions)
+            app.session_catalog()
+                .filtered_ids(&chat.session_search)
                 .is_empty()
         );
         assert_eq!(chat.session_picker_selection, 0);

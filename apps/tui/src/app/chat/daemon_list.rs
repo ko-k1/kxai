@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::daemon::ConversationEdit;
-use crate::model::chat::daemon_list::{daemon_only, merge_daemon_conversations};
+use crate::model::chat::daemon_list::daemon_only;
 use crate::model::chat::stored::StoredConversation;
 
 /// A rename or delete the daemon is applying before the TUI does.
@@ -37,15 +37,6 @@ pub(in crate::app) struct PendingDaemonOpen {
 }
 
 impl App {
-    /// The picker's list: local sessions and the conversations only the
-    /// daemon has.
-    pub(crate) fn picker_sessions(&self) -> Vec<crate::session::SessionInfo> {
-        merge_daemon_conversations(
-            &self.session.store.sessions,
-            &self.chat.daemon_conversations,
-        )
-    }
-
     /// What the session picker lists, as it draws it.
     pub(crate) fn session_catalog(&self) -> crate::app::SessionCatalogView {
         crate::app::SessionCatalogView::build(
@@ -347,6 +338,61 @@ mod tests {
         crate::app::SessionCatalogView::build(local, daemon, current)
     }
 
+    /// The picker finds a session by any field it shows, and lists the
+    /// matches newest first.
+    #[test]
+    fn the_picker_filters_by_visible_fields() {
+        use chrono::TimeZone;
+
+        let alpha_id = Uuid::parse_str("01890abc-def0-7000-8000-000000000001").unwrap();
+        let beta_id = Uuid::parse_str("02890abc-def0-7000-8000-000000000002").unwrap();
+        let item =
+            |id, title: &str, agent: &str, model: &str, updated_at| crate::app::SessionListItem {
+                id,
+                title: title.into(),
+                updated_at,
+                token_usage: 0,
+                message_count: 0,
+                agent: agent.into(),
+                model: model.into(),
+                awaiting: None,
+            };
+        let catalog = crate::app::SessionCatalogView {
+            sessions: vec![
+                item(
+                    beta_id,
+                    "Review Beta",
+                    "Ask",
+                    "gpt-beta",
+                    chrono::Utc.with_ymd_and_hms(2026, 7, 3, 8, 0, 0).unwrap(),
+                ),
+                item(
+                    alpha_id,
+                    "Deploy Alpha",
+                    "Build",
+                    "gpt-alpha",
+                    chrono::Utc.with_ymd_and_hms(2026, 7, 4, 12, 30, 0).unwrap(),
+                ),
+            ],
+            current_id: None,
+        };
+        let alpha_shown_time = catalog.find(alpha_id).unwrap().updated_label();
+
+        for query in [
+            "deploy",
+            " DEPLOY ",
+            "01890abc-def0-7000-8000-000000000001",
+            "01890abc",
+            "build",
+            "gpt-alpha",
+            alpha_shown_time.as_str(),
+        ] {
+            assert_eq!(catalog.filtered_ids(query), vec![alpha_id], "{query:?}");
+        }
+        assert_eq!(catalog.filtered_ids(""), vec![alpha_id, beta_id]);
+        assert_eq!(catalog.filtered_ids("untitled"), Vec::<Uuid>::new());
+    }
+
     /// The picker lists local sessions first, then each conversation only
     /// the daemon has, each with the prompt it waits on.
     #[test]
@@ -552,9 +598,8 @@ mod tests {
         );
         settle(&mut app).await;
 
-        let listed = app.picker_sessions();
-        assert!(listed.iter().any(|session| session.id == id));
         let catalog = app.session_catalog();
+        assert!(catalog.find(id).is_some());
         let listed = catalog.sessions.iter().find(|session| session.id == id);
         assert_eq!(
             listed.and_then(|session| session.awaiting.as_deref()),
@@ -668,10 +713,9 @@ mod tests {
     }
 
     fn listed(app: &App, id: Uuid) -> Option<String> {
-        app.picker_sessions()
-            .into_iter()
-            .find(|session| session.id == id)
-            .map(|session| session.title)
+        app.session_catalog()
+            .find(id)
+            .map(|session| session.title.clone())
     }
 
     fn notified(app: &App, text: &str) -> bool {
