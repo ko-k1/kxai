@@ -32,6 +32,10 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **The TUI says when Shift+Enter will send**: in a terminal without the kitty keyboard protocol
+  (WezTerm by default), Shift+Enter and Ctrl+Enter arrive as Enter and send the draft. The TUI now
+  asks the terminal at startup and, when it lacks the protocol, shows one notice naming Alt+Enter
+  for a new line and how to turn the protocol on (WezTerm: `enable_kitty_keyboard = true`).
 - **`koteli-cli task cost <id>` (I-082 S4)**: one task's attempts and cost, from the record `task
   status` reads; it says so when no prices apply. `task cost` alone reports over the usage log as
   before.
