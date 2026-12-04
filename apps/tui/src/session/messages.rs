@@ -547,11 +547,19 @@ impl SessionStore {
 
     pub(super) fn migrate_legacy_message_file(&self, session_id: Uuid) -> io::Result<()> {
         let path = self.get_messages_path(session_id);
-        let raw = match std::fs::read_to_string(&path) {
-            Ok(raw) => raw,
+        let mut bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error),
         };
+        // WHY: a crash mid-append leaves a torn final line, which loading
+        // skips and the next write backs up; checking it here failed startup.
+        let torn = Self::torn_tail_start(&bytes);
+        if let Some(tail_start) = torn {
+            bytes.truncate(tail_start);
+        }
+        let raw = String::from_utf8(bytes)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         let mut needs_migration = false;
         for (index, line) in raw.lines().enumerate() {
             if line.trim().is_empty() {
@@ -572,6 +580,11 @@ impl SessionStore {
         }
         if !needs_migration {
             return Ok(());
+        }
+        // The rewrite below keeps whole messages only, so the torn bytes are
+        // backed up first, as an append would.
+        if torn.is_some() {
+            self.repair_torn_tail(session_id)?;
         }
 
         let messages = self.load_all_messages_result(session_id)?;

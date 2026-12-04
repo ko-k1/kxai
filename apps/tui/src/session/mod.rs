@@ -604,6 +604,48 @@ mod tests {
     }
 
     #[test]
+    fn startup_migrates_a_legacy_log_with_a_torn_tail_and_backs_the_tail_up() {
+        let root = test_root();
+        let koteli_dir = root.join(".koteli");
+        let sessions_dir = koteli_dir.join("session");
+        let session_id = Uuid::parse_str("018f0000-0000-7000-8000-000000000001").unwrap();
+        let session_dir = sessions_dir.join(session_id.to_string());
+        std::fs::create_dir_all(&session_dir).unwrap();
+        std::fs::write(
+            sessions_dir.join("sessions.json"),
+            include_str!("fixtures/legacy-index.json"),
+        )
+        .unwrap();
+        let torn = br#"{"role":"user","content":"cut of"#;
+        let mut log = include_bytes!("fixtures/legacy-messages.jsonl").to_vec();
+        log.extend_from_slice(torn);
+        std::fs::write(session_dir.join("messages.jsonl"), &log).unwrap();
+
+        let store = SessionStore::try_from_koteli_dir(&koteli_dir).unwrap();
+
+        assert_eq!(store.sessions.len(), 1);
+        let messages = store.load_messages_result(session_id).unwrap();
+        assert_eq!(messages.len(), 2);
+        let migrated = std::fs::read_to_string(session_dir.join("messages.jsonl")).unwrap();
+        assert!(migrated.ends_with('\n'), "{migrated:?}");
+        for line in migrated.lines() {
+            let value: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert_eq!(value["version"], 1);
+        }
+        let backups: Vec<_> = std::fs::read_dir(&session_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("messages.jsonl.torn-"))
+            })
+            .collect();
+        assert_eq!(backups.len(), 1, "the torn bytes are kept beside the log");
+        assert_eq!(std::fs::read(&backups[0]).unwrap(), torn);
+    }
+
+    #[test]
     fn startup_recovers_a_valid_legacy_index_temporary_file() {
         let root = test_root();
         let koteli_dir = root.join(".koteli");
@@ -1241,6 +1283,66 @@ mod tests {
         let messages = store.load_messages_result(sid).unwrap();
         assert_eq!(messages.len(), 2);
         assert_eq!(messages[1].message.content, "界");
+    }
+
+    #[test]
+    fn a_torn_final_line_keeps_every_session_listed_after_a_restart() {
+        let root = test_root();
+        let (mut store, sid) = appended_session(&root, 2);
+        let other = store
+            .try_create_session_with_title("Ask", "test-model", "other")
+            .unwrap();
+        store
+            .append_chat_message(other, ChatMessage::user("kept"), "Ask", "test-model", 0)
+            .unwrap();
+        for torn in [
+            br#"{"version":1,"stored":{"timest"#.as_slice(),
+            b"{\"version\":1,\"stored\":{\"content\":\"\xe7\x95".as_slice(),
+        ] {
+            let path = store.get_messages_path(sid);
+            let mut contents = std::fs::read(&path).unwrap();
+            contents.extend_from_slice(torn);
+            std::fs::write(&path, &contents).unwrap();
+
+            let reopened = SessionStore::try_from_koteli_dir(&root.join(".koteli"))
+                .expect("a torn final line does not fail startup");
+            let listed: Vec<Uuid> = reopened.sessions.iter().map(|info| info.id).collect();
+            assert!(listed.contains(&sid) && listed.contains(&other), "{listed:?}");
+            assert_eq!(reopened.load_messages_result(sid).unwrap().len(), 2);
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                contents,
+                "startup leaves the torn line for the next write to back up"
+            );
+            std::fs::write(&path, &contents[..contents.len() - torn.len()]).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_corrupt_session_log_does_not_hide_the_other_sessions() {
+        let root = test_root();
+        let (mut store, sid) = appended_session(&root, 1);
+        let other = store
+            .try_create_session_with_title("Ask", "test-model", "other")
+            .unwrap();
+        store
+            .append_chat_message(other, ChatMessage::user("kept"), "Ask", "test-model", 0)
+            .unwrap();
+        let path = store.get_messages_path(sid);
+        let mut contents = b"not json\n".to_vec();
+        contents.extend(std::fs::read(&path).unwrap());
+        std::fs::write(&path, &contents).unwrap();
+
+        let reopened = SessionStore::try_from_koteli_dir(&root.join(".koteli"))
+            .expect("one corrupt log does not fail startup");
+        let listed: Vec<Uuid> = reopened.sessions.iter().map(|info| info.id).collect();
+        assert!(listed.contains(&sid) && listed.contains(&other), "{listed:?}");
+        assert_eq!(reopened.load_messages_result(other).unwrap().len(), 1);
+        assert!(
+            reopened.load_messages_result(sid).is_err(),
+            "the corrupt log still fails to load, as before"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), contents, "left untouched");
     }
 
     #[test]

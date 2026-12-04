@@ -2137,6 +2137,10 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **One damaged session log no longer hides every TUI session**: a crash mid-save leaves a torn
+  final line, which loading skips, but the startup check of each log failed on it and the TUI started
+  with no sessions listed. Startup now skips a torn line as loading does (backing it up if the log is
+  rewritten), and a log it cannot read is left for that session to report when opened.
 - **Ctrl+R no longer crashes the TUI after its history is reset**: deleting a session from another
   pane cleared this pane's sent messages under its open history search, and the next Ctrl+R read
   the old match past the end and panicked. A reset now closes the search, and a match no longer in

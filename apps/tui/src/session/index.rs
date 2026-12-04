@@ -69,7 +69,11 @@ impl SessionStore {
             .map(|session| session.id)
             .collect::<Vec<_>>()
         {
-            store.migrate_legacy_message_file(session_id)?;
+            // WHY: one unreadable log must not empty the whole catalog; that
+            // session still reports its error when opened, the rest migrate.
+            if let Err(error) = store.migrate_legacy_message_file(session_id) {
+                tracing::warn!(%session_id, %error, "left a session message log unmigrated");
+            }
         }
         store.prune_placeholder_sessions()?;
         Ok(store)
