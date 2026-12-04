@@ -7,7 +7,7 @@ use clap::{Args, Subcommand};
 use koteli_protocol::{ClientTokenIssueParams, ClientTokenIssueResult, ClientTokenSummary};
 
 use crate::error::{CliError, CliResult};
-use crate::gateway::{ClientTokenGateway, DaemonGateway};
+use crate::gateway::DaemonGateway;
 use crate::output::format::OutputFormat;
 
 #[derive(Args)]

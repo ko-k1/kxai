@@ -277,20 +277,25 @@ impl AgentGateway for DaemonGateway {
     }
 }
 
-#[async_trait]
-impl super::ClientTokenGateway for DaemonGateway {
-    async fn issue_client_token(
+/// Client tokens (ADR-0016), managed with the per-start token.
+impl DaemonGateway {
+    /// Issue a token another machine connects with.
+    pub async fn issue_client_token(
         &mut self,
         params: koteli_protocol::ClientTokenIssueParams,
     ) -> CliResult<koteli_protocol::ClientTokenIssueResult> {
         Ok(self.client.issue_client_token(params).await?)
     }
 
-    async fn list_client_tokens(&mut self) -> CliResult<Vec<koteli_protocol::ClientTokenSummary>> {
+    /// The client tokens the daemon keeps.
+    pub async fn list_client_tokens(
+        &mut self,
+    ) -> CliResult<Vec<koteli_protocol::ClientTokenSummary>> {
         Ok(self.client.list_client_tokens().await?.tokens)
     }
 
-    async fn revoke_client_token(
+    /// Revoke the token labelled `label`.
+    pub async fn revoke_client_token(
         &mut self,
         label: &str,
     ) -> CliResult<koteli_protocol::ClientTokenSummary> {
