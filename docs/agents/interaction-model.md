@@ -608,7 +608,15 @@ The composer edits like a terminal on the keys the workspace leaves free:
 the line's start (the whole line with the cursor at its end),
 `Alt+Backspace`/`Ctrl+Backspace` and `Alt+D` delete a word back and forward,
 `Ctrl+D`/`Delete` the character under the cursor, `Ctrl+Y` pastes the last
-deleted text, and `Ctrl+T` swaps the two characters at the cursor. `Ctrl+R`
+deleted text, and `Ctrl+T` swaps the two characters at the cursor. `Enter`
+sends and `Alt+Enter` adds a line in any terminal. `Shift+Enter` and
+`Ctrl+Enter` add a line, and `Ctrl+Backspace` deletes a word, only where the
+terminal speaks the kitty keyboard protocol the TUI asks for (kitty, ghostty,
+foot, WezTerm with `enable_kitty_keyboard = true`): elsewhere they arrive as
+`Enter` and, in most terminals, `Ctrl+H`, so the TUI asks at startup and, in a terminal that
+answers without the protocol, says so once in a notice that names
+`Alt+Enter`. A terminal that answers neither startup query delays the first
+frame by up to two seconds. `Ctrl+R`
 searches the messages sent from this tab: a list above the composer shows the
 matches, the newest nearest it, with the query marked in each and the chosen
 one highlighted, while the composer shows the chosen message itself. With

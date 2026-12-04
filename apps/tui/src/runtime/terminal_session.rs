@@ -103,6 +103,10 @@ pub(super) trait TerminalControl {
     /// Print `render::PROBE_GRAPHEME` at the top left and return how many
     /// columns the cursor moved; `None` when the terminal cannot be asked.
     fn measure_advance(&mut self) -> io::Result<Option<u16>>;
+    /// Whether the terminal speaks the kitty keyboard protocol, the only way
+    /// Shift+Enter, Ctrl+Enter, and Ctrl+Backspace arrive apart from Enter
+    /// and Ctrl+H; `None` when the terminal cannot be asked.
+    fn keyboard_protocol(&mut self) -> io::Result<Option<bool>>;
 
     #[cfg(windows)]
     fn console_input_mode(&mut self) -> io::Result<u32> {
@@ -211,6 +215,24 @@ impl TerminalControl for SystemTerminalControl {
         Ok(Some(column))
     }
 
+    fn keyboard_protocol(&mut self) -> io::Result<Option<bool>> {
+        // WHY: crossterm answers `false` on Windows unasked, while the console
+        // API there reports every modifier anyway.
+        if cfg!(windows) {
+            return Ok(None);
+        }
+        if !io::stdout().is_terminal()
+            || std::env::var_os("TERM").is_some_and(|term| term == "dumb")
+        {
+            return Ok(None);
+        }
+        // WHY: crossterm sends `CSI ? u` then a primary device attributes
+        // query and reads the replies with its own event reader, keeping keys
+        // typed meanwhile; a terminal answering only the second lacks the
+        // protocol (the kitty protocol's documented detection).
+        crossterm::terminal::supports_keyboard_enhancement().map(Some)
+    }
+
     #[cfg(windows)]
     fn console_input_mode(&mut self) -> io::Result<u32> {
         windows_console::input_mode()
@@ -273,6 +295,8 @@ pub(super) struct TerminalSession<C: TerminalControl> {
     /// The mouse belongs to the app (`false` under `[mouse] mode = "off"`),
     /// so recovery after focus or resize captures it again only then.
     mouse_wanted: bool,
+    /// See `legacy_keys`; asked once at start, like the width profile.
+    legacy_keys: bool,
     #[cfg(windows)]
     next_console_health_check: Instant,
 }
@@ -285,12 +309,30 @@ impl<C: TerminalControl> TerminalSession<C> {
             diagnostics: DiagnosticLogLimiter::default(),
             synchronized_frame_open: false,
             mouse_wanted: true,
+            legacy_keys: false,
             #[cfg(windows)]
             next_console_health_check: Instant::now() + CONSOLE_HEALTH_CHECK_INTERVAL,
         };
         session.capture()?;
         session.detect_width_profile();
+        session.detect_keyboard_protocol();
         Ok(session)
+    }
+
+    /// Ask whether the terminal took the kitty keyboard protocol koteli
+    /// pushed. WHY only after a push it accepted: where the push is refused
+    /// (the Windows console) keys arrive with their modifiers through the
+    /// console API, so there is nothing to warn about and no reply to wait for.
+    fn detect_keyboard_protocol(&mut self) {
+        if !self.completed.keyboard_enhancement {
+            return;
+        }
+        let answer = self.control.keyboard_protocol().unwrap_or_else(|error| {
+            tracing::debug!(%error, "keyboard protocol query failed; assuming it is spoken");
+            None
+        });
+        tracing::debug!(?answer, "terminal keyboard protocol");
+        self.legacy_keys = answer == Some(false);
     }
 
     /// Lay the transcript out with the widths this terminal draws (ADR-0011
@@ -306,6 +348,12 @@ impl<C: TerminalControl> TerminalSession<C> {
             .unwrap_or(TerminalWidthProfile::PerCodePoint);
         tracing::debug!(?measured, ?profile, "terminal width profile");
         crate::render::set_active_profile(profile);
+    }
+
+    /// The terminal sends Shift+Enter as Enter: it took the keyboard
+    /// enhancement push but answered without the kitty keyboard protocol.
+    pub(super) fn legacy_keys(&self) -> bool {
+        self.legacy_keys
     }
 
     /// Take the terminal for the app: the setup steps `cleanup` undoes.
@@ -732,6 +780,10 @@ mod tests {
         /// unmeasured one.
         advance: Option<Result<Option<u16>, io::ErrorKind>>,
         measurements: usize,
+        /// What `keyboard_protocol` answers, or `Err` to fail; unset, a
+        /// terminal that speaks the kitty keyboard protocol.
+        protocol: Option<Result<Option<bool>, io::ErrorKind>>,
+        protocol_queries: usize,
     }
 
     struct RecordingControl {
@@ -841,6 +893,16 @@ mod tests {
                 None => Ok(Some(2)),
             }
         }
+
+        fn keyboard_protocol(&mut self) -> io::Result<Option<bool>> {
+            let mut state = self.state.borrow_mut();
+            state.protocol_queries += 1;
+            match state.protocol {
+                Some(Ok(answer)) => Ok(answer),
+                Some(Err(kind)) => Err(io::Error::new(kind, "no keyboard flags reply")),
+                None => Ok(Some(true)),
+            }
+        }
     }
 
     fn setup_operations() -> Vec<Operation> {
@@ -932,6 +994,65 @@ mod tests {
             crate::render::active_profile(),
             TerminalWidthProfile::PerCluster
         );
+    }
+
+    fn legacy_keys_after_start(
+        protocol: Option<Result<Option<bool>, io::ErrorKind>>,
+    ) -> (bool, usize) {
+        let (control, state) = RecordingControl::new();
+        state.borrow_mut().protocol = protocol;
+        let mut session = TerminalSession::start(control).unwrap();
+        let legacy = session.legacy_keys();
+        session.cleanup().unwrap();
+        let queries = state.borrow().protocol_queries;
+        (legacy, queries)
+    }
+
+    #[test]
+    fn only_a_terminal_answering_without_the_keyboard_protocol_has_legacy_keys() {
+        assert_eq!(legacy_keys_after_start(Some(Ok(Some(false)))), (true, 1));
+        for protocol in [
+            Some(Ok(Some(true))),
+            // Cannot ask (not a terminal, `TERM=dumb`, Windows): no claim.
+            Some(Ok(None)),
+            Some(Err(io::ErrorKind::Other)),
+        ] {
+            assert_eq!(
+                legacy_keys_after_start(protocol),
+                (false, 1),
+                "{protocol:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_refused_keyboard_enhancement_push_is_not_followed_by_a_query() {
+        let (control, state) = RecordingControl::new();
+        {
+            let mut state = state.borrow_mut();
+            state.protocol = Some(Ok(Some(false)));
+            state.failures.insert(Operation::PushKeyboardEnhancement, 1);
+            state.failure_kinds.insert(
+                Operation::PushKeyboardEnhancement,
+                io::ErrorKind::Unsupported,
+            );
+        }
+        let mut session = TerminalSession::start(control).unwrap();
+        assert!(!session.legacy_keys());
+        session.cleanup().unwrap();
+        assert_eq!(state.borrow().protocol_queries, 0);
+    }
+
+    #[test]
+    fn suspend_keeps_the_keyboard_protocol_answer() {
+        let (control, state) = RecordingControl::new();
+        state.borrow_mut().protocol = Some(Ok(Some(false)));
+        let mut session = TerminalSession::start(control).unwrap();
+        state.borrow_mut().protocol = Some(Ok(Some(true)));
+        session.suspend(|| ()).unwrap();
+        assert!(session.legacy_keys());
+        session.cleanup().unwrap();
+        assert_eq!(state.borrow().protocol_queries, 1);
     }
 
     #[test]

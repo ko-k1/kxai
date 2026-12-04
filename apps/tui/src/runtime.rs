@@ -26,6 +26,21 @@ use self::width_guard::WidthGuardBackend;
 const DIAGNOSTIC_LOG_INTERVAL: Duration = Duration::from_secs(5);
 const TERMINAL_BUFFER_CAPACITY: usize = 64 * 1024;
 
+/// What a run in a terminal without the kitty keyboard protocol is told.
+const LEGACY_KEYS_NOTICE: &str = "This terminal sends Shift+Enter as Enter: Alt+Enter adds a line. \
+Turn on its kitty keyboard protocol for Shift+Enter (WezTerm: enable_kitty_keyboard = true).";
+
+/// Tell the user once per run that Shift+Enter will send, not add a line.
+///
+/// WHY: such a terminal sends Shift+Enter, Ctrl+Enter, and Enter as one
+/// byte, so the draft goes out where a new line was meant, with no sign of
+/// why; the notice names the key that works and the setting that fixes it.
+fn announce_legacy_keys(app: &mut App, legacy: bool) {
+    if legacy && let Some(chat) = app.chat_model_mut() {
+        chat.notify_info(LEGACY_KEYS_NOTICE);
+    }
+}
+
 type BufferedTerminal = Terminal<WidthGuardBackend<CrosstermBackend<BufWriter<io::Stdout>>>>;
 
 /// Wipe the screen and force the next draw to repaint every cell.
@@ -64,6 +79,7 @@ fn run_loop<C: TerminalControl>(
     let mut focused = true;
     let mut clear_pending = true;
     let mut last_animation_update = started;
+    announce_legacy_keys(app, session.legacy_keys());
 
     loop {
         session.maintain_console_mode();
@@ -286,6 +302,29 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             self.0.flush().map_err(never)
         }
+    }
+
+    #[test]
+    fn a_terminal_without_the_keyboard_protocol_is_told_once_how_to_add_a_line() {
+        let mut app = App::new_disconnected();
+        let texts = |app: &App| -> Vec<String> {
+            let chat = app.chat_model().unwrap();
+            chat.notifications
+                .iter()
+                .map(|notice| notice.text.clone())
+                .collect()
+        };
+        let before = texts(&app);
+        announce_legacy_keys(&mut app, false);
+        assert_eq!(texts(&app), before);
+
+        announce_legacy_keys(&mut app, true);
+        let after = texts(&app);
+        assert_eq!(after.len(), before.len() + 1);
+        let text = after.last().unwrap();
+        assert!(text.contains("Shift+Enter as Enter"), "{text}");
+        assert!(text.contains("Alt+Enter adds a line"), "{text}");
+        assert!(text.contains("enable_kitty_keyboard"), "{text}");
     }
 
     #[test]
