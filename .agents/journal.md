@@ -750,3 +750,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-04 | review | reject P52 | used: - | helped: - | misled: - | changed: P52
 - 2026-12-04 | review | approve change P53, applied by hand | used: - | helped: - | misled: - | changed: P53, rules/clients
 - 2026-12-04 | task | dragging the TUI scroll bar keeps the grabbed thumb row under the pointer | used: debug-issue, plan-change, rules/clients, verify-change | helped: debug-issue, rules/clients | misled: - | changed: -
+- 2026-12-04 | task | the TUI scroll bar's thumb moves in half-row steps, drawn with half blocks | used: plan-change, rules/clients, verify-change | helped: plan-change | misled: - | changed: -
