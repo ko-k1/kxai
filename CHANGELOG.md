@@ -1559,6 +1559,10 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **The release TUI is built for speed rather than size**: the `koteli` crate now compiles at
+  `opt-level = 3` while its dependencies stay at `"z"`. A tool-heavy session draws its first frame
+  in 12 ms instead of 32 ms and a long transcript resizes in 2.3 ms instead of 6.7 ms; the binary
+  grows from 7.3 MB to 12.4 MB (Linux x86-64).
 - **The TUI scroll bar's thumb moves in half-row steps**: where it starts or ends halfway through
   a row it is drawn with a half block, so it moves twice as finely while you scroll or output
   streams. A drag still keeps the grabbed spot under the pointer.

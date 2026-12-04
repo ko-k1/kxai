@@ -29,11 +29,18 @@ lto = true
 codegen-units = 1
 panic = "abort"
 
+# WHY: the TUI lays out and draws every frame. At "z" a tool-heavy session's
+# first draw took 31.9 ms and a resize of 451 answers 6.7 ms; at 3, 12.0 ms and
+# 2.3 ms (.agents/plans/2026-12-04-tui-client-refactor.md). Dependencies stay
+# at "z"; the binary grows from 7.3 MB to 12.4 MB, chosen for the speed.
+[profile.release.package.koteli]
+opt-level = 3
+
 # WHY: an unoptimized TUI redraws a long transcript about 4x slower (render_probe
 # warm frame 7.0 ms against 1.6 ms), which made `cargo run -p koteli` feel broken.
 # Dependencies build optimized once and stay cached; an edit to the TUI crate at
 # level 1 still rebuilds in about 5 s, as it did unoptimized. Release builds keep
-# `opt-level = "z"` for size.
+# dependencies at `opt-level = "z"` for size.
 [profile.dev.package."*"]
 opt-level = 2
 
