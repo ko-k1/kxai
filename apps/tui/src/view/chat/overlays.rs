@@ -1353,7 +1353,13 @@ pub(super) fn render_slash_pane(
         .take(visible)
         .map(|(i, cmd)| {
             let chosen = i == sel;
-            let name_style = suggestion_name_style(chosen);
+            // WHY the accent here alone: the user wants the chosen command
+            // in the theme's accent. Bold keeps it legible where the accent
+            // sits dim on the tint (solarized-dark: 2.8:1).
+            let name_style = match chosen {
+                true => suggestion_name_style(true).fg(theme().accent),
+                false => suggestion_name_style(false),
+            };
             let rest_style = match chosen {
                 true => chosen_row_style(),
                 false => Style::default().fg(theme().muted),
@@ -1441,7 +1447,8 @@ fn chosen_row_style() -> Style {
 /// A suggestion's name: bold on the chosen row's tint, else plain text.
 /// WHY not the accent: on a tinted row it reads poorly in low-contrast
 /// themes (solarized-dark's accent is 3.35:1 even on the bare panel), so the
-/// tint carries the accent and the weight marks the choice.
+/// tint carries the accent and the weight marks the choice. The slash list
+/// colours its chosen command with the accent anyway, at the user's request.
 fn suggestion_name_style(chosen: bool) -> Style {
     match chosen {
         true => chosen_row_style().add_modifier(Modifier::BOLD),
@@ -2256,7 +2263,7 @@ mod tests {
                 let row = row_text(&buffer, top + offset as u16);
                 assert!(row[2..].starts_with(command.name), "{row}");
             }
-            assert_eq!(buffer[(2, top)].fg, theme().text, "the chosen name");
+            assert_eq!(buffer[(2, top)].fg, theme().accent, "the chosen command");
             assert!(buffer[(2, top)].modifier.contains(Modifier::BOLD));
             assert_eq!(buffer[(2, top + 1)].fg, theme().text, "another name");
             assert!(!buffer[(2, top + 1)].modifier.contains(Modifier::BOLD));
