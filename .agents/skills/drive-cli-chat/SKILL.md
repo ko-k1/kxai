@@ -7,7 +7,7 @@ metadata:
 
 # Drive the CLI chat in a pty
 
-Shows what `koteli-cli chat` draws on a real terminal, and that it gives the terminal back (cooked mode, no colour left set) when the chat ends. The TUI's Windows ConPTY suite is [run-terminal-acceptance](../../../skills/run-terminal-acceptance/SKILL.md), not this.
+Shows what `koteli-cli chat` draws on a real terminal, and that it gives the terminal back (cooked mode, no colour left set) when the chat ends. The TUI's Windows ConPTY suite is [run-terminal-acceptance](../run-terminal-acceptance/SKILL.md), not this.
 
 1. Build and copy the binary out of the shared target dir: `cargo build -p koteli-cli`, then copy `target/debug/koteli-cli` into the job's tmp, so a parallel build cannot swap it mid-run.
 2. Run `python3 -I assets/pty_chat.py <binary> <scratch-dir> [cols rows]`. It sets `HOME` and `USERPROFILE` to `<scratch-dir>/home` for the child, opens an 80x24 pty with the child as its controlling terminal, types a scripted walk (a slash command, Tab, a long CJK message, Enter, more turns down to the bottom of the screen, Up, Ctrl+C twice), and prints the screen after each step. `#` marks a row with gray cells; `░` is a blank gray cell.
