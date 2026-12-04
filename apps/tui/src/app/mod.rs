@@ -145,8 +145,11 @@ impl App {
         state::current_task_id(self.mode, &self.task.list)
     }
 
-    pub fn tui_log_dir(&self) -> Option<PathBuf> {
-        Some(self.session.store.sessions_dir().to_path_buf())
+    /// Where `tui.log` goes: the directory the session store opens. Known
+    /// before an app exists, so logging can start before the app loads
+    /// anything that may need to report a problem.
+    pub fn log_dir() -> PathBuf {
+        SessionStore::sessions_dir_in(&resolve_session_koteli_dir(None))
     }
 
     /// Copy `text` out of the TUI; `tab`'s pane gets the notice once the
