@@ -16,7 +16,7 @@ use crate::error::CliResult;
 use crate::gateway::{ChatAgentGateway, ConversationGateway};
 
 use super::render::ForwardedLines;
-use super::session::render_deltas_as;
+use super::session::render_deltas;
 use super::transcript::ChatView;
 
 /// How many stored messages are shown when a chat resumes.
@@ -176,7 +176,7 @@ async fn follow<W: std::io::Write>(
         lines: answer_lines,
         asking: asking.clone(),
     };
-    let render = render_deltas_as(gateway, session_id, &mut rx, &mut prompt, view, own_turn);
+    let render = render_deltas(gateway, session_id, &mut rx, &mut prompt, view, own_turn);
     let turn = async { tokio::join!(attach, render) };
     tokio::pin!(turn);
     let mut input_open = true;
