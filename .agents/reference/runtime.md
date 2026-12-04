@@ -20,6 +20,7 @@ cargo run -p koteli-cli -- --output json trace <task-id>  # a task's events as N
 ## Driving the clients by hand
 
 - TUI: send keys with `tmux send-keys`, one key per call, about 150 ms apart. Text and Enter within 50 ms count as a paste, so Enter inserts a newline instead of sending.
+- TUI key handling: drive `koteli` from a Python `pty.fork()` rendered with `pyte` (see [live-check-delegation](../skills/live-check-delegation/SKILL.md)) and write the terminal bytes yourself, both the legacy form (Shift+Enter is CR, Ctrl+Backspace is `0x08`) and the kitty form (`CSI 13;2u`), answering `CSI ? u` and `CSI c` to pick which terminal you are. Reason: tmux re-encodes keys and was missing, and the Shift+Enter bug showed only in the legacy bytes.
 - GUI on Linux without the user's desktop: run a headless sway (`WLR_BACKENDS=headless`) and start the GUI through `nix develop` as an X11 client of that sway's Xwayland, then click with `xdotool` and capture with `grim`. `wlrctl` clicks and sway seat-cursor commands never reach a GPUI Wayland window there.
 - Timings: compare `render_probe` runs by alternating saved base and feature test binaries; back-to-back batches per branch drift by more than the 10% budget.
 
