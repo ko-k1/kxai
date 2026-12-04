@@ -257,7 +257,7 @@ fn a_drawn_answer_rail_takes_its_turns_agent_color() {
         Rect::new(0, 0, 60, 40),
     );
 
-    // Only the transcript draws answer rails; the composer's border uses
+    // Only the transcript draws answer rails; the composer's bar uses
     // the current agent's colour too, so scanning the whole pane would let
     // it stand in for the streaming answer.
     let transcript = pane_render.transcript.area;
@@ -2429,4 +2429,84 @@ fn separator_fills_exact_width_for_any_label() {
     }
     assert_eq!(text(&render_separator("14:23", 10)), "──── 14:23");
     assert_eq!(text(&render_separator("a-long-label", 8)), " a-long…");
+}
+
+#[test]
+fn opening_and_closing_the_slash_list_repaints_cleanly_on_both_kinds_of_terminal() {
+    use crate::runtime::terminal_model::{Replay, TerminalWidths};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    for (width, height) in [(80, 24), (140, 30)] {
+        let mut chat = chat();
+        chat.notifications.clear();
+        for index in 0..6 {
+            chat.entries.push(ChatEntry {
+                kind: ChatEntryKind::UserMessage,
+                text: format!("question {index}"),
+                action: None,
+            });
+            chat.entries.push(ChatEntry {
+                kind: ChatEntryKind::AssistantToken,
+                text: format!("answer {index} ▶️ with **bold** and `code` ⚠️ to the end of a line"),
+                action: None,
+            });
+        }
+        let area = Rect::new(0, 0, width, height);
+        let mut pane_render = ChatPaneRenderState::default();
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let mut replays = [TerminalWidths::PerCluster, TerminalWidths::PerCodePoint]
+            .map(|widths| (widths, Replay::new(area, widths)));
+        let mut check = |frame: &ratatui::buffer::Buffer, step: &str| {
+            for (widths, replay) in &mut replays {
+                let shown = replay.draw(frame);
+                assert_eq!(
+                    shown.rows(),
+                    shown.expected_rows(frame),
+                    "{widths:?} {step} at {width}x{height}"
+                );
+            }
+        };
+
+        // WHY a transcript first: a diff from a blank screen hides cells a
+        // closing list leaves behind.
+        let frame = draw_pane(&mut terminal, &mut chat, &mut pane_render, area);
+        check(&frame, "transcript");
+        chat.insert_at_cursor('/');
+        let frame = draw_pane(&mut terminal, &mut chat, &mut pane_render, area);
+        check(&frame, "list open");
+        let shown = (0..height)
+            .map(|y| {
+                (0..width)
+                    .map(|x| frame[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            shown.iter().any(|row| row.starts_with("  /help")),
+            "{shown:#?}"
+        );
+        chat.insert_str_at_cursor("mo");
+        let frame = draw_pane(&mut terminal, &mut chat, &mut pane_render, area);
+        check(&frame, "list narrowed");
+        chat.clear_input();
+        let frame = draw_pane(&mut terminal, &mut chat, &mut pane_render, area);
+        check(&frame, "list closed");
+        let composer = pane_render_input_rows(&frame, height);
+        assert!(
+            composer.iter().all(|row| row.starts_with('▌')),
+            "{composer:#?}"
+        );
+    }
+}
+
+/// The composer's rows: the pane's last three, under an empty draft.
+fn pane_render_input_rows(frame: &ratatui::buffer::Buffer, height: u16) -> Vec<String> {
+    (height - 3..height)
+        .map(|y| {
+            (0..frame.area.width)
+                .map(|x| frame[(x, y)].symbol())
+                .collect()
+        })
+        .collect()
 }

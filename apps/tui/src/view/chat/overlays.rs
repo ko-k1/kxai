@@ -2,10 +2,11 @@ use chrono::{DateTime, Utc};
 use ratatui::{
     Frame,
     layout::Rect,
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
     text::{Line, Span, Text},
     widgets::{Block, BorderType, Borders, Paragraph, Wrap},
 };
+use unicode_width::UnicodeWidthStr;
 
 use crate::app::{ChatPaneRenderState, SessionCatalogView, SessionListItem};
 use crate::model::chat::{ChatModel, SLASH_COMMANDS, displayed_slash_commands};
@@ -14,7 +15,11 @@ use crate::theme::*;
 use super::shimmer::thinking_wave_spans;
 use super::{truncate_to_width, wrap_line_raw};
 
+/// Columns before the composer's text: its bar and one space.
+const COMPOSER_TEXT_INDENT: u16 = 2;
 const SLASH_COMMAND_VISIBLE_ROWS: usize = 11;
+/// The widest the slash list's command column grows.
+const SLASH_LABEL_COLUMN: usize = 16;
 const MENTION_VISIBLE_ROWS: usize = 11;
 const HISTORY_SEARCH_VISIBLE_ROWS: usize = 8;
 
@@ -151,7 +156,8 @@ fn mention_anchor(chat: &ChatModel, thinking_wave_phase: f64, input_area: Rect) 
             .count();
     let (line, column) = visual_position(&input_lines, visible_trigger);
     (
-        (input_area.x + 1 + column as u16).min(input_area.x + input_area.width.saturating_sub(2)),
+        (input_area.x + COMPOSER_TEXT_INDENT + column as u16)
+            .min(input_area.x + input_area.width.saturating_sub(1)),
         (input_area.y + 1 + line as u16).min(input_area.y + input_area.height.saturating_sub(2)),
     )
 }
@@ -1315,140 +1321,159 @@ fn format_ts(ts: DateTime<Utc>) -> String {
 pub(super) fn render_slash_pane(
     f: &mut Frame,
     chat: &ChatModel,
-    thinking_wave_phase: f64,
+    _thinking_wave_phase: f64,
     input_area: Rect,
 ) {
     let (display, no_match) = displayed_slash_commands(&chat.input);
+    let room = (input_area.y as usize).saturating_sub(usize::from(no_match));
+    let visible = SLASH_COMMAND_VISIBLE_ROWS.min(room);
     let sel = chat.slash_selection.min(display.len().saturating_sub(1));
-    let cmd_start = centered_window_start(display.len(), sel, SLASH_COMMAND_VISIBLE_ROWS);
-    let mut cmd_lines: Vec<Line> = display
+    let start = centered_window_start(display.len(), sel, visible);
+    let label = |name: &str, args: &str| match args.is_empty() {
+        true => name.to_string(),
+        false => format!("{name} {args}"),
+    };
+    // WHY over every command, not the shown ones: the description column
+    // stays put while the list scrolls. WHY capped: one long label would
+    // push every description toward the edge; a longer one runs past it.
+    let label_width = display
+        .iter()
+        .map(|cmd| label(cmd.name, cmd.args).width())
+        .max()
+        .unwrap_or(0)
+        .min(SLASH_LABEL_COLUMN);
+    let thumb = (display.len() > visible).then(|| scroll_thumb(display.len(), start, visible));
+    // WHY: a description stops one cell short of the edge, or of the
+    // scroll bar's column and the gap before it.
+    let text_room = (input_area.width as usize).saturating_sub(if thumb.is_some() { 3 } else { 1 });
+    let mut rows: Vec<Line<'static>> = display
         .iter()
         .enumerate()
-        .skip(cmd_start)
-        .take(SLASH_COMMAND_VISIBLE_ROWS)
+        .skip(start)
+        .take(visible)
         .map(|(i, cmd)| {
-            let is_sel = i == sel;
-            let cmd_style = if is_sel {
-                Style::default()
-                    .fg(theme().accent)
-                    .add_modifier(Modifier::BOLD)
-                    .add_modifier(Modifier::REVERSED)
-            } else {
-                Style::default()
-                    .fg(theme().accent)
-                    .add_modifier(Modifier::BOLD)
+            let chosen = i == sel;
+            let (name_style, rest_style) = match chosen {
+                true => (
+                    chosen_row_style().add_modifier(Modifier::BOLD),
+                    chosen_row_style(),
+                ),
+                false => (
+                    Style::default()
+                        .fg(theme().accent)
+                        .add_modifier(Modifier::BOLD),
+                    Style::default().fg(theme().muted),
+                ),
             };
-            let desc_style = if is_sel {
-                Style::default()
-                    .fg(theme().muted_light)
-                    .add_modifier(Modifier::ITALIC)
-            } else {
-                Style::default().fg(theme().muted)
+            let args = match cmd.args.is_empty() {
+                true => String::new(),
+                false => format!(" {}", cmd.args),
             };
-            let mut spans = vec![Span::styled(cmd.name, cmd_style)];
-            if !cmd.args.is_empty() {
-                spans.push(Span::styled(format!(" {}", cmd.args), desc_style));
+            let pad = label_width.saturating_sub(label(cmd.name, cmd.args).width());
+            let rest = format!("{args}{}  {}", " ".repeat(pad), cmd.description);
+            let rest_room = text_room.saturating_sub(2 + cmd.name.width());
+            let line = Line::from(vec![
+                Span::raw("  "),
+                Span::styled(cmd.name, name_style),
+                Span::styled(truncate_to_width(&rest, rest_room), rest_style),
+            ]);
+            match chosen {
+                true => line.style(chosen_row_style()),
+                false => line,
             }
-            spans.push(Span::styled(format!("  {}", cmd.description), desc_style));
-            let mut line = Line::from(spans);
-            if is_sel {
-                line = line.style(Style::default().bg(theme().selected));
-            }
-            line
         })
         .collect();
-    if display.len() > SLASH_COMMAND_VISIBLE_ROWS {
-        let cmd_max_w = cmd_lines.iter().map(|l| l.width()).max().unwrap_or(0);
-        let thumb_h = 1
-            .max(SLASH_COMMAND_VISIBLE_ROWS * SLASH_COMMAND_VISIBLE_ROWS / display.len())
-            .min(SLASH_COMMAND_VISIBLE_ROWS);
-        let max_start = display.len() - SLASH_COMMAND_VISIBLE_ROWS;
-        let thumb_pos = cmd_start * (SLASH_COMMAND_VISIBLE_ROWS - thumb_h) / max_start;
-        for (row, line) in cmd_lines.iter_mut().enumerate() {
-            line.spans
-                .push(Span::raw(" ".repeat(cmd_max_w - line.width() + 1)));
-            let style = if row >= thumb_pos && row < thumb_pos + thumb_h {
-                Style::default()
-                    .fg(theme().accent)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(theme().border)
-            };
-            line.spans.push(Span::styled("█", style));
-        }
-    }
-
-    let cmd_max_w = cmd_lines.iter().map(|l| l.width()).max().unwrap_or(0);
-    let input_raw_w = chat
-        .input
-        .lines()
-        .map(|l| l.chars().count())
-        .max()
-        .unwrap_or(0);
-    let inner_w = cmd_max_w
-        .max(input_raw_w)
-        .min(input_area.width.saturating_sub(2) as usize)
-        .max(1);
-
-    let input_lines = chat_input_lines(chat, thinking_wave_phase, inner_w);
-
-    let sep = Line::from(Span::raw("─".repeat(inner_w)));
-
-    let input_start_line = cmd_lines.len() + if no_match { 1 } else { 0 } + 1;
-
-    let mut content = Vec::new();
-    content.extend(cmd_lines);
     if no_match {
-        content.push(Line::from(Span::styled(
+        rows.push(Line::from(Span::styled(
             "  Command not found",
             Style::default().fg(theme().error),
         )));
     }
-    content.push(sep);
-    content.extend(input_lines.clone());
-
-    let actual_max = content.iter().map(|l| l.width()).max().unwrap_or(0);
-    let popup_w = (actual_max + 4).min(input_area.width as usize) as u16;
-    let popup_h = (content.len() + 2) as u16;
-
-    let popup_y = (input_area.y + input_area.height).saturating_sub(popup_h);
-
-    let popup_area = Rect {
-        x: input_area.x,
-        y: popup_y,
-        width: popup_w.max(4),
-        height: popup_h,
+    let Some(area) = render_suggestion_list(f, rows, input_area.x, input_area.width, input_area)
+    else {
+        return;
     };
-
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(theme().accent));
-
-    clear(f, popup_area);
-    f.render_widget(Paragraph::new(Text::from(content)).block(block), popup_area);
-
-    if !(chat.agent_busy && chat.input.is_empty()) {
-        let prefix_chars = if chat.agent_busy {
-            chat.thinking_anim
-                .as_ref()
-                .map(|a| a.current().chars().count())
-                .unwrap_or(0)
-                + 1
-        } else {
-            0
-        };
-        let visible_cursor = prefix_chars
-            + chat.input[..chat.cursor]
-                .chars()
-                .filter(|&c| c != '\n')
-                .count();
-        let (cursor_visual_line, cursor_visual_col) = visual_position(&input_lines, visible_cursor);
-        let cursor_row = popup_area.y + 1 + input_start_line as u16 + cursor_visual_line as u16;
-        let cursor_col = (popup_area.x + 1 + cursor_visual_col as u16)
-            .min(popup_area.x + popup_area.width.saturating_sub(2));
-        f.set_cursor_position((cursor_col, cursor_row));
+    if let Some(thumb) = thumb {
+        paint_scroll_thumb(f, area, thumb, visible);
     }
+}
+
+/// The rows a list scrolled to `start` of `total` marks as its thumb.
+fn scroll_thumb(total: usize, start: usize, visible: usize) -> std::ops::Range<usize> {
+    let height = (visible * visible / total.max(1)).clamp(1, visible.max(1));
+    let position = start * (visible - height) / (total - visible).max(1);
+    position..position + height
+}
+
+/// A scroll bar in the last column of a suggestion list's first `visible`
+/// rows: the thumb in the accent, the track in the border colour.
+fn paint_scroll_thumb(f: &mut Frame, area: Rect, thumb: std::ops::Range<usize>, visible: usize) {
+    let Some(x) = area.right().checked_sub(1) else {
+        return;
+    };
+    let buffer = f.buffer_mut();
+    for row in 0..visible.min(area.height as usize) {
+        let color = match thumb.contains(&row) {
+            true => theme().accent,
+            false => theme().border,
+        };
+        buffer[(x, area.y + row as u16)]
+            .set_symbol("█")
+            .set_fg(color);
+    }
+}
+
+/// The surface of the composer and its suggestion lists: the colour of a
+/// sent prompt, so a draft looks the same before and after it is sent.
+fn panel_style() -> Style {
+    Style::default().fg(theme().text).bg(theme().user_bg)
+}
+
+/// A chosen suggestion: filled with the accent, its text in the screen's
+/// background colour so it reads on the fill.
+fn chosen_row_style() -> Style {
+    let text = match theme().background {
+        Color::Reset => Color::Black,
+        background => background,
+    };
+    Style::default().fg(text).bg(theme().accent)
+}
+
+/// Paint `rows` as a borderless list on the panel colour, ending on the row
+/// right above `input_area`, at `x` and `width` wide. WHY no frame: the
+/// panel colour sets the list apart without costing two rows and columns.
+/// Returns where it drew; `None` with no room above the composer.
+fn render_suggestion_list(
+    f: &mut Frame,
+    mut rows: Vec<Line<'static>>,
+    x: u16,
+    width: u16,
+    input_area: Rect,
+) -> Option<Rect> {
+    // INVARIANT: callers window their rows to the room; this only guards.
+    rows.truncate(input_area.y as usize);
+    let height = rows.len() as u16;
+    if height == 0 || width == 0 {
+        return None;
+    }
+    let area = Rect {
+        x,
+        y: input_area.y - height,
+        width,
+        height,
+    };
+    // WHY: `Paragraph` patches a line's style only over its text, so a
+    // chosen row's fill would stop where its words do.
+    let fills: Vec<Option<Color>> = rows.iter().map(|row| row.style.bg).collect();
+    clear(f, area);
+    f.render_widget(Paragraph::new(Text::from(rows)).style(panel_style()), area);
+    for (row, fill) in fills.into_iter().enumerate() {
+        if let Some(fill) = fill {
+            let row = Rect::new(area.x, area.y + row as u16, area.width, 1);
+            f.buffer_mut().set_style(row, Style::default().bg(fill));
+        }
+    }
+    Some(area)
 }
 
 /// The `Ctrl+R` search's matches, in a list just above the composer: the
@@ -1460,9 +1485,8 @@ pub(super) fn render_history_search_pane(f: &mut Frame, chat: &ChatModel, input_
         return;
     };
     let matches = chat.history_matches();
-    let room = input_area.y.saturating_sub(2) as usize;
-    let visible = HISTORY_SEARCH_VISIBLE_ROWS.min(room);
-    let inner_w = input_area.width.saturating_sub(4) as usize;
+    let visible = HISTORY_SEARCH_VISIBLE_ROWS.min(input_area.y as usize);
+    let inner_w = input_area.width.saturating_sub(1) as usize;
     if visible == 0 || inner_w == 0 {
         return;
     }
@@ -1472,7 +1496,7 @@ pub(super) fn render_history_search_pane(f: &mut Frame, chat: &ChatModel, input_
     // WHY a window over the newest-first list: older matches scroll in from
     // above as the choice moves past the top row.
     let start = chosen.map_or(0, |chosen| (chosen + 1).saturating_sub(visible));
-    let mut lines: Vec<Line> = matches
+    let mut lines: Vec<Line<'static>> = matches
         .iter()
         .enumerate()
         .skip(start)
@@ -1485,24 +1509,11 @@ pub(super) fn render_history_search_pane(f: &mut Frame, chat: &ChatModel, input_
     lines.reverse();
     if lines.is_empty() {
         lines.push(Line::from(Span::styled(
-            "no match",
+            " no match",
             Style::default().fg(theme().error),
         )));
     }
-
-    let height = lines.len() as u16 + 2;
-    let area = Rect {
-        x: input_area.x,
-        y: input_area.y.saturating_sub(height),
-        width: input_area.width,
-        height,
-    };
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(theme().accent));
-    clear(f, area);
-    f.render_widget(Paragraph::new(Text::from(lines)).block(block), area);
+    render_suggestion_list(f, lines, input_area.x, input_area.width, input_area);
 }
 
 /// One sent message as a search row: on one line (`⏎` for each line
@@ -1510,11 +1521,18 @@ pub(super) fn render_history_search_pane(f: &mut Frame, chat: &ChatModel, input_
 fn history_search_line(entry: &str, query: &str, width: usize, chosen: bool) -> Line<'static> {
     let flat = entry.trim_end().replace('\n', " ⏎ ");
     let shown = truncate_to_width(&format!(" {flat}"), width);
-    let base = match chosen {
-        true => Style::default().fg(theme().text).bg(theme().selected),
-        false => Style::default().fg(theme().muted_light),
+    let (base, marked) = match chosen {
+        true => (
+            chosen_row_style(),
+            chosen_row_style().add_modifier(Modifier::BOLD),
+        ),
+        false => (
+            Style::default().fg(theme().muted_light),
+            Style::default()
+                .fg(theme().accent)
+                .add_modifier(Modifier::BOLD),
+        ),
     };
-    let marked = base.fg(theme().accent).add_modifier(Modifier::BOLD);
     let chars: Vec<char> = shown.chars().collect();
     let lower: Vec<char> = chars.iter().map(|ch| fold(*ch)).collect();
     let query: Vec<char> = query.chars().map(fold).collect();
@@ -1539,7 +1557,7 @@ fn history_search_line(entry: &str, query: &str, width: usize, chosen: bool) -> 
     }
     let line = Line::from(spans);
     match chosen {
-        true => line.style(Style::default().bg(theme().selected)),
+        true => line.style(chosen_row_style()),
         false => line,
     }
 }
@@ -1561,134 +1579,74 @@ pub(super) fn render_mention_pane(
     input_area: Rect,
 ) {
     let total = chat.mention_candidate_count();
+    let no_match = total == 0;
+    let room = (input_area.y as usize).saturating_sub(usize::from(no_match));
+    let visible = MENTION_VISIBLE_ROWS.min(room);
     let selected = chat.mention_selection.min(total.saturating_sub(1));
-    let start = centered_window_start(total, selected, MENTION_VISIBLE_ROWS);
-    let mut rows = (start..total.min(start + MENTION_VISIBLE_ROWS))
+    let start = centered_window_start(total, selected, visible);
+    let thumb = (total > visible).then(|| scroll_thumb(total, start, visible));
+    let scroll_column = usize::from(thumb.is_some()) * 2;
+    let text_room = (input_area.width as usize).saturating_sub(scroll_column);
+    let mut rows = (start..total.min(start + visible))
         .filter_map(|index| {
             let candidate = chat.mention_candidate_at(index)?;
-            let is_selected = index == selected;
-            let name_style = if is_selected {
-                Style::default()
-                    .fg(theme().accent)
-                    .add_modifier(Modifier::BOLD | Modifier::REVERSED)
-            } else {
-                Style::default()
-                    .fg(theme().accent)
-                    .add_modifier(Modifier::BOLD)
+            let chosen = index == selected;
+            let (name_style, detail_style) = match chosen {
+                true => (
+                    chosen_row_style().add_modifier(Modifier::BOLD),
+                    chosen_row_style(),
+                ),
+                false => (
+                    Style::default()
+                        .fg(theme().accent)
+                        .add_modifier(Modifier::BOLD),
+                    Style::default().fg(theme().muted),
+                ),
             };
             let detail = if candidate.description.is_empty() {
                 candidate.kind.label()
             } else {
                 &candidate.description
             };
-            let detail_style = if is_selected {
-                Style::default()
-                    .fg(theme().muted_light)
-                    .add_modifier(Modifier::ITALIC)
-            } else {
-                Style::default().fg(theme().muted)
-            };
+            let name = format!("@{}", candidate.target);
+            let detail_room = text_room.saturating_sub(1 + name.width());
             let line = Line::from(vec![
-                Span::styled(format!("@{}", candidate.target), name_style),
-                Span::styled(format!("  {detail}"), detail_style),
+                Span::raw(" "),
+                Span::styled(name, name_style),
+                Span::styled(
+                    truncate_to_width(&format!("  {detail} "), detail_room),
+                    detail_style,
+                ),
             ]);
-            Some(if is_selected {
-                line.style(Style::default().bg(theme().selected))
-            } else {
-                line
+            Some(match chosen {
+                true => line.style(chosen_row_style()),
+                false => line,
             })
         })
-        .collect::<Vec<_>>();
-
-    if total > MENTION_VISIBLE_ROWS {
-        let max_width = rows.iter().map(Line::width).max().unwrap_or(0);
-        let thumb_height =
-            (MENTION_VISIBLE_ROWS * MENTION_VISIBLE_ROWS / total).clamp(1, MENTION_VISIBLE_ROWS);
-        let thumb_position =
-            start * (MENTION_VISIBLE_ROWS - thumb_height) / (total - MENTION_VISIBLE_ROWS);
-        for (row, line) in rows.iter_mut().enumerate() {
-            line.spans
-                .push(Span::raw(" ".repeat(max_width - line.width() + 1)));
-            line.spans.push(Span::styled(
-                "█",
-                Style::default().fg(
-                    if row >= thumb_position && row < thumb_position + thumb_height {
-                        theme().accent
-                    } else {
-                        theme().border
-                    },
-                ),
-            ));
-        }
-    }
-
-    let trigger = chat.mention_trigger.unwrap_or(chat.cursor);
-    let token_end = chat.input[trigger..]
-        .char_indices()
-        .skip(1)
-        .find(|(_, character)| character.is_whitespace())
-        .map(|(offset, _)| trigger + offset)
-        .unwrap_or(chat.input.len());
-    let mention_input = &chat.input[trigger..token_end];
-    let (anchor_x, _) = mention_anchor(chat, thinking_wave_phase, input_area);
-    let no_match = total == 0;
-    let mut content = rows;
+        .collect::<Vec<Line<'static>>>();
     if no_match {
-        content.push(Line::from(Span::styled(
-            "  No mentions found",
+        rows.push(Line::from(Span::styled(
+            " No mentions found ",
             Style::default().fg(theme().error),
         )));
     }
-    let content_width = content
-        .iter()
-        .map(Line::width)
-        .max()
-        .unwrap_or(0)
-        .max(Line::from(mention_input).width())
-        .min(input_area.width.saturating_sub(2) as usize)
-        .max(1);
-    let minimum_width = input_area.width.min(4);
-    let popup_width = ((content_width + 4) as u16)
-        .min(input_area.width)
-        .max(minimum_width);
-    let popup_x = anchor_x.saturating_sub(1).max(input_area.x).min(
+
+    // WHY at the `@`: the list reads as completing the word being typed.
+    let (anchor_x, _) = mention_anchor(chat, thinking_wave_phase, input_area);
+    let width = (rows.iter().map(Line::width).max().unwrap_or(0) + scroll_column)
+        .min(input_area.width as usize) as u16;
+    let x = anchor_x.saturating_sub(1).max(input_area.x).min(
         input_area
             .x
             .saturating_add(input_area.width)
-            .saturating_sub(popup_width),
+            .saturating_sub(width),
     );
-    let mention_indent = anchor_x.saturating_sub(popup_x.saturating_add(1)) as usize;
-    let mention_cursor = mention_indent + chat.input[trigger..chat.cursor].chars().count();
-    let input_lines = wrap_line_raw(
-        &Line::from(format!("{}{}", " ".repeat(mention_indent), mention_input)),
-        popup_width.saturating_sub(2).max(1) as usize,
-    );
-    let input_start_line = content.len() + 1;
-    content.push(Line::from(Span::raw("─".repeat(content_width))));
-    content.extend(input_lines.clone());
-    let popup_height = (content.len() + 2) as u16;
-    let popup_area = Rect {
-        x: popup_x,
-        y: input_area
-            .y
-            .saturating_add(input_area.height)
-            .saturating_sub(popup_height),
-        width: popup_width,
-        height: popup_height,
+    let Some(area) = render_suggestion_list(f, rows, x, width, input_area) else {
+        return;
     };
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(theme().accent));
-    clear(f, popup_area);
-    f.render_widget(Paragraph::new(Text::from(content)).block(block), popup_area);
-
-    let (cursor_line, cursor_column) = visual_position(&input_lines, mention_cursor);
-    f.set_cursor_position((
-        (popup_area.x + 1 + cursor_column as u16)
-            .min(popup_area.x + popup_area.width.saturating_sub(2)),
-        popup_area.y + 1 + input_start_line as u16 + cursor_line as u16,
-    ));
+    if let Some(thumb) = thumb {
+        paint_scroll_thumb(f, area, thumb, visible);
+    }
 }
 
 fn centered_window_start(total: usize, selected: usize, visible_rows: usize) -> usize {
@@ -1704,52 +1662,79 @@ pub(super) fn render_input_with_focus(
     area: Rect,
     focused: bool,
 ) {
+    if area.is_empty() {
+        return;
+    }
     let agent_color = chat.current_agent.color();
-    let input_border = if !focused {
+    let bar_color = if !focused {
         theme().border
     } else if chat.agent_busy {
         theme().muted
     } else {
         agent_color
     };
-    let title_text = if chat.interactive_call_id.is_some() {
-        "bash input".to_string()
+    let panel = panel_style();
+    f.render_widget(Block::default().style(panel), area);
+    for y in area.top()..area.bottom() {
+        f.buffer_mut()[(area.x, y)]
+            .set_symbol("▌")
+            .set_fg(bar_color);
+    }
+
+    // WHY the old title's place: with no frame, the agent and model move to
+    // the panel's last row, under the draft.
+    let label_style = Style::default().fg(theme().muted);
+    let label = if chat.interactive_call_id.is_some() {
+        Line::from(Span::styled("bash input", label_style))
     } else if let Some(search) = &chat.history_search {
-        // WHY in the title: the input shows the match itself, as readline's
+        // WHY here: the input shows the match itself, as readline's
         // reverse search does.
         let found = if search.query.is_empty() || search.matched.is_some() {
             ""
         } else {
             " (no match)"
         };
-        format!("history search: {}{found}", search.query)
+        Line::from(Span::styled(
+            format!("history search: {}{found}", search.query),
+            label_style,
+        ))
     } else {
-        chat.current_agent.name().to_string()
-    };
-    let model = chat.model_display();
-    let title_label = if model.is_empty()
-        || chat.interactive_call_id.is_some()
-        || chat.history_search.is_some()
-    {
-        title_text.to_string()
-    } else {
-        format!("{title_text} ({model})")
-    };
-    let input_block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(input_border))
-        .title(format!(" {title_label} "))
-        .title_style(Style::default().fg(if !focused || chat.agent_busy {
+        let name_color = if !focused || chat.agent_busy {
             theme().muted
         } else {
             agent_color
-        }));
-    let input_inner = (area.width.saturating_sub(2) as usize).max(1);
+        };
+        let mut spans = vec![Span::styled(
+            chat.current_agent.name().to_string(),
+            Style::default().fg(name_color).add_modifier(Modifier::BOLD),
+        )];
+        let model = chat.model_display();
+        if !model.is_empty() {
+            spans.push(Span::styled(format!(" · {model}"), label_style));
+        }
+        Line::from(spans)
+    };
+    let text_x = area
+        .x
+        .saturating_add(COMPOSER_TEXT_INDENT)
+        .min(area.right());
+    let text_width = area.right() - text_x;
+    if area.height >= 2 {
+        f.buffer_mut()
+            .set_line(text_x, area.bottom() - 1, &label, text_width);
+    }
+
+    let input_inner = (area.width.saturating_sub(COMPOSER_TEXT_INDENT) as usize).max(1);
     let input_lines = chat_input_lines(chat, thinking_wave_phase, input_inner);
+    let text_area = Rect {
+        x: text_x,
+        y: area.y.saturating_add(1).min(area.bottom()),
+        width: text_width,
+        height: area.height.saturating_sub(2),
+    };
     f.render_widget(
-        Paragraph::new(Text::from(input_lines.clone())).block(input_block),
-        area,
+        Paragraph::new(Text::from(input_lines.clone())).style(panel),
+        text_area,
     );
 
     let interactive_active = chat.interactive_call_id.is_some();
@@ -1772,8 +1757,7 @@ pub(super) fn render_input_with_focus(
                 .count()
         } + prefix_chars;
         let (cursor_visual_line, cursor_visual_col) = visual_position(&input_lines, visible_cursor);
-        let cursor_col =
-            (area.x + 1 + cursor_visual_col as u16).min(area.x + area.width.saturating_sub(2));
+        let cursor_col = (text_x + cursor_visual_col as u16).min(area.right().saturating_sub(1));
         let cursor_row = area.y + 1 + cursor_visual_line as u16;
         f.set_cursor_position((cursor_col, cursor_row));
     }
@@ -2123,6 +2107,185 @@ mod tests {
         assert!(mention.style.add_modifier.contains(Modifier::UNDERLINED));
     }
 
+    const BOX_GLYPHS: [&str; 6] = ["─", "│", "┌", "┐", "└", "┘"];
+
+    fn assert_no_box_glyphs(buffer: &ratatui::buffer::Buffer, area: Rect) {
+        for y in area.top()..area.bottom() {
+            for x in area.left()..area.right() {
+                let symbol = buffer[(x, y)].symbol();
+                assert!(!BOX_GLYPHS.contains(&symbol), "{symbol:?} at ({x}, {y})");
+            }
+        }
+    }
+
+    /// The composer at `input_area` of a `width` x 24 screen, with the slash
+    /// list over it when the draft asks for one: the frame and the cursor.
+    fn draw_composer(
+        chat: &ChatModel,
+        width: u16,
+        input_area: Rect,
+        focused: bool,
+    ) -> (ratatui::buffer::Buffer, ratatui::layout::Position) {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
+        let buffer = terminal
+            .draw(|frame| {
+                render_input_with_focus(frame, chat, 0.0, input_area, focused);
+                if should_show_slash_pane(chat) {
+                    render_slash_pane(frame, chat, 0.0, input_area);
+                }
+            })
+            .unwrap()
+            .buffer
+            .clone();
+        let cursor = terminal.get_cursor_position().unwrap();
+        (buffer, cursor)
+    }
+
+    fn row_text(buffer: &ratatui::buffer::Buffer, y: u16) -> String {
+        (0..buffer.area.width)
+            .map(|x| buffer[(x, y)].symbol())
+            .collect()
+    }
+
+    #[test]
+    fn the_composer_is_a_filled_panel_with_an_agent_bar_and_its_model_below() {
+        for width in [80, 140] {
+            let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+            chat.model_name = "mock-model".into();
+            chat.insert_str_at_cursor("hello");
+            let area = Rect::new(0, 21, width, 3);
+            let (buffer, cursor) = draw_composer(&chat, width, area, true);
+            assert_no_box_glyphs(&buffer, area);
+            for y in area.top()..area.bottom() {
+                for x in 0..width {
+                    assert_eq!(buffer[(x, y)].bg, theme().user_bg, "({x}, {y}) at {width}");
+                }
+                assert_eq!(buffer[(0, y)].symbol(), "▌", "bar on row {y} at {width}");
+                assert_eq!(buffer[(0, y)].fg, chat.current_agent.color());
+            }
+            assert!(
+                row_text(&buffer, 21).trim_end() == "▌",
+                "a padding row first"
+            );
+            assert!(
+                row_text(&buffer, 22).starts_with("▌ hello"),
+                "{}",
+                row_text(&buffer, 22)
+            );
+            let meta = row_text(&buffer, 23);
+            assert!(
+                meta.starts_with(&format!("▌ {}", chat.current_agent.name()))
+                    && meta.contains("mock-model"),
+                "{meta}"
+            );
+            assert_eq!((cursor.x, cursor.y), (7, 22), "after the draft at {width}");
+
+            let (buffer, _) = draw_composer(&chat, width, area, false);
+            assert_eq!(buffer[(0, 22)].fg, theme().border, "an unfocused bar");
+        }
+    }
+
+    #[test]
+    fn the_slash_popup_is_a_filled_list_right_above_the_composer() {
+        for width in [80, 140] {
+            let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+            chat.insert_at_cursor('/');
+            let (display, _) = displayed_slash_commands(&chat.input);
+            let shown = display.len().min(SLASH_COMMAND_VISIBLE_ROWS) as u16;
+            let area = Rect::new(0, 21, width, 3);
+            let (buffer, cursor) = draw_composer(&chat, width, area, true);
+            let text = (0..24)
+                .map(|y| row_text(&buffer, y))
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert_no_box_glyphs(&buffer, Rect::new(0, 0, width, 24));
+            let top = 21 - shown;
+            assert!(row_text(&buffer, top - 1).trim().is_empty(), "{text}");
+            for y in top..21 {
+                let fill = if y == top {
+                    theme().accent
+                } else {
+                    theme().user_bg
+                };
+                for x in 0..width {
+                    assert_eq!(buffer[(x, y)].bg, fill, "({x}, {y}) at {width}: {text}");
+                }
+            }
+            for (offset, command) in display.iter().take(shown as usize).enumerate() {
+                let row = row_text(&buffer, top + offset as u16);
+                assert!(row[2..].starts_with(command.name), "{row}");
+            }
+            assert_ne!(
+                buffer[(2, top)].fg,
+                theme().accent,
+                "the chosen name reads on its fill"
+            );
+            assert!(buffer[(2, top)].modifier.contains(Modifier::BOLD));
+            assert!(
+                row_text(&buffer, 22).starts_with("▌ /"),
+                "the composer stays: {text}"
+            );
+            assert_eq!((cursor.x, cursor.y), (3, 22), "in the composer: {text}");
+        }
+    }
+
+    #[test]
+    fn a_narrow_slash_popup_cuts_descriptions_short_of_its_scroll_bar() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.insert_at_cursor('/');
+        let width = 56;
+        let (buffer, _) = draw_composer(&chat, width, Rect::new(0, 21, width, 3), true);
+        let rows: Vec<String> = (21 - SLASH_COMMAND_VISIBLE_ROWS as u16..21)
+            .map(|y| row_text(&buffer, y))
+            .collect();
+        let text = rows.join("\n");
+        for row in &rows {
+            assert!(row.ends_with(" █"), "a gap before the scroll bar: {text}");
+        }
+        assert!(text.contains('…'), "a cut description says so: {text}");
+        let agent = rows.iter().find(|row| row.contains("/agent")).expect(&text);
+        let gap = agent.find("Choose").expect(&text) - agent.find("/agent").unwrap();
+        assert!(
+            gap <= 20,
+            "a short label keeps its description near: {text}"
+        );
+    }
+
+    #[test]
+    fn a_slash_popup_without_room_keeps_its_chosen_row_and_says_when_nothing_matches() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.insert_at_cursor('/');
+        chat.slash_selection = 6;
+        let (display, _) = displayed_slash_commands(&chat.input);
+        let area = Rect::new(0, 4, 80, 3);
+        let (buffer, _) = draw_composer(&chat, 80, area, true);
+        let text = (0..24)
+            .map(|y| row_text(&buffer, y))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let chosen = (0..4)
+            .find(|&y| buffer[(40, y)].bg == theme().accent)
+            .expect(&text);
+        assert!(
+            row_text(&buffer, chosen)[2..].starts_with(display[6].name),
+            "{text}"
+        );
+        assert!(row_text(&buffer, 5).starts_with("▌ /"), "{text}");
+
+        chat.insert_str_at_cursor("zzz");
+        let (buffer, _) = draw_composer(&chat, 80, Rect::new(0, 21, 80, 3), true);
+        let text = (0..24)
+            .map(|y| row_text(&buffer, y))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            row_text(&buffer, 20).contains("Command not found"),
+            "{text}"
+        );
+        assert_no_box_glyphs(&buffer, Rect::new(0, 0, 80, 24));
+    }
+
     #[test]
     fn mention_pane_anchors_to_the_wrapped_at_character() {
         use ratatui::{Terminal, backend::TestBackend};
@@ -2134,7 +2297,7 @@ mod tests {
 
         assert_eq!(
             mention_anchor(&chat, 0.0, Rect::new(10, 20, 10, 4)),
-            (11, 22)
+            (12, 22)
         );
 
         chat.clear_input();
@@ -2143,7 +2306,7 @@ mod tests {
         chat.insert_at_cursor('x');
         assert_eq!(
             mention_anchor(&chat, 0.0, Rect::new(0, 20, 30, 4)),
-            (26, 21)
+            (27, 21)
         );
 
         let mut terminal = Terminal::new(TestBackend::new(30, 24)).unwrap();
@@ -2155,16 +2318,15 @@ mod tests {
             })
             .unwrap();
         let buffer = terminal.backend().buffer();
-        assert_eq!(buffer[(7, 19)].symbol(), "┌");
-        assert_eq!(buffer[(26, 22)].symbol(), "@");
-        let mut rendered = String::new();
-        for y in 0..24 {
-            for x in 0..30 {
-                rendered.push_str(buffer[(x, y)].symbol());
-            }
-        }
-        assert!(rendered.contains("No mentions found"));
-        assert_eq!(rendered.matches("@x").count(), 1);
+        assert_eq!(buffer[(27, 21)].symbol(), "@");
+        let row = |y: u16| (0..30).map(|x| buffer[(x, y)].symbol()).collect::<String>();
+        let rendered = (0..24).map(row).collect::<Vec<_>>().join("\n");
+        assert_no_box_glyphs(buffer, Rect::new(0, 0, 30, 24));
+        // The list sits on the row right above the composer, on its panel.
+        assert!(row(19).contains("No mentions found"), "{rendered}");
+        assert_eq!(buffer[(29, 19)].bg, theme().user_bg, "{rendered}");
+        // The draft is drawn once, in the composer, not copied into the list.
+        assert_eq!(rendered.matches("@x").count(), 1, "{rendered}");
     }
 
     #[test]
@@ -2343,9 +2505,17 @@ mod tests {
         let chosen = rows[test][..chosen].chars().count() as u16;
         assert_eq!(
             buffer[(chosen + 6, test as u16)].bg,
-            theme().selected,
-            "the chosen match is highlighted: {text}"
+            theme().accent,
+            "the chosen match is filled with the accent: {text}"
         );
+        assert_eq!(
+            buffer[(39, build as u16)].bg,
+            theme().user_bg,
+            "the other matches sit on the panel: {text}"
+        );
+        assert_eq!(test + 1, build, "no border row between matches: {text}");
+        assert_eq!(build, 15, "the list ends right above the composer: {text}");
+        assert_no_box_glyphs(&buffer, Rect::new(0, 0, 40, 20));
         assert!(
             buffer[(chosen, test as u16)]
                 .modifier
