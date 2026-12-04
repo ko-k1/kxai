@@ -232,3 +232,18 @@ diffs with no logic change: moved verbatim, reviewed by `git diff --stat` and
   the session under an open Ctrl+R search; the reducer test covers it), A4,
   A5, and A6 (their tests run the session store and the view directly); the
   GUI shares no code with this change.
+- 2026-12-04 — Agreed with the user and fixed in a follow-up PR (the
+  refactor PR merged first): problems found while the TUI starts reach
+  `session/tui.log`. `start()` in
+  `main.rs` opens the log before the theme and the app load, `App::log_dir`
+  resolves the directory without an app, and `SessionStore::sessions_dir_in`
+  names the folder once. The test re-runs the test binary as a child under
+  a scratch HOME (one global subscriber per process): with the old order
+  its `tui.log` came back empty, with the fix it holds the store's and the
+  settings' warnings. Live, a fresh binary in a pty under a scratch HOME in
+  its own namespace: `tui.log` held `left a session message log
+  unmigrated` and `invalid TUI configuration` with a corrupt log and a bad
+  `tui.toml`, and `failed to load chat sessions` with an unreadable
+  `sessions.json`; `/quit` exited 0. `cargo test -p koteli` → 879 passed,
+  3 ignored; the gate (low-disk settings as above) → `gate passed: 12
+  steps`.
