@@ -2134,6 +2134,9 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **Dragging the TUI scroll bar follows the pointer**: a press on the thumb no longer jumps it, and
+  the row of the thumb you grab stays under the pointer as you drag, instead of drifting as the thumb
+  moved slower than the pointer. A press on the track above or below the thumb centres it there.
 - **A TUI thought fades in every terminal**: an expanded thought's body relied on the terminal's
   DIM attribute, which WezTerm and some other terminals draw as a thinner font rather than a fainter
   colour, so reasoning read as loud as the answer. Each colour is now washed halfway toward the
