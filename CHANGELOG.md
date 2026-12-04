@@ -2137,6 +2137,10 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **Ctrl+R no longer crashes the TUI after its history is reset**: deleting a session from another
+  pane cleared this pane's sent messages under its open history search, and the next Ctrl+R read
+  the old match past the end and panicked. A reset now closes the search, and a match no longer in
+  the history shows the draft.
 - **Dragging the TUI scroll bar follows the pointer**: a press on the thumb no longer jumps it, and
   the row of the thumb you grab stays under the pointer as you drag, instead of drifting as the thumb
   moved slower than the pointer. A press on the track above or below the thumb centres it there.

@@ -306,13 +306,22 @@ impl ChatModel {
     }
 
     fn show_history_match(&mut self) {
-        let Some(search) = self.history_search.as_ref() else {
+        let Some(search) = self.history_search.as_mut() else {
             return;
         };
-        let shown = match search.matched {
-            Some(index) => self.input_history[self.input_history.len() - 1 - index].clone(),
-            None => search.saved_input.clone(),
-        };
+        // WHY checked: `matched` counts back from the newest input, and a
+        // history replaced under an open search can end before it; that
+        // match is gone, so the draft shows instead of a panic.
+        let entry = search
+            .matched
+            .and_then(|index| self.input_history.len().checked_sub(index + 1))
+            .and_then(|position| self.input_history.get(position));
+        if entry.is_none() {
+            search.matched = None;
+        }
+        let shown = entry
+            .cloned()
+            .unwrap_or_else(|| search.saved_input.clone());
         let search = self.history_search.take();
         self.clear_input();
         self.insert_str_at_cursor(&shown);
@@ -516,5 +525,38 @@ mod tests {
         assert!(chat.history_matches().is_empty());
         chat.history_search_cancel();
         assert!(chat.history_matches().is_empty(), "no search, no list");
+    }
+
+    #[test]
+    fn a_reset_closes_the_search_so_its_old_match_is_never_read() {
+        let mut chat = chat("", 0);
+        chat.input_history = vec!["one".into(), "two".into(), "three".into()];
+        for _ in 0..4 {
+            chat.history_search_step();
+        }
+        assert_eq!(chat.input, "one", "the oldest of three is shown");
+
+        // A session deleted from another pane resets this one under its search.
+        chat.clear_deleted_current_session("Deleted.");
+        assert!(chat.history_search.is_none(), "the reset closes the search");
+        chat.history_search_step();
+        assert_eq!(chat.input, "", "an empty history shows the empty draft");
+        chat.history_search_step();
+        assert_eq!(chat.input, "");
+    }
+
+    #[test]
+    fn a_match_past_the_history_shows_the_draft() {
+        let mut chat = chat("draft", 5);
+        chat.input_history = vec!["one".into(), "two".into()];
+        chat.history_search_step();
+        chat.history_search_step();
+        chat.history_search_step();
+        assert_eq!(chat.input, "one");
+
+        // The history shrank under an open search (as a restore replaces it).
+        chat.input_history.clear();
+        chat.history_search_step();
+        assert_eq!(chat.input, "draft", "a match no longer there shows the draft");
     }
 }

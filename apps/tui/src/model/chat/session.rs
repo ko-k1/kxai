@@ -34,6 +34,8 @@ impl ChatModel {
             .filter(|stored| stored.message.is_direct_user_request())
             .map(|stored| stored.message.content.clone())
             .collect();
+        // An open Ctrl+R search indexes the history it opened on.
+        self.history_search = None;
         let anchors = anchor_stored_footers(&footers, compact_head, stored.len());
         self.turn_tool_durations_ms.clear();
         self.rebuild_entries_from_stored_messages(&stored, &anchors);
@@ -204,6 +206,7 @@ impl ChatModel {
         self.input_history.clear();
         self.history_index = None;
         self.history_saved_input.clear();
+        self.history_search = None;
         self.last_separator_date = None;
         self.last_separator_text = None;
         self.token_usage = 0;
