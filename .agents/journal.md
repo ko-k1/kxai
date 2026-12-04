@@ -745,3 +745,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-04 | curate | curation: only rules/clients flagged (misled 1x); its revision is already queued as P50, nothing else to promote or retire | used: - | helped: - | misled: - | changed: P50
 - 2026-12-04 | task | client rule keeps the muted thought rail note as its own line | used: rules/clients | helped: - | misled: - | changed: -
 - 2026-12-04 | task | TUI composer drops its side bar; suggestion lists mark the chosen row with a soft accent tint and a thumb-only scroll bar | used: plan-change, rules/clients, rules/rust, verify-change | helped: rules/clients | misled: - | changed: P52
+- 2026-12-04 | task | the chosen slash command is drawn in the theme's accent colour | used: rules/clients, verify-change | helped: rules/clients | misled: - | changed: P53
