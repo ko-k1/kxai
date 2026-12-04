@@ -2194,10 +2194,7 @@ fn tool_full_width_line(
 /// WHY cells, not chars: a wide (CJK) character fills two cells, so a cell
 /// counted by chars pushes the next column off the pane.
 fn fit_cell(text: &str, width: usize) -> String {
-    let mut out = markdown::ellipsize(text, width);
-    let pad = width.saturating_sub(markdown::str_display_width(&out));
-    out.extend(std::iter::repeat_n(' ', pad));
-    out
+    markdown::pad_to_width(markdown::ellipsize(text, width), width)
 }
 
 #[cfg(test)]

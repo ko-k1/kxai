@@ -16,7 +16,7 @@ pub(crate) use self::sanitize::strip_terminal_controls;
 pub(crate) use self::sanitize::{HtmlContext, html_to_text};
 pub(crate) use self::table::fit_table_width;
 pub(crate) use self::wrap::str_display_width;
-pub(crate) use self::wrap::{ellipsize, grapheme_width, wide_break_before};
+pub(crate) use self::wrap::{ellipsize, grapheme_width, pad_to_width, wide_break_before};
 
 use pulldown_cmark::{HeadingLevel, Options};
 use ratatui::style::Color;

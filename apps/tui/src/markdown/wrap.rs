@@ -47,6 +47,16 @@ pub(crate) fn ellipsize(text: &str, max_width: usize) -> String {
     out
 }
 
+/// `text` followed by spaces up to `max_width` terminal cells; text already
+/// that wide comes back as it is. `format!("{text:<width$}")` pads by
+/// `char`s, so a wide character there takes two cells and pushes the next
+/// column out of line.
+pub(crate) fn pad_to_width(mut text: String, max_width: usize) -> String {
+    let pad = max_width.saturating_sub(str_display_width(&text));
+    text.extend(std::iter::repeat_n(' ', pad));
+    text
+}
+
 /// Whether a line may break between `before` and `after` without a space.
 ///
 /// WHY: CJK text has no spaces, so a space-only wrapper falls back to the
@@ -101,5 +111,14 @@ mod tests {
                 "{text:?}"
             );
         }
+    }
+
+    #[test]
+    fn pad_to_width_counts_cells_and_never_cuts() {
+        assert_eq!(pad_to_width("ab".into(), 4), "ab  ");
+        // A wide character fills two of the cells: `{:<6}` would add four.
+        assert_eq!(pad_to_width("設定".into(), 6), "設定  ");
+        assert_eq!(pad_to_width("too wide".into(), 3), "too wide");
+        assert_eq!(pad_to_width(String::new(), 0), "");
     }
 }

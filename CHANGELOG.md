@@ -2141,6 +2141,11 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **The TUI session picker and status bar measure wide text in cells**: a CJK session title was
+  padded by character count, pushing its row's message count out of line with the others; the
+  search and rename cursor sat inside the text typed before it; and a working directory with wide
+  characters in its path was kept whole where it did not fit, so the status bar cut off the branch
+  instead of shortening the path to the directory's name.
 - **A cut command in the TUI approval dialog still says it was cut when it holds wide characters**:
   the dialog clipped lines by character count, so a CJK command kept twice the room and the `...`
   that marks a cut landed past the pane's edge, out of view. Lines are now clipped by terminal cells.

@@ -163,11 +163,13 @@ fn context_spans(
     spans
 }
 
+/// The terminal cells `spans` fill.
 fn spans_width(spans: &[Span<'_>]) -> u16 {
-    spans
+    let cells: usize = spans
         .iter()
-        .map(|span| span.content.chars().count() as u16)
-        .sum()
+        .map(|span| crate::markdown::str_display_width(&span.content))
+        .sum();
+    u16::try_from(cells).unwrap_or(u16::MAX)
 }
 
 /// Rows the status bar takes: the location and context row, and below it,
@@ -536,6 +538,25 @@ mod tests {
 
         let outside = location_spans("/tmp/scratch", None, 80);
         assert_eq!(text(&outside), " /tmp/scratch");
+    }
+
+    /// A directory in wide characters is measured in cells: 20 characters
+    /// but 26 cells do not fit in 22 columns, so it shortens to its name
+    /// and keeps the branch in view.
+    #[test]
+    fn a_wide_directory_shortens_by_the_cells_it_fills() {
+        let text = |spans: &[Span<'_>]| {
+            spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
+        };
+        let dir = "~/ドキュメント/kxai";
+        assert_eq!(
+            text(&location_spans(dir, Some("main"), 26)),
+            " ~/ドキュメント/kxai  main"
+        );
+        assert_eq!(text(&location_spans(dir, Some("main"), 22)), " kxai  main");
     }
 
     #[test]

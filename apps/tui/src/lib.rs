@@ -19,6 +19,7 @@ pub mod theme;
 #[doc(hidden)]
 pub fn phase0_benchmark_linkage() {
     let _ = markdown::ellipsize;
+    let _ = markdown::pad_to_width;
     let _ = markdown::highlight_code_line_spans;
     let _ = markdown::deferred_highlight_lines;
     let _ = markdown::prewarm_highlighting;

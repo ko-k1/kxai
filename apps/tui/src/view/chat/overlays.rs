@@ -13,7 +13,7 @@ use crate::theme::*;
 
 use super::shimmer::thinking_wave_spans;
 use super::wrap_line_raw;
-use crate::markdown::ellipsize;
+use crate::markdown::{ellipsize, pad_to_width, str_display_width};
 
 /// Columns of padding before the composer's text.
 const COMPOSER_TEXT_INDENT: u16 = 2;
@@ -1120,9 +1120,18 @@ fn render_session_picker(
         return;
     }
 
+    // The cells the text before each cursor fills: the rename cursor counts
+    // `char`s, and a wide character fills two cells.
     let (prefix, cursor) = chat.session_rename.as_ref().map_or_else(
-        || ("  Search: ", chat.session_search.chars().count()),
-        |rename| ("  Rename: ", rename.cursor),
+        || ("  Search: ", str_display_width(&chat.session_search)),
+        |rename| {
+            let end = rename
+                .input
+                .char_indices()
+                .nth(rename.cursor)
+                .map_or(rename.input.len(), |(at, _)| at);
+            ("  Rename: ", str_display_width(&rename.input[..end]))
+        },
     );
     let prefix_width = prefix.chars().count() as u16;
     let field_width = popup_area.width.saturating_sub(4 + prefix_width);
@@ -1243,7 +1252,7 @@ fn session_line(
             Style::default().fg(theme().muted),
         ),
         Span::raw("  "),
-        Span::styled(format!("{title:<24}"), title_style),
+        Span::styled(pad_to_width(title, 24), title_style),
         Span::raw("  "),
         Span::styled(
             format!("{:>3} msg", info.message_count),
@@ -1877,6 +1886,84 @@ mod tests {
         let waiting = text(&chat);
         assert!(waiting.contains("Waiting for your answer"), "{waiting}");
         assert!(!waiting.contains("Thinking"), "{waiting}");
+    }
+
+    fn picker_item(title: &str) -> SessionListItem {
+        SessionListItem {
+            id: uuid::Uuid::now_v7(),
+            title: title.into(),
+            updated_at: chrono::Utc::now(),
+            token_usage: 0,
+            message_count: 3,
+            agent: "Ask".into(),
+            model: String::new(),
+            awaiting: None,
+        }
+    }
+
+    /// A short title in wide characters is padded by cells like any other,
+    /// so its message count lines up with the other rows'.
+    #[test]
+    fn a_wide_session_title_keeps_the_picker_columns_in_line() {
+        let count_column = |title: &str| {
+            let line = session_line(&picker_item(title), false, false, 100);
+            let before: String = line
+                .spans
+                .iter()
+                .take_while(|span| !span.content.contains("msg"))
+                .map(|span| span.content.as_ref())
+                .collect();
+            crate::markdown::str_display_width(&before)
+        };
+        assert_eq!(count_column("設定を変更"), count_column("Deploy"));
+    }
+
+    /// The search and rename cursors sit just after the text before them,
+    /// counted in cells: a wide character moves them two.
+    #[test]
+    fn the_session_picker_cursor_follows_wide_text() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let item = picker_item("設定を変更");
+        let session_id = item.id;
+        let catalog = SessionCatalogView {
+            sessions: vec![item],
+            current_id: None,
+        };
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.show_session_picker = true;
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        // The cursor, and the cell just after the first `before` drawn on its row.
+        let mut cursor_and_end = |chat: &mut ChatModel, before: &str| {
+            let buffer = terminal
+                .draw(|frame| {
+                    render_session_picker(frame, chat, &mut Rect::default(), &catalog, frame.area())
+                })
+                .unwrap()
+                .buffer
+                .clone();
+            let cursor = terminal.get_cursor_position().unwrap();
+            let x = (0..buffer.area.width)
+                .find(|&x| buffer[(x, cursor.y)].symbol() == before)
+                .unwrap_or_else(|| panic!("{before:?} is not on the cursor's row"));
+            (
+                cursor.x,
+                x + crate::markdown::str_display_width(before) as u16,
+            )
+        };
+
+        chat.session_search = "設定".into();
+        let (cursor, end) = cursor_and_end(&mut chat, "定");
+        assert_eq!(cursor, end, "search");
+
+        chat.session_search.clear();
+        chat.session_rename = Some(crate::model::chat::SessionRenameState {
+            session_id,
+            input: "設定を変更".into(),
+            cursor: 2,
+        });
+        let (cursor, end) = cursor_and_end(&mut chat, "定");
+        assert_eq!(cursor, end, "rename");
     }
 
     /// The help pane rendered at `width` x `height`, scrolled to `scroll`,
