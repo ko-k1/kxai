@@ -1930,11 +1930,10 @@ mod tests {
             sessions: vec![item],
             current_id: None,
         };
-        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
-        chat.show_session_picker = true;
-        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
-        // The cursor, and the cell just after the first `before` drawn on its row.
-        let mut cursor_and_end = |chat: &mut ChatModel, before: &str| {
+        // The cursor, and the cell just after the first `before` drawn on its
+        // row, on a `width` x `height` screen.
+        let cursor_and_end = |chat: &mut ChatModel, before: &str, (width, height)| {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             let buffer = terminal
                 .draw(|frame| {
                     render_session_picker(frame, chat, &mut Rect::default(), &catalog, frame.area())
@@ -1952,18 +1951,22 @@ mod tests {
             )
         };
 
-        chat.session_search = "設定".into();
-        let (cursor, end) = cursor_and_end(&mut chat, "定");
-        assert_eq!(cursor, end, "search");
+        for size in [(80, 24), (140, 40)] {
+            let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+            chat.show_session_picker = true;
+            chat.session_search = "設定".into();
+            let (cursor, end) = cursor_and_end(&mut chat, "定", size);
+            assert_eq!(cursor, end, "search at {size:?}");
 
-        chat.session_search.clear();
-        chat.session_rename = Some(crate::model::chat::SessionRenameState {
-            session_id,
-            input: "設定を変更".into(),
-            cursor: 2,
-        });
-        let (cursor, end) = cursor_and_end(&mut chat, "定");
-        assert_eq!(cursor, end, "rename");
+            chat.session_search.clear();
+            chat.session_rename = Some(crate::model::chat::SessionRenameState {
+                session_id,
+                input: "設定を変更".into(),
+                cursor: 2,
+            });
+            let (cursor, end) = cursor_and_end(&mut chat, "定", size);
+            assert_eq!(cursor, end, "rename at {size:?}");
+        }
     }
 
     /// The help pane rendered at `width` x `height`, scrolled to `scroll`,
