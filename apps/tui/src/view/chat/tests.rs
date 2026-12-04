@@ -299,12 +299,12 @@ fn switching_agents_rekeys_a_streaming_answer() {
 
 #[test]
 fn truncation_uses_display_width_and_preserves_emoji_graphemes() {
-    assert_eq!(truncate_to_width("日本語abc", 5), "日本…");
+    assert_eq!(markdown::ellipsize("日本語abc", 5), "日本…");
 
     let family = "👨‍👩‍👧‍👦";
-    let truncated = truncate_to_width(&format!("{family}abc"), 3);
+    let truncated = markdown::ellipsize(&format!("{family}abc"), 3);
     assert_eq!(truncated, format!("{family}…"));
-    assert_eq!(display_width(&truncated), 3);
+    assert_eq!(markdown::str_display_width(&truncated), 3);
 }
 
 #[test]

@@ -2141,6 +2141,12 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A cut command in the TUI approval dialog still says it was cut when it holds wide characters**:
+  the dialog clipped lines by character count, so a CJK command kept twice the room and the `...`
+  that marks a cut landed past the pane's edge, out of view. Lines are now clipped by terminal cells.
+  Likewise a cut task description in the task list no longer splits an emoji or loses its `…`
+  past the column (`⚠️` filled two cells but was counted as one), and titles, tabs, and sidebar rows
+  no longer charge a cell for a control character the terminal never draws.
 - **Side-by-side diffs with wide characters stay inside the TUI pane**: a changed line holding CJK
   text or emoji was cut by character count, not by the cells it fills, so the row ran past the pane
   and pushed the right column out of line. Cells are now cut and padded by display width.

@@ -109,14 +109,14 @@ pub(super) fn render_labelled_line(
         Style::default().fg(theme().muted)
     };
     let label = format!(" {label} ");
-    let label_width = super::display_width(&label) as u16;
+    let label_width = crate::markdown::str_display_width(&label) as u16;
     let room = area.width.saturating_sub(2);
-    let label = super::truncate_to_width(&label, room as usize);
+    let label = crate::markdown::ellipsize(&label, room as usize);
     f.buffer_mut()
         .set_string(area.x + 1, area.y, &label, text_style);
 
     let hint = format!(" {hint} ");
-    let hint_width = super::display_width(&hint) as u16;
+    let hint_width = crate::markdown::str_display_width(&hint) as u16;
     if !hint.trim().is_empty() && label_width + hint_width + 4 <= area.width {
         let x = area.right() - hint_width - 1;
         f.buffer_mut()

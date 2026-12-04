@@ -13,7 +13,7 @@ use crate::app::{ChatWorkspaceRenderState, HitArea, SessionCatalogView};
 use crate::model::chat::{ChatTabId, ChatWorkspace};
 use crate::theme::*;
 
-use super::{display_width, truncate_to_width};
+use crate::markdown::{ellipsize, str_display_width};
 
 pub(super) fn render_tab_bar(
     f: &mut Frame,
@@ -140,15 +140,15 @@ fn push_tab_bar_tab(
         None
     };
     let number = format!(" {}", index + 1);
-    let mut label = format!(" {}", truncate_to_width(title, 18));
+    let mut label = format!(" {}", ellipsize(title, 18));
     if !tab.chat.input.is_empty() {
         label.push_str(" D");
     }
     label.push(' ');
 
-    let width = display_width(&number)
-        .saturating_add(status.as_deref().map_or(0, display_width))
-        .saturating_add(display_width(&label)) as u16;
+    let width = str_display_width(&number)
+        .saturating_add(status.as_deref().map_or(0, str_display_width))
+        .saturating_add(str_display_width(&label)) as u16;
     if *x < area.x.saturating_add(area.width) {
         let available = area.x.saturating_add(area.width).saturating_sub(*x);
         let visible_width = width.min(available);

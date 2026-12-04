@@ -15,7 +15,7 @@ use crate::app::{ChatWorkspaceRenderState, FileIcons};
 use crate::model::sidebar::{DiffView, LoadState, SidebarModel, SidebarTab, TreeRow};
 use crate::theme::theme;
 
-use super::{display_width, truncate_to_width};
+use crate::markdown::{ellipsize, str_display_width};
 
 /// One level of a file-tree row's indent, drawn muted under the open
 /// folder's arrow.
@@ -67,7 +67,7 @@ pub(super) fn render_sidebar(
     f.buffer_mut().set_string(
         inner.x,
         inner.y + 1,
-        truncate_to_width(&subheader, inner.width as usize),
+        ellipsize(&subheader, inner.width as usize),
         Style::default().fg(theme().muted),
     );
 
@@ -99,7 +99,7 @@ fn render_tab_header(
     let mut x = area.x;
     for tab in SidebarTab::ALL {
         let label = tab.title();
-        let width = display_width(label) as u16;
+        let width = str_display_width(label) as u16;
         if x + width > area.right() {
             break;
         }
@@ -190,7 +190,7 @@ fn render_files(
         } else {
             Style::default().fg(theme().text)
         };
-        let text = truncate_to_width(&format!("{indent}{icon}{}", row.name), area.width as usize);
+        let text = ellipsize(&format!("{indent}{icon}{}", row.name), area.width as usize);
         let y = area.y + offset as u16;
         let style = row_style(index == files.selected, focused);
         f.buffer_mut()
@@ -210,7 +210,7 @@ fn render_files(
         for (segment, segment_style) in segments {
             f.buffer_mut()
                 .set_string(x, y, segment, segment_style.patch(style));
-            x += display_width(segment) as u16;
+            x += str_display_width(segment) as u16;
         }
     }
 }
@@ -400,12 +400,8 @@ fn render_diff(f: &mut Frame, area: Rect, diff: &mut DiffView) {
         let y = area.y + offset as u16;
         f.buffer_mut()
             .set_style(Rect::new(area.x, y, area.width, 1), *style);
-        f.buffer_mut().set_string(
-            area.x,
-            y,
-            truncate_to_width(text, area.width as usize),
-            *style,
-        );
+        f.buffer_mut()
+            .set_string(area.x, y, ellipsize(text, area.width as usize), *style);
     }
 }
 

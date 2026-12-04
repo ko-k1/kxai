@@ -66,24 +66,35 @@ pub(super) fn render_confirmation_pane(f: &mut Frame, chat: &ChatModel, area: Re
     f.render_widget(Paragraph::new(Text::from(lines)).block(block), area);
 }
 
+/// `line` cut to at most `max_width` terminal cells.
+///
+/// WHY cells: a wide (CJK) character fills two, so a cut counted in `char`s
+/// kept up to twice the room and pushed the `...` that marks a cut command
+/// past the pane's edge.
 fn clip_line(line: Line<'static>, max_width: usize) -> Line<'static> {
-    let max_width = max_width.max(1);
-    let mut remaining = max_width;
-    let mut spans = Vec::new();
+    use unicode_segmentation::UnicodeSegmentation;
 
+    let mut remaining = max_width.max(1);
+    let mut spans = Vec::new();
     for span in line.spans {
-        if remaining == 0 {
+        let mut clipped = String::new();
+        let mut cut = false;
+        for grapheme in span.content.graphemes(true) {
+            let width = crate::markdown::grapheme_width(grapheme);
+            if remaining == 0 || width > remaining {
+                cut = true;
+                break;
+            }
+            clipped.push_str(grapheme);
+            remaining -= width;
+        }
+        if !clipped.is_empty() {
+            spans.push(Span::styled(clipped, span.style));
+        }
+        if cut {
             break;
         }
-
-        let clipped: String = span.content.chars().take(remaining).collect();
-        let used = clipped.chars().count();
-        if used > 0 {
-            spans.push(Span::styled(clipped, span.style));
-            remaining = remaining.saturating_sub(used);
-        }
     }
-
     Line::from(spans)
 }
 
@@ -451,6 +462,26 @@ mod tests {
         assert!(lines.iter().all(|line| line.width() <= 32));
         assert!(text.contains("Allow once"));
         assert!(text.contains("Enter confirm"));
+    }
+
+    /// A command in wide characters is cut by terminal cells, so the `...`
+    /// that says it was cut lands inside the pane instead of past its edge.
+    #[test]
+    fn a_wide_command_cut_short_still_shows_it_was_cut() {
+        let command = "ビルド成果物と一時ファイルとキャッシュを削除します。".repeat(12);
+
+        let lines = confirmation_lines(&pending_confirmation_for_test(&command, false), 32, 5);
+        let texts = lines_text(&lines);
+        assert!(
+            texts
+                .iter()
+                .all(|text| crate::markdown::str_display_width(text) <= 32),
+            "{texts:#?}"
+        );
+        assert!(texts.iter().any(|text| text.ends_with("...")), "{texts:#?}");
+
+        let pane = rendered_pane(pending_confirmation_for_test(&command, false));
+        assert!(pane.contains("..."), "{pane}");
     }
 
     /// A worker's question shows the question and an answer box, not the

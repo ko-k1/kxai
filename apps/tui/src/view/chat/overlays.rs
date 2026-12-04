@@ -12,7 +12,8 @@ use crate::model::chat::{ChatModel, SLASH_COMMANDS, displayed_slash_commands};
 use crate::theme::*;
 
 use super::shimmer::thinking_wave_spans;
-use super::{truncate_to_width, wrap_line_raw};
+use super::wrap_line_raw;
+use crate::markdown::ellipsize;
 
 /// Columns of padding before the composer's text.
 const COMPOSER_TEXT_INDENT: u16 = 2;
@@ -1170,7 +1171,7 @@ fn render_session_delete_confirmation(
             Span::styled(short_id, Style::default().fg(theme().muted)),
             Span::raw("  "),
             Span::styled(
-                truncate_to_width(&title, max_title_width.max(12)),
+                ellipsize(&title, max_title_width.max(12)),
                 Style::default().fg(theme().text),
             ),
         ]),
@@ -1193,7 +1194,7 @@ fn render_session_delete_confirmation(
 fn session_search_line(query: &str, max_width: usize) -> Line<'static> {
     let prefix = "  Search: ";
     let value_width = max_width.saturating_sub(prefix.chars().count());
-    let value = truncate_to_width(query, value_width.max(1));
+    let value = ellipsize(query, value_width.max(1));
     Line::from(vec![
         Span::styled(prefix, Style::default().fg(theme().muted)),
         Span::styled(value, Style::default().fg(theme().text)),
@@ -1203,7 +1204,7 @@ fn session_search_line(query: &str, max_width: usize) -> Line<'static> {
 fn session_rename_line(title: &str, max_width: usize) -> Line<'static> {
     let prefix = "  Rename: ";
     let value_width = max_width.saturating_sub(prefix.chars().count());
-    let value = truncate_to_width(title, value_width.max(1));
+    let value = ellipsize(title, value_width.max(1));
     Line::from(vec![
         Span::styled(prefix, Style::default().fg(theme().muted)),
         Span::styled(value, Style::default().fg(theme().text)),
@@ -1217,7 +1218,7 @@ fn session_line(
     max_width: usize,
 ) -> Line<'static> {
     let marker = if is_current { "*" } else { " " };
-    let title = truncate_to_width(&info.picker_title(), max_width.saturating_sub(36).max(12));
+    let title = ellipsize(&info.picker_title(), max_width.saturating_sub(36).max(12));
     let updated = info.updated_label();
     let style = if selected {
         Style::default().bg(theme().selected)
@@ -1320,7 +1321,7 @@ pub(super) fn render_slash_pane(
             let line = Line::from(vec![
                 Span::raw("  "),
                 Span::styled(cmd.name, name_style),
-                Span::styled(truncate_to_width(&rest, rest_room), rest_style),
+                Span::styled(ellipsize(&rest, rest_room), rest_style),
             ]);
             match chosen {
                 true => line.style(chosen_row_style()),
@@ -1484,7 +1485,7 @@ pub(super) fn render_history_search_pane(f: &mut Frame, chat: &ChatModel, input_
 /// break), cut to `width` with `…`, every occurrence of `query` marked.
 fn history_search_line(entry: &str, query: &str, width: usize, chosen: bool) -> Line<'static> {
     let flat = entry.trim_end().replace('\n', " ⏎ ");
-    let shown = truncate_to_width(&format!(" {flat}"), width);
+    let shown = ellipsize(&format!(" {flat}"), width);
     let (base, marked) = match chosen {
         // WHY the accent: the chosen entry reads as a chosen name does in
         // the other lists, and the bold match still marks the query.
@@ -1573,7 +1574,7 @@ pub(super) fn render_mention_pane(
                 Span::raw(" "),
                 Span::styled(name, name_style),
                 Span::styled(
-                    truncate_to_width(&format!("  {detail} "), detail_room),
+                    ellipsize(&format!("  {detail} "), detail_room),
                     detail_style,
                 ),
             ]);
@@ -1833,7 +1834,7 @@ pub(super) fn render_transcript_mode_bar(
         "j/k move · v select · y copy · / find · n/N match · esc close"
     };
     let room = (inner.width as usize).saturating_sub(state.width() + 1);
-    let hints = super::truncate_to_width(hints, room);
+    let hints = ellipsize(hints, room);
     let pad = (inner.width as usize).saturating_sub(hints.width() + state.width());
     let line = Line::from(vec![
         Span::styled(hints, Style::default().fg(theme().muted)),
