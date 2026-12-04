@@ -7,7 +7,7 @@ use clap::{Args, Subcommand};
 use koteli_client::remotes::{RemoteError, RemoteSummary, Remotes};
 
 use crate::error::{CliError, CliResult};
-use crate::output::format::OutputFormat;
+use crate::output::format::{OutputFormat, write_json_line};
 
 #[derive(Args)]
 pub struct RemoteCommand {
@@ -120,10 +120,7 @@ fn print_one(
     text: &str,
 ) -> CliResult<()> {
     match output_format {
-        OutputFormat::Json => {
-            serde_json::to_writer(&mut *output, remote).map_err(CliError::internal)?;
-            writeln!(output).map_err(CliError::internal)
-        }
+        OutputFormat::Json => write_json_line(output, remote),
         OutputFormat::Text => writeln!(output, "{text}").map_err(CliError::internal),
     }
 }
@@ -136,8 +133,7 @@ fn print_list(
     match output_format {
         OutputFormat::Json => {
             for remote in listed {
-                serde_json::to_writer(&mut *output, remote).map_err(CliError::internal)?;
-                writeln!(output).map_err(CliError::internal)?;
+                write_json_line(output, remote)?;
             }
         }
         OutputFormat::Text => {

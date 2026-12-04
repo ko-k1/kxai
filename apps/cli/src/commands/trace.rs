@@ -8,7 +8,7 @@ use crate::commands::ids::parse_task_id;
 use crate::error::{CliError, CliResult};
 use crate::gateway::{DaemonGateway, EventGateway, TaskGateway};
 use crate::output::events::{format_event_message as display_event, is_terminal_event};
-use crate::output::format::OutputFormat;
+use crate::output::format::{OutputFormat, write_json_line};
 
 #[derive(Args)]
 pub struct TraceCommand {
@@ -94,8 +94,7 @@ async fn stream_task_events(
         let terminal = is_terminal_event(&record.event);
         match output_format {
             OutputFormat::Json => {
-                serde_json::to_writer(&mut *output, &record).map_err(CliError::internal)?;
-                writeln!(output).map_err(CliError::internal)?;
+                write_json_line(output, &record)?;
             }
             OutputFormat::Text => {
                 let message =

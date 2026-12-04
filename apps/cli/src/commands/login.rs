@@ -10,7 +10,7 @@ use koteli_infrastructure::model::provider::{CredentialStore, CredentialStoreErr
 use serde::Serialize;
 
 use crate::error::{CliError, CliResult};
-use crate::output::format::OutputFormat;
+use crate::output::format::{OutputFormat, write_json_line};
 
 #[derive(Args)]
 pub struct LoginCommand {
@@ -75,7 +75,7 @@ pub fn handle_login(command: LoginCommand, output: OutputFormat) -> CliResult<()
         _ => String::new(),
     };
     match output {
-        OutputFormat::Json => write_json(&entry, &mut stdout),
+        OutputFormat::Json => write_json_line(&mut stdout, &entry),
         OutputFormat::Text => writeln!(
             stdout,
             "Logged in to {}.{stored_as} `koteli-cli models` lists its models, and `ask --model` uses one now.",
@@ -96,9 +96,9 @@ pub fn handle_logout(command: LogoutCommand, output: OutputFormat) -> CliResult<
     store.save_user().map_err(store_error)?;
     let mut stdout = std::io::stdout().lock();
     match output {
-        OutputFormat::Json => write_json(
-            &serde_json::json!({ "provider": command.provider.trim(), "logged_out": true }),
+        OutputFormat::Json => write_json_line(
             &mut stdout,
+            &serde_json::json!({ "provider": command.provider.trim(), "logged_out": true }),
         ),
         OutputFormat::Text => writeln!(stdout, "Logged out of {}.", command.provider.trim())
             .map_err(CliError::internal),
@@ -142,7 +142,7 @@ fn list(store: &CredentialStore) -> Vec<LoggedIn> {
 
 fn print_list(entries: &[LoggedIn], output: OutputFormat, out: &mut impl Write) -> CliResult<()> {
     match output {
-        OutputFormat::Json => write_json(&entries, out),
+        OutputFormat::Json => write_json_line(out, &entries),
         OutputFormat::Text => {
             if entries.is_empty() {
                 return writeln!(
@@ -180,11 +180,6 @@ fn read_key(provider: &str, prompt: bool) -> CliResult<String> {
         .read_line(&mut line)
         .map_err(CliError::internal)?;
     Ok(line.trim().to_owned())
-}
-
-fn write_json(value: &impl Serialize, out: &mut impl Write) -> CliResult<()> {
-    serde_json::to_writer(&mut *out, value).map_err(CliError::internal)?;
-    writeln!(out).map_err(CliError::internal)
 }
 
 fn store_error(error: CredentialStoreError) -> CliError {

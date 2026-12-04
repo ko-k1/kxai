@@ -8,7 +8,7 @@ use koteli_protocol::{PeerDelegateParams, PeerTaskBody, PeerTaskResult};
 
 use crate::error::{CliError, CliResult};
 use crate::gateway::DaemonGateway;
-use crate::output::format::OutputFormat;
+use crate::output::format::{OutputFormat, write_json_line};
 
 #[derive(Subcommand)]
 pub enum PeerCommand {
@@ -111,10 +111,7 @@ pub async fn handle_peer(command: PeerCommand, output: OutputFormat) -> CliResul
                 })
                 .await?;
             match output {
-                OutputFormat::Json => {
-                    serde_json::to_writer(&mut stdout, &summary).map_err(CliError::internal)?;
-                    writeln!(stdout).map_err(CliError::internal)
-                }
+                OutputFormat::Json => write_json_line(&mut stdout, &summary),
                 OutputFormat::Text => writeln!(
                     stdout,
                     "{} {}: {}",
@@ -156,10 +153,7 @@ pub async fn handle_peer(command: PeerCommand, output: OutputFormat) -> CliResul
                 })
                 .await?;
             match output {
-                OutputFormat::Json => {
-                    serde_json::to_writer(&mut stdout, &events).map_err(CliError::internal)?;
-                    writeln!(stdout).map_err(CliError::internal)
-                }
+                OutputFormat::Json => write_json_line(&mut stdout, &events),
                 OutputFormat::Text => {
                     write!(stdout, "{}", events_text(&events)).map_err(CliError::internal)
                 }
@@ -187,8 +181,7 @@ pub async fn handle_peer(command: PeerCommand, output: OutputFormat) -> CliResul
                 .await?;
             match output {
                 OutputFormat::Json => {
-                    serde_json::to_writer(&mut stdout, &result).map_err(CliError::internal)?;
-                    writeln!(stdout).map_err(CliError::internal)?;
+                    write_json_line(&mut stdout, &result)?;
                 }
                 OutputFormat::Text => {
                     write!(stdout, "{}", run_text(&result)).map_err(CliError::internal)?
@@ -264,8 +257,7 @@ async fn follow_events<G: crate::gateway::PeerGateway>(
             .await?;
         for record in &page.records {
             if json {
-                serde_json::to_writer(&mut *out, record).map_err(CliError::internal)?;
-                writeln!(out).map_err(CliError::internal)?;
+                write_json_line(out, record)?;
             } else {
                 write!(out, "{}", record_line(record)).map_err(CliError::internal)?;
             }

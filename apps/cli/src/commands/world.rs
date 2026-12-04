@@ -7,7 +7,7 @@ use koteli_protocol::{WorldEntityResult, WorldStatusResult, WorldWhyResult};
 
 use crate::error::{CliError, CliResult};
 use crate::gateway::{DaemonGateway, WorldGateway};
-use crate::output::format::OutputFormat;
+use crate::output::format::{OutputFormat, write_json_line};
 
 #[derive(Subcommand)]
 pub enum WorldCommand {
@@ -47,30 +47,25 @@ async fn run(
         WorldCommand::Status => {
             let status = gateway.world_status().await?;
             match format {
-                OutputFormat::Json => json(output, &status),
+                OutputFormat::Json => write_json_line(output, &status),
                 OutputFormat::Text => text_status(output, &status),
             }
         }
         WorldCommand::Entity { target } => {
             let entity = gateway.world_entity(&target).await?;
             match format {
-                OutputFormat::Json => json(output, &entity),
+                OutputFormat::Json => write_json_line(output, &entity),
                 OutputFormat::Text => text_entity(output, &entity),
             }
         }
         WorldCommand::Why { target, depth } => {
             let why = gateway.world_why(&target, depth).await?;
             match format {
-                OutputFormat::Json => json(output, &why),
+                OutputFormat::Json => write_json_line(output, &why),
                 OutputFormat::Text => text_why(output, &why),
             }
         }
     }
-}
-
-fn json(output: &mut impl Write, value: &impl serde::Serialize) -> CliResult<()> {
-    serde_json::to_writer(&mut *output, value).map_err(CliError::internal)?;
-    writeln!(output).map_err(CliError::internal)
 }
 
 fn text_status(output: &mut impl Write, status: &WorldStatusResult) -> CliResult<()> {

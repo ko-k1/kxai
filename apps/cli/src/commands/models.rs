@@ -8,7 +8,7 @@ use koteli_protocol::{ModelListOrigin, ModelListParams, ModelListResult, Provide
 
 use crate::error::{CliError, CliResult};
 use crate::gateway::{DaemonGateway, ModelGateway};
-use crate::output::format::OutputFormat;
+use crate::output::format::{OutputFormat, write_json_line};
 
 #[derive(Args)]
 pub struct ModelsCommand {
@@ -38,10 +38,7 @@ async fn print_models(
 ) -> CliResult<()> {
     let result = gateway.list_models(params).await?;
     match format {
-        OutputFormat::Json => {
-            serde_json::to_writer(&mut *output, &result).map_err(CliError::internal)?;
-            writeln!(output).map_err(CliError::internal)
-        }
+        OutputFormat::Json => write_json_line(output, &result),
         OutputFormat::Text => output
             .write_all(text(&result).as_bytes())
             .map_err(CliError::internal),
