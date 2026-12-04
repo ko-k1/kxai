@@ -752,3 +752,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-04 | task | dragging the TUI scroll bar keeps the grabbed thumb row under the pointer | used: debug-issue, plan-change, rules/clients, verify-change | helped: debug-issue, rules/clients | misled: - | changed: -
 - 2026-12-04 | task | the TUI scroll bar's thumb moves in half-row steps, drawn with half blocks | used: plan-change, rules/clients, verify-change | helped: plan-change | misled: - | changed: -
 - 2026-12-04 | task | the chosen @ mention and Ctrl+R history row take the accent colour in the TUI | used: plan-change, rules/clients, verify-change | helped: rules/clients | misled: - | changed: -
+- 2026-12-04 | task | the half-block PR merges dev again: GitHub ignores the journal's union merge driver | used: rules/git | helped: - | misled: - | changed: P54
