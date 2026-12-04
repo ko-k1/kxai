@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::daemon::ConversationEdit;
-use crate::model::chat::daemon_list::{awaiting_by_id, daemon_only, merge_daemon_conversations};
+use crate::model::chat::daemon_list::daemon_only;
 use crate::model::chat::stored::StoredConversation;
 
 /// A rename or delete the daemon is applying before the TUI does.
@@ -37,18 +37,13 @@ pub(in crate::app) struct PendingDaemonOpen {
 }
 
 impl App {
-    /// The picker's list: local sessions and the conversations only the
-    /// daemon has.
-    pub(crate) fn picker_sessions(&self) -> Vec<crate::session::SessionInfo> {
-        merge_daemon_conversations(
+    /// What the session picker lists, as it draws it.
+    pub(crate) fn session_catalog(&self) -> crate::app::SessionCatalogView {
+        crate::app::SessionCatalogView::build(
             &self.session.store.sessions,
             &self.chat.daemon_conversations,
+            self.session.store.current_id,
         )
-    }
-
-    /// The prompt each listed conversation waits on, by id.
-    pub(crate) fn picker_awaiting(&self) -> std::collections::HashMap<Uuid, String> {
-        awaiting_by_id(&self.chat.daemon_conversations)
     }
 
     /// Ask the daemon for its conversations; the picker shows them when the
@@ -306,11 +301,11 @@ impl App {
             .store
             .try_create_session_with_id(id, &agent, &model, &title)
             .and_then(|_| {
-                stored.messages.into_iter().try_for_each(|message| {
+                let (_, error) =
                     self.session
                         .store
-                        .append_chat_message(id, message, &agent, &model, 0)
-                })
+                        .append_chat_messages(id, stored.messages, &agent, &model, 0);
+                error.map_or(Ok(()), Err)
             });
         if let Err(error) = created {
             self.notify_focused_chat(format!("Saving the session failed: {error}"));
@@ -333,6 +328,189 @@ mod tests {
     use tokio::net::{TcpListener, TcpStream};
 
     use super::*;
+
+    /// What the catalog test reads: the catalog as the picker builds it.
+    fn catalog(
+        local: &[crate::session::SessionInfo],
+        daemon: &[koteli_protocol::SessionSummary],
+        current: Option<Uuid>,
+    ) -> crate::app::SessionCatalogView {
+        crate::app::SessionCatalogView::build(local, daemon, current)
+    }
+
+    /// The picker finds a session by any field it shows, and lists the
+    /// matches newest first.
+    #[test]
+    fn the_picker_filters_by_visible_fields() {
+        use chrono::TimeZone;
+
+        let alpha_id = Uuid::parse_str("01890abc-def0-7000-8000-000000000001").unwrap();
+        let beta_id = Uuid::parse_str("02890abc-def0-7000-8000-000000000002").unwrap();
+        let item =
+            |id, title: &str, agent: &str, model: &str, updated_at| crate::app::SessionListItem {
+                id,
+                title: title.into(),
+                updated_at,
+                token_usage: 0,
+                message_count: 0,
+                agent: agent.into(),
+                model: model.into(),
+                awaiting: None,
+            };
+        let catalog = crate::app::SessionCatalogView {
+            sessions: vec![
+                item(
+                    beta_id,
+                    "Review Beta",
+                    "Ask",
+                    "gpt-beta",
+                    chrono::Utc.with_ymd_and_hms(2026, 7, 3, 8, 0, 0).unwrap(),
+                ),
+                item(
+                    alpha_id,
+                    "Deploy Alpha",
+                    "Build",
+                    "gpt-alpha",
+                    chrono::Utc.with_ymd_and_hms(2026, 7, 4, 12, 30, 0).unwrap(),
+                ),
+            ],
+            current_id: None,
+        };
+        let alpha_shown_time = catalog.find(alpha_id).unwrap().updated_label();
+
+        for query in [
+            "deploy",
+            " DEPLOY ",
+            "01890abc-def0-7000-8000-000000000001",
+            "01890abc",
+            "build",
+            "gpt-alpha",
+            alpha_shown_time.as_str(),
+        ] {
+            assert_eq!(catalog.filtered_ids(query), vec![alpha_id], "{query:?}");
+        }
+        assert_eq!(catalog.filtered_ids(""), vec![alpha_id, beta_id]);
+        assert_eq!(catalog.filtered_ids("untitled"), Vec::<Uuid>::new());
+    }
+
+    /// The picker lists local sessions first, then each conversation only
+    /// the daemon has, each with the prompt it waits on.
+    #[test]
+    fn the_session_catalog_lists_local_then_daemon_only_conversations() {
+        let at = |text: &str| chrono::DateTime::parse_from_rfc3339(text).unwrap().to_utc();
+        let session = |title: &str, tokens: u64| crate::session::SessionInfo {
+            id: Uuid::now_v7(),
+            title: title.into(),
+            created_at: at("2026-11-20T01:00:00Z"),
+            updated_at: at("2026-11-20T02:00:00Z"),
+            compact_head: 0,
+            token_usage: tokens,
+            message_count: 2,
+            agent: "Build".into(),
+            model: "m".into(),
+            last_telemetry: Some(Default::default()),
+            auto_compact_override: None,
+            last_compaction: None,
+            model_profile: None,
+            model_id: None,
+            reasoning_effort: None,
+        };
+        let (mine, quiet) = (session("mine", 5), session("quiet", 0));
+        let (theirs, untitled) = (Uuid::now_v7(), Uuid::now_v7());
+        let daemon_summary = |id: String, title: Option<&str>, at: &str, awaiting: Option<&str>| {
+            koteli_protocol::SessionSummary {
+                session_id: id,
+                title: title.map(str::to_owned),
+                created_at: at.into(),
+                updated_at: at.into(),
+                message_count: 4,
+                last_outcome: None,
+                retry_available: false,
+                unattended: None,
+                size_bytes: 0,
+                awaiting: awaiting.map(str::to_owned),
+                destructive_allowed: false,
+            }
+        };
+        let daemon = [
+            daemon_summary(
+                mine.id.to_string(),
+                Some("the daemon's"),
+                "2026-11-24T02:00:00Z",
+                Some("write_file"),
+            ),
+            daemon_summary(
+                theirs.to_string(),
+                Some("theirs"),
+                "2026-11-24T03:00:00+00:00",
+                Some("ask_human"),
+            ),
+            daemon_summary(
+                "koteli-cli-123".into(),
+                Some("not a uuid"),
+                "2026-11-24T04:00:00Z",
+                None,
+            ),
+            daemon_summary(untitled.to_string(), None, "not a time", None),
+        ];
+
+        let built = catalog(&[mine.clone(), quiet.clone()], &daemon, Some(quiet.id));
+
+        let rows: Vec<_> = built
+            .sessions
+            .iter()
+            .map(|item| {
+                (
+                    item.id,
+                    item.title.as_str(),
+                    item.updated_at.to_rfc3339(),
+                    item.token_usage,
+                    item.message_count,
+                    item.agent.as_str(),
+                    item.model.as_str(),
+                    item.awaiting.as_deref(),
+                )
+            })
+            .collect();
+        let local_at = "2026-11-20T02:00:00+00:00".to_string();
+        assert_eq!(
+            rows,
+            [
+                (
+                    mine.id,
+                    "mine",
+                    local_at.clone(),
+                    5,
+                    2,
+                    "Build",
+                    "m",
+                    Some("write_file")
+                ),
+                (quiet.id, "quiet", local_at, 0, 2, "Build", "m", None),
+                (
+                    theirs,
+                    "theirs",
+                    "2026-11-24T03:00:00+00:00".into(),
+                    0,
+                    4,
+                    "daemon",
+                    "",
+                    Some("ask_human")
+                ),
+                (
+                    untitled,
+                    "",
+                    "1970-01-01T00:00:00+00:00".into(),
+                    0,
+                    4,
+                    "daemon",
+                    "",
+                    None
+                ),
+            ]
+        );
+        assert_eq!(built.current_id, Some(quiet.id));
+    }
 
     fn summary(id: Uuid) -> koteli_protocol::SessionSummary {
         koteli_protocol::SessionSummary {
@@ -420,10 +598,11 @@ mod tests {
         );
         settle(&mut app).await;
 
-        let listed = app.picker_sessions();
-        assert!(listed.iter().any(|session| session.id == id));
+        let catalog = app.session_catalog();
+        assert!(catalog.find(id).is_some());
+        let listed = catalog.sessions.iter().find(|session| session.id == id);
         assert_eq!(
-            app.picker_awaiting().get(&id).map(String::as_str),
+            listed.and_then(|session| session.awaiting.as_deref()),
             Some("ask_human")
         );
 
@@ -534,10 +713,9 @@ mod tests {
     }
 
     fn listed(app: &App, id: Uuid) -> Option<String> {
-        app.picker_sessions()
-            .into_iter()
-            .find(|session| session.id == id)
-            .map(|session| session.title)
+        app.session_catalog()
+            .find(id)
+            .map(|session| session.title.clone())
     }
 
     fn notified(app: &App, text: &str) -> bool {

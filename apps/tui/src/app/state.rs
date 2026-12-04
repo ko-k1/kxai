@@ -136,53 +136,137 @@ pub struct SessionListItem {
 }
 
 impl SessionCatalogView {
-    /// The picker's catalog: local sessions and the daemon's conversations
-    /// (`sessions`, as [`App::picker_sessions`] merges them), each marked with
-    /// the prompt it waits on.
-    pub fn with_daemon(
-        sessions: &[crate::session::SessionInfo],
-        awaiting: &std::collections::HashMap<Uuid, String>,
+    /// The picker's catalog: the local sessions, then each conversation only
+    /// the daemon has, each marked with the prompt it waits on there
+    /// (ADR-0015 Decision 8). A conversation whose id is not a UUID cannot
+    /// name a local session, so it is left out.
+    ///
+    /// WHY from borrows: it is built every frame, and merging owned sessions
+    /// first cloned each one whole, its telemetry manifest included.
+    pub fn build(
+        local: &[crate::session::SessionInfo],
+        daemon: &[koteli_protocol::SessionSummary],
         current_id: Option<Uuid>,
     ) -> Self {
+        let local_ids: std::collections::HashSet<Uuid> =
+            local.iter().map(|session| session.id).collect();
+        let mut awaiting = HashMap::new();
+        let mut daemon_only = Vec::new();
+        for summary in daemon {
+            let Ok(id) = Uuid::parse_str(&summary.session_id) else {
+                continue;
+            };
+            if let Some(prompt) = summary.awaiting.as_deref() {
+                awaiting.insert(id, prompt);
+            }
+            if !local_ids.contains(&id) {
+                daemon_only.push((id, summary));
+            }
+        }
+        let awaiting_on = |id: &Uuid| awaiting.get(id).map(|prompt| prompt.to_string());
+        let mut sessions: Vec<SessionListItem> = local
+            .iter()
+            .map(|session| SessionListItem {
+                id: session.id,
+                title: session.title.clone(),
+                updated_at: session.updated_at,
+                token_usage: session.token_usage,
+                message_count: session.message_count,
+                agent: session.agent.clone(),
+                model: session.model.clone(),
+                awaiting: awaiting_on(&session.id),
+            })
+            .collect();
+        sessions.extend(
+            daemon_only
+                .into_iter()
+                .map(|(id, summary)| SessionListItem {
+                    id,
+                    title: summary.title.clone().unwrap_or_default(),
+                    updated_at: crate::model::chat::daemon_list::summary_time(&summary.updated_at),
+                    token_usage: 0,
+                    message_count: usize::try_from(summary.message_count).unwrap_or(usize::MAX),
+                    agent: crate::model::chat::daemon_list::DAEMON_AGENT.into(),
+                    model: String::new(),
+                    awaiting: awaiting_on(&id),
+                }),
+        );
         Self {
-            sessions: sessions
-                .iter()
-                .map(|session| SessionListItem {
-                    id: session.id,
-                    title: session.title.clone(),
-                    updated_at: session.updated_at,
-                    token_usage: session.token_usage,
-                    message_count: session.message_count,
-                    agent: session.agent.clone(),
-                    model: session.model.clone(),
-                    awaiting: awaiting.get(&session.id).cloned(),
-                })
-                .collect(),
+            sessions,
             current_id,
         }
     }
+
+    /// The sessions the picker lists for `search`, newest first: what it
+    /// draws and what its keys move through.
+    pub fn filtered(&self, search: &str) -> Vec<&SessionListItem> {
+        let query = search.trim().to_ascii_lowercase();
+        let mut filtered: Vec<&SessionListItem> = self
+            .sessions
+            .iter()
+            .filter(|item| item.matches(&query))
+            .collect();
+        // WHY sorted up, then reversed: sessions changed at the same moment
+        // list in reverse catalog order, as the picker always listed them.
+        filtered.sort_by_key(|item| item.updated_at);
+        filtered.reverse();
+        filtered
+    }
+
+    /// The ids of [`Self::filtered`], in its order.
+    pub fn filtered_ids(&self, search: &str) -> Vec<Uuid> {
+        self.filtered(search)
+            .into_iter()
+            .map(|item| item.id)
+            .collect()
+    }
+
+    pub fn find(&self, id: Uuid) -> Option<&SessionListItem> {
+        self.sessions.iter().find(|item| item.id == id)
+    }
 }
 
-impl From<&SessionStore> for SessionCatalogView {
-    fn from(store: &SessionStore) -> Self {
-        Self {
-            sessions: store
-                .sessions
-                .iter()
-                .map(|session| SessionListItem {
-                    id: session.id,
-                    title: session.title.clone(),
-                    updated_at: session.updated_at,
-                    token_usage: session.token_usage,
-                    message_count: session.message_count,
-                    agent: session.agent.clone(),
-                    model: session.model.clone(),
-                    awaiting: None,
-                })
-                .collect(),
-            current_id: store.current_id,
+impl SessionListItem {
+    /// The title the picker shows: the session's own, or "Untitled".
+    pub fn picker_title(&self) -> String {
+        let title = self.title.trim();
+        if title.is_empty() {
+            "Untitled".to_string()
+        } else {
+            title.to_string()
         }
     }
+
+    /// When the session last changed, in local time, as the picker shows it.
+    pub fn updated_label(&self) -> String {
+        self.updated_at
+            .with_timezone(&chrono::Local)
+            .format("%Y-%m-%d %H:%M")
+            .to_string()
+    }
+
+    /// Whether `query`, trimmed and lower case, is in a field the picker
+    /// shows.
+    fn matches(&self, query: &str) -> bool {
+        if query.is_empty() {
+            return true;
+        }
+        [
+            self.picker_title(),
+            self.id.to_string(),
+            short_session_id(self.id),
+            self.agent.clone(),
+            self.model.clone(),
+            self.updated_label(),
+        ]
+        .iter()
+        .any(|field| field.to_ascii_lowercase().contains(query))
+    }
+}
+
+/// The first eight characters of a session id, as the picker shows it.
+pub fn short_session_id(id: Uuid) -> String {
+    id.to_string().chars().take(8).collect()
 }
 
 #[derive(Default)]

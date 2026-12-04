@@ -156,6 +156,9 @@ impl App {
 }
 
 #[cfg(test)]
+mod restore_probe;
+
+#[cfg(test)]
 mod tests {
     use super::live::{failed_request_already_held, should_attach_live_observation};
     use super::*;

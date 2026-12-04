@@ -13,7 +13,7 @@ use crate::markdown;
 use crate::model::chat::{AgentType, ChatModel, ChatNotification};
 use crate::theme::*;
 
-use super::{pad_line_to_width, truncate_to_width, wrap_line};
+use super::{pad_line_to_width, wrap_line};
 
 const USER_PREFIX: &str = "> ";
 const USER_VERTICAL_PADDING: usize = 1;
@@ -60,7 +60,7 @@ pub(super) fn render_sticky_user_line(text: &str, width: usize) -> Line<'static>
 
     let spans = vec![
         Span::styled(USER_PREFIX, styles.prefix),
-        Span::styled(truncate_to_width(summary, content_width), styles.content),
+        Span::styled(markdown::ellipsize(summary, content_width), styles.content),
     ];
     let mut line = Line::from(spans).style(styles.pane);
     pad_line_to_width(&mut line, width, styles.pane);

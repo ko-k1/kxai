@@ -169,19 +169,11 @@ impl App {
         let adopted_only_notices = tail
             .iter()
             .all(|message| message.source.as_deref() == Some(koteli_protocol::TASK_NOTICE_SOURCE));
-        let mut write_error = None;
-        for message in tail {
-            if let Err(error) = self.session.store.append_chat_message(
-                session_id,
-                message,
-                &agent,
-                &model,
-                token_usage,
-            ) {
-                write_error = Some(error.to_string());
-                break;
-            }
-        }
+        let (_, error) =
+            self.session
+                .store
+                .append_chat_messages(session_id, tail, &agent, &model, token_usage);
+        let mut write_error = error.map(|error| error.to_string());
         if write_error.is_none()
             && let Some((prompt, allowed)) = &retry
             && let Err(error) =

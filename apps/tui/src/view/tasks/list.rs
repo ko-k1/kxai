@@ -70,7 +70,7 @@ pub fn draw_task_list(f: &mut Frame, area: Rect, app: &App) {
         } else {
             format!("{}└ {}", "  ".repeat(depth - 1), task.description)
         };
-        let description = ellipsized(&description, description_width);
+        let description = crate::markdown::ellipsize(&description, description_width);
         let mut cells = vec![
             Cell::from(task.id_label()),
             Cell::from(task.session_label()).style(Style::default().fg(theme().muted)),
@@ -111,29 +111,6 @@ pub fn draw_task_list(f: &mut Frame, area: Rect, app: &App) {
     );
 
     f.render_widget(table, area);
-}
-
-/// `text` cut to `width` columns with a closing `…` when it does not fit,
-/// so a cut description says it is cut.
-fn ellipsized(text: &str, width: usize) -> String {
-    use unicode_width::UnicodeWidthChar;
-    if text.width() <= width {
-        return text.to_owned();
-    }
-    let mut out = String::new();
-    let mut used = 0;
-    for char in text.chars() {
-        let char_width = char.width().unwrap_or(0);
-        if used + char_width + 1 > width {
-            break;
-        }
-        out.push(char);
-        used += char_width;
-    }
-    if width > 0 {
-        out.push('…');
-    }
-    out
 }
 
 #[cfg(test)]
@@ -185,6 +162,32 @@ mod tests {
         assert!(text.contains("implementer"), "{text}");
         assert!(rendered(&app, 140).contains("Created"));
         assert!(!rendered(&app, 80).contains("Created"));
+    }
+
+    /// A description led by an emoji drawn two cells wide (`⚠️`, an emoji
+    /// with its presentation selector) is cut inside its column, so the `…`
+    /// that says it was cut is drawn, just before the kind.
+    #[test]
+    fn a_cut_description_with_an_emoji_still_ends_in_an_ellipsis() {
+        let mut app = App::new_disconnected();
+        app.task.list.tasks = vec![TaskSummary {
+            id: TaskId::new().to_string(),
+            description: "⚠\u{fe0f} append a marker comment to each target and keep it documented"
+                .into(),
+            kind: "implementer".into(),
+            state: "Running".into(),
+            ..Default::default()
+        }];
+        let text = rendered(&app, 80);
+        let row = text
+            .lines()
+            .find(|line| line.contains("append"))
+            .unwrap_or_else(|| panic!("no task row:\n{text}"));
+        let description = &row[..row.find("implementer").expect("the kind is drawn")];
+        assert!(
+            description.trim_end().ends_with('…'),
+            "a cut description does not say so:\n{text}"
+        );
     }
 
     /// F26: a task and its retry, made within a minute, share the leading

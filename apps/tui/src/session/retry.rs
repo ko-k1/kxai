@@ -5,9 +5,9 @@ use koteli_core::tool::ChatMessage;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::SessionStore;
 use super::StagedRetry;
 use super::persistence::{Replacement, TransactionTarget, commit_transaction};
+use super::{OpenedLog, SessionStore};
 
 const PENDING_RETRY_FORMAT_VERSION: u32 = 1;
 
@@ -105,6 +105,10 @@ impl SessionStore {
     /// wins; the legacy orphan scan only runs when no sidecar is staged.
     /// Returns the staged retry plus an optional recovery error string.
     /// Legacy orphans retry open, matching the historical restore behavior.
+    ///
+    /// Test-only: the open path uses [`Self::open_log`], which must give
+    /// what this and `load_messages` give in turn.
+    #[cfg(test)]
     pub fn load_recoverable_turn(
         &mut self,
         session_id: Uuid,
@@ -112,7 +116,53 @@ impl SessionStore {
         if let Some(staged) = self.load_pending_retry(session_id) {
             return (Some(staged), None);
         }
-        match self.recover_legacy_orphaned_turn(session_id) {
+        Self::staged_recovery(self.recover_legacy_orphaned_turn(session_id))
+    }
+
+    /// `load_recoverable_turn` then `load_messages`, reading the log once
+    /// unless a recovered turn rewrote it.
+    pub fn open_log(&mut self, session_id: Uuid) -> OpenedLog {
+        if let Some(staged) = self.load_pending_retry(session_id) {
+            return OpenedLog {
+                messages: self.load_messages(session_id),
+                recovered_turn: Some(staged),
+                recovery_error: None,
+            };
+        }
+        let stored = match self.load_messages_result(session_id) {
+            Ok(stored) => stored,
+            Err(error) => {
+                tracing::warn!(%session_id, %error, "failed to load session messages");
+                return OpenedLog {
+                    messages: Vec::new(),
+                    recovered_turn: None,
+                    recovery_error: Some(error.to_string()),
+                };
+            }
+        };
+        match self.recover_orphaned_turn_in(session_id, &stored) {
+            Ok(None) => OpenedLog {
+                messages: stored,
+                recovered_turn: None,
+                recovery_error: None,
+            },
+            // A recovery rewrote the log, or failed partway: read it again.
+            outcome => {
+                let (recovered_turn, recovery_error) = Self::staged_recovery(outcome);
+                OpenedLog {
+                    messages: self.load_messages(session_id),
+                    recovered_turn,
+                    recovery_error,
+                }
+            }
+        }
+    }
+
+    /// A legacy orphan scan's outcome as a staged retry, or its error.
+    fn staged_recovery(
+        outcome: io::Result<Option<Vec<ChatMessage>>>,
+    ) -> (Option<StagedRetry>, Option<String>) {
+        match outcome {
             Ok(turn) => (
                 turn.filter(|prepared| !prepared.is_empty())
                     .map(|prepared| StagedRetry {
@@ -140,6 +190,87 @@ mod tests {
         let root = std::env::temp_dir().join(format!("koteli-retry-test-{}", Uuid::now_v7()));
         std::fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    /// A session of one answered question and, when `orphan`, a prompt an
+    /// older build left unanswered (a legacy orphaned turn).
+    fn session_with(root: &std::path::Path, orphan: bool) -> (SessionStore, Uuid) {
+        let mut store = SessionStore::new(root);
+        let session_id = store
+            .try_create_session_with_title("Ask", "m", "q")
+            .unwrap();
+        let mut messages = vec![ChatMessage::user("q"), ChatMessage::assistant("a")];
+        if orphan {
+            messages.push(ChatMessage::user("orphan prompt"));
+        }
+        for message in messages {
+            store
+                .append_chat_message(session_id, message, "Ask", "m", 0)
+                .unwrap();
+        }
+        (store, session_id)
+    }
+
+    fn contents(messages: &[crate::session::StoredMessage]) -> Vec<String> {
+        messages
+            .iter()
+            .map(|stored| format!("{:?}: {}", stored.message.role, stored.message.content))
+            .collect()
+    }
+
+    /// Opening a session gives what recovering its turn and then loading
+    /// its messages gave, in each case the open path meets.
+    #[test]
+    fn opening_a_log_gives_what_the_two_loads_gave() {
+        // These read without writing, so both ways run on one store.
+        for case in ["answered", "staged retry", "unreadable"] {
+            let root = test_root();
+            let (mut store, session_id) = session_with(&root, case == "staged retry");
+            match case {
+                "staged retry" => {
+                    let staged = vec![ChatMessage::user("staged")];
+                    store
+                        .write_pending_retry(session_id, Some(&staged), false)
+                        .unwrap();
+                }
+                "unreadable" => {
+                    let log = store.get_messages_path(session_id);
+                    let mut bytes = b"not json\n".to_vec();
+                    bytes.extend(std::fs::read(&log).unwrap());
+                    std::fs::write(&log, bytes).unwrap();
+                }
+                _ => {}
+            }
+
+            let opened = store.open_log(session_id);
+            let (recovered, error) = store.load_recoverable_turn(session_id);
+            let loaded = store.load_messages(session_id);
+
+            assert_eq!(contents(&opened.messages), contents(&loaded), "{case}");
+            assert_eq!(opened.recovered_turn, recovered, "{case}");
+            assert_eq!(opened.recovery_error, error, "{case}");
+            assert_eq!(error.is_some(), case == "unreadable", "{case}: {error:?}");
+            let _ = std::fs::remove_dir_all(root);
+        }
+
+        // Recovering an orphan rewrites the log, so each way gets its own.
+        let (old_root, new_root) = (test_root(), test_root());
+        let (mut old, old_id) = session_with(&old_root, true);
+        let (mut new, new_id) = session_with(&new_root, true);
+        let (recovered, error) = old.load_recoverable_turn(old_id);
+        let loaded = old.load_messages(old_id);
+        let opened = new.open_log(new_id);
+
+        assert_eq!(
+            recovered.as_ref().unwrap().messages[0].content,
+            "orphan prompt"
+        );
+        assert_eq!(opened.recovered_turn, recovered);
+        assert_eq!(opened.recovery_error, error);
+        assert_eq!(contents(&opened.messages), contents(&loaded));
+        assert_eq!(contents(&loaded), ["User: q", "Assistant: a"]);
+        let _ = std::fs::remove_dir_all(old_root);
+        let _ = std::fs::remove_dir_all(new_root);
     }
 
     #[test]

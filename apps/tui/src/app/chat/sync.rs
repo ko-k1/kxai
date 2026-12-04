@@ -105,21 +105,15 @@ impl App {
                 write_error.get_or_insert_with(|| error.to_string());
             }
             let pending_len = job.pending.len();
-            let mut written = 0;
-            for message in job.pending {
-                match self.session.store.append_chat_message(
-                    session_id,
-                    message,
-                    &job.agent,
-                    &job.model,
-                    job.token_usage,
-                ) {
-                    Ok(()) => written += 1,
-                    Err(error) => {
-                        write_error = Some(error.to_string());
-                        break;
-                    }
-                }
+            let (written, error) = self.session.store.append_chat_messages(
+                session_id,
+                job.pending,
+                &job.agent,
+                &job.model,
+                job.token_usage,
+            );
+            if let Some(error) = error {
+                write_error = Some(error.to_string());
             }
             let messages_complete = written == pending_len;
             let retry_synced = job.has_retry_update

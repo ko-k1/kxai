@@ -88,7 +88,17 @@ impl App {
         let Some(session_id) = self.focused_session_id() else {
             return false;
         };
-        let raw_message_count = self.session.store.raw_message_count(session_id);
+        let raw_message_count = match self.session.store.raw_message_count(session_id) {
+            Ok(count) => count,
+            Err(error) => {
+                if let Some(chat) = self.chat_model_mut() {
+                    chat.notify_warn(format!(
+                        "Compaction stopped: reading the session failed: {error}"
+                    ));
+                }
+                return false;
+            }
+        };
         let Some((
             messages,
             split,
@@ -285,17 +295,8 @@ impl App {
         }
 
         let Some(summary) = result.summary else {
-            let metadata_error = self
-                .session
-                .store
-                .update_token_usage(pending.session_id, cumulative_usage)
-                .err()
-                .or_else(|| {
-                    self.session
-                        .store
-                        .update_telemetry(pending.session_id, telemetry)
-                        .err()
-                });
+            let metadata_error =
+                self.save_unstored_compaction(pending.session_id, cumulative_usage, telemetry);
             if let Some(chat) = self
                 .chat
                 .workspace
@@ -351,6 +352,14 @@ impl App {
                 telemetry: telemetry.clone(),
                 record,
             });
+        let metadata_error = match &persisted {
+            Ok(()) => None,
+            Err(_) => self.save_unstored_compaction(
+                pending.session_id,
+                cumulative_usage,
+                telemetry.clone(),
+            ),
+        };
         let chat = self
             .chat
             .workspace
@@ -368,31 +377,43 @@ impl App {
             }
             (Ok(()), None) => {}
             (Err(error), Some(chat)) => {
-                let _ = self
-                    .session
-                    .store
-                    .update_token_usage(pending.session_id, cumulative_usage);
-                let _ = self
-                    .session
-                    .store
-                    .update_telemetry(pending.session_id, telemetry);
                 chat.notify_warn(format!("Compaction persistence failed: {error}"));
+                if let Some(error) = metadata_error {
+                    chat.notify_error(format!("Saving the session failed: {error}"));
+                }
                 if let Some(mut turn) = pending.queued_turn {
                     chat.fit_prepared_turn(&mut turn);
                     chat.send_prepared(turn);
                 }
             }
-            (Err(_), None) => {
-                let _ = self
-                    .session
-                    .store
-                    .update_token_usage(pending.session_id, cumulative_usage);
-                let _ = self
-                    .session
-                    .store
-                    .update_telemetry(pending.session_id, telemetry);
+            // WHY logged: the tab closed while the summary ran, so no one
+            // is left to tell.
+            (Err(error), None) => {
+                let session_id = pending.session_id;
+                tracing::warn!(%session_id, %error, "could not store a closed tab's compaction");
+                if let Some(error) = metadata_error {
+                    tracing::warn!(
+                        %session_id,
+                        %error,
+                        "could not save a closed tab's compaction usage"
+                    );
+                }
             }
         }
+    }
+
+    /// Saves the tokens a compaction spent when its summary was not stored,
+    /// so the session still counts them; the first failure, if any.
+    fn save_unstored_compaction(
+        &mut self,
+        session_id: Uuid,
+        usage: u64,
+        telemetry: Option<koteli_shared::context::LlmCallTelemetry>,
+    ) -> Option<std::io::Error> {
+        let store = &mut self.session.store;
+        let usage = store.update_token_usage(session_id, usage).err();
+        let telemetry = store.update_telemetry(session_id, telemetry).err();
+        usage.or(telemetry)
     }
 }
 
@@ -527,6 +548,180 @@ mod tests {
         let reopened = SessionStore::new(&root).load_messages(session_id);
         assert_eq!(reopened[0].message.content, "daemon summary");
         assert_eq!(reopened.len(), 5);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A log that cannot be counted stops `/compact` before it starts:
+    /// counted as empty, the compaction would be anchored at message 0.
+    #[tokio::test]
+    async fn an_unreadable_log_stops_compaction_instead_of_counting_zero() {
+        let root = std::env::temp_dir().join(format!("koteli-compact-{}", Uuid::now_v7()));
+        let mut app = app_with_three_turns(&root);
+        let session_id = app.session.store.current_id.unwrap();
+        let log = app
+            .session
+            .store
+            .sessions_dir()
+            .join(session_id.to_string())
+            .join("messages.jsonl");
+        let mut contents = b"not json\n".to_vec();
+        contents.extend(std::fs::read(&log).unwrap());
+        std::fs::write(&log, &contents).unwrap();
+
+        assert!(app.session.store.raw_message_count(session_id).is_err());
+        app.compact_chat_session();
+
+        assert!(
+            app.chat.pending_compactions.is_empty(),
+            "no compaction started"
+        );
+        let chat = app.chat_model().unwrap();
+        assert!(
+            chat.notifications
+                .iter()
+                .any(|notice| notice.text.contains("reading the session failed")),
+            "{:?}",
+            chat.notifications
+                .iter()
+                .map(|notice| &notice.text)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            std::fs::read(&log).unwrap(),
+            contents,
+            "the log is untouched"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A compaction whose summary returned for a session that spent 40
+    /// tokens before it and 2 on it.
+    fn returned(
+        session_id: Uuid,
+        removed: Vec<ChatMessage>,
+    ) -> (PendingCompaction, CompactorOutput) {
+        let (_, rx) = tokio::sync::oneshot::channel();
+        let pending = PendingCompaction {
+            session_id,
+            raw_message_count: 0,
+            removed,
+            kept: Vec::new(),
+            agent: "Ask".into(),
+            model: "test".into(),
+            queued_turn: None,
+            before_tokens: 0,
+            base_usage: 40,
+            base_telemetry: None,
+            rx,
+            _task: OwnedTask::new(tokio::spawn(async {})),
+        };
+        let result = CompactorOutput {
+            summary: Some("summary".into()),
+            error: None,
+            telemetry: None,
+            token_usage: 2,
+            method: "llm".into(),
+            daemon_split: None,
+        };
+        (pending, result)
+    }
+
+    /// A summary that cannot be stored still counts its tokens, and when
+    /// that save fails too the user is told, as when no summary returns.
+    #[tokio::test]
+    async fn an_unstored_compaction_saves_its_usage_or_says_it_could_not() {
+        let root = std::env::temp_dir().join(format!("koteli-compact-{}", Uuid::now_v7()));
+        let mut app = app_with_three_turns(&root);
+        let session_id = app.session.store.current_id.unwrap();
+        let tab_id = app.chat.workspace.as_ref().unwrap().focused_tab_id();
+        let notices = |app: &App| -> Vec<String> {
+            let chat = app.chat_model().unwrap();
+            chat.notifications
+                .iter()
+                .map(|notice| notice.text.clone())
+                .collect()
+        };
+
+        // An empty cut is refused, but its tokens are still saved.
+        app.chat_model_mut().unwrap().notifications.clear();
+        let (pending, result) = returned(session_id, Vec::new());
+        app.finish_chat_compaction(tab_id, pending, result);
+        let reopened = SessionStore::new(&root);
+        let stored = reopened
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id);
+        assert_eq!(stored.unwrap().token_usage, 42);
+        let shown = notices(&app);
+        assert_eq!(
+            shown,
+            ["Compaction persistence failed: cannot archive an empty compaction"]
+        );
+
+        // A session gone from the store keeps neither.
+        app.chat_model_mut().unwrap().notifications.clear();
+        let (pending, result) = returned(Uuid::now_v7(), vec![ChatMessage::user("gone")]);
+        app.finish_chat_compaction(tab_id, pending, result);
+        let shown = notices(&app);
+        assert_eq!(
+            shown,
+            [
+                "Compaction persistence failed: session not found",
+                "Saving the session failed: session not found",
+            ]
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// What this thread logs while the guards `capture_logs` returns live.
+    #[derive(Clone, Default)]
+    struct Logged(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Logged {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn capture_logs() -> (Logged, tracing::subscriber::DefaultGuard, tracing::Dispatch) {
+        let logged = Logged::default();
+        let writer = logged.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .finish();
+        let guard = tracing::subscriber::set_default(subscriber);
+        // WHY a second dispatcher: with one registered, a line's interest is
+        // decided by the first thread to reach it, which may log nowhere and
+        // cache "never" for the process (T-192).
+        let peer = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        (logged, guard, peer)
+    }
+
+    /// With its tab closed no one can be told, so both failures are logged.
+    #[tokio::test]
+    async fn a_closed_tabs_unstored_compaction_is_logged() {
+        let root = std::env::temp_dir().join(format!("koteli-compact-{}", Uuid::now_v7()));
+        let mut app = app_with_three_turns(&root);
+        let (logged, _guard, _peer) = capture_logs();
+
+        let (pending, result) = returned(Uuid::now_v7(), vec![ChatMessage::user("gone")]);
+        app.finish_chat_compaction(ChatTabId::MAX, pending, result);
+
+        let logs = String::from_utf8_lossy(&logged.0.lock().unwrap()).into_owned();
+        assert!(
+            logs.contains("could not store a closed tab's compaction"),
+            "{logs}"
+        );
+        assert!(
+            logs.contains("could not save a closed tab's compaction usage"),
+            "{logs}"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 }

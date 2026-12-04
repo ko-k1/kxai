@@ -1559,6 +1559,10 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **The release TUI is built for speed rather than size**: the `koteli` crate now compiles at
+  `opt-level = 3` while its dependencies stay at `"z"`. A tool-heavy session draws its first frame
+  in 12 ms instead of 32 ms and a long transcript resizes in 2.3 ms instead of 6.7 ms; the binary
+  grows from 7.3 MB to 12.4 MB (Linux x86-64).
 - **The TUI scroll bar's thumb moves in half-row steps**: where it starts or ends halfway through
   a row it is drawn with a half block, so it moves twice as finely while you scroll or output
   streams. A drag still keeps the grabbed spot under the pointer.
@@ -2137,6 +2141,39 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **The TUI session picker and status bar measure wide text in cells**: a CJK session title was
+  padded by character count, pushing its row's message count out of line with the others; the
+  search and rename cursor sat inside the text typed before it; and a working directory with wide
+  characters in its path was kept whole where it did not fit, so the status bar cut off the branch
+  instead of shortening the path to the directory's name.
+- **A cut command in the TUI approval dialog still says it was cut when it holds wide characters**:
+  the dialog clipped lines by character count, so a CJK command kept twice the room and the `...`
+  that marks a cut landed past the pane's edge, out of view. Lines are now clipped by terminal cells.
+  Likewise a cut task description in the task list no longer splits an emoji or loses its `…`
+  past the column (`⚠️` filled two cells but was counted as one), and titles, tabs, and sidebar rows
+  no longer charge a cell for a control character the terminal never draws.
+- **Side-by-side diffs with wide characters stay inside the TUI pane**: a changed line holding CJK
+  text or emoji was cut by character count, not by the cells it fills, so the row ran past the pane
+  and pushed the right column out of line. Cells are now cut and padded by display width.
+- **The TUI says when a failed compaction's token count is not saved either**: when a summary could
+  not be stored, the tokens it spent were saved with the result thrown away, so a failed save went
+  unnoticed. It is now shown beside the compaction error, or logged when the tab was closed.
+- **TUI `/compact` stops when the session log cannot be read**: a failed read of the log counted it
+  as empty, and the compaction (or `/undo`, or turn recovery) went on anchored at message 0, which
+  a log readable again by the time the summary returned would have stored. It now stops with a
+  warning.
+- **TUI prompts keep their dates after `/undo` and compaction**: redrawing a transcript (after
+  `/undo`, a compaction, or picking up a turn that ran in the daemon) stamped every prompt with the
+  current time, so the first date divider read today and the rest went blank. Each prompt now keeps
+  the time it was sent.
+- **One damaged session log no longer hides every TUI session**: a crash mid-save leaves a torn
+  final line, which loading skips, but the startup check of each log failed on it and the TUI started
+  with no sessions listed. Startup now skips a torn line as loading does (backing it up if the log is
+  rewritten), and a log it cannot read is left for that session to report when opened.
+- **Ctrl+R no longer crashes the TUI after its history is reset**: deleting a session from another
+  pane cleared this pane's sent messages under its open history search, and the next Ctrl+R read
+  the old match past the end and panicked. A reset now closes the search, and a match no longer in
+  the history shows the draft.
 - **Dragging the TUI scroll bar follows the pointer**: a press on the thumb no longer jumps it, and
   the row of the thumb you grab stays under the pointer as you drag, instead of drifting as the thumb
   moved slower than the pointer. A press on the track above or below the thumb centres it there.

@@ -58,6 +58,10 @@ struct LegacyStoredMessage {
 }
 
 impl SessionStore {
+    /// [`Self::append_chat_messages`] for one message.
+    // WHY allowed unused: the TUI saves whole batches; tests and the session
+    // benchmarks append one message at a time.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn append_chat_message(
         &mut self,
         session_id: Uuid,
@@ -66,69 +70,91 @@ impl SessionStore {
         model: &str,
         token_usage: u64,
     ) -> io::Result<()> {
-        let title_candidate = if message.is_direct_user_request() {
-            Some(normalize_session_title(&message.content))
-        } else {
-            None
+        let (_, error) =
+            self.append_chat_messages(session_id, [message], agent, model, token_usage);
+        error.map_or(Ok(()), Err)
+    }
+
+    /// Appends `messages` in order and records them in the index, returning
+    /// how many reached the log and the error that stopped the rest.
+    ///
+    /// WHY one synced append per message: a failure then leaves exactly the
+    /// counted messages on disk, so a caller re-sends only the rest. The log
+    /// is read once to count its lines (a crash mid-append leaves at most a
+    /// torn final line, which `repair_torn_tail` handles), and the index is
+    /// written once for the batch, not once per message.
+    pub fn append_chat_messages(
+        &mut self,
+        session_id: Uuid,
+        messages: impl IntoIterator<Item = ChatMessage>,
+        agent: &str,
+        model: &str,
+        token_usage: u64,
+    ) -> (usize, Option<io::Error>) {
+        let mut messages = messages.into_iter().peekable();
+        if messages.peek().is_none() {
+            return (0, None);
+        }
+        let index = match self.session_index(session_id) {
+            Ok(index) => index,
+            Err(error) => return (0, Some(error)),
         };
-        let stored = StoredMessage {
-            timestamp: Self::now_ts(),
-            message,
-            agent: agent.to_string(),
-            model: model.to_string(),
-            token_usage,
+        let existing_count = match self.repair_torn_tail(session_id) {
+            Ok(existing) => existing
+                .split(|byte| *byte == b'\n')
+                .filter(|line| !line.trim_ascii().is_empty())
+                .count(),
+            Err(error) => return (0, Some(error)),
         };
-        let index = self.session_index(session_id)?;
+        let path = self.get_messages_path(session_id);
+        let untitled = self.sessions[index].title.is_empty();
+        let mut title = None;
+        let mut written = 0;
+        let mut failure = None;
+        for message in messages {
+            let candidate = (untitled && title.is_none() && message.is_direct_user_request())
+                .then(|| normalize_session_title(&message.content))
+                .filter(|candidate| !candidate.is_empty());
+            let stored = StoredMessage {
+                timestamp: Self::now_ts(),
+                message,
+                agent: agent.to_string(),
+                model: model.to_string(),
+                token_usage,
+            };
+            let appended = Self::serialize_stored_message(&stored).and_then(|mut line| {
+                line.push(b'\n');
+                append_synced(&path, &line)
+            });
+            if let Err(error) = appended {
+                failure = Some(error);
+                break;
+            }
+            written += 1;
+            title = title.or(candidate);
+        }
+        if written == 0 {
+            return (0, failure);
+        }
+
         let mut sessions = self.sessions.clone();
         let session = &mut sessions[index];
-        session.message_count = session.message_count.saturating_add(1);
+        session.message_count = existing_count + written;
         session.agent = agent.to_string();
         session.model = model.to_string();
         session.updated_at = Utc::now();
-        if session.title.is_empty()
-            && let Some(title) = title_candidate
-            && !title.is_empty()
-        {
+        if let Some(title) = title {
             session.title = title;
         }
-
-        session.message_count = self.append_message_lines(session_id, &[stored])?;
         let previous = std::mem::replace(&mut self.sessions, sessions);
-        // WHY: the message log is the source of truth and the line is already
-        // durable. Failing here would make the caller re-send the message and
-        // duplicate it; the in-memory index keeps the update, and the next
-        // index write (or an append's recount) heals the file on disk.
+        // WHY: the message log is the source of truth and the lines are
+        // already durable. Failing here would make the caller re-send them
+        // and duplicate them; the in-memory index keeps the update, and the
+        // next index write (or an append's recount) heals the file on disk.
         if let Err(error) = self.save_index_change(&previous) {
             tracing::warn!(%session_id, %error, "message appended but session index write failed");
         }
-        Ok(())
-    }
-
-    /// Append `messages` to the session's log in one synced write and return
-    /// the log's message count afterwards.
-    ///
-    /// WHY: appending replaces the read-validate-rewrite transaction that made
-    /// every message cost a whole-file rewrite. Only the cheap line count reads
-    /// the existing file; a crash mid-append leaves at most a torn final line,
-    /// which `repair_torn_tail` handles on the next write.
-    fn append_message_lines(
-        &self,
-        session_id: Uuid,
-        messages: &[StoredMessage],
-    ) -> io::Result<usize> {
-        let path = self.get_messages_path(session_id);
-        let existing = self.repair_torn_tail(session_id)?;
-        let existing_count = existing
-            .split(|byte| *byte == b'\n')
-            .filter(|line| !line.trim_ascii().is_empty())
-            .count();
-        let mut contents = Vec::new();
-        for stored in messages {
-            contents.extend(Self::serialize_stored_message(stored)?);
-            contents.push(b'\n');
-        }
-        append_synced(&path, &contents)?;
-        Ok(existing_count + messages.len())
+        (written, failure)
     }
 
     /// Read the session's log and make it end on a line boundary.
@@ -242,25 +268,27 @@ impl SessionStore {
             .collect()
     }
 
-    fn parse_stored_message(line: &str) -> io::Result<StoredMessage> {
+    pub(super) fn parse_stored_message(line: &str) -> io::Result<StoredMessage> {
+        Self::parse_stored_line(line).map(|(stored, _)| stored)
+    }
+
+    /// A stored-message line, and whether it is in the versioned format.
+    fn parse_stored_line(line: &str) -> io::Result<(StoredMessage, bool)> {
+        // WHY typed first: every line written since the versioned format is
+        // one document, and parsing it straight into its type skips building
+        // a `Value` per line. A line it refuses takes the old path unchanged,
+        // so every shape parses as it always did.
+        if let Ok(document) = serde_json::from_str::<StoredMessageDocument>(line) {
+            return Self::current_version(document).map(|stored| (stored, true));
+        }
         let value: serde_json::Value = serde_json::from_str(line).map_err(io::Error::other)?;
         if value.get("version").is_some() {
-            let document: StoredMessageDocument =
-                serde_json::from_value(value).map_err(io::Error::other)?;
-            if document.version != STORED_MESSAGE_FORMAT_VERSION {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!(
-                        "unsupported stored-message format version {}",
-                        document.version
-                    ),
-                ));
-            }
-            return Ok(document.stored);
+            let document = serde_json::from_value(value).map_err(io::Error::other)?;
+            return Self::current_version(document).map(|stored| (stored, true));
         }
 
         if let Ok(stored) = serde_json::from_value::<StoredMessage>(value.clone()) {
-            return Ok(stored);
+            return Ok((stored, false));
         }
 
         let legacy: LegacyStoredMessage =
@@ -276,7 +304,7 @@ impl SessionStore {
                 ));
             }
         };
-        Ok(StoredMessage {
+        let stored = StoredMessage {
             timestamp: legacy.timestamp.unwrap_or_else(Self::now_ts),
             message: ChatMessage {
                 role,
@@ -294,7 +322,21 @@ impl SessionStore {
             agent: legacy.agent.unwrap_or_default(),
             model: legacy.model.unwrap_or_default(),
             token_usage: legacy.token_usage.unwrap_or(0),
-        })
+        };
+        Ok((stored, false))
+    }
+
+    fn current_version(document: StoredMessageDocument) -> io::Result<StoredMessage> {
+        if document.version != STORED_MESSAGE_FORMAT_VERSION {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "unsupported stored-message format version {}",
+                    document.version
+                ),
+            ));
+        }
+        Ok(document.stored)
     }
 
     fn serialize_stored_message(stored: &StoredMessage) -> io::Result<Vec<u8>> {
@@ -333,14 +375,12 @@ impl SessionStore {
         Ok(contents)
     }
 
-    pub fn raw_message_count(&self, session_id: Uuid) -> usize {
-        match self.load_all_messages_result(session_id) {
-            Ok(messages) => messages.len(),
-            Err(error) => {
-                tracing::warn!(%session_id, %error, "failed to count raw session messages");
-                0
-            }
-        }
+    /// Messages in the session's whole log, compacted ones included.
+    ///
+    /// WHY a `Result`: the count anchors a compaction or `/undo`, so an
+    /// unreadable log must stop it rather than anchor it at message 0.
+    pub fn raw_message_count(&self, session_id: Uuid) -> io::Result<usize> {
+        Ok(self.load_all_messages_result(session_id)?.len())
     }
 
     /// Drop the active history from `keep` on (`/undo`). As turn recovery
@@ -370,7 +410,7 @@ impl SessionStore {
             .find(|session| session.id == session_id)
             .map(|session| session.compact_head)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "session not found"))?;
-        let raw_message_count = self.raw_message_count(session_id);
+        let raw_message_count = self.raw_message_count(session_id)?;
         self.persist_compaction(CompactionWrite {
             session_id,
             raw_message_count,
@@ -391,29 +431,53 @@ impl SessionStore {
         self.remap_footers_for_undo(session_id, prev_head, raw_message_count, keep)
     }
 
+    /// Recovers a legacy orphaned turn from the log, read afresh.
+    ///
+    /// Test-only: opening a session scans the messages it already read
+    /// ([`Self::recover_orphaned_turn_in`] from `open_log`).
+    #[cfg(test)]
     pub fn recover_legacy_orphaned_turn(
         &mut self,
         session_id: Uuid,
     ) -> io::Result<Option<Vec<ChatMessage>>> {
         let stored = self.load_messages_result(session_id)?;
+        self.recover_orphaned_turn_in(session_id, &stored)
+    }
+
+    /// [`Self::recover_legacy_orphaned_turn`] over `stored`, the session's
+    /// messages after its compaction head as just read.
+    pub(super) fn recover_orphaned_turn_in(
+        &mut self,
+        session_id: Uuid,
+        stored: &[StoredMessage],
+    ) -> io::Result<Option<Vec<ChatMessage>>> {
+        let turn_start = stored
+            .iter()
+            .rposition(|stored| {
+                stored.message.role == ChatRole::Assistant && stored.message.tool_calls.is_empty()
+            })
+            .map_or(0, |index| index + 1);
+        let tail = &stored[turn_start..];
+        if tail.is_empty()
+            || tail
+                .iter()
+                .any(|stored| stored.message.role != ChatRole::User)
+        {
+            return Ok(None);
+        }
+        let Some(latest_start) = tail
+            .iter()
+            .rposition(|stored| stored.message.is_direct_user_request())
+        else {
+            return Ok(None);
+        };
+        // WHY cloned only here: the scan above runs on every open, and a
+        // turn to recover is rare.
         let messages = stored
             .iter()
             .map(|stored| stored.message.clone())
             .collect::<Vec<_>>();
-        let turn_start = messages
-            .iter()
-            .rposition(|message| {
-                message.role == ChatRole::Assistant && message.tool_calls.is_empty()
-            })
-            .map_or(0, |index| index + 1);
-        let tail = &messages[turn_start..];
-        if tail.is_empty() || tail.iter().any(|message| message.role != ChatRole::User) {
-            return Ok(None);
-        }
-        let Some(latest_start) = tail.iter().rposition(ChatMessage::is_direct_user_request) else {
-            return Ok(None);
-        };
-        let prepared = tail[latest_start..].to_vec();
+        let prepared = messages[turn_start + latest_start..].to_vec();
         let valid = messages[..turn_start].to_vec();
         let info = self
             .sessions
@@ -422,7 +486,7 @@ impl SessionStore {
             .cloned()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "session not found"))?;
         let prev_head = info.compact_head;
-        let raw_message_count = self.raw_message_count(session_id);
+        let raw_message_count = self.raw_message_count(session_id)?;
         self.persist_compaction(CompactionWrite {
             session_id,
             raw_message_count,
@@ -547,17 +611,25 @@ impl SessionStore {
 
     pub(super) fn migrate_legacy_message_file(&self, session_id: Uuid) -> io::Result<()> {
         let path = self.get_messages_path(session_id);
-        let raw = match std::fs::read_to_string(&path) {
-            Ok(raw) => raw,
+        let mut bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error),
         };
+        // WHY: a crash mid-append leaves a torn final line, which loading
+        // skips and the next write backs up; checking it here failed startup.
+        let torn = Self::torn_tail_start(&bytes);
+        if let Some(tail_start) = torn {
+            bytes.truncate(tail_start);
+        }
+        let raw = String::from_utf8(bytes)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         let mut needs_migration = false;
         for (index, line) in raw.lines().enumerate() {
             if line.trim().is_empty() {
                 continue;
             }
-            let value: serde_json::Value = serde_json::from_str(line).map_err(|error| {
+            let (_, versioned) = Self::parse_stored_line(line).map_err(|error| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!(
@@ -567,11 +639,15 @@ impl SessionStore {
                     ),
                 )
             })?;
-            needs_migration |= value.get("version").is_none();
-            Self::parse_stored_message(line)?;
+            needs_migration |= !versioned;
         }
         if !needs_migration {
             return Ok(());
+        }
+        // The rewrite below keeps whole messages only, so the torn bytes are
+        // backed up first, as an append would.
+        if torn.is_some() {
+            self.repair_torn_tail(session_id)?;
         }
 
         let messages = self.load_all_messages_result(session_id)?;

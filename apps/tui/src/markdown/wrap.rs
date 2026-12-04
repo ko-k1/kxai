@@ -21,6 +21,42 @@ pub(crate) fn str_display_width(s: &str) -> usize {
     s.graphemes(true).map(grapheme_width).sum()
 }
 
+/// `text` cut to at most `max_width` terminal cells, ending in `…` when it
+/// does not fit; measured like [`str_display_width`], so wide and combined
+/// characters never overshoot the budget.
+pub(crate) fn ellipsize(text: &str, max_width: usize) -> String {
+    const ELLIPSIS: &str = "…";
+    if str_display_width(text) <= max_width {
+        return text.to_string();
+    }
+    let budget = max_width.saturating_sub(grapheme_width(ELLIPSIS));
+    if max_width == 0 {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut used = 0;
+    for grapheme in text.graphemes(true) {
+        let width = grapheme_width(grapheme);
+        if used + width > budget {
+            break;
+        }
+        out.push_str(grapheme);
+        used += width;
+    }
+    out.push_str(ELLIPSIS);
+    out
+}
+
+/// `text` followed by spaces up to `max_width` terminal cells; text already
+/// that wide comes back as it is. `format!("{text:<width$}")` pads by
+/// `char`s, so a wide character there takes two cells and pushes the next
+/// column out of line.
+pub(crate) fn pad_to_width(mut text: String, max_width: usize) -> String {
+    let pad = max_width.saturating_sub(str_display_width(&text));
+    text.extend(std::iter::repeat_n(' ', pad));
+    text
+}
+
 /// Whether a line may break between `before` and `after` without a space.
 ///
 /// WHY: CJK text has no spaces, so a space-only wrapper falls back to the
@@ -55,5 +91,34 @@ mod tests {
             assert_eq!(grapheme_width(grapheme), cells, "{grapheme:?}");
         }
         assert_eq!(str_display_width("a👍🏽b"), 4);
+    }
+
+    #[test]
+    fn ellipsize_cuts_by_cells_and_keeps_what_fits() {
+        assert_eq!(ellipsize("short", 5), "short");
+        assert_eq!(ellipsize("longer", 5), "long…");
+        // A wide cell that would cross the budget is left out whole.
+        assert_eq!(ellipsize("漢字漢字", 6), "漢字…");
+        assert_eq!(ellipsize("漢字漢字", 5), "漢字…");
+        assert_eq!(ellipsize("漢字漢字", 4), "漢…");
+        assert_eq!(ellipsize("👨‍👩‍👧👨‍👩‍👧", 3), "👨‍👩‍👧…");
+        assert_eq!(ellipsize("ab", 1), "…");
+        assert_eq!(ellipsize("ab", 0), "");
+        for (text, width) in [("漢字漢字", 5), ("a👍🏽b👍🏽c", 4), ("🇯🇵🇯🇵🇯🇵", 5)]
+        {
+            assert!(
+                str_display_width(&ellipsize(text, width)) <= width,
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn pad_to_width_counts_cells_and_never_cuts() {
+        assert_eq!(pad_to_width("ab".into(), 4), "ab  ");
+        // A wide character fills two of the cells: `{:<6}` would add four.
+        assert_eq!(pad_to_width("設定".into(), 6), "設定  ");
+        assert_eq!(pad_to_width("too wide".into(), 3), "too wide");
+        assert_eq!(pad_to_width(String::new(), 0), "");
     }
 }

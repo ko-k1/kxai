@@ -24,7 +24,6 @@ use ratatui::{
 
 use std::time::Duration;
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
 use crate::app::{
     App, ChatPaneRenderState, DetailToggleHitArea, HitArea, ScrollbarThumb, SessionCatalogView,
@@ -216,8 +215,8 @@ fn render_separator(text: &str, avail: usize) -> Line<'static> {
     if text.is_empty() {
         return Line::from(Span::styled("─".repeat(avail), separator_style)).style(background);
     }
-    let label = truncate_to_width(text, avail.saturating_sub(1));
-    let dashes = avail.saturating_sub(display_width(&label) + 1);
+    let label = markdown::ellipsize(text, avail.saturating_sub(1));
+    let dashes = avail.saturating_sub(markdown::str_display_width(&label) + 1);
     Line::from(vec![
         Span::styled("─".repeat(dashes), separator_style),
         Span::styled(" ", background),
@@ -264,11 +263,7 @@ fn new_session_input_height(input: &str, input_width: u16, max_height: u16) -> u
 }
 
 pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
-    let sessions = SessionCatalogView::with_daemon(
-        &app.picker_sessions(),
-        &app.picker_awaiting(),
-        app.session.store.current_id,
-    );
+    let sessions = app.session_catalog();
     let Some(workspace) = app.chat.workspace.as_mut() else {
         app.render.chat_workspace.clear();
         return;
@@ -424,36 +419,6 @@ fn terminal_separator_text(state: TerminalState, focused: bool) -> (&'static str
         (_, true) => ("Terminal", "Ctrl+X hide · Ctrl+K chat"),
         (_, false) => ("Terminal", "Ctrl+J focus"),
     }
-}
-
-fn display_width(text: &str) -> usize {
-    UnicodeWidthStr::width(text)
-}
-
-/// Truncates `text` to `max_width` display columns, appending an ellipsis when
-/// it does not fit. Grapheme-aware, so wide and combining characters never
-/// overshoot the budget.
-pub(super) fn truncate_to_width(text: &str, max_width: usize) -> String {
-    if display_width(text) <= max_width {
-        return text.to_string();
-    }
-    if max_width == 0 {
-        return String::new();
-    }
-
-    let content_width = max_width.saturating_sub(display_width("…"));
-    let mut out = String::new();
-    let mut used = 0usize;
-    for grapheme in text.graphemes(true) {
-        let width = display_width(grapheme);
-        if used.saturating_add(width) > content_width {
-            break;
-        }
-        out.push_str(grapheme);
-        used = used.saturating_add(width);
-    }
-    out.push('…');
-    out
 }
 
 /// Syntect time one chat pane may spend per frame before code shows plain.
