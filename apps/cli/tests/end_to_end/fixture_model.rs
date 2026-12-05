@@ -7,7 +7,11 @@
 //!
 //! - the policy gateway (its system prompt asks which files "must change
 //!   together") gets one JSON answer grouping nothing;
-//! - any request that already carries a tool result answers `done`;
+//! - a request carrying a `run_checks` result answers [`CHECKED_PREFIX`]
+//!   followed by that result's `Result:` line; any other request that
+//!   already carries a tool result answers `done`;
+//! - a chat turn offered `run_checks` whose message starts `verify` calls
+//!   it with no arguments;
 //! - a chat turn offered `run_coding_task` delegates the paths after
 //!   `TARGETS:` in the user's message, and otherwise answers
 //!   [`ANSWER_PREFIX`] followed by that message; a message starting
@@ -29,6 +33,10 @@ pub const FIXTURE_MODELS: [&str; 2] = ["stub", "stub-large"];
 
 /// What a chat turn without `TARGETS:` answers, before the user's message.
 pub const ANSWER_PREFIX: &str = "fixture answer to: ";
+
+/// What a chat turn answers after `run_checks`, before the check's
+/// `Result:` line.
+pub const CHECKED_PREFIX: &str = "fixture checked: ";
 
 /// What a chat turn's `WRITE: <path>` puts in the path: `src/util.rs`'s
 /// helper unchanged, so the project's test still passes, and a marker line.
@@ -268,8 +276,37 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
         });
         return (text(answer.to_string()), "gateway".into());
     }
+    let checked = messages
+        .iter()
+        .filter(|m| role(m, "tool"))
+        .map(|m| unwrapped(&text_of(m)))
+        .find(|body| body.starts_with("Checks of the project"));
+    if let Some(body) = checked {
+        let result = body
+            .lines()
+            .find(|line| line.starts_with("Result:"))
+            .unwrap_or("no Result line");
+        let answer = format!("{CHECKED_PREFIX}{result}");
+        let line = format!("chat answers {answer:?}");
+        return (text(answer), line);
+    }
     if messages.iter().any(|m| role(m, "tool")) {
         return (text("done".into()), "tool result".into());
+    }
+    let asked = messages
+        .iter()
+        .rev()
+        .find(|m| role(m, "user"))
+        .map(text_of)
+        .unwrap_or_default();
+    if tools.contains(&"run_checks") && asked.trim().to_lowercase().starts_with("verify") {
+        return (
+            Answer {
+                content: String::new(),
+                calls: vec![("run_checks", json!({}))],
+            },
+            "chat runs checks".into(),
+        );
     }
     if tools.contains(&"run_coding_task") {
         let prompt = messages

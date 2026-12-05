@@ -7,6 +7,7 @@ mod instructions;
 mod notices;
 mod prompt;
 mod routed;
+mod run_checks;
 mod scopes;
 mod session;
 mod session_api;
@@ -165,8 +166,10 @@ fn auto_turn_permissions() -> ToolPermissions {
 /// The prompt an auto turn runs with when no profile supplies one.
 const AUTO_PROMPT: &str = "You are koteli, a coding assistant in auto mode. Answer questions \
 by reading the project. You cannot edit files or run commands yourself: hand every change to \
-files to run_coding_task, which plans, checks, and reviews it. From the conversation, decide \
-which earlier messages belong to the new request, and give run_coding_task only what it needs.";
+files to run_coding_task, which plans, checks, and reviews it. To check, build, or test the \
+project without changing it, call run_checks and answer with what it found. From the \
+conversation, decide which earlier messages belong to the new request, and give \
+run_coding_task only what it needs.";
 
 fn turn_permissions(profile_grant: Option<ToolPermissions>) -> ToolPermissions {
     profile_grant.unwrap_or(ToolPermissions {
@@ -280,6 +283,9 @@ pub struct ChatService {
     pending_confirmations: agent::PendingConfirmations,
     /// Where turns delegate coding work, when this daemon can take it.
     coding_tasks: Option<CodingTaskPipeline>,
+    /// What runs the project's own checks for `run_checks` (I-085 S3);
+    /// `None` where no task repository is on disk.
+    project_checks: Option<Arc<dyn koteli_core::validation::ProjectCheck>>,
     /// The project's code graph, shared by every turn's code-graph tools.
     code_graph: CodeGraphService,
     /// What takes each committed turn back, for `chat_agent.undo`.
@@ -387,6 +393,7 @@ impl ChatService {
             default_agent: koteli_protocol::AUTO_AGENT.to_owned(),
             router_world: None,
             turn_context: None,
+            project_checks: None,
             task_ledger: None,
             models: None,
             default_model: None,
@@ -486,6 +493,16 @@ impl ChatService {
             None => Default::default(),
         };
         crate::ledger::ledger(&tasks, &changes, id)
+    }
+
+    /// Offer `run_checks` wherever `run_coding_task` is offered, running
+    /// the project's checks through `checks` (I-085 S3).
+    pub fn with_project_checks(
+        mut self,
+        checks: Arc<dyn koteli_core::validation::ProjectCheck>,
+    ) -> Self {
+        self.project_checks = Some(checks);
+        self
     }
 
     /// Give each turn the compiled history of the files its message names
@@ -1163,6 +1180,22 @@ impl ChatService {
                 session: params.conversation_id.clone(),
             })
         });
+        // WHY with the delegation tool's authority: a check runs the
+        // project's build scripts and tests, as a delegated change's
+        // validation does (I-085 D2).
+        let checks_tool = match (&self.project_checks, &self.workspace.task_repository_root) {
+            (Some(checker), Some(repository)) => run_checks::turn_tool(
+                checker,
+                permissions,
+                repository,
+                &root,
+                workspace.overlay().clone(),
+            ),
+            _ => None,
+        };
+        let workspace = checks_tool
+            .into_iter()
+            .fold(workspace, TurnWorkspace::with_tool);
         // WHY: generated before the tools are sealed, so the turn's undo
         // record carries the id the client will name it by.
         let session_id = Uuid::now_v7().to_string();

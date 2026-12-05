@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,8 +10,8 @@ use koteli_core::criteria::{self, Checkable, Outcome, PublicItems};
 use koteli_core::message::WaitClock;
 use koteli_core::repository::{content_hash, is_reserved_repository_path, validate_workspace_path};
 pub use koteli_core::validation::{
-    ChangeCheck, CheckRun, ValidationPipeline, ValidationReport, ValidationResult,
-    ValidationStatus, WorkspaceView,
+    ChangeCheck, CheckRun, ProjectCheck, ProjectCheckRun, ProjectChecks, ValidationPipeline,
+    ValidationReport, ValidationResult, ValidationStatus, WorkspaceView,
 };
 use koteli_shared::error::SystemError;
 use koteli_shared::event::ChangeType;
@@ -636,13 +636,14 @@ impl CommandValidationPipeline {
         args: &[&str],
         hard: bool,
     ) -> ValidationResult {
-        self.run_check_capturing(site, name, program, args, hard)
+        self.run_check_capturing(site, name, program, args, hard, REPORT_LINES)
             .await
             .0
     }
 
-    /// [`Self::run_check`], with what a run that finished and failed
-    /// printed ([`Self::run_command_capturing`]).
+    /// [`Self::run_check`], reporting up to `max_lines` of a failure, with
+    /// what a run that finished and failed printed
+    /// ([`Self::run_command_capturing`]).
     async fn run_check_capturing(
         &self,
         site: &BuildSite<'_>,
@@ -650,17 +651,18 @@ impl CommandValidationPipeline {
         program: &str,
         args: &[&str],
         hard: bool,
+        max_lines: usize,
     ) -> (ValidationResult, Option<CapturedOutput>) {
         let mut runs = 1;
         let mut spent = 0;
         let (mut result, mut output) = self
-            .run_command_capturing(site, name, program, args, hard, REPORT_LINES)
+            .run_command_capturing(site, name, program, args, hard, max_lines)
             .await;
         while site.resumable && result.timed_out() && runs <= RESUMES_AFTER_TIMEOUT {
             spent += result.run.as_ref().map_or(0, |run| run.duration_ms);
             runs += 1;
             (result, output) = self
-                .run_command_capturing(site, name, program, args, hard, REPORT_LINES)
+                .run_command_capturing(site, name, program, args, hard, max_lines)
                 .await;
         }
         let Some(run) = result.run.clone().filter(|run| run.timed_out) else {
@@ -1206,7 +1208,7 @@ impl CommandValidationPipeline {
             Some(_) => {
                 mirror_into(base.root(), site.root).await?;
                 let outcome = self
-                    .run_check_capturing(site, name, "cargo", args, false)
+                    .run_check_capturing(site, name, "cargo", args, false, REPORT_LINES)
                     .await;
                 mirror_into(change_root, site.root).await?;
                 outcome
@@ -1220,7 +1222,7 @@ impl CommandValidationPipeline {
                     slot: None,
                     grant: self.grant_of(task),
                 };
-                self.run_check_capturing(&base_site, name, "cargo", args, false)
+                self.run_check_capturing(&base_site, name, "cargo", args, false, REPORT_LINES)
                     .await
             }
         };
@@ -1300,6 +1302,50 @@ impl CommandValidationPipeline {
         Ok((failed, failing))
     }
 
+    /// Where checks of the checkout at `materialized` build, with `grant`
+    /// for their commands: the warm slot, its checkout mirrored from
+    /// `materialized` and its lock returned for the caller to hold until it
+    /// is done, or `materialized` itself. Time waiting for the lock is
+    /// marked on `waits`.
+    async fn build_site<'a>(
+        &'a self,
+        materialized: &'a Path,
+        grant: Option<String>,
+        waits: &WaitClock,
+    ) -> Result<(BuildSite<'a>, Option<tokio::sync::MutexGuard<'a, bool>>), SystemError> {
+        let Some(slot) = &self.slot else {
+            let site = BuildSite {
+                root: materialized,
+                target: materialized.join("target"),
+                timeout: self.config.timeout,
+                resumable: false,
+                slot: None,
+                grant,
+            };
+            return Ok((site, None));
+        };
+        let guard = {
+            let _waiting = waits.waiting();
+            slot.built.lock().await
+        };
+        mirror_into(materialized, &slot.checkout).await?;
+        let timeout = if *guard {
+            self.config.timeout
+        } else {
+            self.config.cold_timeout
+        };
+        touch_last_used(&slot.checkout);
+        let site = BuildSite {
+            root: &slot.checkout,
+            target: slot.target.clone(),
+            timeout,
+            resumable: true,
+            slot: Some((&slot.root, &slot.cargo_home)),
+            grant,
+        };
+        Ok((site, Some(guard)))
+    }
+
     async fn materialize(
         &self,
         workspace: &WorkspaceView,
@@ -1335,39 +1381,9 @@ impl ValidationPipeline for CommandValidationPipeline {
 
         // INVARIANT: the slot's lock is held until the hashes are taken, so
         // no other validation changes the checkout these checks build.
-        let mut built = None;
-        let site = match &self.slot {
-            None => BuildSite {
-                root: materialized.root(),
-                target: materialized.root().join("target"),
-                timeout: self.config.timeout,
-                resumable: false,
-                slot: None,
-                grant: self.grant_of(task),
-            },
-            Some(slot) => {
-                let guard = {
-                    let _waiting = waits.waiting();
-                    slot.built.lock().await
-                };
-                mirror_into(materialized.root(), &slot.checkout).await?;
-                let timeout = if *guard {
-                    self.config.timeout
-                } else {
-                    self.config.cold_timeout
-                };
-                built = Some(guard);
-                touch_last_used(&slot.checkout);
-                BuildSite {
-                    root: &slot.checkout,
-                    target: slot.target.clone(),
-                    timeout,
-                    resumable: true,
-                    slot: Some((&slot.root, &slot.cargo_home)),
-                    grant: self.grant_of(task),
-                }
-            }
-        };
+        let (site, built) = self
+            .build_site(materialized.root(), self.grant_of(task), waits)
+            .await?;
 
         // WHY before any cargo check: the container has no network, so a
         // dependency it lacks fails every build for a reason that is not
@@ -1477,7 +1493,14 @@ impl ValidationPipeline for CommandValidationPipeline {
                 unfetched("Tests", false)
             } else if self.cargo_available {
                 let (result, output) = self
-                    .run_check_capturing(&site, "Tests", "cargo", &project.args(TESTS_ARGS), false)
+                    .run_check_capturing(
+                        &site,
+                        "Tests",
+                        "cargo",
+                        &project.args(TESTS_ARGS),
+                        false,
+                        REPORT_LINES,
+                    )
                     .await;
                 let (result, failing) = self
                     .tests_against_base(&site, &project, materialized.root(), task, result, output)
@@ -1520,6 +1543,195 @@ impl ValidationPipeline for CommandValidationPipeline {
             validated_hashes,
         })
     }
+}
+
+#[async_trait]
+impl ProjectCheck for CommandValidationPipeline {
+    /// WHY validation's own commands and slot: the answer is what a
+    /// delegated change's checks would meet, and each reuses the other's
+    /// build. WHY no baseline runs: with no change, the project without it
+    /// is the project itself.
+    async fn check_project(
+        &self,
+        staged: &WorkspaceView,
+        directory: Option<&str>,
+    ) -> Result<ProjectChecks, SystemError> {
+        let enabled: Vec<(&str, bool, &[&str])> = [
+            (self.config.run_typecheck, "TypeCheck", true, TYPECHECK_ARGS),
+            (self.config.run_lint, "Lint", false, LINT_ARGS),
+            (self.config.run_tests, "Tests", false, TESTS_ARGS),
+        ]
+        .into_iter()
+        .filter(|(enabled, ..)| *enabled)
+        .map(|(_, name, hard, args)| (name, hard, args))
+        .collect();
+        let unrun = |manifest: Option<String>, result: &dyn Fn(&str, bool) -> ValidationResult| {
+            ProjectChecks {
+                manifest,
+                checks: enabled
+                    .iter()
+                    .map(|(name, hard, _)| ProjectCheckRun {
+                        command: None,
+                        result: result(name, *hard),
+                    })
+                    .collect(),
+            }
+        };
+        let materialized = self.materialize(staged).await?;
+        let project = match project_to_check(materialized.root(), staged, directory) {
+            Ok(project) => project,
+            Err(reason) => {
+                return Ok(unrun(None, &|name, hard| {
+                    ValidationResult::skipped(name, hard, reason.clone())
+                }));
+            }
+        };
+        let manifest = Some(project.manifest().to_owned());
+        if !self.cargo_available {
+            return Ok(unrun(manifest, &|name, hard| {
+                self.unavailable_result(name, hard)
+            }));
+        }
+        // WHY no grant: a grant is a task's, and this runs for none.
+        let (site, built) = self
+            .build_site(materialized.root(), None, &WaitClock::default())
+            .await?;
+        if self.container.is_some()
+            && !enabled.is_empty()
+            && let Err(reason) = self.fetch_dependencies(&site, &project).await
+        {
+            return Ok(unrun(manifest, &|name, _| {
+                ValidationResult::failed(
+                    name,
+                    false,
+                    format!("dependencies could not be fetched: {reason}"),
+                )
+            }));
+        }
+        let mut checks = Vec::new();
+        for (name, hard, args) in &enabled {
+            let args = project.args(args);
+            let (mut result, _) = self
+                .run_check_capturing(&site, name, "cargo", &args, *hard, CHANGE_CHECK_LINES)
+                .await;
+            if let Some(run) = result.run.clone().filter(|run| run.timed_out) {
+                // WHY reworded: the limit's message speaks of a change.
+                result = ValidationResult::skipped(
+                    *name,
+                    *hard,
+                    "did not finish within its time limit, so it says nothing about the project",
+                )
+                .with_run(run);
+            }
+            checks.push(ProjectCheckRun {
+                command: Some(format!("cargo {}", args.join(" "))),
+                result,
+            });
+        }
+        if let Some(mut built) = built
+            && checks
+                .iter()
+                .any(|check| check.result.run.as_ref().is_some_and(|run| !run.timed_out))
+        {
+            *built = true;
+        }
+        Ok(ProjectChecks { manifest, checks })
+    }
+}
+
+/// The Cargo project a project check builds in the checkout at `root`, or
+/// why there is none: the root's, else the crate `directory` names, else
+/// the one `staged` changes are in.
+fn project_to_check(
+    root: &Path,
+    staged: &WorkspaceView,
+    directory: Option<&str>,
+) -> Result<CargoProject, String> {
+    if root.join("Cargo.toml").is_file() {
+        return Ok(CargoProject::Root);
+    }
+    if let Some(directory) = directory {
+        let directory = directory.trim_end_matches('/');
+        // WHY components: the name comes from a model; the checkout holds no
+        // links (materialization refuses them), so a plain relative path
+        // stays inside it.
+        let inside = !directory.is_empty()
+            && Path::new(directory)
+                .components()
+                .all(|component| matches!(component, Component::Normal(_)));
+        if !inside {
+            return Err(format!(
+                "`{directory}` is not a directory inside the project"
+            ));
+        }
+        let manifest = format!("{directory}/Cargo.toml");
+        if root.join(&manifest).is_file() {
+            return Ok(CargoProject::Nested(manifest));
+        }
+        return Err(format!(
+            "`{directory}` has no Cargo.toml; {}",
+            crates_hint(root)
+        ));
+    }
+    match CargoProject::of(root, staged.changes()) {
+        CargoProject::None(_) => Err(format!(
+            "the project root has no Cargo.toml; {}",
+            crates_hint(root)
+        )),
+        project => Ok(project),
+    }
+}
+
+/// Where the crates below `root` are, for a check that found none to build.
+fn crates_hint(root: &Path) -> String {
+    const LISTED: usize = 10;
+    let found = crates_below(root);
+    if found.is_empty() {
+        return "no directory up to two levels below it has one either: not a Rust project".into();
+    }
+    let mut listed = found
+        .iter()
+        .take(LISTED)
+        .map(|directory| format!("`{directory}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if found.len() > LISTED {
+        listed.push_str(&format!(" and {} more", found.len() - LISTED));
+    }
+    format!("crates below it: {listed}; check one by naming its directory")
+}
+
+/// The directories up to two levels below `root` that hold a `Cargo.toml`,
+/// sorted; a crate's own subdirectories are not searched.
+fn crates_below(root: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut level = vec![PathBuf::new()];
+    for _ in 0..2 {
+        let mut next = Vec::new();
+        for relative in level {
+            let Ok(entries) = fs::read_dir(root.join(&relative)) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.')
+                    || name == "target"
+                    || !entry.file_type().is_ok_and(|kind| kind.is_dir())
+                {
+                    continue;
+                }
+                let child = relative.join(&name);
+                if root.join(&child).join("Cargo.toml").is_file() {
+                    found.push(child.to_string_lossy().replace('\\', "/"));
+                } else {
+                    next.push(child);
+                }
+            }
+        }
+        level = next;
+    }
+    found.sort();
+    found
 }
 
 #[async_trait]
