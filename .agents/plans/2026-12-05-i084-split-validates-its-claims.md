@@ -140,3 +140,19 @@ A new Initiative (I-084) in `dev/now.md`. Nothing else on the ask-first list.
   renamed to `src/api.rs`. The linked
   `a_new_module_and_its_declaration_merge_together` seen failing under
   sabotage (two steps); core 418, application 668 tests pass.
+- 2026-12-05 — S3 done (`f851e737`): `a_new_rust_file_no_module_declares_fails_the_type_check`
+  seen failing first (`Passed`); the exempt cases pass. Gate:
+  `gate.py --exclude-gui` passed, 12 steps. With the GUI, step 5 fails in
+  `kotelid`'s `every_answer_keeps_its_code_and_message` (from #631, already
+  on `dev`): `gpui` turns on `serde_json/preserve_order` in a workspace
+  build, so one params object keeps its key order; the test alone and
+  `--exclude koteli-gui` pass. Not this branch's files; left for the user.
+- 2026-12-05 — live reruns (the same scratch setup, the S1–S3 build):
+  | Run | Model | Exit | Plan | Outcome |
+  |---|---|---|---|---|
+  | Multi-agent | Kilo nemotron-3-ultra | 0, 109 s | single, 1 attempt | PASS: `pub mod csv;` present, 4/4 hidden, clippy clean, binary prints category totals |
+  | Multi-agent | LM Studio qwen4-35b | 0, 450 s | single, Lint retry (unused import) | PASS: 4/4 hidden, 7 unit tests, `clippy -D warnings` clean |
+  | Two new docs files | Kilo | 0, 56 s | 2 steps, gateway `answered (low uncertainty)`, `gateway_tokens=603` | both files written, merged |
+  Before: both multi-agent runs split into two parallel steps with
+  `gateway=failed: malformed answer … gateway_tokens=10`; Kilo merged
+  without the module. Exit criteria evidenced; closing is the user's call.
