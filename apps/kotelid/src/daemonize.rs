@@ -132,11 +132,14 @@ pub(crate) async fn wait_until_ready(
     }
 }
 
-/// Wait until `GET /healthz` on `http_port` answers `200`.
+/// Wait until `GET /healthz` on `http_port` answers `200`, at most `timeout`.
 async fn wait_for_health(http_port: u16, timeout: Duration) -> Result<()> {
     let deadline = Instant::now() + timeout;
     loop {
-        if health_ok(http_port).await {
+        // WHY bounded: a daemon that accepts the connection and never
+        // answers would otherwise hold the launch forever.
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if tokio::time::timeout(remaining, health_ok(http_port)).await == Ok(true) {
             return Ok(());
         }
         if Instant::now() >= deadline {
@@ -274,6 +277,52 @@ mod tests {
 
         assert_eq!(endpoint.pid, 7);
         assert_eq!(looks, 3);
+    }
+
+    /// A port that accepts connections and answers each with `answer`, or
+    /// never answers when it is `None`.
+    async fn http_port(answer: Option<&'static [u8]>) -> u16 {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((mut stream, _)) = listener.accept().await {
+                if let Some(answer) = answer {
+                    let mut request = [0_u8; 512];
+                    let _ = stream.read(&mut request).await;
+                    let _ = stream.write_all(answer).await;
+                }
+                held.push(stream);
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn a_health_check_passes_on_200() {
+        let port = http_port(Some(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n")).await;
+
+        wait_for_health(port, Duration::from_secs(5)).await.unwrap();
+    }
+
+    /// A daemon that accepts and never answers must fail the launch by its
+    /// deadline, not hold it forever.
+    #[tokio::test]
+    async fn a_health_check_that_never_answers_fails_by_its_deadline() {
+        let port = http_port(None).await;
+        let started = Instant::now();
+
+        let checked = tokio::time::timeout(
+            Duration::from_secs(5),
+            wait_for_health(port, Duration::from_millis(300)),
+        )
+        .await;
+
+        let Ok(Err(error)) = checked else {
+            panic!("the health check hung or passed: {checked:?}");
+        };
+        assert!(error.to_string().contains("did not answer"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[tokio::test]

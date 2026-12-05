@@ -2169,6 +2169,9 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **`kotelid --daemonize` no longer hangs on a daemon that never answers its health check**: the
+  launch's `GET /healthz` had no timeout, so a background daemon that accepted the connection and
+  never answered held the launch forever. Each check now ends with the launch's 15-second wait.
 - **Stopping the daemon no longer waits on a client in the middle of a chat stream**: a connection
   noticed the stop only between requests, so a `chat_completion_stream` or `attach` still running
   held the daemon's exit for the two-second drain deadline, after which the connection was aborted
