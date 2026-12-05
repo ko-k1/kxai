@@ -204,8 +204,9 @@ Since I-081 S3 a chat turn's run of one of the project's validation
 commands is a check of what it commits. The commands are the ones
 validation runs, from the same constants (`ValidationConfig::commands`:
 `cargo check --workspace --quiet`, `cargo clippy --workspace --quiet
---no-deps -- -D warnings`, `cargo test --workspace --quiet`, each while its
-check is enabled; without `--workspace` until I-085 S1), offered only in the
+--no-deps -- -D warnings`, `cargo test --workspace --quiet --no-fail-fast`, each while its
+check is enabled; without `--workspace` until I-085 S1, and `Tests` without
+`--no-fail-fast` until S2), offered only in the
 `project` repository mode. A `bash` or `[[command_tool]]` run whose command
 line, trimmed, equals one of them, with no `workdir`, is kept in the turn's
 log (`koteli_core::turn_checks::TurnChecks`) with its exit code and the
@@ -214,7 +215,7 @@ each run for the committed files that hold the bytes it ran on, and drops
 a run that covers none (a run before the edit, or one the turn's later
 edits made out of date). The world records a check item per kept run
 (`koteli_core::world::chat_check_evidence`): id `v<n>-check-<i>`, `Tests
-passed (chat <session>): cargo test --workspace --quiet` or `… failed (exit
+passed (chat <session>): cargo test --workspace --quiet --no-fail-fast` or `… failed (exit
 code N) …`,
 provenance `system`, `source` `chat:<session>`, about the version's
 entities in those files. The Semantic World section, `world entity`, and

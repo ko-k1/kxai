@@ -1488,6 +1488,32 @@ async fn report_with_criteria(checks: Vec<ValidationResult>, criteria: &[&str]) 
     text
 }
 
+/// WHY (I-085 S2): `Tests` passes over tests that failed without the
+/// change too, and the chat must hear which, not only "passed".
+#[tokio::test]
+async fn tests_that_passed_over_earlier_failures_name_them_in_the_report() {
+    let note = "already failing without this change, so they do not fail it: \
+                tests::already_fails (`-p legacy --lib`)";
+    let text = report_with_criteria(
+        vec![
+            check("Tests", ValidationStatus::Passed, Some(note)),
+            check("Lint", ValidationStatus::Passed, None),
+        ],
+        &[],
+    )
+    .await;
+    assert!(
+        text.contains("`Tests` passed (already failing without this change")
+            && text.contains("tests::already_fails"),
+        "{text}"
+    );
+    // A passed check with no message stays bare.
+    assert!(
+        text.contains("`Lint` passed") && !text.contains("`Lint` passed ("),
+        "{text}"
+    );
+}
+
 #[tokio::test]
 async fn criteria_the_system_checked_and_met_are_reported_as_its_check() {
     let text = report_with_criteria(
