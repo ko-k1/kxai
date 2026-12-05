@@ -2169,6 +2169,9 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **`/undo` in `koteli-cli chat --resume` says when a delegated task keeps its change**: a new chat's
+  `/undo` added "The coding task it delegated keeps its merged change." and a resumed chat's left it
+  out; both now print the same line.
 - **The TUI logs what it finds wrong while it starts**: a session list that failed to load, a
   session log left unmigrated, and invalid settings in `tui.toml` were reported before the TUI
   opened its log, so `~/.koteli/session/tui.log` never showed them (the settings warning is given

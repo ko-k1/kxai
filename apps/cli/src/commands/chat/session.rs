@@ -137,12 +137,7 @@ pub(super) async fn run_chat_session(
         match input.as_str() {
             "/exit" | "/quit" => break,
             "/help" => {
-                println!("/exit        Exit chat");
-                println!(
-                    "/undo        Take back the last turn: its file changes, then its messages"
-                );
-                println!("/thinking    Show the model's thinking in full, or fold it to one row");
-                println!("/help        Show this message");
+                println!("{}", super::render::help_text(false));
                 continue;
             }
             "/undo" => {
@@ -228,18 +223,7 @@ async fn undo_last_turn(
     };
     history.truncate(turn.history_len);
     turns.pop();
-    let mut line = if result.reverted.is_empty() {
-        "Took back the last turn; it changed no files.".to_owned()
-    } else {
-        format!(
-            "Took back the last turn and restored {}.",
-            result.reverted.join(", ")
-        )
-    };
-    if result.delegated_kept {
-        line.push_str(" The coding task it delegated keeps its merged change.");
-    }
-    line
+    super::render::undo_line(&result)
 }
 
 /// The line a shared-stream event prints, if any: another client's opening

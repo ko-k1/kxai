@@ -86,10 +86,7 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
                     "" => continue,
                     "/exit" | "/quit" => break,
                     "/help" => {
-                        println!("/exit        Exit chat (the session stays in the daemon)");
-                        println!("/undo        Take back this terminal's last turn");
-                        println!("/thinking    Show the model's thinking in full, or fold it to one row");
-                        println!("/help        Show this message");
+                        println!("{}", super::render::help_text(true));
                         continue;
                     }
                     "/undo" => {
@@ -272,14 +269,7 @@ async fn undo_own_turn(
     match gateway.undo_agent_turn(params).await {
         Ok(result) => {
             own_turns.pop();
-            if result.reverted.is_empty() {
-                "Took back the last turn; it changed no files.".into()
-            } else {
-                format!(
-                    "Took back the last turn and restored {}.",
-                    result.reverted.join(", ")
-                )
-            }
+            super::render::undo_line(&result)
         }
         Err(error) => format!("Undo refused ({error}); nothing was undone."),
     }
@@ -342,6 +332,61 @@ mod tests {
     };
 
     use super::*;
+
+    /// A daemon whose undo restored a file and kept a delegated task's
+    /// merged change.
+    struct KeptDelegation;
+
+    #[async_trait]
+    impl ChatAgentGateway for KeptDelegation {
+        async fn start_agent_turn(
+            &self,
+            _: ChatAgentStartParams,
+        ) -> CliResult<ChatSessionStartResult> {
+            unreachable!("undo starts no turn")
+        }
+        async fn attach(
+            &self,
+            _: &str,
+            _: u64,
+            _: &[&str],
+            _: mpsc::Sender<ChatSessionDelta>,
+        ) -> CliResult<()> {
+            unreachable!("undo attaches to no turn")
+        }
+        async fn confirm_agent_tool(
+            &self,
+            _: ChatAgentConfirmParams,
+        ) -> CliResult<ChatAgentConfirmResult> {
+            unreachable!("undo answers no prompt")
+        }
+        async fn cancel_turn(&self, _: &str) -> CliResult<()> {
+            unreachable!("undo cancels no turn")
+        }
+        async fn undo_agent_turn(&self, _: ChatAgentUndoParams) -> CliResult<ChatAgentUndoResult> {
+            Ok(ChatAgentUndoResult {
+                reverted: vec!["src/a.rs".into()],
+                delegated_kept: true,
+                ..ChatAgentUndoResult::default()
+            })
+        }
+    }
+
+    /// A resumed `/undo` says what a new chat's does, the kept delegation
+    /// included.
+    #[tokio::test]
+    async fn undo_names_the_restored_files_and_a_kept_delegation() {
+        let mut own_turns = vec!["turn-1".to_owned()];
+
+        let line = undo_own_turn(&KeptDelegation, "c1", &mut own_turns).await;
+
+        assert_eq!(
+            line,
+            "Took back the last turn and restored src/a.rs. The coding task it delegated \
+             keeps its merged change."
+        );
+        assert!(own_turns.is_empty());
+    }
 
     #[test]
     fn a_message_that_joined_a_task_says_which() {
