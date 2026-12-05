@@ -2169,6 +2169,10 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A client token's connection no longer rewrites `clients.json` each time**: every connection
+  that authenticated with a client token recorded its last use by rewriting and syncing the file on
+  the daemon's async runtime, and one `koteli-cli` command opens several connections. A use within
+  a minute of the recorded one is no longer recorded; `koteli-cli clients` shows the minute.
 - **A client that drops in the middle of a turn no longer stays attached**: when a client following
   a turn over TCP went away (a TUI quit, a dropped network), the daemon stopped writing its deltas
   but kept their channel open; once 64 were waiting, the turn's attach to that client blocked until

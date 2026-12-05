@@ -29,6 +29,13 @@ pub const DEFAULT_EXPIRY: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 pub const MAX_EXPIRY: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 /// The longest label.
 const MAX_LABEL_CHARS: usize = 64;
+/// How old a token's recorded last use may be before an authentication
+/// records it again.
+///
+/// WHY: recording it rewrites and syncs `clients.json` on the async runtime,
+/// and one client command opens several connections; the listing shows the
+/// minute.
+const LAST_USED_PRECISION_MS: u64 = 60_000;
 
 /// Why a token operation failed, in categories the RPC layer maps to codes.
 #[derive(Debug)]
@@ -237,7 +244,8 @@ impl ClientTokens {
         Ok(removed.summary())
     }
 
-    /// Check a token a connection sent; on success record when it was used.
+    /// Check a token a connection sent; on success record when it was used,
+    /// to the minute.
     pub fn authenticate(&self, candidate: &str, now_ms: u64) -> ClientTokenCheck {
         let Some((id, secret)) = parse(candidate) else {
             return ClientTokenCheck::Refused;
@@ -269,6 +277,12 @@ impl ClientTokens {
             id: token.id.clone(),
             label: token.label.clone(),
         };
+        let recorded_lately = token
+            .last_used_at_unix_ms
+            .is_some_and(|last| now_ms.saturating_sub(last) < LAST_USED_PRECISION_MS);
+        if recorded_lately {
+            return ClientTokenCheck::Accepted(identity);
+        }
         let mut tokens = cache.tokens.clone();
         if let Some(token) = tokens.tokens.iter_mut().find(|token| token.id == id) {
             token.last_used_at_unix_ms = Some(now_ms);
@@ -455,6 +469,36 @@ mod tests {
             ClientTokenCheck::Expired
         );
         assert!(!tokens.still_valid(&issued.summary.id, NOW + 60_000));
+    }
+
+    /// Recording a use rewrites and syncs the file, and one client command
+    /// opens several connections; the listing shows the minute.
+    #[test]
+    fn a_tokens_use_is_recorded_at_most_once_a_minute() {
+        let (home, tokens) = store();
+        let path = home.path().join("auth").join("clients.json");
+        let issued = tokens.issue("laptop", None, NOW).unwrap();
+        let last_used = || tokens.list().unwrap()[0].last_used_at_unix_ms;
+
+        assert!(matches!(
+            tokens.authenticate(&issued.token, NOW + 1_000),
+            ClientTokenCheck::Accepted(_)
+        ));
+        assert_eq!(last_used(), Some(NOW + 1_000));
+        let written = std::fs::read(&path).unwrap();
+
+        assert!(matches!(
+            tokens.authenticate(&issued.token, NOW + 59_000),
+            ClientTokenCheck::Accepted(_)
+        ));
+        assert_eq!(last_used(), Some(NOW + 1_000), "rewritten within a minute");
+        assert_eq!(std::fs::read(&path).unwrap(), written);
+
+        assert!(matches!(
+            tokens.authenticate(&issued.token, NOW + 61_000),
+            ClientTokenCheck::Accepted(_)
+        ));
+        assert_eq!(last_used(), Some(NOW + 61_000));
     }
 
     #[test]
