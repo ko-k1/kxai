@@ -56,8 +56,18 @@ pub struct FixtureModel {
     seen: Arc<Mutex<Vec<String>>>,
     keys: Arc<Mutex<Vec<String>>>,
     asked: Arc<Mutex<Vec<String>>>,
+    routing: Arc<Mutex<Vec<String>>>,
     stop: Arc<AtomicBool>,
     accept: Option<JoinHandle<()>>,
+}
+
+/// What the fixture records of each request, shared with its handlers.
+#[derive(Clone)]
+struct Logs {
+    seen: Arc<Mutex<Vec<String>>>,
+    keys: Arc<Mutex<Vec<String>>>,
+    asked: Arc<Mutex<Vec<String>>>,
+    routing: Arc<Mutex<Vec<String>>>,
 }
 
 impl FixtureModel {
@@ -65,37 +75,35 @@ impl FixtureModel {
     pub fn start(edit: WorkerEdit) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind the fixture model");
         let port = listener.local_addr().expect("fixture model address").port();
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let keys = Arc::new(Mutex::new(Vec::new()));
-        let asked = Arc::new(Mutex::new(Vec::new()));
+        let logs = Logs {
+            seen: Arc::new(Mutex::new(Vec::new())),
+            keys: Arc::new(Mutex::new(Vec::new())),
+            asked: Arc::new(Mutex::new(Vec::new())),
+            routing: Arc::new(Mutex::new(Vec::new())),
+        };
         let stop = Arc::new(AtomicBool::new(false));
         let accept = {
-            let (seen, keys, asked, stop) = (
-                Arc::clone(&seen),
-                Arc::clone(&keys),
-                Arc::clone(&asked),
-                Arc::clone(&stop),
-            );
+            let (logs, stop) = (logs.clone(), Arc::clone(&stop));
             std::thread::spawn(move || {
                 for stream in listener.incoming() {
                     if stop.load(Ordering::SeqCst) {
                         break;
                     }
                     let Ok(stream) = stream else { continue };
-                    let (seen, keys, asked) =
-                        (Arc::clone(&seen), Arc::clone(&keys), Arc::clone(&asked));
+                    let logs = logs.clone();
                     // WHY a thread per connection: the daemon calls the model
                     // from several tasks at once (chat turn, gateway, worker).
                     // Each handler ends with its one request.
-                    std::thread::spawn(move || serve(stream, edit, &seen, &keys, &asked));
+                    std::thread::spawn(move || serve(stream, edit, &logs));
                 }
             })
         };
         Self {
             port,
-            seen,
-            keys,
-            asked,
+            seen: logs.seen,
+            keys: logs.keys,
+            asked: logs.asked,
+            routing: logs.routing,
             stop,
             accept: Some(accept),
         }
@@ -122,6 +130,12 @@ impl FixtureModel {
     pub fn keys_seen(&self) -> Vec<String> {
         self.keys.lock().expect("fixture key log").clone()
     }
+
+    /// Each `Routing: …` note a request carried, unwrapped, in arrival order:
+    /// what the router told the model about a turn.
+    pub fn routing_notes(&self) -> Vec<String> {
+        self.routing.lock().expect("fixture routing log").clone()
+    }
 }
 
 impl Drop for FixtureModel {
@@ -135,31 +149,38 @@ impl Drop for FixtureModel {
     }
 }
 
-fn serve(
-    stream: TcpStream,
-    edit: WorkerEdit,
-    seen: &Mutex<Vec<String>>,
-    keys: &Mutex<Vec<String>>,
-    asked: &Mutex<Vec<String>>,
-) {
+fn serve(stream: TcpStream, edit: WorkerEdit, logs: &Logs) {
     let Some((incoming, key)) = read_request(&stream) else {
         return;
     };
-    keys.lock().expect("fixture key log").push(key);
+    logs.keys.lock().expect("fixture key log").push(key);
     let request = match incoming {
         Incoming::Chat(request) => request,
         Incoming::ModelList => {
-            seen.lock().expect("fixture log").push("model list".into());
+            logs.seen
+                .lock()
+                .expect("fixture log")
+                .push("model list".into());
             let _sent = write_model_list(stream);
             return;
         }
     };
-    asked
+    logs.asked
         .lock()
         .expect("fixture model log")
         .push(request["model"].as_str().unwrap_or_default().to_owned());
+    let notes = request["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|message| unwrapped(&text_of(message)))
+        .filter(|text| text.starts_with("Routing: "));
+    logs.routing
+        .lock()
+        .expect("fixture routing log")
+        .extend(notes);
     let (answer, line) = decide(&request, edit);
-    seen.lock().expect("fixture log").push(line);
+    logs.seen.lock().expect("fixture log").push(line);
     // A broken pipe only means the daemon gave up on this call; the test's
     // own assertions report what that caused.
     let _sent = write_answer(stream, &request, &answer);

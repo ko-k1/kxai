@@ -36,11 +36,11 @@ pub enum ProjectState {
 /// What kind of turn a message asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RouteClass {
-    /// A change to named files or definitions, or any change in an empty
-    /// project: delegate it.
+    /// A change: delegate it, with the named files or definitions' files as
+    /// targets, the whole project in an empty one, or none, for the turn's
+    /// model to choose (I-086).
     NewTask,
-    /// A question, or a change naming nothing in a project with files:
-    /// answer it.
+    /// A question, or a message asking for no change: answer it.
     Answer,
     /// A client command (`/…`).
     Control,
@@ -89,6 +89,13 @@ pub struct Route {
 }
 
 impl Route {
+    /// Whether the router can delegate this turn itself: a `new_task` with
+    /// targets. A `new_task` without them (I-086 S2) leaves the targets to
+    /// the turn's model.
+    pub fn delegates(&self) -> bool {
+        self.class == RouteClass::NewTask && !self.targets.is_empty()
+    }
+
     /// The line the model and the user read.
     pub fn line(&self) -> String {
         if self.targets.is_empty() {
@@ -231,11 +238,20 @@ fn route_scanned(
             reason: format!("asks to {verb} in an empty project"),
             scope: Scope::Project,
         },
+        // WHY a task with no targets (I-086 D2): `answer` told the turn's
+        // model a change was not one to make, and in auto mode the class is
+        // the one signal it gets besides its prompt. The router cannot pick
+        // the files, so the model does and delegates ([`Route::delegates`]);
+        // under `decide` it has no writing tools of its own. A change is
+        // project work, so it is kept in later turns.
         (false, Some(verb), true) => Route {
-            class: RouteClass::Answer,
+            class: RouteClass::NewTask,
             targets: Vec::new(),
-            reason: format!("asks to {verb} but names no project file or definition"),
-            scope: Scope::Ephemeral,
+            reason: format!(
+                "asks to {verb} but names no project file or definition: \
+                 choose its targets and delegate it"
+            ),
+            scope: Scope::Project,
         },
         (false, None, _) => Route {
             class: RouteClass::Answer,
@@ -436,23 +452,32 @@ mod tests {
             "a" | "new" | "the" | "parse_line" | "Parser" | "add" => vec!["src/lib.rs".to_owned()],
             _ => Vec::new(),
         };
+        // WHY the named files, not the scope: since I-086 S2 a change has
+        // scope `project` whether or not it names anything.
         let cases = [
-            ("what is a trait?", Scope::Ephemeral),
-            ("fix a bug", Scope::Ephemeral),
-            ("add the new check", Scope::Ephemeral),
-            ("what does `a` return?", Scope::Project),
-            ("fix new() in the parser", Scope::Project),
-            ("rename parse_line", Scope::Project),
-            ("explain Parser", Scope::Project),
-            ("rename add", Scope::Project),
+            ("what is a trait?", false),
+            ("fix a bug", false),
+            ("add the new check", false),
+            ("what does `a` return?", true),
+            ("fix new() in the parser", true),
+            ("rename parse_line", true),
+            ("explain Parser", true),
+            ("rename add", true),
         ];
-        for (message, scope) in cases {
-            assert_eq!(route(message, is_file, files_of).scope, scope, "{message}");
+        for (message, names) in cases {
+            assert_eq!(
+                !named_files(message, is_file, files_of).is_empty(),
+                names,
+                "{message}"
+            );
         }
         assert_eq!(
-            route("fix a bug", is_file, files_of).class,
-            RouteClass::Answer
+            route("what is a trait?", is_file, files_of).scope,
+            Scope::Ephemeral
         );
+        let unnamed = route("fix a bug", is_file, files_of);
+        assert_eq!(unnamed.class, RouteClass::NewTask);
+        assert!(unnamed.targets.is_empty(), "{:?}", unnamed.targets);
     }
 
     #[test]
@@ -462,7 +487,8 @@ mod tests {
         let cases = [
             ("what is a trait?", Scope::Ephemeral),
             ("explain lifetimes", Scope::Ephemeral),
-            ("fix the build", Scope::Ephemeral),
+            // I-086 D2: a change is project work even when it names nothing.
+            ("fix the build", Scope::Project),
             ("what does src/lib.rs do?", Scope::Project),
             ("fix src/lib.rs", Scope::Project),
             ("/compact", Scope::Conversation),
@@ -585,8 +611,9 @@ mod tests {
 
     /// I-086 S1: in an empty project a change naming nothing is a task over
     /// the whole project, delegated without a model call; a question, a
-    /// message with no change word, a command, a change naming new files,
-    /// and the same change in a project with files route as before.
+    /// message with no change word, a command, and a change naming new files
+    /// route as before, and in a project with files the same change is a
+    /// task whose targets the turn's model chooses (S2).
     #[test]
     fn a_change_naming_nothing_in_an_empty_project_is_a_task_over_the_project() {
         let routed = |message: &str, project| {
@@ -610,7 +637,7 @@ mod tests {
         );
 
         let cases: [(&str, ProjectState, RouteClass, &[&str]); 6] = [
-            (prompt, ProjectState::NotEmpty, RouteClass::Answer, &[]),
+            (prompt, ProjectState::NotEmpty, RouteClass::NewTask, &[]),
             (
                 "how do I create a cli?",
                 ProjectState::Empty,
@@ -633,7 +660,7 @@ mod tests {
             (
                 "fix the build",
                 ProjectState::NotEmpty,
-                RouteClass::Answer,
+                RouteClass::NewTask,
                 &[],
             ),
         ];
@@ -645,20 +672,35 @@ mod tests {
     }
 
     #[test]
-    fn questions_unnamed_changes_and_commands_are_not_tasks() {
+    fn questions_and_commands_are_not_tasks() {
         assert_eq!(routed("How do I fix src/app.rs?").class, RouteClass::Answer);
         assert_eq!(routed("what does add do").class, RouteClass::Answer);
-        let unnamed = routed("fix the build");
-        assert_eq!(unnamed.class, RouteClass::Answer);
-        assert_eq!(
-            unnamed.reason,
-            "asks to fix but names no project file or definition"
-        );
         assert_eq!(routed("/tasks").class, RouteClass::Control);
+    }
+
+    /// I-086 S2: in a project with files a change naming nothing is a task
+    /// with no targets: the turn's model is told to choose them and delegate
+    /// it, the router cannot delegate it itself, and the request stays in
+    /// later turns (scope `project`, where it was an ephemeral `answer`).
+    #[test]
+    fn a_change_naming_nothing_in_a_project_with_files_is_a_task_the_model_targets() {
+        let unnamed = routed("add a --verbose flag that prints each step");
+        assert_eq!(unnamed.class, RouteClass::NewTask);
+        assert!(unnamed.targets.is_empty(), "{:?}", unnamed.targets);
+        assert_eq!(unnamed.scope, Scope::Project);
         assert_eq!(
-            routed("update ../etc/passwd").class,
-            RouteClass::Answer,
-            "not a project file"
+            unnamed.line(),
+            "Routing: new_task (asks to add but names no project file or definition: \
+             choose its targets and delegate it; scope project)"
         );
+        assert!(!unnamed.delegates(), "the router has no targets to send");
+
+        for message in ["fix the build", "update ../etc/passwd"] {
+            let route = routed(message);
+            assert_eq!(route.class, RouteClass::NewTask, "{message}");
+            assert!(route.targets.is_empty(), "{message}: {:?}", route.targets);
+        }
+        assert!(routed("Fix the overflow in `src/app.rs`.").delegates());
+        assert!(!routed("what does add do").delegates());
     }
 }
