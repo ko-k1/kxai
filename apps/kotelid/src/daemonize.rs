@@ -6,8 +6,9 @@
 //! itself, waits until that copy is serving, and exits.
 
 use std::ffi::OsString;
-use std::fs::OpenOptions;
-use std::path::{Path, PathBuf};
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -30,6 +31,9 @@ const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Lines of the log shown when the background daemon fails to start.
 const LOG_TAIL_LINES: usize = 20;
+
+/// The most of the log's end read for those lines.
+const LOG_TAIL_BYTES: u64 = 64 * 1024;
 
 /// Start a background daemon with this process's arguments, less
 /// [`DAEMONIZE_FLAG`], and print where it listens.
@@ -224,9 +228,29 @@ fn read_endpoint(path: &Path) -> Option<DaemonEndpoint> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
-fn log_tail(path: &PathBuf) -> String {
-    let contents = std::fs::read_to_string(path).unwrap_or_default();
-    let lines: Vec<&str> = contents.lines().collect();
+/// The log's last [`LOG_TAIL_LINES`] lines, from its last [`LOG_TAIL_BYTES`];
+/// empty when it cannot be read.
+///
+/// WHY only the end, decoded lossily: every background start appends to the
+/// log and nothing rotates it, and one undecodable byte used to hide all of
+/// it.
+fn log_tail(path: &Path) -> String {
+    let Ok(mut file) = File::open(path) else {
+        return String::new();
+    };
+    let start = file
+        .metadata()
+        .map_or(0, |metadata| metadata.len().saturating_sub(LOG_TAIL_BYTES));
+    let mut bytes = Vec::new();
+    if file.seek(SeekFrom::Start(start)).is_err() || file.read_to_end(&mut bytes).is_err() {
+        return String::new();
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines: Vec<&str> = text.lines().collect();
+    // WHY: reading from the middle of the file starts in the middle of a line.
+    if start > 0 && !lines.is_empty() {
+        lines.remove(0);
+    }
     lines[lines.len().saturating_sub(LOG_TAIL_LINES)..].join("\n")
 }
 
@@ -455,6 +479,43 @@ mod tests {
             "a daemon that never answered was left running"
         );
         assert!(error.to_string().contains("did not answer"), "{error}");
+    }
+
+    fn numbered_lines(count: usize) -> String {
+        (1..=count).map(|at| format!("line {at}\n")).collect()
+    }
+
+    /// One undecodable byte, from a tool's output or a cut write, must not
+    /// hide why the daemon failed.
+    #[test]
+    fn the_log_tail_survives_an_undecodable_byte() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("kotelid.log");
+        let mut log = b"\xff\xfe broken\n".to_vec();
+        log.extend_from_slice(numbered_lines(30).as_bytes());
+        std::fs::write(&path, log).unwrap();
+
+        let tail = log_tail(&path);
+
+        assert_eq!(tail.lines().count(), LOG_TAIL_LINES, "{tail}");
+        assert!(
+            tail.starts_with("line 11\n") && tail.ends_with("line 30"),
+            "{tail}"
+        );
+    }
+
+    /// The log grows with every background start and is never rotated.
+    #[test]
+    fn the_log_tail_reads_only_the_end_and_never_shows_a_cut_line() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("kotelid.log");
+        let mut log = "x".repeat(200 * 1024);
+        log.push('\n');
+        log.push_str(&numbered_lines(3));
+        std::fs::write(&path, log).unwrap();
+
+        assert_eq!(log_tail(&path), "line 1\nline 2\nline 3");
+        assert_eq!(log_tail(&home.path().join("missing.log")), "");
     }
 
     #[cfg(unix)]

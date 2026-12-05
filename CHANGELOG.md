@@ -2169,6 +2169,10 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A failed `kotelid --daemonize` shows why even when its log holds an undecodable byte**: the
+  log's last lines were read by decoding the whole file, so one byte that was not UTF-8, from any
+  earlier run, left them empty and hid the reason, such as a port already in use. The launch now
+  reads only the log's last 64 KiB, which it decodes lossily.
 - **A `kotelid --daemonize` that reports a failure no longer leaves the daemon running**: a
   background daemon that did not publish its endpoint, or did not answer its health check, within
   15 seconds was reported as failed and left running, where it could still start serving or hold
