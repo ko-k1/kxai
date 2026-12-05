@@ -1,6 +1,6 @@
 ---
 title: Project Tasks
-last_updated: 2026-12-01
+last_updated: 2026-12-05
 ---
 
 # Project Tasks
@@ -25,6 +25,20 @@ None.
 None.
 
 ## Completed
+
+### I-084: a split change validates what it claims
+
+#### T-364: I-084 S1 — the gateway asks the task's model when the planner is on `mock`
+- **Status**: ✅ done | **Priority**: high | **Area**: application (factory), cli (linked tests), docs (adaptive orchestration)
+- **Desc**: R1 of the [I-084 plan](../.agents/plans/2026-12-05-i084-split-validates-its-claims.md).
+
+#### T-365: I-084 S2 — a new Rust module joins the target that declares it
+- **Status**: ✅ done | **Priority**: high | **Area**: core (task policy), cli (linked tests), docs (adaptive orchestration)
+- **Desc**: R2 of the plan.
+
+#### T-366: I-084 S3 — `TypeCheck` fails a new `.rs` file no module declares
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure (validation), docs (workflow)
+- **Desc**: R3 of the plan.
 
 ### I-083: a real model builds a new tool from one sentence
 

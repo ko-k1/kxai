@@ -2173,6 +2173,24 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A new Rust file no module declares fails `TypeCheck` instead of passing as `VERIFIED` (I-084
+  S3)**: `cargo check` never reads a file without a `mod` declaration, so a change adding one passed
+  every check; live, a task merged `VERIFIED` and its report said not to re-run the build while the
+  module it was asked for was not in the crate. The check now fails, naming the file and where to
+  write `mod <name>;`. Crate roots, binaries, files the manifest names, and packages using `#[path]`
+  or `include!` are exempt.
+- **A new Rust module and the file declaring it run as one step (I-084 S2)**: a split task put a new
+  `src/csv.rs` and the `src/lib.rs` that must declare it in parallel steps, where neither compiles
+  alone; live, one worker removed the `pub mod csv;` it was asked for to make its step pass, and the
+  task merged with the module undeclared. A new module now joins `lib.rs`, `main.rs`, `mod.rs`, or
+  the `D.rs` that may declare it, whatever the policy gateway answers; an existing module keeps its
+  own step and order.
+- **A change asked on a picked model has its split question answered by that model (I-084 S1)**:
+  the seeded `[agent.planner]` names no provider, so on a daemon started on `mock` it took `mock`,
+  and the policy gateway's question of which files must change together went to the offline model,
+  which answers in prose. Every unknown coupling stayed unknown; live, a new module was split from
+  the `lib.rs` that declares it and merged undeclared. A planner on `mock` now leaves the question
+  to the task's own model; a planner on a real model still answers it.
 - **A failed `kotelid --daemonize` shows why even when its log holds an undecodable byte**: the
   log's last lines were read by decoding the whole file, so one byte that was not UTF-8, from any
   earlier run, left them empty and hid the reason, such as a port already in use. The launch now

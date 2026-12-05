@@ -403,6 +403,49 @@ fn a_delegated_change_runs_on_the_model_its_turn_chose() {
     );
 }
 
+/// The split question of a change asked on a picked model goes to that
+/// model, though the seeded `[agent.planner]` took the daemon's `mock`
+/// (I-084 R1: live, both runs' gateway answered in prose and a new module
+/// was split from the file declaring it).
+#[test]
+fn the_split_question_reaches_the_model_its_turn_chose() {
+    let scenario = Scenario::logged_in_on_mock(append_marker);
+    let seeded = std::fs::read_to_string(scenario.home().join(".koteli/agents.toml"))
+        .expect("the daemon seeds agents.toml");
+    assert!(seeded.contains("[agent.planner]"), "{seeded}");
+
+    let run = scenario.cli(
+        &[
+            "ask",
+            "--yes",
+            "--timeout",
+            ASK_TIMEOUT_SECS,
+            "--model",
+            "stub/stub-large",
+            "TARGETS: notes/a.md notes/b.md",
+        ],
+        ASK_DEADLINE,
+    );
+
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert!(
+        scenario.model.seen().iter().any(|line| line == "gateway"),
+        "the split question never reached the chosen model: {:?}\ndaemon log:\n{}",
+        scenario.model.seen(),
+        scenario.daemon_log()
+    );
+    assert!(
+        !scenario.daemon_log().contains("malformed answer"),
+        "the offline model answered the split question\n{}",
+        scenario.daemon_log()
+    );
+}
+
 /// A turn on an `agents.toml` profile picked as the model, as the TUI sends
 /// it, delegates a change whose worker runs on that profile's model, not on
 /// the daemon's `mock` (I-083 R1: the user's run wrote nothing, both
@@ -494,6 +537,56 @@ fn a_new_binary_and_its_manifest_change_merge_together() {
         "qol\n",
         "the merged binary does not run: {}",
         String::from_utf8_lossy(&built.stderr)
+    );
+}
+
+/// The fixture worker's edit for a new module with a test: its declaration
+/// in the crate root and its file, each useless without the other.
+fn add_tested_module(path: &str, content: &str) -> String {
+    match path {
+        "src/lib.rs" => format!("{content}pub mod stats;\n"),
+        "src/stats.rs" => "pub fn total(xs: &[u32]) -> u32 { xs.iter().sum() }\n\
+             #[cfg(test)]\n\
+             mod tests { #[test] fn stats_total() { assert_eq!(super::total(&[1, 2]), 3); } }\n"
+            .into(),
+        _ => content.to_owned(),
+    }
+}
+
+/// A new module and the crate root that declares it run on one worker, so
+/// the module is compiled and its test runs; split, the root's step failed
+/// `E0583` and the module's step passed without being compiled (I-084 R2,
+/// seen live).
+#[test]
+fn a_new_module_and_its_declaration_merge_together() {
+    let scenario = Scenario::start(add_tested_module);
+
+    let run = ask(&scenario, "TARGETS: src/stats.rs src/lib.rs");
+
+    let task = root_task(&scenario);
+    assert_eq!(
+        task["state"],
+        "Merged",
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert_eq!(
+        task["plan"]["steps"],
+        serde_json::json!([["src/lib.rs", "src/stats.rs"]]),
+        "the module and its declaration are not one step: {:#}",
+        task["plan"]
+    );
+    assert_eq!(run.code, Some(0), "{run}");
+    let tested = std::process::Command::new("cargo")
+        .args(["test", "-q", "stats_total"])
+        .current_dir(scenario.project())
+        .output()
+        .expect("cargo test");
+    assert!(
+        String::from_utf8_lossy(&tested.stdout).contains("1 passed"),
+        "the merged module's test did not run: {}{}",
+        String::from_utf8_lossy(&tested.stdout),
+        String::from_utf8_lossy(&tested.stderr)
     );
 }
 

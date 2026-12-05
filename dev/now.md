@@ -1,7 +1,7 @@
 ---
 title: Now
 description: The single active development Initiative and its slice queue, or None.
-last_updated: 2026-12-04
+last_updated: 2026-12-05
 ---
 
 # Now
@@ -18,6 +18,19 @@ are evidenced, this section returns to `None` and the queue is removed.
 None
 
 ## Last closed
+
+I-084 (a split change validates what it claims) closed 2026-12-05 by the
+user ("close it") on its exit criteria: the policy gateway asks the task's
+own model when the `planner` profile is on `mock` (S1, T-364); a new Rust
+module joins the target that declares it (S2, T-365); `TypeCheck` fails a new
+`.rs` file no module declares (S3, T-366). Live, the 2026-12-05 multi-agent
+scenario passed its hidden tests on Kilo nemotron-3-ultra (109 s) and LM
+Studio `qwen4-35b-a3b` (450 s), each on one worker, where Kilo had merged
+`VERIFIED` without the module; the gateway answered on the picked model.
+Left as found: a greenfield request routed `answer`, a check-only delegation
+failing `files_written` (both in `dev/gaps.md`), and `kotelid`'s
+`every_answer_keeps_its_code_and_message` failing in a workspace build with
+the GUI (`serde_json/preserve_order` from `gpui`).
 
 I-083 (a real model builds a new tool from one sentence) closed 2026-12-04
 by the user ("run kilo too, then close") on its exit criteria: S1–S12

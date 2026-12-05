@@ -149,7 +149,7 @@ check belongs to the attempt and is cancelled when the attempt ends.
 | Check | Current behavior | Default hardness |
 |---|---|---|
 | `UTF-8` | Modified/created text must be UTF-8 | hard |
-| `TypeCheck` | `cargo check --quiet`; skipped when the materialized root has no `Cargo.toml` | hard |
+| `TypeCheck` | `cargo check --quiet`; skipped when the materialized root has no `Cargo.toml`. A passing check still fails when the change creates a `.rs` file under a package's `src/` that no `mod` line declares (a `.rs` file beside it, or `D.rs` for a file in `D/`), naming where to declare it, since `cargo check` never read it; crate roots (`src/lib.rs`, `src/main.rs`, `src/bin/`), files the manifest names, and packages using `#[path]` or `include!` are exempt (I-084 R3) | hard |
 | `Lint` | `cargo clippy --quiet --no-deps -- -D warnings`; skipped when the materialized root has no `Cargo.toml` | soft |
 | `SourcePolicy` | Rejects `unsafe {` and the API-key names `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` in proposed bytes; running a process (`std::process::Command`) is allowed since I-083 F32 | hard |
 | `Tests` | `cargo test --quiet`; skipped when the materialized root has no `Cargo.toml` | soft |
