@@ -194,3 +194,21 @@ only be seen live.
   ahead with S1". D1 and D2 as stated; D3: the `files_written` refusal
   stays, and a no-change outcome is built only if live runs after S3 still
   show a model delegating a check. S1 starts as T-367.
+- 2026-12-05 — S1 done (T-367). `TYPECHECK_ARGS`, `LINT_ARGS`,
+  `NEW_PROJECT_LINT_ARGS`, `TESTS_ARGS`, `check_change`'s `CHECK_ARGS`
+  carry `--workspace`; the `test:` listing is built from `TESTS_ARGS`.
+  Seen failing first through `CommandValidationPipeline`: the corpus's
+  root-package workspace got `TypeCheck` and `Tests` `Passed` for a member
+  that did not compile; `check_change` `Passed` it (181 ms); `Lint` passed a
+  member's `needless_return`; a member's `test:` criterion read "no test is
+  named". All pass after the change. Live on a scratch `kotelid` with the
+  live-check-delegation stub, a root-package workspace: a delegated change
+  adding a type error to `crates/member/src/lib.rs` failed `TypeCheck`,
+  `Lint`, and `Tests` with `E0308` at `crates/member/src/lib.rs:5:5`,
+  `FAILED`, retries stopped after 2 attempts, `ask` exit 5, project
+  unchanged; a comment-only change to the same member merged `VERIFIED`
+  with every check passed, exit 0. Not run: the old binaries on the
+  daemon (the "before" is the corpus's red run). Gate: `--exclude-gui`
+  passed 12 steps; with the GUI, steps 1–4 pass and step 5 fails only in
+  `kotelid`'s `every_answer_keeps_its_code_and_message`, already failing
+  on `dev` (I-084, #631). Next: S2.
