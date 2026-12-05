@@ -143,7 +143,7 @@ records.
 - **Restart.** At open the journal drops a torn last line, continues from the
   cursor after the last record, and deletes segments past retention. A
   client's cursor from before the restart still replays, and `koteli-cli
-  trace` and `log` show a task from before the restart.
+  trace` shows a task from before the restart.
 - **Reading back.** Replay and the task and agent lookups read the cache
   first and the segments for older cursors. The journal remembers the
   cursor of each `TaskCreated` and `AgentSpawned` it appended, until
@@ -184,8 +184,8 @@ Limits: masking misses secrets in shapes it does not know, and personal
 data, so the files are as private as the checkpoints and must not be shared;
 a task or agent created before the daemon started, once its records left
 the cache, is looked up by reading every segment, and any lookup reads the
-other tasks' records written since its creation; replay, and so `trace`
-and `log`, still read on the async worker; a failed periodic sync is logged but not counted, so lines
+other tasks' records written since its creation; replay, and so `trace`,
+still reads on the async worker; a failed periodic sync is logged but not counted, so lines
 already broadcast that it could not write are missing from the file without
 showing in `koteli_journal_failed_appends_total`; a slow disk slows
 `publish`.
@@ -265,7 +265,7 @@ Not implemented:
 
 **Accepted by the user 2026-11-10 (I-003 S1) and built in S2 as the
 [durable journal](#durable-journal); kept as the design record.** It keeps events across a daemon restart behind the existing
-`EventJournal` port, so `koteli-cli trace`, `koteli-cli log`, and a
+`EventJournal` port, so `koteli-cli trace` and a
 reconnecting client's replay still reach a task's story after a restart.
 
 ### Evidence
@@ -273,8 +273,8 @@ reconnecting client's replay still reach a task's story after a restart.
 - `kotelid` builds its bus with `EventBus::new()`
   (`crates/application/src/daemon/bootstrap.rs`), an `InMemoryEventJournal`
   of 4096 records; nothing reads events from disk.
-- Consumers of history: daemon subscriptions replay by cursor; `trace` and
-  `log` subscribe from the start and print the retained records of one task;
+- Consumers of history: daemon subscriptions replay by cursor; `trace`
+  subscribes from the start and prints the retained records of one task;
   `EventService::task_history` reads `events_for_task` after a delegation
   ends. All of them lose everything at a restart; task records, checkpoints,
   and the usage log already survive one under
@@ -414,7 +414,7 @@ segment.
   The delegation's report waits for those reads. `events_for_agent` has no
   production caller; the runtime's, handoff's, audit's, approval's, and
   repository tools' calls are all in `#[cfg(test)]` modules. `koteli-cli
-  trace` and `log` read through cursor replay, not these lookups.
+  trace` reads through cursor replay, not these lookups.
 - When the cache misses: the cache is the newest 4096 records, and with a
   real model every streamed reasoning chunk is one `AIThinkToken` record,
   so a long task, or tasks running beside it, can push its `TaskCreated`
@@ -497,8 +497,8 @@ updated.
   their journals. UNVERIFIED.
 - A cold page cache, a slower disk, or Windows make each segment read
   slower than measured here.
-- Whether `trace` and `log`, which replay from cursor 0 and filter, need the
-  same map later; they are user-invoked and not on a report's path.
+- Whether `trace`, which replays from cursor 0 and filters, needs the
+  same map later; it is user-invoked and not on a report's path.
 
 ## Related documents
 

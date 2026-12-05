@@ -234,7 +234,7 @@ error; chat/tool resolution and bootstrap cross the application boundary
 instead of rebuilding provider/repository state.
 
 Terminal contract: deterministic text tables, one-document JSON (NDJSON for
-trace/log), categorized exits (internal, invalid-input, unavailable,
+trace), categorized exits (internal, invalid-input, unavailable,
 unsupported, operation-failed), with daemon `ProtocolErrorCode` values mapped
 at the CLI boundary. `EventStream::checkpoint()` records the next undelivered
 cursor for ordinary disconnects; `reconnect()` reuses the stream endpoint and

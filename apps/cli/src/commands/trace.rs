@@ -10,13 +10,13 @@ use crate::gateway::{DaemonGateway, EventGateway, TaskGateway};
 use crate::output::events::{format_event_message as display_event, is_terminal_event};
 use crate::output::format::{OutputFormat, write_json_line};
 
-#[derive(Args)]
-pub struct TraceCommand {
-    pub task_id: String,
-}
+/// What `koteli-cli log`, `trace` with each event's time before 2026-12,
+/// prints on stderr before the trace it now runs.
+pub(crate) const LOG_NOTICE: &str = "koteli-cli log is now koteli-cli trace; the old name \
+     works until the next release";
 
 #[derive(Args)]
-pub struct LogCommand {
+pub struct TraceCommand {
     pub task_id: String,
 }
 
@@ -24,21 +24,7 @@ pub async fn handle_trace(args: TraceCommand, output: OutputFormat) -> CliResult
     let task_id = parse_task_id(&args.task_id)?;
     let mut gateway = DaemonGateway::connect_current_dir().await?;
     let mut stdout = std::io::stdout().lock();
-    follow_task(
-        &mut gateway,
-        task_id,
-        StreamMode::Trace,
-        output,
-        &mut stdout,
-    )
-    .await
-}
-
-pub async fn handle_log(args: LogCommand, output: OutputFormat) -> CliResult<()> {
-    let task_id = parse_task_id(&args.task_id)?;
-    let mut gateway = DaemonGateway::connect_current_dir().await?;
-    let mut stdout = std::io::stdout().lock();
-    follow_task(&mut gateway, task_id, StreamMode::Log, output, &mut stdout).await
+    follow_task(&mut gateway, task_id, output, &mut stdout).await
 }
 
 /// Streams a task the daemon knows. WHY ask first: an unknown task never
@@ -46,45 +32,29 @@ pub async fn handle_log(args: LogCommand, output: OutputFormat) -> CliResult<()>
 async fn follow_task(
     gateway: &mut (impl TaskGateway + EventGateway),
     task_id: TaskId,
-    mode: StreamMode,
     output_format: OutputFormat,
     output: &mut impl Write,
 ) -> CliResult<()> {
     gateway.get_task(&task_id).await?;
-    stream_task_events(gateway, task_id, mode, output_format, output).await
-}
-
-#[derive(Clone, Copy)]
-enum StreamMode {
-    Trace,
-    Log,
+    stream_task_events(gateway, task_id, output_format, output).await
 }
 
 async fn stream_task_events(
     gateway: &impl EventGateway,
     task_id: TaskId,
-    mode: StreamMode,
     output_format: OutputFormat,
     output: &mut impl Write,
 ) -> CliResult<()> {
     let mut events = gateway.subscribe_task(task_id).await?;
     if output_format == OutputFormat::Text {
-        match mode {
-            StreamMode::Trace => writeln!(output, "Events for task {task_id}:"),
-            StreamMode::Log => writeln!(output, "Log for task {task_id}:"),
-        }
-        .map_err(CliError::internal)?;
+        writeln!(output, "Events for task {task_id}:").map_err(CliError::internal)?;
     }
 
     let mut previous = None;
     loop {
         let Some(record) = events.recv().await? else {
             if output_format == OutputFormat::Text {
-                let message = match mode {
-                    StreamMode::Trace => "  (stream closed)",
-                    StreamMode::Log => "  (end of log)",
-                };
-                writeln!(output, "{message}").map_err(CliError::internal)?;
+                writeln!(output, "  (stream closed)").map_err(CliError::internal)?;
             }
             return Ok(());
         };
@@ -105,14 +75,8 @@ async fn stream_task_events(
                 let repeated = matches!(record.event, Event::AgentNodeThinking { .. })
                     && previous.as_ref() == Some(&message);
                 if !repeated {
-                    match mode {
-                        StreamMode::Trace => writeln!(output, "  {message}"),
-                        StreamMode::Log => {
-                            let timestamp = record.timestamp.format("%H:%M:%S%.3f");
-                            writeln!(output, "  [{timestamp}] {message}")
-                        }
-                    }
-                    .map_err(CliError::internal)?;
+                    let timestamp = record.timestamp.format("%H:%M:%S%.3f");
+                    writeln!(output, "  [{timestamp}] {message}").map_err(CliError::internal)?;
                 }
                 previous = Some(message);
             }
@@ -266,28 +230,19 @@ mod tests {
 
     #[tokio::test]
     async fn an_unknown_task_fails_at_once_instead_of_waiting_for_events() {
-        for mode in [StreamMode::Trace, StreamMode::Log] {
-            let mut daemon = OneTaskDaemon {
-                known: None,
-                records: Vec::new(),
-            };
-            let mut output = Vec::new();
+        let mut daemon = OneTaskDaemon {
+            known: None,
+            records: Vec::new(),
+        };
+        let mut output = Vec::new();
 
-            let result = follow_task(
-                &mut daemon,
-                TaskId::new(),
-                mode,
-                OutputFormat::Text,
-                &mut output,
-            )
-            .await;
+        let result = follow_task(&mut daemon, TaskId::new(), OutputFormat::Text, &mut output).await;
 
-            assert!(
-                matches!(&result, Err(CliError::InvalidInput(message)) if message.contains("not found")),
-                "{result:?}"
-            );
-            assert!(output.is_empty());
-        }
+        assert!(
+            matches!(&result, Err(CliError::InvalidInput(message)) if message.contains("not found")),
+            "{result:?}"
+        );
+        assert!(output.is_empty());
 
         let task_id = TaskId::new();
         let mut daemon = OneTaskDaemon {
@@ -295,15 +250,9 @@ mod tests {
             records: vec![record(Event::TaskCompleted(task_id, Ok(())))],
         };
         let mut output = Vec::new();
-        follow_task(
-            &mut daemon,
-            task_id,
-            StreamMode::Trace,
-            OutputFormat::Text,
-            &mut output,
-        )
-        .await
-        .unwrap();
+        follow_task(&mut daemon, task_id, OutputFormat::Text, &mut output)
+            .await
+            .unwrap();
         assert!(String::from_utf8(output).unwrap().contains("completed"));
     }
 
@@ -319,20 +268,23 @@ mod tests {
         };
         let mut output = Vec::new();
 
-        stream_task_events(
-            &gateway,
-            task_id,
-            StreamMode::Trace,
-            OutputFormat::Text,
-            &mut output,
-        )
-        .await
-        .unwrap();
+        stream_task_events(&gateway, task_id, OutputFormat::Text, &mut output)
+            .await
+            .unwrap();
 
         let output = String::from_utf8(output).unwrap();
         assert!(output.contains("started"));
         assert!(output.contains("completed"));
         assert_eq!(output.matches("started").count(), 1);
+        // Each event says when it happened, as `log` did.
+        let events = output.lines().skip(1).collect::<Vec<_>>();
+        assert_eq!(events.len(), 2, "{output}");
+        assert!(
+            events
+                .iter()
+                .all(|line| line.starts_with("  [01:02:03.000] ")),
+            "{output}"
+        );
     }
 
     #[tokio::test]
@@ -346,15 +298,9 @@ mod tests {
         };
         let mut output = Vec::new();
 
-        stream_task_events(
-            &gateway,
-            task_id,
-            StreamMode::Trace,
-            OutputFormat::Json,
-            &mut output,
-        )
-        .await
-        .unwrap();
+        stream_task_events(&gateway, task_id, OutputFormat::Json, &mut output)
+            .await
+            .unwrap();
 
         let output = String::from_utf8(output).unwrap();
         let records = output
@@ -366,7 +312,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_log_ends_with_its_task_and_a_reply_and_its_step_print_once() {
+    async fn a_trace_ends_with_its_task_and_a_reply_and_its_step_print_once() {
         use koteli_shared::event::AgentMessageRole;
         use koteli_shared::id::AgentId;
 
@@ -405,15 +351,9 @@ mod tests {
         };
         let mut output = Vec::new();
 
-        stream_task_events(
-            &gateway,
-            task_id,
-            StreamMode::Log,
-            OutputFormat::Text,
-            &mut output,
-        )
-        .await
-        .unwrap();
+        stream_task_events(&gateway, task_id, OutputFormat::Text, &mut output)
+            .await
+            .unwrap();
 
         let output = String::from_utf8(output).unwrap();
         assert_eq!(output.matches("Let me read the file first.").count(), 1);
@@ -449,7 +389,6 @@ mod tests {
             stream_task_events(
                 &UnavailableEventGateway,
                 TaskId::new(),
-                StreamMode::Trace,
                 OutputFormat::Text,
                 &mut Vec::new(),
             )
@@ -461,7 +400,6 @@ mod tests {
             stream_task_events(
                 &BrokenEventGateway,
                 TaskId::new(),
-                StreamMode::Log,
                 OutputFormat::Text,
                 &mut Vec::new(),
             )

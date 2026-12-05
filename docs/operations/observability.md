@@ -17,7 +17,7 @@ examples below are future requirements.
 > log, and the metrics collection described below are **not implemented**,
 > except the [trace export](#trace-export) of delegated tasks.
 > What exists is owned by other pages: the event journal and the
-> `trace`/`log` commands ([event system](../core/event-system.md)), the
+> `trace` command ([event system](../core/event-system.md)), the
 > agent graph with per-agent metrics in the TUI, dashboard, and GUI
 > ([node graph](node-graph.md)), the audit trail
 > ([security model](../core/security-model.md#audit-trail)), per-task timing

@@ -76,11 +76,13 @@ pub enum Command {
     /// Print a login link for the daemon's web dashboard
     Dashboard,
 
-    /// Show trace for a task
+    /// Show a task's events, each with its time, until it ends
     Trace(commands::trace::TraceCommand),
 
-    /// Show log for a task
-    Log(commands::trace::LogCommand),
+    /// Removed: `trace` shows the same, each event with its time. Kept for
+    /// one migration release as its alias.
+    #[command(hide = true)]
+    Log(commands::trace::TraceCommand),
 
     /// Pair with peer daemons and ask them to run tasks
     #[command(subcommand)]
@@ -145,7 +147,11 @@ pub async fn run(cli: Cli) -> CliResult<()> {
         Some(Command::Status) => commands::status::handle_status(output).await,
         Some(Command::Dashboard) => commands::dashboard::handle_dashboard(output).await,
         Some(Command::Trace(command)) => commands::trace::handle_trace(command, output).await,
-        Some(Command::Log(command)) => commands::trace::handle_log(command, output).await,
+        Some(Command::Log(command)) => {
+            // WHY stderr: stdout stays what a script parses.
+            eprintln!("{}", commands::trace::LOG_NOTICE);
+            commands::trace::handle_trace(command, output).await
+        }
         Some(Command::Peer(command)) => commands::peer::handle_peer(command, output).await,
         Some(Command::Grant(command)) => commands::grant::handle_grant(command, output).await,
         Some(Command::World(command)) => commands::world::handle_world(command, output).await,
@@ -306,8 +312,10 @@ mod tests {
     #[test]
     fn removed_commands_are_hidden_aliases() {
         let command = Cli::command();
-        let metrics = command.find_subcommand("metrics").unwrap();
-        assert!(metrics.is_hide_set(), "metrics is still listed in --help");
+        for name in ["metrics", "log"] {
+            let removed = command.find_subcommand(name).unwrap();
+            assert!(removed.is_hide_set(), "{name} is still listed in --help");
+        }
     }
 
     #[test]

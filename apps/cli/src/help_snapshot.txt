@@ -13,8 +13,7 @@ Commands:
   models     List the models your providers serve, as provider/model
   status     Show system status
   dashboard  Print a login link for the daemon's web dashboard
-  trace      Show trace for a task
-  log        Show log for a task
+  trace      Show a task's events, each with its time, until it ends
   peer       Pair with peer daemons and ask them to run tasks
   grant      Check a signed capability grant (KOTELI_GRANT)
   world      Read the Semantic World: its version and the entities of a file
