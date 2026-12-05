@@ -20,7 +20,7 @@ pub(crate) fn build_daemon_endpoint(
     http_port: u16,
     project_root: &Path,
 ) -> DaemonEndpoint {
-    let started_at_unix_ms = current_unix_time_ms();
+    let started_at_unix_ms = crate::client_tokens::now_unix_ms();
     DaemonEndpoint {
         host: tcp_address.ip().to_string(),
         port: tcp_address.port(),
@@ -110,14 +110,6 @@ impl Drop for EndpointFiles {
             file::remove_user_endpoint_if_matches(&self.endpoint);
         }
     }
-}
-
-fn current_unix_time_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis()
-        .min(u128::from(u64::MAX)) as u64
 }
 
 fn current_unix_time_nanos() -> u128 {

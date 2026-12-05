@@ -100,6 +100,24 @@ fn validate_persisted_endpoint(endpoint: &DaemonEndpoint) -> Result<()> {
     }
 }
 
+/// Replace `path` with `bytes`, readable by the daemon's user only: its
+/// directory is made 0700 on Unix, and the temporary-file writer creates the
+/// file 0600, so it is never readable by others, not even for a moment. On
+/// Windows the file inherits the user profile's access list, which admits
+/// only that user and administrators.
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent)
+        .with_context(|| format!("failed to create {}", parent.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
+            .with_context(|| format!("failed to restrict {}", parent.display()))?;
+    }
+    atomic_replace(path, bytes)
+}
+
 /// Replace `path` in one step so a reader never observes a partial record.
 pub(crate) fn atomic_replace(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
