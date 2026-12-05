@@ -40,10 +40,10 @@ python -B -m unittest discover -s scripts/tests
 ## Host notes
 
 - Any host: make multi-line source edits with an exact-match edit tool, not `perl -0pi`. Reason: with `|` as the delimiter an escaped `\|` becomes regex alternation and rewrites matches across the whole file (was L3).
-- Any host: check free space (`df -h .`) before the full gate; under about 20 GB, run it as `CARGO_INCREMENTAL=0 python .agents/skills/verify-change/scripts/gate.py` and remove `target/debug/incremental` first. Reason: the workspace debug target is about 20 GB and a full disk fails the build midway, which reads as a compile error.
+- Any host: check free space (`df -h .`) before any cargo build into the shared target, a focused `cargo test` included, not only the full gate. Under about 20 GB, run the gate as `CARGO_INCREMENTAL=0 python .agents/skills/verify-change/scripts/gate.py` and remove `target/debug/incremental` first. Under about 3 GB, build nothing there: when `/tmp` is a tmpfs with room, build a focused test with `CARGO_TARGET_DIR` under `/tmp` (one crate with its dependencies took about 0.7 GB) and remove that directory after. Reason: the workspace debug target is about 20 GB and a full disk fails the build midway, which reads as a compile error; a focused `cargo test` into the shared target took the disk from 1.6 GB free to 28 KB and starved parallel sessions on the same disk.
 - Windows: a running `kotelid` or `koteli` locks its `.exe`, so stop it before any build step ([runtime traps](runtime.md#traps)).
 - NixOS only — `which -a cargo` lists a Nix profile path: run cargo from `$HOME/.cargo/bin` with `RUSTFLAGS='-C link-arg=-fuse-ld=bfd'`, because the Nix profile's cargo and Clippy versions differ and rustup's lld wrapper is missing. On any other host use the `cargo` on `PATH`: `$HOME/.cargo/bin` may not exist there, and a missing `cargo` piped through `tail` still exits 0, which reads as a pass.
-- Linux hosts whose `/tmp` is a RAM tmpfs: put extra `cargo --target-dir` builds under the repository's ignored `target/` (for example `target/perf-<name>`), never in `/tmp` or the session scratchpad, because one release target filled a 7.6 GB `/tmp`.
+- Linux hosts whose `/tmp` is a RAM tmpfs: put extra `cargo --target-dir` builds under the repository's ignored `target/` (for example `target/perf-<name>`), never in `/tmp` or the session scratchpad, because one release target filled a 7.6 GB `/tmp`; the one exception is the low-disk focused test in the free-space note above.
 
 ## Run the daemon and clients
 
