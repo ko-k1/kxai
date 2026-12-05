@@ -52,6 +52,7 @@ Rows follow a task's order: choose, plan, implement, verify, review, close. Open
 | changed TUI terminal handling or daemon wiring | skill [run-terminal-acceptance](.agents/skills/run-terminal-acceptance/SKILL.md) |
 | changed what `koteli-cli chat` draws on a terminal (banner, input box, keys, log level) | skill [drive-cli-chat](.agents/skills/drive-cli-chat/SKILL.md) |
 | changed routing, workers, the coordinator, or `run_coding_task` and need a live check | skill [live-check-delegation](.agents/skills/live-check-delegation/SKILL.md) |
+| a live or real-LLM test, or a change to delegation, orchestration, routing, or validation that needs evidence on a real model | skill [live-check-real-model](.agents/skills/live-check-real-model/SKILL.md) |
 | reviewing a diff or pull request | skill [review-change](.agents/skills/review-change/SKILL.md) |
 | committing, branching, opening a pull request, or editing `CHANGELOG.md` | rule [git](.agents/rules/git.md) |
 | editing `.agents/` or this file | [`.agents/README.md`](.agents/README.md) |
