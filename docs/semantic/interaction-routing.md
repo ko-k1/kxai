@@ -9,7 +9,7 @@ reading_order: 8
 
 # Interaction Routing
 
-Status: **Partial — design, proposed; a deterministic router that classes each chat turn and advises or constrains it is built ([what exists today](#what-exists-today), I-056 S5), and in `decide` mode delegates a new task without a model call (I-066); [task injection](#task-injection-design-i-063) built (I-063 S2), interruption from chat (I-074 S2), scopes that keep ephemeral turns out of later context (I-074 S3), and auto mode, the default when no agent is named, and its project checks (`run_checks`, I-085 S3) are built** as of 2026-12-05.
+Status: **Partial — design, proposed; a deterministic router that classes each chat turn and advises or constrains it is built ([what exists today](#what-exists-today), I-056 S5), and in `decide` mode delegates a new task without a model call (I-066); [task injection](#task-injection-design-i-063) built (I-063 S2), interruption from chat (I-074 S2), scopes that keep ephemeral turns out of later context (I-074 S3), and auto mode, the default when no agent is named, and its project checks (`run_checks`, I-085 S3) are built; a change naming nothing in an empty project is delegated over the whole project (I-086 S1)** as of 2026-12-05.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -217,6 +217,12 @@ The Interaction Layer provides the human-to-runtime boundary, while the Semantic
    WHY: a routed change is delegated with these targets and no model call,
    so a new file the router dropped (`src/stats.rs`, seen live) was one the
    worker could not write. A bare `Node.js` in prose is no file.
+   Amended by I-086 (decided 2026-12-05, below): a change naming nothing
+   is `new_task` too, over `.` in an empty project and with targets left to
+   the turn's model elsewhere. WHY: in auto mode the class is the one
+   signal the turn's model gets besides its prompt, and `answer` told it
+   not to build; LM Studio answered the user's greenfield prompt with a
+   menu of ideas ([I-086 plan](../../.agents/plans/2026-12-05-i086-a-request-to-build-is-built.md)).
 3. **Advise, by default.** The turn's model receives a `Routing` note before
    the message (untrusted-data framing, like project instructions): the
    class, the targets, and the reason (`names src/math.rs and asks to fix
@@ -234,6 +240,17 @@ The Interaction Layer provides the human-to-runtime boundary, while the Semantic
 
 1. The parse and the three classes above.
 2. `advise` by default, `decide` and `off` by config.
+
+Amended 2026-12-05 by the user (I-086 D1–D3), replacing decision 1's
+"a change naming nothing is `answer`":
+
+- D1: in an empty project, a change naming nothing is `new_task` with the
+  target `.`, delegated as any routed change is (built, I-086 S1).
+- D2: in a project with files, it is `new_task` with no targets, and the
+  note tells the turn's model to choose them and delegate; scope `project`
+  (I-086 S2, not built yet).
+- D3: a project is empty when its root holds nothing but entries whose
+  names start with `.`.
 
 ## Task injection (design, I-063)
 
@@ -296,7 +313,14 @@ the project files it names (through the path policy), the Rust definitions
 it names (from the Semantic World's entities), a change word, or a question
 (a trailing `?` or a leading how/what/why/explain/show/where/which). It
 classes the turn `new_task` (a change naming files or definitions; targets
-are those files), `answer`, or `control` (`/…`), with a reason. Under
+are those files), `answer`, or `control` (`/…`), with a reason. In an empty
+project, whose root holds nothing but dot-entries (`.git`, `.koteli`; a root
+that cannot be listed counts as not empty), a change naming nothing is
+`new_task` over `.`, the whole project, with the reason `asks to <verb> in
+an empty project` and scope `project` (I-086 S1): "create some useful cli
+for linux terminal qol" in a new directory is delegated, where it was an
+`answer` the model could build or not. A question, a message with no change
+word, and a change naming new files route as before. Under
 `[router] mode = "advise"` (the default until I-082 S5, when a real model
 told a change was a new task edited the file itself; `decide` is the
 default since) a `Routing: …` note goes ahead of the

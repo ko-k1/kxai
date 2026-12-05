@@ -23,12 +23,24 @@ pub enum RouterMode {
     Off,
 }
 
+/// Whether the project holds anything yet, as the router reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectState {
+    /// The project root holds nothing but dot-entries (`.git`, `.koteli`):
+    /// a project not started yet.
+    Empty,
+    /// The project root holds a file or directory a user made.
+    NotEmpty,
+}
+
 /// What kind of turn a message asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RouteClass {
-    /// A change to named files or definitions: delegate it.
+    /// A change to named files or definitions, or any change in an empty
+    /// project: delegate it.
     NewTask,
-    /// A question, or a change naming nothing: answer it.
+    /// A question, or a change naming nothing in a project with files:
+    /// answer it.
     Answer,
     /// A client command (`/…`).
     Control,
@@ -124,14 +136,21 @@ pub fn route(
     is_file: impl Fn(&str) -> bool,
     files_of: impl Fn(&str) -> Vec<String>,
 ) -> Route {
-    route_with_new_files(message, is_file, |_| false, files_of)
+    route_with_new_files(
+        message,
+        ProjectState::NotEmpty,
+        is_file,
+        |_| false,
+        files_of,
+    )
 }
 
 /// [`route`], where a change may also name files that do not exist yet:
 /// `may_create` says whether a project-relative path is one a task may
 /// create (through the path policy). A word names a new file when it is a
 /// path with a `/`, or written in backticks, and ends in a file extension
-/// ([`new_file_shaped`]).
+/// ([`new_file_shaped`]). In an [`ProjectState::Empty`] project a change
+/// that names nothing is a task over the whole project (`.`).
 ///
 /// WHY (I-083 R3): a change is delegated with the router's targets and no
 /// model call, so a new file it named and the router dropped was one its
@@ -139,17 +158,19 @@ pub fn route(
 /// existing files, and the worker put the module somewhere else.
 pub fn route_with_new_files(
     message: &str,
+    project: ProjectState,
     is_file: impl Fn(&str) -> bool,
     may_create: impl Fn(&str) -> bool,
     files_of: impl Fn(&str) -> Vec<String>,
 ) -> Route {
     let is_file = |path: &str| is_file(path);
     let may_create = |path: &str| may_create(path);
-    route_scanned(message, &is_file, &may_create, &files_of)
+    route_scanned(message, project, &is_file, &may_create, &files_of)
 }
 
 fn route_scanned(
     message: &str,
+    project: ProjectState,
     is_file: &impl Fn(&str) -> bool,
     may_create: &impl Fn(&str) -> bool,
     files_of: &impl Fn(&str) -> Vec<String>,
@@ -198,6 +219,17 @@ fn route_scanned(
             targets: Vec::new(),
             reason: "asks a question".into(),
             scope,
+        },
+        // WHY the whole project (I-086 D1): a request to build in a project
+        // with nothing yet can name no file, and routed `answer` it was the
+        // model's to build or not; LM Studio answered with a menu (I-084).
+        // The delegation is still confirmed, and the agent ignore policy
+        // still keeps `.git` and `.koteli` out of a worker's reach.
+        (false, Some(verb), true) if project == ProjectState::Empty => Route {
+            class: RouteClass::NewTask,
+            targets: vec![".".into()],
+            reason: format!("asks to {verb} in an empty project"),
+            scope: Scope::Project,
         },
         (false, Some(verb), true) => Route {
             class: RouteClass::Answer,
@@ -515,6 +547,7 @@ mod tests {
         let routed = |message: &str| {
             route_with_new_files(
                 message,
+                ProjectState::NotEmpty,
                 |path| existing.contains(&path),
                 |path| !existing.contains(&path) && !path.starts_with("../"),
                 |_| Vec::new(),
@@ -548,6 +581,67 @@ mod tests {
                 .is_empty(),
             "the plain router keeps existing files only"
         );
+    }
+
+    /// I-086 S1: in an empty project a change naming nothing is a task over
+    /// the whole project, delegated without a model call; a question, a
+    /// message with no change word, a command, a change naming new files,
+    /// and the same change in a project with files route as before.
+    #[test]
+    fn a_change_naming_nothing_in_an_empty_project_is_a_task_over_the_project() {
+        let routed = |message: &str, project| {
+            route_with_new_files(
+                message,
+                project,
+                |_| false,
+                |path| !path.starts_with("../"),
+                |_| Vec::new(),
+            )
+        };
+        let prompt = "create some useful cli for linux terminal qol";
+
+        let empty = routed(prompt, ProjectState::Empty);
+        assert_eq!(empty.class, RouteClass::NewTask);
+        assert_eq!(empty.targets, ["."]);
+        assert_eq!(empty.scope, Scope::Project);
+        assert_eq!(
+            empty.line(),
+            "Routing: new_task with targets . (asks to create in an empty project; scope project)"
+        );
+
+        let cases: [(&str, ProjectState, RouteClass, &[&str]); 6] = [
+            (prompt, ProjectState::NotEmpty, RouteClass::Answer, &[]),
+            (
+                "how do I create a cli?",
+                ProjectState::Empty,
+                RouteClass::Answer,
+                &[],
+            ),
+            (
+                "a cli for linux terminal qol",
+                ProjectState::Empty,
+                RouteClass::Answer,
+                &[],
+            ),
+            ("/init", ProjectState::Empty, RouteClass::Control, &[]),
+            (
+                "create `Cargo.toml` and src/main.rs for a todo cli",
+                ProjectState::Empty,
+                RouteClass::NewTask,
+                &["Cargo.toml", "src/main.rs"],
+            ),
+            (
+                "fix the build",
+                ProjectState::NotEmpty,
+                RouteClass::Answer,
+                &[],
+            ),
+        ];
+        for (message, project, class, targets) in cases {
+            let route = routed(message, project);
+            assert_eq!(route.class, class, "{message} ({project:?})");
+            assert_eq!(route.targets, targets, "{message} ({project:?})");
+        }
     }
 
     #[test]

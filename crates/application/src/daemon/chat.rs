@@ -130,6 +130,34 @@ fn routed_permissions(
     }
 }
 
+/// Whether `root` holds anything but dot-entries (`.git`, `.koteli`), the
+/// router's [`ProjectState`](crate::router::ProjectState) (I-086 D3).
+///
+/// WHY not empty when the root cannot be read: an empty project routes a
+/// change naming nothing to a task over the whole root, so a root koteli
+/// cannot list keeps the turn with its model, as before.
+fn project_state(root: &Path) -> crate::router::ProjectState {
+    use crate::router::ProjectState;
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) => {
+            warn!(root = %root.display(), %error, "the project root could not be listed for routing");
+            return ProjectState::NotEmpty;
+        }
+    };
+    for entry in entries {
+        match entry {
+            Ok(entry) if entry.file_name().to_string_lossy().starts_with('.') => {}
+            Ok(_) => return ProjectState::NotEmpty,
+            Err(error) => {
+                warn!(root = %root.display(), %error, "the project root could not be listed for routing");
+                return ProjectState::NotEmpty;
+            }
+        }
+    }
+    ProjectState::Empty
+}
+
 /// The role profile a turn runs, or `None` for auto mode: the turn's own
 /// choice, else the daemon's `default_agent`, where
 /// [`AUTO_AGENT`](koteli_protocol::AUTO_AGENT) names auto mode.
@@ -731,6 +759,7 @@ impl ChatService {
         // write, and not there yet (I-083 R3).
         let route = crate::router::route_with_new_files(
             &message.content,
+            project_state(&self.workspace.project_root),
             |path| resolver.resolve_file(path).is_ok_and(|file| file.is_file()),
             |path| {
                 resolver
@@ -1774,6 +1803,41 @@ fn session_error_to_failure(error: ChatSessionError) -> koteli_protocol::ChatFai
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// I-086 D3: only dot-entries leave a project empty; a root that cannot
+    /// be read is not taken for an empty one.
+    #[test]
+    fn a_project_is_empty_when_its_root_holds_only_dot_entries() {
+        use crate::router::ProjectState;
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(project_state(root.path()), ProjectState::Empty, "nothing");
+
+        std::fs::create_dir(root.path().join(".git")).unwrap();
+        std::fs::create_dir(root.path().join(".koteli")).unwrap();
+        std::fs::write(root.path().join(".gitignore"), "target\n").unwrap();
+        assert_eq!(
+            project_state(root.path()),
+            ProjectState::Empty,
+            "dot-entries only"
+        );
+
+        std::fs::write(root.path().join("README.md"), "# tool\n").unwrap();
+        assert_eq!(project_state(root.path()), ProjectState::NotEmpty, "a file");
+
+        let with_dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(with_dir.path().join("src")).unwrap();
+        assert_eq!(
+            project_state(with_dir.path()),
+            ProjectState::NotEmpty,
+            "a directory"
+        );
+
+        assert_eq!(
+            project_state(&root.path().join("missing")),
+            ProjectState::NotEmpty,
+            "an unreadable root"
+        );
+    }
 
     #[test]
     fn under_decide_a_new_task_turn_loses_writing_and_the_shell_only() {

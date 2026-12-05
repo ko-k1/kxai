@@ -17,7 +17,7 @@ mod status_words;
 
 use std::time::Duration;
 
-use fixture_model::{ANSWER_PREFIX, FIXTURE_MODELS};
+use fixture_model::{ANSWER_PREFIX, FIXTURE_MODELS, SCOPE_FILE};
 use harness::{LOGIN_KEY, Run, Scenario, UTIL_RS};
 
 /// A chat turn or delegation's own bound inside `ask`.
@@ -897,6 +897,90 @@ fn a_routed_change_creates_the_new_file_it_names() {
         "the router left it to the chat model: {:?}",
         scenario.model.seen()
     );
+}
+
+/// What the fixture worker writes into an empty project.
+const BUILT: &str = "# qol\nA small terminal tool, built by the fixture worker.\n";
+
+fn build_notes(_path: &str, _content: &str) -> String {
+    BUILT.to_owned()
+}
+
+/// The user's own greenfield prompt (I-083, I-084).
+const GREENFIELD_PROMPT: &str = "create some useful cli for linux terminal qol";
+
+/// I-086 S1: in an empty project a change that names no file is delegated
+/// over the whole project with no chat model call, where it was routed
+/// `answer` and left to the model (LM Studio answered with a menu, I-084).
+#[test]
+fn a_build_request_in_an_empty_project_is_delegated_over_the_project() {
+    let scenario = Scenario::empty_project(build_notes);
+
+    let run = ask(&scenario, GREENFIELD_PROMPT);
+
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert!(
+        chat_calls(&scenario).is_empty(),
+        "the chat model was asked: {:?}",
+        scenario.model.seen()
+    );
+    let task = root_task(&scenario);
+    assert_eq!(
+        task["description"], GREENFIELD_PROMPT,
+        "the task is not the user's request: {task:#}"
+    );
+    let targets: Vec<_> = task["plan"]["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|step| step.as_array().cloned().unwrap_or_default())
+        .collect();
+    assert_eq!(targets, ["."], "not a task over the project: {task:#}");
+    assert_eq!(
+        task["state"],
+        "Merged",
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert_eq!(
+        std::fs::read_to_string(scenario.project().join(SCOPE_FILE)).unwrap_or_default(),
+        BUILT,
+        "what the task built is not on disk"
+    );
+}
+
+/// The same request in a project that has files stays the turn model's to
+/// handle: the router starts no task for it.
+#[test]
+fn a_build_request_in_a_project_with_files_reaches_the_model() {
+    let scenario = Scenario::start(append_marker);
+
+    let run = ask(&scenario, GREENFIELD_PROMPT);
+
+    assert_eq!(run.code, Some(0), "{run}");
+    assert_eq!(
+        chat_calls(&scenario),
+        [format!(
+            "chat answers {:?}",
+            format!("{ANSWER_PREFIX}{GREENFIELD_PROMPT}")
+        )],
+        "{:?}",
+        scenario.model.seen()
+    );
+    let list = scenario.cli(&["--output", "json", "task", "list"], READ_DEADLINE);
+    assert_eq!(list.code, Some(0), "{list}");
+    let list = list.json();
+    let tasks = list
+        .as_array()
+        .or_else(|| list["tasks"].as_array())
+        .cloned()
+        .unwrap_or_default();
+    assert!(tasks.is_empty(), "a task started: {tasks:?}");
 }
 
 /// A named agent keeps today's model-led turn: the same request is handed
