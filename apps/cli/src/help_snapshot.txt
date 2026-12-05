@@ -23,7 +23,6 @@ Commands:
   pair       Issue a client token another machine connects to this daemon with
   clients    List or revoke client tokens
   remote     Name remote daemons to connect to with `--daemon` (add, list, remove)
-  metrics    Show metrics
   config     Manage configuration
   help       Print this message or the help of the given subcommand(s)
 

@@ -2130,6 +2130,9 @@ Highlights since 0.1.0:
   drives; `Agent` was never constructed. Both are removed in a later release.
 
 ### Removed
+- **`koteli-cli metrics`**: it was `status` without the provider rows, and printed the same JSON.
+  For one release it runs `status` after a notice on stderr
+  ([migration](docs/migrations/2026-12-cli-commands.md)).
 - **`koteli-cli start`**: it ran a runtime with no listener, which no client could reach and nothing
   gave work. For one release any old invocation says to run `kotelid` and exits 2
   ([migration](docs/migrations/2026-12-cli-commands.md)).

@@ -110,7 +110,9 @@ pub enum Command {
     /// Name remote daemons to connect to with `--daemon` (add, list, remove)
     Remote(commands::remote::RemoteCommand),
 
-    /// Show metrics
+    /// Removed: `status` shows the same. Kept for one migration release as
+    /// its alias.
+    #[command(hide = true)]
     Metrics,
 
     /// Manage configuration
@@ -152,7 +154,11 @@ pub async fn run(cli: Cli) -> CliResult<()> {
         Some(Command::Pair(command)) => commands::clients::handle_pair(command, output).await,
         Some(Command::Clients(command)) => commands::clients::handle_clients(command, output).await,
         Some(Command::Remote(command)) => commands::remote::handle_remote(command, output),
-        Some(Command::Metrics) => commands::status::handle_metrics(output).await,
+        Some(Command::Metrics) => {
+            // WHY stderr: stdout stays what a script parses.
+            eprintln!("{}", commands::status::METRICS_NOTICE);
+            commands::status::handle_status(output).await
+        }
         Some(Command::Config(command)) => commands::config::handle_config(command, output).await,
         None => {
             output.require_text("chat")?;
@@ -293,6 +299,15 @@ mod tests {
                 "config"
             ]
         );
+    }
+
+    /// A command removed for doing what another does stays, for one
+    /// migration release, a hidden alias of that command.
+    #[test]
+    fn removed_commands_are_hidden_aliases() {
+        let command = Cli::command();
+        let metrics = command.find_subcommand("metrics").unwrap();
+        assert!(metrics.is_hide_set(), "metrics is still listed in --help");
     }
 
     #[test]

@@ -293,7 +293,7 @@ System:
   koteli-cli clients [list] | koteli-cli clients revoke <name>
   koteli-cli remote add <name> <host:port> --token <token>|- | koteli-cli remote [list] | koteli-cli remote remove <name>
   koteli-cli --daemon <name> <command>  # any command against a stored remote (or KOTELI_DAEMON=<name>)
-  koteli-cli config show | koteli-cli config validate | koteli-cli metrics
+  koteli-cli config show | koteli-cli config validate
   koteli-cli login [<provider> [--key <key>|-] [--base-url <url>]] | koteli-cli logout <provider>
   koteli-cli models [--provider <name>] [--refresh]
                                        # every usable provider's models as provider/model

@@ -21,6 +21,7 @@ invocation, and is hidden from `--help`; after it, the command is unknown.
 | Removed | Instead | Old callers now get |
 |---|---|---|
 | `koteli-cli start [--workers] [--repo-path] [--llm-*]` | `kotelid`, the daemon every client connects to | Any invocation, whatever its flags, prints `` `koteli-cli start` was removed: … `` naming `kotelid`, and exits with status 2 (invalid input) |
+| `koteli-cli metrics` | `koteli-cli status` | It runs `status` after the stderr line `koteli-cli metrics is now koteli-cli status; …`: stdout gains the `LLM` provider rows `metrics` left out, and `--output json` prints the same document as before |
 
 `koteli-cli start` built a runtime in its own process with no listener: no
 client could reach it, and since only agents create tasks
