@@ -18,7 +18,8 @@
 //!   `WRITE: <path>` instead makes the chat turn itself write that path
 //!   with [`CHAT_WRITE`], through its own `write_file` tool;
 //! - a worker offered `write_file` writes each target its context shows,
-//!   rewritten by the scenario's [`WorkerEdit`].
+//!   rewritten by the scenario's [`WorkerEdit`]; shown only a directory
+//!   scope, it writes [`SCOPE_FILE`] in it from nothing.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -44,6 +45,10 @@ pub const CHAT_WRITE: &str = "pub fn helper(x: u32) -> u32 { x + 1 }\n// written
 
 /// How a worker rewrites a target: `(path, content) -> new content`.
 pub type WorkerEdit = fn(&str, &str) -> String;
+
+/// The file a worker shown only a directory scope (`.`, `src/`) writes in
+/// it, through the scenario's [`WorkerEdit`].
+pub const SCOPE_FILE: &str = "NOTES.md";
 
 /// A running fixture model; stopped and joined on drop.
 pub struct FixtureModel {
@@ -367,6 +372,25 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
                 "write_file",
                 json!({"path": path, "content": edit(path, content)}),
             ));
+        }
+        // WHY only with no file shown: a scope beside file targets is
+        // covered by them, and a scenario's files stay its only writes.
+        if written.is_empty() {
+            for message in messages {
+                let body = unwrapped(&text_of(message));
+                let Some(scope) = body.strip_prefix("repository scope: ") else {
+                    continue;
+                };
+                let scope = scope.trim().trim_end_matches('/');
+                let path = if scope == "." || scope.is_empty() {
+                    SCOPE_FILE.to_owned()
+                } else {
+                    format!("{scope}/{SCOPE_FILE}")
+                };
+                let content = edit(&path, "");
+                written.push(path.clone());
+                calls.push(("write_file", json!({"path": path, "content": content})));
+            }
         }
         return (
             Answer {

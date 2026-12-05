@@ -1568,6 +1568,14 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **Asking to build something in an empty directory builds it (I-086 S1)**: a change that names no
+  file ("create some useful cli for linux terminal qol") was routed as a question, and the routing
+  note told the turn's model so; on LM Studio it answered with a menu of ideas and built nothing. In
+  a project whose root holds nothing but dot-entries (`.git`, `.koteli`), such a request is now a
+  task over the whole project, delegated with the message as its description and no chat model call
+  in auto mode and under `[router] mode = "decide"`, and confirmed like any delegation (`ask` needs
+  `--yes`). A question, a message with no change word, and the same request in a project with files
+  route as before.
 - **The daemon log no longer records every client connection at the default level**: each TCP
   connection logged `new connection from` and `client disconnected` at info, and one `koteli-cli`
   command opens several connections, so they buried what the daemon did. Both lines are now debug;
@@ -2182,6 +2190,11 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A coding task over the whole project (`.`) runs again**: `run_coding_task` offers `.` as the
+  whole project, but since 2026-10-13 the daemon refused it before the task started ("path targets
+  repository-internal storage"), whether a model or the router chose it. `.`, `./`, and `.//` are
+  now accepted as `.`; `..`, `/`, and `.koteli/store` are still refused, and a worker over `.` still
+  cannot write `.git` or the store.
 - **A test that already fails without a change no longer fails it (I-085 S2)**: a test failing
   outside a task's files sent every change back to its worker, who could not fix it, until the
   retries ran out. When `Tests` fails, validation now runs the same command on the project without

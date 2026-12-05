@@ -25,6 +25,13 @@ pub const UTIL_RS: &str = "pub fn helper(x: u32) -> u32 { x + 1 }\n";
 const CARGO_TOML: &str =
     "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n";
 
+/// The fixture Cargo project's files, by project-relative path.
+const FIXTURE_FILES: [(&str, &str); 3] = [
+    ("Cargo.toml", CARGO_TOML),
+    ("src/lib.rs", LIB_RS),
+    ("src/util.rs", UTIL_RS),
+];
+
 /// How long a daemon may take to write its endpoint.
 const START_DEADLINE: Duration = Duration::from_secs(60);
 
@@ -130,6 +137,12 @@ impl Scenario {
         Self::launch(edit, Wiring::Flags, None)
     }
 
+    /// As [`Self::start`], in a project directory with nothing in it, as a
+    /// user's new directory is before anything is built there (I-086).
+    pub fn empty_project(edit: WorkerEdit) -> Self {
+        Self::launch_in(edit, Wiring::Flags, None, &[])
+    }
+
     /// As [`Self::start`], with `koteli_toml` as the home `koteli.toml`.
     pub fn configured(edit: WorkerEdit, koteli_toml: &str) -> Self {
         Self::launch(edit, Wiring::Flags, Some(koteli_toml))
@@ -189,17 +202,26 @@ impl Scenario {
     }
 
     fn launch(edit: WorkerEdit, wiring: Wiring, koteli_toml: Option<&str>) -> Self {
+        Self::launch_in(edit, wiring, koteli_toml, &FIXTURE_FILES)
+    }
+
+    fn launch_in(
+        edit: WorkerEdit,
+        wiring: Wiring,
+        koteli_toml: Option<&str>,
+        files: &[(&str, &str)],
+    ) -> Self {
         let root = TempDir::new().expect("scenario directory");
         let home = root.path().join("home");
         let project = home.join("project");
-        std::fs::create_dir_all(project.join("src")).expect("fixture project");
+        std::fs::create_dir_all(&project).expect("fixture project");
         std::fs::create_dir_all(home.join(".koteli")).expect("koteli home");
-        for (path, contents) in [
-            ("Cargo.toml", CARGO_TOML),
-            ("src/lib.rs", LIB_RS),
-            ("src/util.rs", UTIL_RS),
-        ] {
-            std::fs::write(project.join(path), contents).expect("fixture file");
+        for (path, contents) in files {
+            let path = project.join(path);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).expect("fixture directory");
+            }
+            std::fs::write(path, contents).expect("fixture file");
         }
 
         if let Some(config) = koteli_toml {

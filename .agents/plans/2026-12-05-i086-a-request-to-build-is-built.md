@@ -1,6 +1,6 @@
 # I-086: a request to build something new is built, not answered
 
-Status: draft — 2026-12-05
+Status: in progress — 2026-12-05
 
 ## Goal
 
@@ -136,6 +136,7 @@ candidates were skipped for these reasons:
 |---|---|---|
 | `crates/application/src/router.rs` | S1, S2 | The empty-project input; the two new routes and reasons; table-driven unit tests for the user's prompt, "fix the build", and a question, in an empty project and in one with files |
 | `crates/application/src/daemon/chat.rs` | S1, S2 | Emptiness of `workspace.project_root` at the routing call (`:732`); `RoutedDelegation` and the `new_task` notice only for a route with targets (`:1252`, `:1403`) |
+| `crates/application/src/daemon/tasks.rs` | S1 | Added in S1 with the user's agreement: `validate_target` accepts a root-only target (`.`, `./`) as `.` again, before core's file-path rule |
 | `apps/cli/tests/end_to_end/main.rs`, `harness.rs`, `fixture_model.rs` | S1, S2 | A scenario started in an empty project; the two linked tests, each seen failing first |
 | `docs/semantic/interaction-routing.md` | S1, S2 | The router design's item 2 amended with D1–D3 and the date; "What exists today" |
 | `docs/agents/conversational-agent.md` | S2 | What an auto turn does with a change naming nothing, if the page says it |
@@ -201,3 +202,51 @@ live.
 - 2026-12-05 — Drafted by select-work after I-085 closed. E1 is read from
   I-084's records; E2–E4 are read from the code and the routing design on
   `origin/dev` at `9550c10d`. Waiting for agreement on the plan and D1–D3.
+- 2026-12-05 — Agreed by the user: "approve". D1–D3 as recommended: in an
+  empty project (only dot-entries at the root) a change naming nothing routes
+  `new_task` over `.` and is delegated without a model call; elsewhere it
+  routes `new_task` with no targets and the model picks them. S1 starts as
+  T-370.
+- 2026-12-05 — S1 built (T-370).
+  - The router takes `ProjectState`, and in an empty project a change
+    naming nothing routes `new_task` over `.` ("asks to create in an empty
+    project", scope `project`). `project_state` in `daemon/chat.rs` lists
+    the root, and a root it cannot list counts as not empty.
+  - Seen failing first:
+    - the router table (`left: Answer, right: NewTask`) and the emptiness
+      test (`left: NotEmpty, right: Empty`);
+    - the linked `a_build_request_in_an_empty_project_is_delegated_over_the_project`,
+      which showed `the chat model was asked: ["chat answers \"fixture answer
+      to: create some useful cli for linux terminal qol\""]`.
+  - **E3 was wrong about `.`.** With the route in place, the linked test
+    showed `The routed task did not run: the coding task was refused:
+    target at index 0 must stay within the repository: Invalid repository
+    path .: path targets repository-internal storage`.
+    - Refactor `810f8609` (2026-10-13) gave `validate_target` core's
+      `validate_workspace_path`, which normalizes `.` to an empty path and
+      refuses it.
+    - `run_coding_task` advertises `.`, and `target_includes_path`, the
+      worker's scope, and the risk model all read it as the whole project,
+      but every `.` delegation has been refused since that refactor.
+    - My E3 had read only the argument normalization.
+    - The user chose to fix it in S1: `validate_target` accepts a root-only
+      target as `.`, and `..`, `/`, and `.koteli/store` stay refused (unit
+      test seen failing first, `"." must be accepted`).
+    - A worker under `.` still cannot reach `.git`, `.koteli`, or
+      `.agentignore`: the agent ignore policy refuses them
+      (`ignore_policy.rs:135`), not the path policy as E3 said.
+  - Then both linked tests passed, and the full `end_to_end` suite passed:
+    30 passed, 3 ignored live.
+  - **New finding, not in scope:** while the routed task was refused, `ask`
+    exited 0, because no task existed to fail and only the reply said it
+    did not run. A refused routed delegation should likely exit 5 as a
+    failed one does. Left for the user to decide.
+  - **Noted, not changed:** `build` and `make` are not change words, so
+    "build me a todo app" in an empty project still routes `answer`.
+  - **Gate:**
+    - `gate.py --exclude-gui` passed all 12 steps.
+    - With the GUI, steps 1–4 passed and step 5 failed only in `kotelid`'s
+      `every_answer_keeps_its_code_and_message`, already failing on `dev`
+      (I-084).
+    - `koteli-application` 680 passed; `end_to_end` 30 passed.
+  - Next: S2.
