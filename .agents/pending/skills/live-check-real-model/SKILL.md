@@ -7,7 +7,7 @@ metadata:
 
 # Live-check on a real model
 
-Produces, per scenario and model, PASS / PARTIAL / FAIL judged by the produced result, never by the task records agreeing. The scripted-stub check is [live-check-delegation](../../skills/live-check-delegation/SKILL.md).
+Produces, per scenario and model, PASS / PARTIAL / FAIL judged by the produced result, never by the task records agreeing. The scripted-stub check is the `live-check-delegation` skill.
 
 1. Find a model: `curl <lm-studio>/api/v0/models` (the LM Studio host is in `.agents/reference/runtime.md` and the live linked tests) and load one at 32k (`POST /api/v1/models/load {"model": <id>, "context_length": 32768}`); probe it once with one `write_file` tool, since a model that answers in prose makes no tool calls. For Kilo, check the model is still listed and free at `https://api.kilo.ai/api/gateway/models`; prefer the user's pick in `~/.koteli/runtime/model.json`.
 2. Build `kotelid` and `koteli-cli`, then make one scratch `HOME` per provider with a `.gitconfig` of a generic identity, and log it in: `koteli-cli login lm-studio --base-url <url>/v1`, or pipe the user's Kilo key from `~/.koteli/credentials.json` into `login kilo --base-url https://api.kilo.ai/api/gateway --key -` so it never reaches a command line or log.

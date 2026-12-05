@@ -15,28 +15,22 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-084
-- **Status**: approved (by the user 2026-12-05, "yes", S3 included)
-- **Outcome**: **a split change validates what it claims**: the 2026-12-05 multi-agent live scenario (five changed files and a new `src/csv.rs` declared in `src/lib.rs`) passes its hidden tests on Kilo, where it merged `VERIFIED` with the module missing. Judged by the result. Plan and live evidence: [I-084 plan](../.agents/plans/2026-12-05-i084-split-validates-its-claims.md).
-- **Why now**: the user's request (2026-12-05), an [override](../docs/quality/agent-development-flow.md#overrides) for integrity: a live run merged `VERIFIED` and told the user not to re-run the build while the requested module was not in the crate.
-- **Source gaps**: Policy engine and mode selection (AO2, Partial), Evidence-based completion (AO6, Partial). Owning pages: [adaptive orchestration](../docs/core/adaptive-orchestration.md), [workflow](../docs/core/workflow.md).
-- **Scope**: S1 the gateway asks the task's model when the planner is on `mock`; S2 a new Rust module joins the target that declares it; S3 `TypeCheck` fails a new `.rs` file no module declares.
-- **Non-goals**: greenfield requests routed `answer`, a check-only delegation failing `files_written` (both in `dev/gaps.md`); widening write scope; other languages' module rules; the reviewer profile.
-- **First Vertical Slice**: S1.
-- **Dependencies**: LM Studio at `192.168.0.200:1234`; the Kilo gateway.
-- **Verification**: unit and linked tests, each seen failing first; the gate; the live scenario on both models with its hidden tests.
-- **Exit criteria**: S1–S3 done; the scenario passes its hidden tests on Kilo and on LM Studio, or each remaining blocker is named and deferred by the user. **Evidenced 2026-12-05**: S1–S3 done; the scenario passed 4/4 hidden tests on Kilo (109 s) and LM Studio (450 s), each on one worker, and the gateway answered on the picked model live ([plan](../.agents/plans/2026-12-05-i084-split-validates-its-claims.md)); waiting for the user to close.
-- **Deferred**: see the plan's Out list.
-
-## Queue
-
-| Slice | Observable acceptance | Task | State |
-|---|---|---|---|
-| S1 | A turn on a picked model, daemon on `mock`, seeded `agents.toml`: the split question reaches the picked model (linked: the fixture logs `gateway`). | T-364 | done |
-| S2 | `[src/x.rs, src/lib.rs]` and the like plan as one step; a new module and `lib.rs` merge together on the stub. | T-365 | done |
-| S3 | A change adding an undeclared `src/x.rs` fails `TypeCheck` naming `src/lib.rs`; declared, root, and `#[path]` cases pass. | T-366 | done |
+None
 
 ## Last closed
+
+I-084 (a split change validates what it claims) closed 2026-12-05 by the
+user ("close it") on its exit criteria: the policy gateway asks the task's
+own model when the `planner` profile is on `mock` (S1, T-364); a new Rust
+module joins the target that declares it (S2, T-365); `TypeCheck` fails a new
+`.rs` file no module declares (S3, T-366). Live, the 2026-12-05 multi-agent
+scenario passed its hidden tests on Kilo nemotron-3-ultra (109 s) and LM
+Studio `qwen4-35b-a3b` (450 s), each on one worker, where Kilo had merged
+`VERIFIED` without the module; the gateway answered on the picked model.
+Left as found: a greenfield request routed `answer`, a check-only delegation
+failing `files_written` (both in `dev/gaps.md`), and `kotelid`'s
+`every_answer_keeps_its_code_and_message` failing in a workspace build with
+the GUI (`serde_json/preserve_order` from `gpui`).
 
 I-083 (a real model builds a new tool from one sentence) closed 2026-12-04
 by the user ("run kilo too, then close") on its exit criteria: S1–S12

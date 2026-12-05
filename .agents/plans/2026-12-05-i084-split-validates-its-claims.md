@@ -1,6 +1,6 @@
 # I-084: a split change validates what it claims
 
-Status: agreed — 2026-12-05
+Status: complete — 2026-12-05
 
 ## Goal
 
@@ -156,3 +156,4 @@ A new Initiative (I-084) in `dev/now.md`. Nothing else on the ask-first list.
   Before: both multi-agent runs split into two parallel steps with
   `gateway=failed: malformed answer … gateway_tokens=10`; Kilo merged
   without the module. Exit criteria evidenced; closing is the user's call.
+- 2026-12-05 — closed by the user ("close it").
