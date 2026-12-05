@@ -18,7 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-085: the whole workspace is checked, and asking for a check fails nothing
+
+#### T-367: I-085 S1 — every Cargo check selects the whole workspace
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: infrastructure (validation), docs (workflow, evidence graph, adaptive orchestration)
+- **Desc**: E2 of the [I-085 plan](../.agents/plans/2026-12-05-i085-whole-workspace-checks.md).
 
 ## Backlog
 

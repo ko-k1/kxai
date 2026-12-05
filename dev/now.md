@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-085
-- **Status**: proposed
+- **Status**: approved (by the user 2026-12-05, "approve, D3 keep the rejection, go ahead with S1"; D1 and D2 as the plan states them)
 - **Outcome**: **the whole workspace is checked, and asking for a check fails nothing**: asked to verify the project in auto mode, koteli runs the project's own checks over every workspace member and answers with what they found, with no task and `ask` exiting 0; a delegated change is built, linted, and tested across every member and fails only on what it broke. Plan and evidence: [I-085 plan](../.agents/plans/2026-12-05-i085-whole-workspace-checks.md).
 - **Why now**: the user's request (2026-12-05, "repo wide validate check and failure logic fixing"), an [override](../docs/quality/agent-development-flow.md#overrides) for integrity: a check request failed its turn (exit 5) in I-084's live run, and in a workspace whose root is a package koteli's checks pass a member that does not compile (reproduced 2026-12-05).
 - **Source gaps**: Evidence-based completion (AO6, Partial; its check-only entry), Validation pipeline (Done, whose checks build only the root package of such a workspace), Interaction routing (Partial; an auto turn runs no check). Owning pages: [workflow](../docs/core/workflow.md), [conversational agent](../docs/agents/conversational-agent.md).
@@ -32,7 +32,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | Real cargo, root-package workspace: a change breaking a member the root does not depend on fails `TypeCheck` (passes today); one breaking a member's test fails `Tests`. | to create | pending |
+| S1 | Real cargo, root-package workspace: a change breaking a member the root does not depend on fails `TypeCheck` (passes today); one breaking a member's test fails `Tests`. | T-367 | in_progress |
 | S2 | Real cargo: a change leaving a pre-existing test failure as it was passes `Tests`, naming it; one that also breaks another test fails, naming only that one. | to create | pending |
 | S3 | Linked: an auto turn "verify the workspace builds" on a broken member calls `run_checks`, names the failing check, creates no task, and `ask` exits 0. | to create | pending |
 

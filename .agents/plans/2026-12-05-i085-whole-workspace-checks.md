@@ -1,6 +1,6 @@
 # I-085: the whole workspace is checked, and asking for a check fails nothing
 
-Status: draft — 2026-12-05
+Status: in progress — 2026-12-05
 
 ## Goal
 
@@ -190,3 +190,7 @@ only be seen live.
   E2 reproduced on a scratch workspace (table above); E1 and E3 read from
   the code and I-084's records. Waiting for agreement on the plan and
   D1–D3.
+- 2026-12-05 — Agreed by the user: "approve, D3 keep the rejection, go
+  ahead with S1". D1 and D2 as stated; D3: the `files_written` refusal
+  stays, and a no-change outcome is built only if live runs after S3 still
+  show a model delegating a check. S1 starts as T-367.
