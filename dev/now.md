@@ -25,7 +25,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **First Vertical Slice**: S1.
 - **Dependencies**: LM Studio at `192.168.0.200:1234`; the Kilo gateway.
 - **Verification**: real-cargo corpus scenarios and a linked `koteli-cli ask` scenario, each seen failing first; the gate; live on Kilo and LM Studio in auto mode.
-- **Exit criteria**: S1–S3 done; live on both models, "verify the workspace builds" on a scratch root-package workspace with a broken member is answered through `run_checks` with that member's error, no task, exit 0, and a delegated change to a member merges only when the member compiles and its hidden test passes; or each blocker is named and deferred by the user.
+- **Exit criteria**: S1–S3 done; live on both models, "verify the workspace builds" on a scratch root-package workspace with a broken member is answered through `run_checks` with that member's error, no task, exit 0, and a delegated change to a member merges only when the member compiles and its hidden test passes; or each blocker is named and deferred by the user. **Evidenced 2026-12-05**: S1–S3 done; in auto mode on a scratch root-package workspace whose member did not compile, "verify the workspace builds" called `run_checks` and answered with the member's `E0308`, no task, exit 0, on Kilo nemotron-3-ultra and LM Studio `qwen4-35b-a3b`; a delegated `clamp_percent` added to that member merged `VERIFIED` on both and passed its hidden tests and Clippy ([plan](../.agents/plans/2026-12-05-i085-whole-workspace-checks.md)); waiting for the user to close.
 - **Deferred**: see the plan's Out list.
 
 ## Queue
@@ -34,7 +34,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | Real cargo, root-package workspace: a change breaking a member the root does not depend on fails `TypeCheck` (passes today); one breaking a member's test fails `Tests`. | T-367 | done |
 | S2 | Real cargo: a change leaving a pre-existing test failure as it was passes `Tests`, naming it; one that also breaks another test fails, naming only that one. | T-368 | done |
-| S3 | Linked: an auto turn "verify the workspace builds" on a broken member calls `run_checks`, names the failing check, creates no task, and `ask` exits 0. | to create | pending |
+| S3 | Linked: an auto turn "verify the workspace builds" on a broken member calls `run_checks`, names the failing check, creates no task, and `ask` exits 0. | T-369 | done |
 
 ## Last closed
 
