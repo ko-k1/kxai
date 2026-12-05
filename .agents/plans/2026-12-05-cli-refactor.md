@@ -1,6 +1,6 @@
 # CLI refactor: one copy of each process, dead code out, unreachable commands removed
 
-Status: in progress — 2026-12-05
+Status: complete — 2026-12-05
 
 ## Goal
 
@@ -172,3 +172,23 @@ table guard them. Each slice is its own commit, so any one reverts alone.
   `interaction-model.md`), C1 (one `undo_line`, one `/help` table), then
   the gate, live checks, journal line, and the PR. The session stopped here
   at the usage limit.
+- 2026-12-05 — The A slices and B1 merged in #627, and the rest went on a
+  new branch. B2: `metrics` runs `status` after a notice on stderr, hidden
+  from help. B3: `trace` prints each event's time; `log` runs `trace` after
+  a notice, hidden. C1: one `undo_line` and `help_text` for both chats.
+  Each was seen failing first: the hidden-alias unit test, the help
+  snapshot, the `metrics` and `log` smoke tests (a notice line missing), the
+  `trace` time assertion, and the resumed-undo test (the kept-delegation
+  sentence missing). The smoke tests fail before connecting (an unknown
+  `--daemon` remote, a malformed id), since discovery falls back to
+  127.0.0.1:42137 whatever HOME says (proposal P58).
+  `cargo test -p koteli-cli`: 180 + 16 + 24 passed, 3 ignored.
+  Live: on the real binary, `metrics` and `log` print their notice, then
+  run `status` and `trace`; none of the three removed commands is in
+  `--help`. In a pty (drive-cli-chat), a new chat's `/help` text is
+  unchanged, `/undo` after a mock turn says "Took back the last turn; it
+  changed no files.", exit 0, termios restored. UNVERIFIED live: `trace`'s
+  times against a real daemon's task, and a resumed chat's `/help` and
+  `/undo` (both need a running daemon; unit tests cover them). Found, not
+  fixed: `koteli-infrastructure`'s `usage_log` test reads its log without
+  flushing a `tokio::fs::File` write, so it fails under load.

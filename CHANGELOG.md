@@ -2130,6 +2130,11 @@ Highlights since 0.1.0:
   drives; `Agent` was never constructed. Both are removed in a later release.
 
 ### Removed
+- **`koteli-cli log`**: it was `trace` with each event's time, which `trace` now shows. For one
+  release it runs `trace` after a notice on stderr ([migration](docs/migrations/2026-12-cli-commands.md)).
+- **`koteli-cli metrics`**: it was `status` without the provider rows, and printed the same JSON.
+  For one release it runs `status` after a notice on stderr
+  ([migration](docs/migrations/2026-12-cli-commands.md)).
 - **`koteli-cli start`**: it ran a runtime with no listener, which no client could reach and nothing
   gave work. For one release any old invocation says to run `kotelid` and exits 2
   ([migration](docs/migrations/2026-12-cli-commands.md)).
@@ -2164,6 +2169,9 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **`/undo` in `koteli-cli chat --resume` says when a delegated task keeps its change**: a new chat's
+  `/undo` added "The coding task it delegated keeps its merged change." and a resumed chat's left it
+  out; both now print the same line.
 - **The TUI logs what it finds wrong while it starts**: a session list that failed to load, a
   session log left unmigrated, and invalid settings in `tui.toml` were reported before the TUI
   opened its log, so `~/.koteli/session/tui.log` never showed them (the settings warning is given

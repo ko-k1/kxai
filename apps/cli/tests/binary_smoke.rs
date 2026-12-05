@@ -254,6 +254,63 @@ fn start_is_removed_with_guidance_and_invalid_input_exit() {
 }
 
 #[test]
+fn metrics_runs_status_and_says_it_is_now_status() {
+    // WHY an unknown remote: both fail looking it up in the isolated home,
+    // before any connection, so the test never reaches a real daemon; the
+    // old name adds only its notice.
+    let directory = tempfile::tempdir().unwrap();
+    let run = |command: &str| {
+        binary()
+            .current_dir(workspace_dir(directory.path()))
+            .envs(isolated_home(directory.path()))
+            .env_remove("KOTELI_DAEMON")
+            .args(["--daemon", "nowhere", command])
+            .output()
+            .unwrap()
+    };
+    let (metrics, status) = (run("metrics"), run("status"));
+
+    assert_eq!(metrics.status.code(), status.status.code());
+    assert_eq!(metrics.status.code(), Some(2));
+    assert_eq!(
+        normalized(&metrics.stderr),
+        format!(
+            "koteli-cli metrics is now koteli-cli status; the old name works until the next \
+             release\n{}",
+            normalized(&status.stderr)
+        )
+    );
+}
+
+#[test]
+fn log_runs_trace_and_says_it_is_now_trace() {
+    // WHY a malformed id: both refuse it before connecting to any daemon;
+    // the old name adds only its notice.
+    let directory = tempfile::tempdir().unwrap();
+    let run = |command: &str| {
+        binary()
+            .current_dir(workspace_dir(directory.path()))
+            .envs(isolated_home(directory.path()))
+            .env_remove("KOTELI_DAEMON")
+            .args([command, "not-a-task-id"])
+            .output()
+            .unwrap()
+    };
+    let (log, trace) = (run("log"), run("trace"));
+
+    assert_eq!(log.status.code(), trace.status.code());
+    assert_eq!(log.status.code(), Some(2));
+    assert_eq!(
+        normalized(&log.stderr),
+        format!(
+            "koteli-cli log is now koteli-cli trace; the old name works until the next \
+             release\n{}",
+            normalized(&trace.stderr)
+        )
+    );
+}
+
+#[test]
 fn ask_refuses_an_empty_prompt_before_reaching_a_daemon() {
     let directory = tempfile::tempdir().unwrap();
     let output = binary()

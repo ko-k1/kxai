@@ -277,8 +277,8 @@ Scripted (one turn in the running daemon's chat):
   koteli-cli ask "<prompt>" | - [--yes | --interactive] [--unattended wait|automate] [--agent <name>] [--model <provider/model>] [--root <dir>] [--timeout <secs>]
 
 System:
-  koteli-cli status | koteli-cli trace <task-id> | koteli-cli log <task-id>
-                                       # a task's retained events, then live ones, until it ends
+  koteli-cli status | koteli-cli trace <task-id>
+                                       # a task's retained events, then live ones, each with its time, until it ends
   koteli-cli audit [--task <task-id>] [--denied]
                                        # recorded security decisions, oldest first, then exits
   koteli-cli world status | koteli-cli world entity <id|path>
@@ -293,7 +293,7 @@ System:
   koteli-cli clients [list] | koteli-cli clients revoke <name>
   koteli-cli remote add <name> <host:port> --token <token>|- | koteli-cli remote [list] | koteli-cli remote remove <name>
   koteli-cli --daemon <name> <command>  # any command against a stored remote (or KOTELI_DAEMON=<name>)
-  koteli-cli config show | koteli-cli config validate | koteli-cli metrics
+  koteli-cli config show | koteli-cli config validate
   koteli-cli login [<provider> [--key <key>|-] [--base-url <url>]] | koteli-cli logout <provider>
   koteli-cli models [--provider <name>] [--refresh]
                                        # every usable provider's models as provider/model
@@ -354,7 +354,7 @@ since a coordinator folds its children's outcomes into its own; a task the
 agent re-delegated after a failure still counts as failed.
 
 
-JSON list/status/config/result commands emit one document; `trace`/`log`
+JSON list/status/config/result commands emit one document; `trace`
 and `audit` emit NDJSON. Interactive `chat` rejects JSON. Exits: `0` success,
 `1` internal, `2` invalid input, `3` unavailable, `4` unsupported,
 `5` operation failed.

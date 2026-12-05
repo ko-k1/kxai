@@ -73,7 +73,7 @@ each client still folds them into its own representation. The event types are:
 | `ChatTurnEnded` | `session`, `turn_id`, `outcome` | Daemon `ChatSession` | That turn ended, exactly once, `completed`, `failed`, or `interrupted` |
 
 The two `ChatTurn*` events carry no task or agent id, so task- and
-agent-filtered subscriptions (`koteli-cli trace`, `log`) never receive them.
+agent-filtered subscriptions (`koteli-cli trace`) never receive them.
 Plain completions (`chat.session.start`) are not agent turns and publish
 neither.
 

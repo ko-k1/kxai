@@ -4,34 +4,26 @@ use crate::error::CliResult;
 use crate::gateway::{DaemonGateway, StatusGateway};
 use crate::output::format::{self, OutputFormat};
 
+/// What `koteli-cli metrics`, `status` without its provider rows before
+/// 2026-12, prints on stderr before the status it now runs.
+pub(crate) const METRICS_NOTICE: &str = "koteli-cli metrics is now koteli-cli status; the old \
+     name works until the next release";
+
 pub async fn handle_status(output: OutputFormat) -> CliResult<()> {
     let mut gateway = DaemonGateway::connect_current_dir().await?;
     let status = gateway.status().await?;
-    print!("{}", format_status(status, true, output)?);
+    print!("{}", format_status(status, output)?);
     Ok(())
 }
 
-/// WHY: metrics is a provider-excluded status view, so it lives with the
-/// status renderer instead of the task-event streaming module.
-pub async fn handle_metrics(output: OutputFormat) -> CliResult<()> {
-    let mut gateway = DaemonGateway::connect_current_dir().await?;
-    let status = gateway.status().await?;
-    print!("{}", format_status(status, false, output)?);
-    Ok(())
-}
-
-pub(crate) fn format_status(
-    status: DaemonStatusResult,
-    include_provider: bool,
-    output: OutputFormat,
-) -> CliResult<String> {
+pub(crate) fn format_status(status: DaemonStatusResult, output: OutputFormat) -> CliResult<String> {
     match output {
-        OutputFormat::Text => Ok(render_status(status, include_provider)),
+        OutputFormat::Text => Ok(render_status(status)),
         OutputFormat::Json => format::render_json(&status),
     }
 }
 
-pub(crate) fn render_status(status: DaemonStatusResult, include_provider: bool) -> String {
+pub(crate) fn render_status(status: DaemonStatusResult) -> String {
     let mut rows = vec![
         vec!["Running Tasks".into(), status.running_tasks.to_string()],
         vec!["Queued Tasks".into(), status.queued_tasks.to_string()],
@@ -45,7 +37,7 @@ pub(crate) fn render_status(status: DaemonStatusResult, include_provider: bool) 
         ]);
     }
 
-    if include_provider && let Some(provider) = status.provider_status {
+    if let Some(provider) = status.provider_status {
         rows.push(vec!["LLM Provider".into(), provider.provider]);
         rows.push(vec!["LLM Readiness".into(), provider.state.to_string()]);
         if let Some(model) = provider.model {
@@ -116,7 +108,7 @@ mod tests {
             status: Some(status()),
         };
 
-        let output = render_status(gateway.status().await.unwrap(), true);
+        let output = render_status(gateway.status().await.unwrap());
 
         assert!(output.contains("Running Tasks"));
         assert!(output.contains("1h 1m 1s"));
@@ -124,7 +116,7 @@ mod tests {
 
     #[test]
     fn json_status_is_a_typed_machine_readable_document() {
-        let output = format_status(status(), true, OutputFormat::Json).unwrap();
+        let output = format_status(status(), OutputFormat::Json).unwrap();
         let value: serde_json::Value = serde_json::from_str(&output).unwrap();
 
         assert_eq!(value["running_tasks"], 2);

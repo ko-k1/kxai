@@ -20,6 +20,42 @@ pub(super) struct ConfirmationAnswer {
     pub(super) action: ChatConfirmationAction,
 }
 
+/// `/help`: the REPL's commands. A resumed chat's `/exit` and `/undo` act on
+/// a session the daemon keeps, beside other clients.
+pub(super) fn help_text(resumed: bool) -> String {
+    let (exit, undo) = if resumed {
+        (
+            "Exit chat (the session stays in the daemon)",
+            "Take back this terminal's last turn",
+        )
+    } else {
+        (
+            "Exit chat",
+            "Take back the last turn: its file changes, then its messages",
+        )
+    };
+    format!(
+        "/exit        {exit}\n/undo        {undo}\n/thinking    Show the model's thinking in \
+         full, or fold it to one row\n/help        Show this message"
+    )
+}
+
+/// The line `/undo` prints once the daemon took a turn back.
+pub(super) fn undo_line(result: &koteli_protocol::ChatAgentUndoResult) -> String {
+    let mut line = if result.reverted.is_empty() {
+        "Took back the last turn; it changed no files.".to_owned()
+    } else {
+        format!(
+            "Took back the last turn and restored {}.",
+            result.reverted.join(", ")
+        )
+    };
+    if result.delegated_kept {
+        line.push_str(" The coding task it delegated keeps its merged change.");
+    }
+    line
+}
+
 /// The line a provider retry shows.
 ///
 /// WHY shown: a turn waiting out a provider outage can sit for minutes, and

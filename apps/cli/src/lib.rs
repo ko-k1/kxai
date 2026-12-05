@@ -76,11 +76,13 @@ pub enum Command {
     /// Print a login link for the daemon's web dashboard
     Dashboard,
 
-    /// Show trace for a task
+    /// Show a task's events, each with its time, until it ends
     Trace(commands::trace::TraceCommand),
 
-    /// Show log for a task
-    Log(commands::trace::LogCommand),
+    /// Removed: `trace` shows the same, each event with its time. Kept for
+    /// one migration release as its alias.
+    #[command(hide = true)]
+    Log(commands::trace::TraceCommand),
 
     /// Pair with peer daemons and ask them to run tasks
     #[command(subcommand)]
@@ -110,7 +112,9 @@ pub enum Command {
     /// Name remote daemons to connect to with `--daemon` (add, list, remove)
     Remote(commands::remote::RemoteCommand),
 
-    /// Show metrics
+    /// Removed: `status` shows the same. Kept for one migration release as
+    /// its alias.
+    #[command(hide = true)]
     Metrics,
 
     /// Manage configuration
@@ -143,7 +147,11 @@ pub async fn run(cli: Cli) -> CliResult<()> {
         Some(Command::Status) => commands::status::handle_status(output).await,
         Some(Command::Dashboard) => commands::dashboard::handle_dashboard(output).await,
         Some(Command::Trace(command)) => commands::trace::handle_trace(command, output).await,
-        Some(Command::Log(command)) => commands::trace::handle_log(command, output).await,
+        Some(Command::Log(command)) => {
+            // WHY stderr: stdout stays what a script parses.
+            eprintln!("{}", commands::trace::LOG_NOTICE);
+            commands::trace::handle_trace(command, output).await
+        }
         Some(Command::Peer(command)) => commands::peer::handle_peer(command, output).await,
         Some(Command::Grant(command)) => commands::grant::handle_grant(command, output).await,
         Some(Command::World(command)) => commands::world::handle_world(command, output).await,
@@ -152,7 +160,11 @@ pub async fn run(cli: Cli) -> CliResult<()> {
         Some(Command::Pair(command)) => commands::clients::handle_pair(command, output).await,
         Some(Command::Clients(command)) => commands::clients::handle_clients(command, output).await,
         Some(Command::Remote(command)) => commands::remote::handle_remote(command, output),
-        Some(Command::Metrics) => commands::status::handle_metrics(output).await,
+        Some(Command::Metrics) => {
+            // WHY stderr: stdout stays what a script parses.
+            eprintln!("{}", commands::status::METRICS_NOTICE);
+            commands::status::handle_status(output).await
+        }
         Some(Command::Config(command)) => commands::config::handle_config(command, output).await,
         None => {
             output.require_text("chat")?;
@@ -293,6 +305,17 @@ mod tests {
                 "config"
             ]
         );
+    }
+
+    /// A command removed for doing what another does stays, for one
+    /// migration release, a hidden alias of that command.
+    #[test]
+    fn removed_commands_are_hidden_aliases() {
+        let command = Cli::command();
+        for name in ["metrics", "log"] {
+            let removed = command.find_subcommand(name).unwrap();
+            assert!(removed.is_hide_set(), "{name} is still listed in --help");
+        }
     }
 
     #[test]
