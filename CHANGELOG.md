@@ -2173,6 +2173,12 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **Validation checks every member of a workspace, not only its root package (I-085 S1)**: at the
+  root of a workspace that is itself a package, `cargo check`, `clippy`, and `test` select only that
+  package, so a change that broke a member the root does not depend on, or a member's test, passed
+  every check. `TypeCheck`, `Lint`, `Tests`, a worker's `check_change`, and the `test:` criteria
+  listing now run with `--workspace` (`cargo check --workspace --quiet`, and so on). A chat turn's run
+  counts as a check (I-081 S3) only when it is the new line; virtual workspaces check what they did.
 - **A new Rust file no module declares fails `TypeCheck` instead of passing as `VERIFIED` (I-084
   S3)**: `cargo check` never reads a file without a `mod` declaration, so a change adding one passed
   every check; live, a task merged `VERIFIED` and its report said not to re-run the build while the

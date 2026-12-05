@@ -1109,8 +1109,8 @@ What a run works on:
 - **System-checked criteria (AO6, I-032 S2)** — a criterion whose whole
   text is `test: <name>` is checked by the system at every risk level
   (`koteli_core::criteria`). After `Tests` passed,
-  `CommandValidationPipeline` lists the suite with `cargo test --quiet --
-  --list` and `--list --ignored` in the same checkout, sandbox, and time
+  `CommandValidationPipeline` lists the suite with `cargo test --workspace
+  --quiet -- --list` and `--list --ignored` in the same checkout, sandbox, and time
   limit. The criterion is met when a listed test's full path is the name or
   ends in `::<name>` and that test is not ignored. The outcomes form one
   soft `Criteria` check: any unmet criterion fails it, so the change is

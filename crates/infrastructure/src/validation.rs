@@ -78,11 +78,25 @@ pub struct ValidationConfig {
 
 /// `cargo`'s arguments for each command check validation runs: what a
 /// chat turn's run must equal to count as that check (I-081 S3).
-const TYPECHECK_ARGS: &[&str] = &["check", "--quiet"];
-const LINT_ARGS: &[&str] = &["clippy", "--quiet", "--no-deps", "--", "-D", "warnings"];
+///
+/// WHY `--workspace` in every one (I-085 S1): at the root of a workspace
+/// that is itself a package, cargo selects only that package, so a member
+/// the root does not depend on was never compiled, linted, or tested, and a
+/// change that broke it passed every check. In a virtual workspace the flag
+/// selects what cargo already did.
+const TYPECHECK_ARGS: &[&str] = &["check", "--workspace", "--quiet"];
+const LINT_ARGS: &[&str] = &[
+    "clippy",
+    "--workspace",
+    "--quiet",
+    "--no-deps",
+    "--",
+    "-D",
+    "warnings",
+];
 /// Lint on a project the change creates: clippy's warnings do not fail it.
-const NEW_PROJECT_LINT_ARGS: &[&str] = &["clippy", "--quiet", "--no-deps"];
-const TESTS_ARGS: &[&str] = &["test", "--quiet"];
+const NEW_PROJECT_LINT_ARGS: &[&str] = &["clippy", "--workspace", "--quiet", "--no-deps"];
+const TESTS_ARGS: &[&str] = &["test", "--workspace", "--quiet"];
 
 /// Lint's arguments for `changes`: without `-D warnings` when they create
 /// the manifest of `project`, a new project.
@@ -814,16 +828,19 @@ impl CommandValidationPipeline {
             Some(ValidationStatus::Failed) => return Err("`Tests` failed".into()),
             Some(ValidationStatus::Skipped) | None => return Err("`Tests` did not run".into()),
         }
-        // WHY the same `cargo test --quiet` as `Tests`: the list then covers
-        // exactly the tests that ran, and reuses the build it just made; on
-        // the same manifest, so a crate below the root lists its own.
+        // WHY `Tests`' own arguments: the list then covers exactly the tests
+        // that ran (every member's, I-085 S1), and reuses the build it just
+        // made; on the same manifest, so a crate below the root lists its own.
         let listed = self
-            .capture_stdout(site, &project.args(&["test", "--quiet", "--", "--list"]))
+            .capture_stdout(
+                site,
+                &project.args(&[TESTS_ARGS, &["--", "--list"]].concat()),
+            )
             .await;
         let ignored = self
             .capture_stdout(
                 site,
-                &project.args(&["test", "--quiet", "--", "--list", "--ignored"]),
+                &project.args(&[TESTS_ARGS, &["--", "--list", "--ignored"]].concat()),
             )
             .await;
         match (listed, ignored) {
@@ -1385,7 +1402,8 @@ impl ChangeCheck for CommandValidationPipeline {
             slot: Some((&slot.root, &slot.cargo_home)),
             grant: self.grant_of(task),
         };
-        const CHECK_ARGS: &[&str] = &["check", "--quiet", "--message-format=short"];
+        // WHY `--workspace`: the check `TypeCheck` will run (I-085 S1).
+        const CHECK_ARGS: &[&str] = &["check", "--workspace", "--quiet", "--message-format=short"];
         let args = project.args(CHECK_ARGS);
         let result = match &self.container {
             None => {
@@ -2116,7 +2134,7 @@ mod tests {
                 ],
                 &root
             ),
-            ["clippy", "--quiet", "--no-deps"]
+            ["clippy", "--workspace", "--quiet", "--no-deps"]
         );
         for existing in [
             vec![change("Cargo.toml", ChangeType::Modify)],
@@ -2129,7 +2147,7 @@ mod tests {
         let nested = super::CargoProject::Nested("clipq/Cargo.toml".into());
         assert_eq!(
             super::lint_args(&[change("clipq/Cargo.toml", ChangeType::Create)], &nested),
-            ["clippy", "--quiet", "--no-deps"]
+            ["clippy", "--workspace", "--quiet", "--no-deps"]
         );
         assert_eq!(
             super::lint_args(&[change("clipq/src/main.rs", ChangeType::Modify)], &nested),
@@ -2261,6 +2279,7 @@ mod tests {
                 "clippy",
                 "--manifest-path",
                 "a/Cargo.toml",
+                "--workspace",
                 "--quiet",
                 "--no-deps",
                 "--",
@@ -2396,12 +2415,18 @@ mod tests {
         assert_eq!(
             ValidationConfig::default().commands(),
             [
-                ("TypeCheck".to_owned(), "cargo check --quiet".to_owned()),
+                (
+                    "TypeCheck".to_owned(),
+                    "cargo check --workspace --quiet".to_owned()
+                ),
                 (
                     "Lint".to_owned(),
-                    "cargo clippy --quiet --no-deps -- -D warnings".to_owned()
+                    "cargo clippy --workspace --quiet --no-deps -- -D warnings".to_owned()
                 ),
-                ("Tests".to_owned(), "cargo test --quiet".to_owned()),
+                (
+                    "Tests".to_owned(),
+                    "cargo test --workspace --quiet".to_owned()
+                ),
             ]
         );
         let only_tests = ValidationConfig {
@@ -2411,7 +2436,10 @@ mod tests {
         };
         assert_eq!(
             only_tests.commands(),
-            [("Tests".to_owned(), "cargo test --quiet".to_owned())]
+            [(
+                "Tests".to_owned(),
+                "cargo test --workspace --quiet".to_owned()
+            )]
         );
     }
 
@@ -2967,6 +2995,124 @@ mod tests {
                 && message.contains("no test is named `absent`"),
             "{criteria:?}"
         );
+    }
+
+    const MEMBER_LIB: &[u8] = b"pub fn three() -> u8 { 3 }\n";
+
+    /// A workspace whose root is a package and whose `crates/member` no
+    /// package depends on (I-085 E2): cargo at the root selects only the
+    /// root package unless told `--workspace`.
+    fn member_workspace_project() -> tempfile::TempDir {
+        let project = rust_project();
+        fs::write(
+            project.path().join("Cargo.toml"),
+            "[package]\nname = \"validation-fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+             [workspace]\nmembers = [\"crates/member\"]\n",
+        )
+        .unwrap();
+        fs::create_dir_all(project.path().join("crates/member/src")).unwrap();
+        fs::write(
+            project.path().join("crates/member/Cargo.toml"),
+            "[package]\nname = \"member\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .unwrap();
+        fs::write(project.path().join("crates/member/src/lib.rs"), MEMBER_LIB).unwrap();
+        project
+    }
+
+    fn member_change(content: &[u8]) -> WorkspaceView {
+        WorkspaceView::try_new(vec![FileChange {
+            path: "crates/member/src/lib.rs".into(),
+            old_hash: Some(content_hash(MEMBER_LIB)),
+            new_content: content.to_vec(),
+            change_type: ChangeType::Modify,
+        }])
+        .unwrap()
+    }
+
+    /// WHY (I-085 S1): a worker's own check ran `cargo check` at the root,
+    /// so a member it broke built as fine.
+    #[tokio::test]
+    async fn a_change_check_compiles_a_member_the_root_does_not_use() {
+        use koteli_core::validation::ChangeCheck;
+        let (project, slot) = (member_workspace_project(), tempfile::tempdir().unwrap());
+        let pipeline = warm(&project, &slot);
+        let mut member_task = task();
+        member_task.context_refs[0].id = "crates/member/src/lib.rs".into();
+
+        let result = pipeline
+            .check_change(
+                &member_change(b"pub fn three() -> u8 { \"x\" }\n"),
+                &member_task,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(result.status, ValidationStatus::Failed, "{result:?}");
+        let message = result.message.unwrap_or_default();
+        assert!(message.contains("crates/member/src/lib.rs:1:"), "{message}");
+    }
+
+    /// WHY (I-085 S1): `cargo clippy` at the root linted only the root.
+    #[tokio::test]
+    async fn lint_reaches_a_member_the_root_does_not_use() {
+        let project = member_workspace_project();
+        let lint_only = ValidationConfig {
+            run_typecheck: false,
+            run_lint: true,
+            ..typecheck_only()
+        };
+        let pipeline = CommandValidationPipeline::new(project.path().to_path_buf(), lint_only);
+
+        // `needless_return` is a clippy warning; the project lints clean
+        // without it, so `-D warnings` holds.
+        let report = pipeline
+            .validate(
+                &member_change(b"pub fn three() -> u8 { return 3; }\n"),
+                &task(),
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap();
+
+        let lint = check(&report, "Lint");
+        assert_eq!(lint.status, ValidationStatus::Failed, "{lint:?}");
+        assert!(
+            lint.message
+                .as_deref()
+                .unwrap_or_default()
+                .contains("crates/member/src/lib.rs"),
+            "{lint:?}"
+        );
+    }
+
+    /// WHY (I-085 S1): the `test:` listing ran at the root, so a member's
+    /// test was "no test is named" though it passed.
+    #[tokio::test]
+    async fn a_test_criterion_on_a_workspace_member_is_checked() {
+        let project = member_workspace_project();
+        let pipeline = CommandValidationPipeline::new(
+            project.path().to_path_buf(),
+            tests_only(Duration::from_secs(300)),
+        );
+        let mut criteria_task = task_with_criteria(&["test: tests::is_three"]);
+        criteria_task.context_refs[0].id = "crates/member/src/lib.rs".into();
+
+        let report = pipeline
+            .validate(
+                &member_change(
+                    b"pub fn three() -> u8 { 3 }\n\
+                      #[cfg(test)]\nmod tests {\n\
+                      #[test] fn is_three() { assert_eq!(super::three(), 3); }\n}\n",
+                ),
+                &criteria_task,
+                &WaitClock::default(),
+            )
+            .await
+            .unwrap();
+
+        let criteria = check(&report, koteli_core::criteria::CRITERIA_CHECK);
+        assert_eq!(criteria.status, ValidationStatus::Passed, "{report:?}");
     }
 
     #[tokio::test]
@@ -3630,9 +3776,9 @@ mod tests {
         let calls = runtime.calls();
         assert_eq!(calls.len(), 3, "{calls:?}");
         for (call, command) in calls.iter().zip([
-            "local/rust:test cargo check --quiet",
-            "local/rust:test cargo clippy --quiet --no-deps -- -D warnings",
-            "local/rust:test cargo test --quiet",
+            "local/rust:test cargo check --workspace --quiet",
+            "local/rust:test cargo clippy --workspace --quiet --no-deps -- -D warnings",
+            "local/rust:test cargo test --workspace --quiet",
         ]) {
             assert!(call.ends_with(command), "{call}");
             for required in [
@@ -3836,7 +3982,7 @@ mod tests {
             "--network none",
             "--pull never",
             "dst=/cargo-home,ro",
-            "local/rust:test cargo check --quiet --message-format=short",
+            "local/rust:test cargo check --workspace --quiet --message-format=short",
         ] {
             assert!(
                 calls[0].contains(required),
