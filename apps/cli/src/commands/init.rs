@@ -35,13 +35,7 @@ impl From<CliConfig> for DaemonConfigOverrides {
 }
 
 /// Build the same application runtime used by `kotelid`, without opening
-/// transport listeners.
-pub async fn initialize_runtime(config: CliConfig) -> CliResult<DaemonRuntime> {
-    let project_root = std::env::current_dir().map_err(CliError::internal)?;
-    initialize_runtime_at(config, project_root).await
-}
-
-/// Build the shared application runtime for an explicit project root.
+/// transport listeners, for the project at `project_root`.
 pub async fn initialize_runtime_at(
     config: CliConfig,
     project_root: impl Into<PathBuf>,
@@ -61,10 +55,8 @@ fn resolve_runtime_config(
 
 /// Join a command run with the shutdown of the runtime it built.
 ///
-/// WHY: every self-contained command (`task create`, `chat`, `start`) builds
-/// a runtime, runs, then shuts it down; three copies of this match disagreed
-/// about precedence. A run failure outranks a shutdown failure so teardown
-/// noise never masks the root cause.
+/// WHY: a run failure outranks a shutdown failure so teardown noise never
+/// masks the root cause.
 pub fn join_run_and_shutdown(
     run_result: CliResult<()>,
     shutdown_result: CliResult<()>,

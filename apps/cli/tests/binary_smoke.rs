@@ -224,6 +224,36 @@ fn task_create_is_removed_with_guidance_and_invalid_input_exit() {
 }
 
 #[test]
+fn start_is_removed_with_guidance_and_invalid_input_exit() {
+    // `start` ran a runtime no client could reach; old invocations, with
+    // their flags, are told to run `kotelid` for one migration release.
+    let directory = tempfile::tempdir().unwrap();
+    let mut child = binary()
+        .current_dir(workspace_dir(directory.path()))
+        .envs(isolated_home(directory.path()))
+        .args(["start", "--workers", "2", "--llm-provider", "mock"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // WHY a deadline: the removed command ran until Ctrl+C.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while child.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() > deadline {
+            child.kill().unwrap();
+            panic!("`koteli-cli start` still runs instead of refusing");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let output = child.wait_with_output().unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = normalized(&output.stderr);
+    assert!(stderr.contains("was removed"), "{stderr}");
+    assert!(stderr.contains("kotelid"), "{stderr}");
+}
+
+#[test]
 fn ask_refuses_an_empty_prompt_before_reaching_a_daemon() {
     let directory = tempfile::tempdir().unwrap();
     let output = binary()

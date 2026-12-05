@@ -9,7 +9,7 @@ use koteli_protocol::{SessionListResult, SessionOutcome};
 
 use crate::error::{CliError, CliResult};
 use crate::gateway::{ConversationGateway, DaemonGateway};
-use crate::output::format::OutputFormat;
+use crate::output::format::{OutputFormat, write_json_line};
 
 /// What the old command name prints on stderr before its output.
 pub(crate) const OLD_NAME_NOTICE: &str = "koteli-cli conversation is now koteli-cli session; \
@@ -77,8 +77,7 @@ fn print_sessions(
                 {
                     object.insert("conversation_id".into(), id);
                 }
-                serde_json::to_writer(&mut *output, &line).map_err(CliError::internal)?;
-                writeln!(output).map_err(CliError::internal)?;
+                write_json_line(output, &line)?;
             }
         }
         OutputFormat::Text => {

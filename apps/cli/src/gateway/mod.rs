@@ -16,7 +16,7 @@ use crate::error::CliResult;
 mod daemon;
 mod local;
 
-pub use daemon::{DaemonChatGateway, DaemonGateway, select_remote, selected_remote, turn_root};
+pub use daemon::{DaemonGateway, select_remote, selected_remote, turn_root};
 pub use local::LocalGateway;
 
 #[async_trait]
@@ -53,20 +53,6 @@ pub trait AgentGateway: Send {
     ) -> CliResult<AgentSteeredResult>;
 }
 
-/// Client tokens (ADR-0016), managed with the per-start token.
-#[async_trait]
-pub trait ClientTokenGateway: Send {
-    async fn issue_client_token(
-        &mut self,
-        params: koteli_protocol::ClientTokenIssueParams,
-    ) -> CliResult<koteli_protocol::ClientTokenIssueResult>;
-    async fn list_client_tokens(&mut self) -> CliResult<Vec<koteli_protocol::ClientTokenSummary>>;
-    async fn revoke_client_token(
-        &mut self,
-        label: &str,
-    ) -> CliResult<koteli_protocol::ClientTokenSummary>;
-}
-
 #[async_trait]
 pub trait StatusGateway: Send {
     async fn status(&mut self) -> CliResult<DaemonStatusResult>;
@@ -93,26 +79,17 @@ pub trait ChatAgentGateway: Send + Sync {
         params: ChatAgentStartParams,
     ) -> CliResult<ChatSessionStartResult>;
 
-    /// Stream deltas from `cursor` until the turn reaches a terminal state.
-    async fn attach_session(
+    /// Stream the turn `session_id`'s deltas from `cursor` until it reaches
+    /// a terminal state, asking for the newer events named in `events`
+    /// (ADR-0015); a gateway or daemon that cannot send them sends the
+    /// older shapes.
+    async fn attach(
         &self,
         session_id: &str,
         cursor: u64,
+        events: &[&str],
         deltas: tokio::sync::mpsc::Sender<ChatSessionDelta>,
     ) -> CliResult<()>;
-
-    /// [`Self::attach_session`], asking for the newer events named in
-    /// `events` (ADR-0015); a gateway that cannot ask ignores them, and its
-    /// daemon sends the older shapes.
-    async fn attach_session_with_events(
-        &self,
-        session_id: &str,
-        cursor: u64,
-        _events: &[&str],
-        deltas: tokio::sync::mpsc::Sender<ChatSessionDelta>,
-    ) -> CliResult<()> {
-        self.attach_session(session_id, cursor, deltas).await
-    }
 
     async fn confirm_agent_tool(
         &self,
@@ -158,16 +135,6 @@ pub trait ConversationGateway: Send + Sync {
 
     /// The conversation's newest agent turn; `None` when it has none.
     async fn latest_turn(&self, conversation_id: &str) -> CliResult<Option<LatestTurn>>;
-
-    /// [`ChatAgentGateway::attach_session`], asking for the newer events
-    /// named in `events`.
-    async fn attach_with_events(
-        &self,
-        session_id: &str,
-        cursor: u64,
-        events: &[&str],
-        deltas: tokio::sync::mpsc::Sender<ChatSessionDelta>,
-    ) -> CliResult<()>;
 }
 
 /// Reads the tasks a turn delegated.

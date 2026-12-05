@@ -34,10 +34,9 @@ koteli has daemon-backed and self-contained execution paths.
 startup, not a plugin), and, when the user's `koteli.toml` sets
 `[remote] listen`, a TLS listener for clients on other machines
 ([remote sessions](../core/security-model.md#remote-sessions-design)). `koteli-cli` commands that need the daemon reach it
-through `DaemonGateway`. Four do not: `chat` runs the same application
-services in its own process through `LocalGateway`, `start` runs a runtime
-with no listener, and `config` and `task cost` (without a task id) read
-local files.
+through `DaemonGateway`. Three do not: `chat` runs the same application
+services in its own process through `LocalGateway`, and `config` and
+`task cost` (without a task id) read local files.
 Chat turns run in the daemon's agent loop for every client
 ([ADR-0005](../adr/0005-daemon-owned-agent-loop.md)); a turn that may write and
 execute can hand a coding task to the pipeline with `run_coding_task`
@@ -229,8 +228,8 @@ The `koteli-cli` binary owns parsing, logging, error display, and exit only;
 handlers depend on task/chat/status/agent/event gateway traits backed by the
 typed daemon client or, for `chat`, `DaemonApplication`. No command creates a
 task ([ADR-0012](../adr/0012-sessions-own-orchestration.md)): `ask` runs one
-chat turn in the daemon and reports the tasks it delegated. The commands that
-build a runtime (`chat`, `start`) shut it down explicitly on success and
+chat turn in the daemon and reports the tasks it delegated. `chat`, the one
+command that builds a runtime, shuts it down explicitly on success and
 error; chat/tool resolution and bootstrap cross the application boundary
 instead of rebuilding provider/repository state.
 

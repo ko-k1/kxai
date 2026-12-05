@@ -322,7 +322,6 @@ Pages: [Interaction model](../docs/agents/interaction-model.md)
 |-----------|--------|---------|
 | `koteli-cli` (default — chat) | 🟢 Done | Opens interactive chat with mock provider. |
 | `koteli-cli chat` (explicit) | 🟢 Done | Interactive session that reads prompts line by line from stdin, on a runtime in the CLI's own process. |
-| `koteli-cli start` (daemon mode) | 🟢 Done | Builds a runtime and logs a heartbeat every 30 s until Ctrl+C. It opens no listener, so no client reaches it, and since only agents create tasks nothing gives it work. |
 | `koteli-cli task list/status/cancel/retry` | 🟢 Done | Typed gateway operations with validated IDs and text/JSON output. |
 | `koteli-cli config/trace/log/metrics` | 🟢 Done | Strict config plus text/JSON or NDJSON contracts. |
 | `koteli-cli agent list/kill` | 🟢 Done | Typed daemon operations. |

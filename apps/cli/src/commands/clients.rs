@@ -7,8 +7,8 @@ use clap::{Args, Subcommand};
 use koteli_protocol::{ClientTokenIssueParams, ClientTokenIssueResult, ClientTokenSummary};
 
 use crate::error::{CliError, CliResult};
-use crate::gateway::{ClientTokenGateway, DaemonGateway};
-use crate::output::format::OutputFormat;
+use crate::gateway::DaemonGateway;
+use crate::output::format::{OutputFormat, write_json_line};
 
 #[derive(Args)]
 pub struct PairCommand {
@@ -87,10 +87,7 @@ pub async fn handle_clients(command: ClientsCommand, output: OutputFormat) -> Cl
         ClientsSubcommand::Revoke { name } => {
             let revoked = gateway.revoke_client_token(&name).await?;
             match output {
-                OutputFormat::Json => {
-                    serde_json::to_writer(&mut stdout, &revoked).map_err(CliError::internal)?;
-                    writeln!(stdout).map_err(CliError::internal)
-                }
+                OutputFormat::Json => write_json_line(&mut stdout, &revoked),
                 OutputFormat::Text => writeln!(
                     stdout,
                     "Revoked client token `{}`; its open connections are closed.",
@@ -123,10 +120,7 @@ fn print_issued(
     output: &mut impl Write,
 ) -> CliResult<()> {
     match output_format {
-        OutputFormat::Json => {
-            serde_json::to_writer(&mut *output, issued).map_err(CliError::internal)?;
-            writeln!(output).map_err(CliError::internal)
-        }
+        OutputFormat::Json => write_json_line(output, issued),
         OutputFormat::Text => {
             writeln!(
                 output,
@@ -200,8 +194,7 @@ fn print_tokens(
         // One object per line, as `session list --output json` prints.
         OutputFormat::Json => {
             for token in tokens {
-                serde_json::to_writer(&mut *output, token).map_err(CliError::internal)?;
-                writeln!(output).map_err(CliError::internal)?;
+                write_json_line(output, token)?;
             }
         }
         OutputFormat::Text => {

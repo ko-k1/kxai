@@ -7,7 +7,7 @@ use koteli_protocol::{MemoryItemSummary, MemoryListResult};
 
 use crate::error::{CliError, CliResult};
 use crate::gateway::{DaemonGateway, MemoryGateway};
-use crate::output::format::OutputFormat;
+use crate::output::format::{OutputFormat, write_json_line};
 
 #[derive(Subcommand)]
 pub enum MemoryCommand {
@@ -42,8 +42,7 @@ async fn print_memory(
     match output_format {
         OutputFormat::Json => {
             for item in &items {
-                serde_json::to_writer(&mut *output, item).map_err(CliError::internal)?;
-                writeln!(output).map_err(CliError::internal)?;
+                write_json_line(output, item)?;
             }
         }
         OutputFormat::Text => {

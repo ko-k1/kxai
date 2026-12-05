@@ -305,27 +305,17 @@ async fn stream_turn<W: std::io::Write>(
     view: &mut ChatView<W>,
 ) -> CliResult<TurnOutcome> {
     let (tx, mut rx) = mpsc::channel(DELTA_CHANNEL_CAPACITY);
-    let attach = gateway.attach_session(session_id, cursor, tx);
-    let render = render_deltas(gateway, session_id, &mut rx, input, view);
+    let attach = gateway.attach(session_id, cursor, &[], tx);
+    let render = render_deltas(gateway, session_id, &mut rx, input, view, true);
 
     let (attached, rendered) = tokio::join!(attach, render);
     attached?;
     rendered
 }
 
-async fn render_deltas<W: std::io::Write>(
-    gateway: &impl ChatAgentGateway,
-    session_id: &str,
-    deltas: &mut mpsc::Receiver<ChatSessionDelta>,
-    input: &mut impl AnswerInput,
-    view: &mut ChatView<W>,
-) -> CliResult<TurnOutcome> {
-    render_deltas_as(gateway, session_id, deltas, input, view, true).await
-}
-
 /// Render one turn's deltas. `own_turn` is whether this terminal sent the
 /// turn: another client's opening message is shown, its own is not.
-pub(super) async fn render_deltas_as<W: std::io::Write>(
+pub(super) async fn render_deltas<W: std::io::Write>(
     gateway: &impl ChatAgentGateway,
     session_id: &str,
     deltas: &mut mpsc::Receiver<ChatSessionDelta>,
@@ -524,10 +514,11 @@ mod tests {
             })
         }
 
-        async fn attach_session(
+        async fn attach(
             &self,
             _session_id: &str,
             _cursor: u64,
+            _events: &[&str],
             _deltas: mpsc::Sender<ChatSessionDelta>,
         ) -> CliResult<()> {
             Ok(())
@@ -678,7 +669,7 @@ mod tests {
         .await;
         let mut shown = view();
 
-        render_deltas_as(
+        render_deltas(
             &RecordingGateway::new(),
             "session",
             &mut rx,
@@ -726,6 +717,7 @@ mod tests {
             &mut rx,
             &mut no_input(),
             &mut view(),
+            true,
         )
         .await
         .expect("a completed turn renders without error");
@@ -751,6 +743,7 @@ mod tests {
             &mut rx,
             &mut no_input(),
             &mut view(),
+            true,
         )
         .await
         .unwrap();
@@ -779,7 +772,7 @@ mod tests {
         .await;
         let mut input: &[u8] = b"yes\n";
 
-        render_deltas(&gateway, "session", &mut rx, &mut input, &mut view())
+        render_deltas(&gateway, "session", &mut rx, &mut input, &mut view(), true)
             .await
             .unwrap();
 
@@ -813,7 +806,7 @@ mod tests {
         .await;
         let mut input: &[u8] = b"y\n";
 
-        let outcome = render_deltas(&gateway, "session", &mut rx, &mut input, &mut view())
+        let outcome = render_deltas(&gateway, "session", &mut rx, &mut input, &mut view(), true)
             .await
             .expect("an expired question is the daemon's denial, not a CLI failure");
 
@@ -838,6 +831,7 @@ mod tests {
             &mut rx,
             &mut no_input(),
             &mut view(),
+            true,
         )
         .await
         .unwrap();
@@ -869,6 +863,7 @@ mod tests {
             &mut rx,
             &mut no_input(),
             &mut view(),
+            true,
         )
         .await
         .expect_err("an error event must fail the turn");

@@ -20,7 +20,21 @@ pub(super) struct ConfirmationAnswer {
     pub(super) action: ChatConfirmationAction,
 }
 
-pub(crate) fn format_retry_delay(delay_ms: u64) -> String {
+/// The line a provider retry shows.
+///
+/// WHY shown: a turn waiting out a provider outage can sit for minutes, and
+/// silence reads as a hang.
+pub(crate) fn retry_line(status: &koteli_protocol::ChatRetryStatus) -> String {
+    format!(
+        "retrying {}/{} in {} · {}",
+        status.attempt,
+        status.max_attempts,
+        format_retry_delay(status.delay_ms),
+        status.message
+    )
+}
+
+fn format_retry_delay(delay_ms: u64) -> String {
     if delay_ms.is_multiple_of(1000) {
         format!("{}s", delay_ms / 1000)
     } else {
@@ -142,11 +156,7 @@ pub(super) async fn render_chat_event<W: std::io::Write>(
                 view.discard_partial();
                 view.warn("[discarded partial output]")?;
             }
-            let delay = format_retry_delay(status.delay_ms);
-            view.warn(&format!(
-                "retrying {}/{} in {delay} · {}",
-                status.attempt, status.max_attempts, status.message
-            ))?;
+            view.warn(&retry_line(&status))?;
         }
         ChatAgentEvent::Token { text } => view.token(&text)?,
         ChatAgentEvent::ThoughtDelta { text } => view.thought_delta(&text)?,

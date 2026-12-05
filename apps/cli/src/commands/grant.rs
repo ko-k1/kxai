@@ -7,7 +7,7 @@ use koteli_protocol::GrantVerifyResult;
 
 use crate::error::{CliError, CliResult};
 use crate::gateway::{DaemonGateway, GrantGateway};
-use crate::output::format::OutputFormat;
+use crate::output::format::{OutputFormat, write_json_line};
 
 #[derive(Subcommand)]
 pub enum GrantCommand {
@@ -43,8 +43,7 @@ async fn check(
     let result = gateway.verify_grant(token).await?;
     match format {
         OutputFormat::Json => {
-            serde_json::to_writer(&mut *output, &result).map_err(CliError::internal)?;
-            writeln!(output).map_err(CliError::internal)?;
+            write_json_line(output, &result)?;
         }
         OutputFormat::Text => write!(output, "{}", text(&result)).map_err(CliError::internal)?,
     }

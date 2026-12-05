@@ -115,51 +115,35 @@ impl ChatAgentGateway for DaemonChatGateway {
         &self,
         params: ChatAgentStartParams,
     ) -> CliResult<ChatSessionStartResult> {
-        self.client
-            .lock()
-            .await
-            .chat_agent_start(params)
-            .await
-            .map_err(map_request_error)
+        Ok(self.client.lock().await.chat_agent_start(params).await?)
     }
 
-    async fn attach_session(
-        &self,
-        session_id: &str,
-        cursor: u64,
-        deltas: tokio::sync::mpsc::Sender<ChatSessionDelta>,
-    ) -> CliResult<()> {
-        let stream = DaemonClient::connect_endpoint(self.endpoint.clone())
-            .await
-            .map_err(|error| map_stream_connection_error(&self.endpoint, error))?;
-        stream
-            .chat_session_attach_sequenced(session_id, cursor, deltas)
-            .await
-            .map(|_| ())
-            .map_err(map_request_error)
-    }
-
-    async fn attach_session_with_events(
+    async fn attach(
         &self,
         session_id: &str,
         cursor: u64,
         events: &[&str],
         deltas: tokio::sync::mpsc::Sender<ChatSessionDelta>,
     ) -> CliResult<()> {
-        super::ConversationGateway::attach_with_events(self, session_id, cursor, events, deltas)
+        let stream = DaemonClient::connect_endpoint(self.endpoint.clone())
             .await
+            .map_err(|error| map_stream_connection_error(&self.endpoint, error))?;
+        stream
+            .chat_session_attach_with_events(session_id, cursor, events, deltas)
+            .await?;
+        Ok(())
     }
 
     async fn confirm_agent_tool(
         &self,
         params: ChatAgentConfirmParams,
     ) -> CliResult<ChatAgentConfirmResult> {
-        self.client
+        Ok(self
+            .client
             .lock()
             .await
             .chat_agent_confirm(params.session_id, params.confirmation_id, params.action)
-            .await
-            .map_err(map_request_error)
+            .await?)
     }
 
     async fn cancel_turn(&self, conversation_id: &str) -> CliResult<()> {
@@ -167,54 +151,43 @@ impl ChatAgentGateway for DaemonChatGateway {
             .lock()
             .await
             .chat_session_cancel(conversation_id)
-            .await
-            .map(|_| ())
-            .map_err(map_request_error)
+            .await?;
+        Ok(())
     }
 
     async fn undo_agent_turn(&self, params: ChatAgentUndoParams) -> CliResult<ChatAgentUndoResult> {
-        self.client
+        Ok(self
+            .client
             .lock()
             .await
             .chat_agent_undo(params.conversation_id, params.session_id)
-            .await
-            .map_err(map_request_error)
+            .await?)
     }
 }
 
 #[async_trait]
 impl super::ConversationGateway for DaemonChatGateway {
     async fn list_conversations(&self) -> CliResult<koteli_protocol::SessionListResult> {
-        self.client
-            .lock()
-            .await
-            .session_list()
-            .await
-            .map_err(map_request_error)
+        Ok(self.client.lock().await.session_list().await?)
     }
 
     async fn read_conversation(
         &self,
         conversation_id: &str,
     ) -> CliResult<koteli_protocol::SessionMessagesResult> {
-        self.client
+        Ok(self
+            .client
             .lock()
             .await
             .session_read_all(conversation_id)
-            .await
-            .map_err(map_request_error)
+            .await?)
     }
 
     async fn send_to_conversation(
         &self,
         params: koteli_protocol::SessionSendParams,
     ) -> CliResult<ChatSessionStartResult> {
-        self.client
-            .lock()
-            .await
-            .session_send(params)
-            .await
-            .map_err(map_request_error)
+        Ok(self.client.lock().await.session_send(params).await?)
     }
 
     async fn latest_turn(&self, conversation_id: &str) -> CliResult<Option<super::LatestTurn>> {
@@ -242,97 +215,57 @@ impl super::ConversationGateway for DaemonChatGateway {
                 code: Some(ProtocolErrorCode::NotFound),
                 ..
             }) => Ok(None),
-            Err(error) => Err(map_request_error(error)),
+            Err(error) => Err(error.into()),
         }
-    }
-
-    async fn attach_with_events(
-        &self,
-        session_id: &str,
-        cursor: u64,
-        events: &[&str],
-        deltas: tokio::sync::mpsc::Sender<ChatSessionDelta>,
-    ) -> CliResult<()> {
-        let stream = DaemonClient::connect_endpoint(self.endpoint.clone())
-            .await
-            .map_err(|error| map_stream_connection_error(&self.endpoint, error))?;
-        stream
-            .chat_session_attach_with_events(session_id, cursor, events, deltas)
-            .await
-            .map(|_| ())
-            .map_err(map_request_error)
     }
 }
 
 #[async_trait]
 impl SessionTaskGateway for DaemonChatGateway {
     async fn list_tasks(&self) -> CliResult<Vec<TaskSummary>> {
-        self.client
-            .lock()
-            .await
-            .list_tasks()
-            .await
-            .map_err(map_request_error)
+        Ok(self.client.lock().await.list_tasks().await?)
     }
 }
 
 #[async_trait]
 impl TaskGateway for DaemonGateway {
     async fn list_tasks(&mut self) -> CliResult<Vec<TaskSummary>> {
-        self.client.list_tasks().await.map_err(map_request_error)
+        Ok(self.client.list_tasks().await?)
     }
 
     async fn get_task(&mut self, task_id: &TaskId) -> CliResult<TaskSummary> {
-        self.client
-            .get_task(task_id)
-            .await
-            .map_err(map_request_error)
+        Ok(self.client.get_task(task_id).await?)
     }
 
     async fn cancel_task(&mut self, task_id: &TaskId) -> CliResult<()> {
-        self.client
-            .cancel_task(task_id)
-            .await
-            .map_err(map_request_error)
+        Ok(self.client.cancel_task(task_id).await?)
     }
 
     async fn retry_task(&mut self, task_id: &TaskId, fresh: bool) -> CliResult<super::Retry> {
-        self.client
-            .retry_task_resuming(task_id, fresh)
-            .await
-            .map(|(new_task_id, resume)| super::Retry {
-                new_task_id,
-                resume,
-            })
-            .map_err(map_request_error)
+        let (new_task_id, resume) = self.client.retry_task_resuming(task_id, fresh).await?;
+        Ok(super::Retry {
+            new_task_id,
+            resume,
+        })
     }
 
     async fn approve_task(&mut self, task_id: &TaskId, deny: bool) -> CliResult<bool> {
-        self.client
-            .approve_task(task_id, deny)
-            .await
-            .map_err(map_request_error)
+        Ok(self.client.approve_task(task_id, deny).await?)
     }
 }
 
 #[async_trait]
 impl AgentGateway for DaemonGateway {
     async fn list_agents(&mut self) -> CliResult<Vec<String>> {
-        self.client.list_agents().await.map_err(map_request_error)
+        Ok(self.client.list_agents().await?)
     }
 
     async fn kill_agent(&mut self, agent_id: &AgentId) -> CliResult<()> {
-        self.client
-            .kill_agent(agent_id)
-            .await
-            .map_err(map_request_error)
+        Ok(self.client.kill_agent(agent_id).await?)
     }
 
     async fn inspect_agent(&mut self, agent_id: &AgentId) -> CliResult<GraphNodeDetail> {
-        self.client
-            .graph_node(agent_id, None)
-            .await
-            .map_err(map_request_error)
+        Ok(self.client.graph_node(agent_id, None).await?)
     }
 
     async fn steer_agent(
@@ -340,49 +273,40 @@ impl AgentGateway for DaemonGateway {
         agent_id: &AgentId,
         steer: koteli_shared::message::AgentSteer,
     ) -> CliResult<AgentSteeredResult> {
-        self.client
-            .steer_agent(agent_id, steer)
-            .await
-            .map_err(map_request_error)
+        Ok(self.client.steer_agent(agent_id, steer).await?)
     }
 }
 
-#[async_trait]
-impl super::ClientTokenGateway for DaemonGateway {
-    async fn issue_client_token(
+/// Client tokens (ADR-0016), managed with the per-start token.
+impl DaemonGateway {
+    /// Issue a token another machine connects with.
+    pub async fn issue_client_token(
         &mut self,
         params: koteli_protocol::ClientTokenIssueParams,
     ) -> CliResult<koteli_protocol::ClientTokenIssueResult> {
-        self.client
-            .issue_client_token(params)
-            .await
-            .map_err(map_request_error)
+        Ok(self.client.issue_client_token(params).await?)
     }
 
-    async fn list_client_tokens(&mut self) -> CliResult<Vec<koteli_protocol::ClientTokenSummary>> {
-        self.client
-            .list_client_tokens()
-            .await
-            .map(|listed| listed.tokens)
-            .map_err(map_request_error)
+    /// The client tokens the daemon keeps.
+    pub async fn list_client_tokens(
+        &mut self,
+    ) -> CliResult<Vec<koteli_protocol::ClientTokenSummary>> {
+        Ok(self.client.list_client_tokens().await?.tokens)
     }
 
-    async fn revoke_client_token(
+    /// Revoke the token labelled `label`.
+    pub async fn revoke_client_token(
         &mut self,
         label: &str,
     ) -> CliResult<koteli_protocol::ClientTokenSummary> {
-        self.client
-            .revoke_client_token(label)
-            .await
-            .map(|result| result.revoked)
-            .map_err(map_request_error)
+        Ok(self.client.revoke_client_token(label).await?.revoked)
     }
 }
 
 #[async_trait]
 impl StatusGateway for DaemonGateway {
     async fn status(&mut self) -> CliResult<DaemonStatusResult> {
-        self.client.daemon_status().await.map_err(map_request_error)
+        Ok(self.client.daemon_status().await?)
     }
 }
 
@@ -405,18 +329,11 @@ impl EventSubscription for DaemonEventSubscription {
                         filter: self.0.checkpoint().filter,
                         next_cursor: gap.oldest_available_cursor,
                     };
-                    let client = DaemonClient::connect_endpoint(self.0.endpoint().clone())
-                        .await
-                        .map_err(map_request_error)?;
-                    self.0 = client
-                        .resume_events(checkpoint)
-                        .await
-                        .map_err(map_request_error)?;
+                    let client = DaemonClient::connect_endpoint(self.0.endpoint().clone()).await?;
+                    self.0 = client.resume_events(checkpoint).await?;
                 }
                 result => {
-                    return result
-                        .map(|frame| frame.map(|frame| frame.event))
-                        .map_err(map_request_error);
+                    return Ok(result?.map(|frame| frame.event));
                 }
             }
         }
@@ -429,64 +346,49 @@ impl super::PeerGateway for DaemonGateway {
         &mut self,
         params: koteli_protocol::PeerDelegateParams,
     ) -> CliResult<koteli_protocol::PeerTaskResult> {
-        self.client
-            .peer_delegate(params)
-            .await
-            .map_err(map_request_error)
+        Ok(self.client.peer_delegate(params).await?)
     }
 
     async fn peer_task_of(
         &mut self,
         params: koteli_protocol::PeerReadParams,
     ) -> CliResult<koteli_protocol::TaskSummary> {
-        self.client
-            .peer_task_of(params)
-            .await
-            .map_err(map_request_error)
+        Ok(self.client.peer_task_of(params).await?)
     }
 
     async fn peer_events_of(
         &mut self,
         params: koteli_protocol::PeerReadParams,
     ) -> CliResult<koteli_protocol::PeerEventsResult> {
-        self.client
-            .peer_events_of(params)
-            .await
-            .map_err(map_request_error)
+        Ok(self.client.peer_events_of(params).await?)
     }
 }
 
 #[async_trait]
 impl super::GrantGateway for DaemonGateway {
     async fn verify_grant(&mut self, token: &str) -> CliResult<koteli_protocol::GrantVerifyResult> {
-        self.client
-            .verify_grant(token)
-            .await
-            .map_err(map_request_error)
+        Ok(self.client.verify_grant(token).await?)
     }
 }
 
 #[async_trait]
 impl super::WaitsGateway for DaemonGateway {
     async fn task_waits(&mut self) -> CliResult<koteli_protocol::TaskWaitsResult> {
-        self.client.task_waits().await.map_err(map_request_error)
+        Ok(self.client.task_waits().await?)
     }
 }
 
 #[async_trait]
 impl super::WorldGateway for DaemonGateway {
     async fn world_status(&mut self) -> CliResult<koteli_protocol::WorldStatusResult> {
-        self.client.world_status().await.map_err(map_request_error)
+        Ok(self.client.world_status().await?)
     }
 
     async fn world_entity(
         &mut self,
         target: &str,
     ) -> CliResult<koteli_protocol::WorldEntityResult> {
-        self.client
-            .world_entity(target)
-            .await
-            .map_err(map_request_error)
+        Ok(self.client.world_entity(target).await?)
     }
 
     async fn world_why(
@@ -494,10 +396,7 @@ impl super::WorldGateway for DaemonGateway {
         target: &str,
         depth: Option<usize>,
     ) -> CliResult<koteli_protocol::WorldWhyResult> {
-        self.client
-            .world_why(target, depth)
-            .await
-            .map_err(map_request_error)
+        Ok(self.client.world_why(target, depth).await?)
     }
 }
 
@@ -507,10 +406,7 @@ impl super::MemoryGateway for DaemonGateway {
         &mut self,
         file: Option<&str>,
     ) -> CliResult<koteli_protocol::MemoryListResult> {
-        self.client
-            .list_memory(file)
-            .await
-            .map_err(map_request_error)
+        Ok(self.client.list_memory(file).await?)
     }
 }
 
@@ -520,10 +416,7 @@ impl ModelGateway for DaemonGateway {
         &mut self,
         params: koteli_protocol::ModelListParams,
     ) -> CliResult<koteli_protocol::ModelListResult> {
-        self.client
-            .list_models(params)
-            .await
-            .map_err(map_request_error)
+        Ok(self.client.list_models(params).await?)
     }
 }
 
@@ -532,11 +425,7 @@ impl AuditGateway for DaemonGateway {
     async fn security_decisions(&self) -> CliResult<Vec<koteli_shared::event::EventRecord>> {
         // WHY a probe: opened without a cursor, a subscription starts at the
         // daemon's next cursor, which is where the history to read ends.
-        let mut probe = self
-            .client
-            .subscribe_events(SubscribeFilter::all())
-            .await
-            .map_err(map_request_error)?;
+        let mut probe = self.client.subscribe_events(SubscribeFilter::all()).await?;
         let head = probe.start_cursor();
         let _ = probe.close().await;
         let mut decisions = Vec::new();
@@ -546,8 +435,7 @@ impl AuditGateway for DaemonGateway {
         let mut stream = self
             .client
             .subscribe_events_from(SubscribeFilter::all(), Some(0))
-            .await
-            .map_err(map_request_error)?;
+            .await?;
         loop {
             match stream.recv().await {
                 Ok(Some(frame)) => {
@@ -578,10 +466,9 @@ impl AuditGateway for DaemonGateway {
                             filter: SubscribeFilter::all(),
                             next_cursor: gap.oldest_available_cursor,
                         })
-                        .await
-                        .map_err(map_request_error)?;
+                        .await?;
                 }
-                Err(error) => return Err(map_request_error(error)),
+                Err(error) => return Err(error.into()),
             }
         }
     }
@@ -600,8 +487,7 @@ impl EventGateway for DaemonGateway {
         let stream = self
             .client
             .subscribe_events_from(SubscribeFilter::task(task_id), Some(0))
-            .await
-            .map_err(map_request_error)?;
+            .await?;
         Ok(Box::new(DaemonEventSubscription(stream)))
     }
 }
@@ -656,32 +542,37 @@ fn map_connection_error(error: ClientError) -> CliError {
     ))
 }
 
-fn map_request_error(error: ClientError) -> CliError {
-    match error {
-        ClientError::DaemonNotFound(_)
-        | ClientError::ConnectionRefused(_)
-        | ClientError::ConnectionClosed => map_connection_error(error),
-        ClientError::EventGap(gap) => CliError::Unavailable(format!(
-            "daemon event history has a gap and requires resynchronization: {gap:?}"
-        )),
-        ClientError::Daemon {
-            code: Some(ProtocolErrorCode::InvalidRequest | ProtocolErrorCode::NotFound),
-            message,
-        } => CliError::InvalidInput(message),
-        ClientError::Daemon {
-            code: Some(ProtocolErrorCode::MethodNotFound),
-            message,
-        } => CliError::Unsupported(message),
-        ClientError::Daemon {
-            code:
-                Some(
-                    ProtocolErrorCode::Conflict
-                    | ProtocolErrorCode::PermissionDenied
-                    | ProtocolErrorCode::Provider,
-                ),
-            message,
-        } => CliError::OperationFailed(message),
-        error => CliError::internal(anyhow::anyhow!("daemon request failed: {error}")),
+/// WHY one mapping for every request: a daemon refusal's category is the
+/// exit status a script sees, so each command must read it the same way.
+/// Connecting keeps its own mappings, which say what to fix.
+impl From<ClientError> for CliError {
+    fn from(error: ClientError) -> Self {
+        match error {
+            ClientError::DaemonNotFound(_)
+            | ClientError::ConnectionRefused(_)
+            | ClientError::ConnectionClosed => map_connection_error(error),
+            ClientError::EventGap(gap) => CliError::Unavailable(format!(
+                "daemon event history has a gap and requires resynchronization: {gap:?}"
+            )),
+            ClientError::Daemon {
+                code: Some(ProtocolErrorCode::InvalidRequest | ProtocolErrorCode::NotFound),
+                message,
+            } => CliError::InvalidInput(message),
+            ClientError::Daemon {
+                code: Some(ProtocolErrorCode::MethodNotFound),
+                message,
+            } => CliError::Unsupported(message),
+            ClientError::Daemon {
+                code:
+                    Some(
+                        ProtocolErrorCode::Conflict
+                        | ProtocolErrorCode::PermissionDenied
+                        | ProtocolErrorCode::Provider,
+                    ),
+                message,
+            } => CliError::OperationFailed(message),
+            error => CliError::internal(anyhow::anyhow!("daemon request failed: {error}")),
+        }
     }
 }
 
@@ -750,36 +641,36 @@ mod tests {
     #[test]
     fn daemon_availability_and_protocol_failures_have_distinct_categories() {
         assert!(matches!(
-            map_request_error(ClientError::ConnectionClosed),
+            CliError::from(ClientError::ConnectionClosed),
             CliError::Unavailable(_)
         ));
         assert!(matches!(
-            map_request_error(ClientError::EventGap(Box::new(gap()))),
+            CliError::from(ClientError::EventGap(Box::new(gap()))),
             CliError::Unavailable(_)
         ));
         assert!(matches!(
-            map_request_error(ClientError::Daemon {
+            CliError::from(ClientError::Daemon {
                 code: None,
                 message: "rejected".into(),
             }),
             CliError::Internal(_)
         ));
         assert!(matches!(
-            map_request_error(ClientError::Daemon {
+            CliError::from(ClientError::Daemon {
                 code: Some(ProtocolErrorCode::InvalidRequest),
                 message: "bad params".into(),
             }),
             CliError::InvalidInput(_)
         ));
         assert!(matches!(
-            map_request_error(ClientError::Daemon {
+            CliError::from(ClientError::Daemon {
                 code: Some(ProtocolErrorCode::MethodNotFound),
                 message: "missing RPC".into(),
             }),
             CliError::Unsupported(_)
         ));
         assert!(matches!(
-            map_request_error(ClientError::Daemon {
+            CliError::from(ClientError::Daemon {
                 code: Some(ProtocolErrorCode::Conflict),
                 message: "conflict".into(),
             }),

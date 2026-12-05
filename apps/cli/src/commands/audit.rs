@@ -9,7 +9,7 @@ use koteli_shared::id::TaskId;
 use crate::commands::ids::parse_task_id;
 use crate::error::{CliError, CliResult};
 use crate::gateway::{AuditGateway, DaemonGateway};
-use crate::output::format::OutputFormat;
+use crate::output::format::{OutputFormat, write_json_line};
 
 #[derive(Args)]
 pub struct AuditCommand {
@@ -50,8 +50,7 @@ async fn print_audit(
     match output_format {
         OutputFormat::Json => {
             for record in &records {
-                serde_json::to_writer(&mut *output, record).map_err(CliError::internal)?;
-                writeln!(output).map_err(CliError::internal)?;
+                write_json_line(output, record)?;
             }
         }
         OutputFormat::Text => {

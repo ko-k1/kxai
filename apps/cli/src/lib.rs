@@ -1,9 +1,9 @@
 use clap::Parser;
 
-pub mod commands;
+pub(crate) mod commands;
 pub mod error;
-pub mod gateway;
-pub mod output;
+pub(crate) mod gateway;
+pub(crate) mod output;
 
 use error::CliResult;
 use output::format::OutputFormat;
@@ -55,7 +55,10 @@ pub enum Command {
     #[command(hide = true)]
     Conversation(commands::session::SessionCommand),
 
-    /// Run runtime in daemon mode
+    /// Removed: it ran a runtime no client could reach (`kotelid` is the
+    /// daemon). Kept for one migration release so old invocations, whatever
+    /// their flags, learn what to do instead.
+    #[command(hide = true)]
     Start(commands::start::StartCommand),
 
     /// Log in to a model provider (stores its key or base URL), or list the ones you are in
@@ -133,10 +136,7 @@ pub async fn run(cli: Cli) -> CliResult<()> {
             output.require_text("chat")?;
             commands::chat::handle_chat(command).await
         }
-        Some(Command::Start(command)) => {
-            output.require_text("start")?;
-            commands::start::handle_start(command).await
-        }
+        Some(Command::Start(command)) => commands::start::handle_start(command),
         Some(Command::Login(command)) => commands::login::handle_login(command, output),
         Some(Command::Logout(command)) => commands::login::handle_logout(command, output),
         Some(Command::Models(command)) => commands::models::handle_models(command, output).await,

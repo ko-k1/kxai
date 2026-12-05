@@ -821,9 +821,8 @@ locally and never pulls it implicitly.
 
 ## Other executables
 
-`koteli-cli chat` and `koteli-cli start` build a runtime of their own: they
-convert their flags to `DaemonConfigOverrides` and call the same application
-resolver/bootstrap. No other `koteli-cli` command takes a daemon setting:
+`koteli-cli chat` builds a runtime of its own: it converts its flags to
+`DaemonConfigOverrides` and calls the same application resolver/bootstrap. No other `koteli-cli` command takes a daemon setting:
 they talk to the running daemon or, like `config` and `task cost`, read
 local files. The TUI and GUI discover a running daemon and do not parse the
 daemon config file as a second source of truth.
@@ -909,7 +908,7 @@ put only shareable configuration in the repository.
   snapshots, and `commits.jsonl` in
   `~/.koteli/runtime/<hash of root>/store/`, and the daemon's web cache is
   `~/.koteli/runtime/<project-hash>/web-cache/`. A runtime without a home
-  (`koteli-cli chat`, `koteli-cli start`, tests) keeps both in a temporary
+  (`koteli-cli chat`, tests) keeps both in a temporary
   directory for the life of the process, as it keeps undo records in memory.
   The staging directory stays at `<root>/.koteli/store/transactions/<id>`:
   it is created when a commit or rollback starts and removed when it ends,

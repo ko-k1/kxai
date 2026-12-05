@@ -1,3 +1,5 @@
+use std::io::Write;
+
 use clap::ValueEnum;
 use serde::Serialize;
 
@@ -33,6 +35,13 @@ pub fn progress_line(task_id: &koteli_shared::id::TaskId, text: &str) -> String 
     let id = task_id.to_string();
     let tail = id.get(id.len().saturating_sub(8)..).unwrap_or(&id);
     format!("[task …{tail}] {text}")
+}
+
+/// Write `value` as one JSON line, the NDJSON the commands print with
+/// `--output json`.
+pub fn write_json_line(output: &mut impl Write, value: &impl Serialize) -> CliResult<()> {
+    serde_json::to_writer(&mut *output, value).map_err(CliError::internal)?;
+    writeln!(output).map_err(CliError::internal)
 }
 
 pub fn render_json(value: &impl Serialize) -> CliResult<String> {
@@ -89,10 +98,6 @@ pub fn render_table(headers: &[&str], rows: &[Vec<String>]) -> String {
     output.push_str(&sep);
     output.push('\n');
     output
-}
-
-pub fn print_table(headers: &[&str], rows: &[Vec<String>]) {
-    print!("{}", render_table(headers, rows));
 }
 
 #[cfg(test)]
