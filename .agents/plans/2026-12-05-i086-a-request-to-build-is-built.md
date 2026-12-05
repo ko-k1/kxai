@@ -1,6 +1,6 @@
 # I-086: a request to build something new is built, not answered
 
-Status: draft — 2026-12-05
+Status: in progress — 2026-12-05
 
 ## Goal
 
@@ -201,3 +201,8 @@ live.
 - 2026-12-05 — Drafted by select-work after I-085 closed. E1 is read from
   I-084's records; E2–E4 are read from the code and the routing design on
   `origin/dev` at `9550c10d`. Waiting for agreement on the plan and D1–D3.
+- 2026-12-05 — Agreed by the user: "approve". D1–D3 as recommended: in an
+  empty project (only dot-entries at the root) a change naming nothing routes
+  `new_task` over `.` and is delegated without a model call; elsewhere it
+  routes `new_task` with no targets and the model picks them. S1 starts as
+  T-370.

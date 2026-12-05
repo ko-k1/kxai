@@ -18,7 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-086: a request to build something new is built, not answered
+
+#### T-370: I-086 S1 — a change naming nothing in an empty project is delegated over the project
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: application (router, chat), cli (linked tests), docs (interaction routing)
+- **Desc**: D1 and D3 of the [I-086 plan](../.agents/plans/2026-12-05-i086-a-request-to-build-is-built.md).
 
 ## Backlog
 

@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-086
-- **Status**: proposed
+- **Status**: approved (by the user 2026-12-05, "approve"; D1–D3 as the plan recommends them)
 - **Outcome**: **a request to build something new is built, not answered**: a change that names no file is delegated on every model. In an empty project the user's prompt ("create some useful cli for linux terminal qol") starts a task over the project with no chat model call. In a project with files the turn's model is told it is a change and picks the targets. What it makes is judged by building and running it. Plan and evidence: [I-086 plan](../.agents/plans/2026-12-05-i086-a-request-to-build-is-built.md).
 - **Why now**: [override](../docs/quality/agent-development-flow.md#overrides) 4, the user's feedback that working means their own greenfield prompt yields a runnable tool (I-083's outcome). On LM Studio that prompt answered with a menu and built nothing (I-084, 2026-12-05), because the router tells the model the request is an `answer`. I-084 and I-085 both left this as found. `gaps.md` has no Design or Not Yet Documented row; the plan lists the Partial candidates it skipped.
 - **Source gaps**: Interaction routing (Partial; its Missing list). Owning page: [interaction routing](../docs/semantic/interaction-routing.md).
@@ -33,7 +33,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | Linked: `ask --yes "create some useful cli for linux terminal qol"` in an empty directory merges one task with target `.`, no chat model call, exit 0; in a project with files the request still reaches the model. | to create | pending |
+| S1 | Linked: `ask --yes "create some useful cli for linux terminal qol"` in an empty directory merges one task with target `.`, no chat model call, exit 0; in a project with files the request still reaches the model. | T-370 | in_progress |
 | S2 | Linked: in a project with files, "add a --verbose flag that prints each step" reaches the model with a `Routing: new_task …` line telling it to choose targets, and its messages are not ephemeral. | to create | pending |
 | S3 | Live, LM Studio `qwen4-35b-a3b` and Kilo nemotron: the user's prompt in an empty directory starts a task and its tool builds and runs by hand; S2's request is delegated; PASS / PARTIAL / FAIL per run. | to create | pending |
 
