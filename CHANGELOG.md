@@ -2169,6 +2169,12 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A daemon request no longer waits about 90 ms on TCP acknowledgements**: every frame was written
+  as its 4-byte length and then its body, so on a socket with Nagle's algorithm on each body waited
+  for the peer's delayed ACK, once in each direction; a `daemon_status` round trip took 91 ms on
+  Linux, 0.22 ms of it work. A frame is now one write, and the daemon turns Nagle's algorithm off for
+  its TCP, remote, and HTTP connections so streamed deltas and events go out at once; the same round
+  trip takes 0.15 ms. The bytes on the wire are unchanged.
 - **`/undo` in `koteli-cli chat --resume` says when a delegated task keeps its change**: a new chat's
   `/undo` added "The coding task it delegated keeps its merged change." and a resumed chat's left it
   out; both now print the same line.

@@ -7,20 +7,30 @@ use crate::ProtocolError;
 /// Maximum encoded JSON payload accepted by the length-prefixed frame codec.
 pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 
+/// Bytes of the little-endian length that starts every frame.
+const LENGTH_PREFIX_BYTES: usize = 4;
+
 /// Encode and write one length-prefixed JSON frame.
+///
+/// WHY one write: a length written apart from its body made every frame on
+/// a TCP socket with Nagle on wait for the peer's delayed ACK, about 40 ms
+/// a direction on Linux (a request took 91 ms round trip, 0.22 ms of it
+/// work). The body is encoded behind a reserved prefix so it is not copied.
 pub async fn send_frame<W: AsyncWrite + Unpin>(
     writer: &mut W,
     value: &impl Serialize,
 ) -> Result<(), ProtocolError> {
-    let json = serde_json::to_vec(value)?;
-    if json.len() > MAX_FRAME_BYTES {
+    let mut frame = vec![0_u8; LENGTH_PREFIX_BYTES];
+    serde_json::to_writer(&mut frame, value)?;
+    let len = frame.len() - LENGTH_PREFIX_BYTES;
+    if len > MAX_FRAME_BYTES {
         return Err(ProtocolError::FrameTooLarge {
-            len: json.len(),
+            len,
             max: MAX_FRAME_BYTES,
         });
     }
-    writer.write_all(&(json.len() as u32).to_le_bytes()).await?;
-    writer.write_all(&json).await?;
+    frame[..LENGTH_PREFIX_BYTES].copy_from_slice(&(len as u32).to_le_bytes());
+    writer.write_all(&frame).await?;
     Ok(())
 }
 
@@ -31,7 +41,7 @@ pub async fn send_frame<W: AsyncWrite + Unpin>(
 pub async fn recv_frame<R: AsyncRead + Unpin>(
     reader: &mut R,
 ) -> Result<Option<Value>, ProtocolError> {
-    let mut len_buf = [0_u8; 4];
+    let mut len_buf = [0_u8; LENGTH_PREFIX_BYTES];
     match reader.read_exact(&mut len_buf[..1]).await {
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
@@ -90,6 +100,50 @@ mod tests {
         drop(tx);
 
         assert!(recv_frame(&mut rx).await.unwrap().is_none());
+    }
+
+    /// Records every buffer handed to `poll_write`, accepting it whole.
+    #[derive(Default)]
+    struct RecordingWriter {
+        writes: Vec<Vec<u8>>,
+    }
+
+    impl AsyncWrite for RecordingWriter {
+        fn poll_write(
+            mut self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            buf: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            self.writes.push(buf.to_vec());
+            std::task::Poll::Ready(Ok(buf.len()))
+        }
+
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_frame_reaches_the_writer_in_one_write() {
+        let mut writer = RecordingWriter::default();
+        send_frame(&mut writer, &serde_json::json!({"ok": true}))
+            .await
+            .unwrap();
+
+        let body = br#"{"ok":true}"#;
+        let mut expected = (body.len() as u32).to_le_bytes().to_vec();
+        expected.extend_from_slice(body);
+        assert_eq!(writer.writes, vec![expected]);
     }
 
     #[tokio::test]

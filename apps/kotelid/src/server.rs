@@ -7,10 +7,10 @@ use anyhow::Context;
 use koteli_application::daemon::{
     DaemonApplication, OTLP_ENDPOINT_ENV, bootstrap_daemon_runtime, load_daemon_config,
 };
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 use crate::auth::{AuthToken, AuthTokenFile, Authenticator};
 use crate::client_tokens::ClientTokens;
@@ -259,7 +259,7 @@ pub(crate) async fn serve_tcp(
             () = crate::shutdown::requested(&mut shutdown) => {
                 break Ok(());
             }
-            accepted = listener.accept() => {
+            accepted = accept_client(&listener) => {
                 match accepted {
                     Ok((stream, peer)) => {
                         info!("new connection from {peer}");
@@ -330,6 +330,21 @@ pub(crate) async fn serve_tcp(
         }
     }
     result
+}
+
+/// Accept one client connection with Nagle's algorithm off.
+///
+/// WHY: the daemon writes a reply, a chat delta, or an event as soon as it
+/// has one; with Nagle on, a frame written while an earlier one waits for
+/// its ACK is held for the peer's delayed ACK (about 40 ms on Linux).
+pub(crate) async fn accept_client(
+    listener: &TcpListener,
+) -> std::io::Result<(TcpStream, std::net::SocketAddr)> {
+    let (stream, peer) = listener.accept().await?;
+    if let Err(error) = stream.set_nodelay(true) {
+        warn!(%error, %peer, "could not turn off Nagle's algorithm for a connection");
+    }
+    Ok((stream, peer))
 }
 
 /// Backoff before accepting again after `error`; `None` retries at once.
@@ -537,6 +552,18 @@ mod tests {
     }
     use crate::test_support;
     use crate::waiting::ListenerKind;
+
+    #[tokio::test]
+    async fn accepted_clients_have_nagles_algorithm_off() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let client = tokio::spawn(TcpStream::connect(address));
+
+        let (stream, _) = accept_client(&listener).await.unwrap();
+
+        assert!(stream.nodelay().unwrap());
+        drop(client.await.unwrap().unwrap());
+    }
 
     #[test]
     fn accept_errors_retry_instead_of_stopping_the_daemon() {

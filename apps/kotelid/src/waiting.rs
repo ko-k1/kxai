@@ -263,7 +263,7 @@ impl axum::serve::Listener for WaitingListener {
 
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
         loop {
-            match self.inner.accept().await {
+            match crate::server::accept_client(&self.inner).await {
                 Ok((stream, peer)) => {
                     let slot = self.waiting.admit();
                     return (WaitingStream::new(stream, slot), peer);
