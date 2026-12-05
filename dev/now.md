@@ -33,7 +33,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | Real cargo, root-package workspace: a change breaking a member the root does not depend on fails `TypeCheck` (passes today); one breaking a member's test fails `Tests`. | T-367 | done |
-| S2 | Real cargo: a change leaving a pre-existing test failure as it was passes `Tests`, naming it; one that also breaks another test fails, naming only that one. | to create | pending |
+| S2 | Real cargo: a change leaving a pre-existing test failure as it was passes `Tests`, naming it; one that also breaks another test fails, naming only that one. | T-368 | done |
 | S3 | Linked: an auto turn "verify the workspace builds" on a broken member calls `run_checks`, names the failing check, creates no task, and `ask` exits 0. | to create | pending |
 
 ## Last closed
