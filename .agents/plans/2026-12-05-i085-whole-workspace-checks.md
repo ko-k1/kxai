@@ -212,3 +212,45 @@ only be seen live.
   passed 12 steps; with the GUI, steps 1–4 pass and step 5 fails only in
   `kotelid`'s `every_answer_keeps_its_code_and_message`, already failing
   on `dev` (I-084, #631). Next: S2.
+- 2026-12-05 — S2 starts as T-368 (the user: "go ahead with S2"), on a
+  branch stacked on S1's #635. Two corrections to the plan, inside S2's
+  agreed behavior: the delegation report shows a passed check's message
+  only for the gate, criteria, and review checks
+  (`report.rs:847`), so Lint's lenient note never reached it, and naming
+  pre-existing failures there takes `Tests` (and `Lint`) in that rule;
+  a `test:` criterion naming a test that failed must not read met once
+  `Tests` passes over pre-existing failures, which takes an additive
+  `criteria::failing_test_outcome` in `koteli-core`. The parser lives in a
+  new `crates/infrastructure/src/validation/test_failures.rs`. Measured
+  2026-12-05 (`cargo test --workspace --quiet --no-fail-fast`, two crates
+  failing a test of the same name and an integration test): stdout holds
+  one `test result: FAILED` section per failing binary with its
+  `failures:` list, stderr one `error: test failed, to rerun pass
+  \`-p a --lib\`` per failing binary in the same order.
+- 2026-12-05 — S2 done (T-368). `TESTS_ARGS` gains `--no-fail-fast`;
+  `validation/test_failures.rs` reads a failed run's failed tests by
+  target; `tests_against_base` runs `Tests` on the project without the
+  change (through `run_on_base`, which the Lint baseline now shares) only
+  after `Tests` failed and its output could be read, and fails the change
+  only for tests that failed with it and not without it; a passed `Tests`
+  names the earlier failures, which the report quotes (with Lint's note),
+  and `criteria::failing_test_outcome` makes a `test:` criterion on one
+  of them unmet. Seen failing first: the corpus's
+  `a_test_failing_without_the_change_does_not_fail_it` got `Tests` failed
+  with `crates/legacy`'s panics for a change to `crates/member` and the
+  criterion "not checked"; the report test said only "`Tests` passed".
+  Live on a scratch `kotelid` (stub), `crates/legacy` failing
+  `tests::already_fails`: a comment-only change to `crates/member` merged
+  `VERIFIED`, exit 0, the report reading "`Tests` passed (already failing
+  without this change, so they do not fail it: tests::already_fails
+  (`-p legacy --lib`))"; a change adding a failing test was refused,
+  exit 5, its `Tests` message "failed with this change:
+  added::added_fails (`-p member --lib`)", its panic, then "already
+  failing without it: tests::already_fails (`-p legacy --lib`)". Gate:
+  `--exclude-gui` 12 steps passed; with the GUI step 5 fails only in
+  `every_answer_keeps_its_code_and_message`, as on `dev`. Found, not
+  changed: that refused task ran 4 attempts, not 2, because
+  `re_evaluation::no_progress` compares messages exactly and a failed
+  test's `thread '…' (<id>) panicked` line differs every run, so a
+  repeated test failure never stops the retries early (before S2 too).
+  Next: S3.

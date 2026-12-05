@@ -398,6 +398,134 @@ async fn every_member_of_a_root_package_workspace_is_checked() {
     assert!(!root.path().join("target").exists());
 }
 
+const LEGACY_TOML: &str =
+    "[package]\nname = \"corpus-legacy\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+/// Two tests that fail before any change; one shares its name with a
+/// passing test of `crates/member`.
+const LEGACY_RS: &str = "pub fn value() -> u8 {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n    \
+     #[test]\n    fn already_fails() {\n        assert_eq!(super::value(), 2);\n    }\n\n    \
+     #[test]\n    fn checks_value() {\n        assert_eq!(super::value(), 0);\n    }\n}\n";
+const TESTED_MEMBER_RS: &str = "pub fn three() -> u8 {\n    3\n}\n\n#[cfg(test)]\nmod tests {\n    \
+     #[test]\n    fn checks_value() {\n        assert_eq!(super::three(), 3);\n    }\n}\n";
+
+/// A root-package workspace whose `crates/legacy` already fails two tests
+/// (I-085 E3), next to a `crates/member` whose tests pass.
+fn failing_workspace() -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    for (path, content) in [
+        (
+            "Cargo.toml",
+            "[package]\nname = \"corpus-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+             [workspace]\nmembers = [\"crates/*\"]\n",
+        ),
+        ("src/main.rs", "fn main() {}\n"),
+        ("crates/legacy/Cargo.toml", LEGACY_TOML),
+        ("crates/legacy/src/lib.rs", LEGACY_RS),
+        ("crates/member/Cargo.toml", MEMBER_TOML),
+        ("crates/member/src/lib.rs", TESTED_MEMBER_RS),
+    ] {
+        let path = root.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+    root
+}
+
+fn message_of<'a>(
+    report: &'a koteli_infrastructure::validation::ValidationReport,
+    name: &str,
+) -> &'a str {
+    report
+        .results
+        .iter()
+        .find(|result| result.check_name == name)
+        .and_then(|result| result.message.as_deref())
+        .unwrap_or_default()
+}
+
+/// A test that already fails without the change does not fail it; a test
+/// the change breaks does, even one named like a failing test of another
+/// crate (I-085 S2). Cold and through one warm slot, where the run without
+/// the change shares the slot's checkout.
+#[tokio::test]
+async fn a_test_failing_without_the_change_does_not_fail_it() {
+    for warm in [false, true] {
+        let root = failing_workspace();
+        let slot = tempfile::tempdir().unwrap();
+        let mut pipeline = CommandValidationPipeline::new(root.path().to_path_buf(), config());
+        if warm {
+            pipeline = pipeline.with_warm_slot(slot.path());
+        }
+        let mut criteria_task = task();
+        criteria_task.brief.acceptance_criteria = vec!["test: tests::already_fails".into()];
+
+        // The change leaves the failing tests as they were.
+        let unchanged_failures = WorkspaceView::try_new(vec![modify(
+            "crates/member/src/lib.rs",
+            TESTED_MEMBER_RS,
+            &TESTED_MEMBER_RS.replace("    3\n}", "    1 + 2\n}"),
+        )])
+        .unwrap();
+        let report = pipeline
+            .validate(&unchanged_failures, &criteria_task, &WaitClock::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            status_of(&report, "Tests"),
+            ValidationStatus::Passed,
+            "warm={warm}: {report:?}"
+        );
+        let tests = message_of(&report, "Tests");
+        assert!(
+            tests.contains("already failing without this change")
+                && tests.contains("tests::already_fails")
+                && tests.contains("tests::checks_value")
+                && tests.contains("-p corpus-legacy --lib"),
+            "warm={warm}: {tests}"
+        );
+        // WHY unmet: the test is listed, but it failed.
+        let criteria = message_of(&report, koteli_core::criteria::CRITERIA_CHECK);
+        assert!(
+            criteria.contains("unmet") && criteria.contains("already_fails"),
+            "warm={warm}: {report:?}"
+        );
+
+        // The change breaks the member's own `tests::checks_value`.
+        let new_failure = WorkspaceView::try_new(vec![modify(
+            "crates/member/src/lib.rs",
+            TESTED_MEMBER_RS,
+            &TESTED_MEMBER_RS.replace("    3\n}", "    4\n}"),
+        )])
+        .unwrap();
+        let report = pipeline
+            .validate(&new_failure, &task(), &WaitClock::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            status_of(&report, "Tests"),
+            ValidationStatus::Failed,
+            "warm={warm}: {report:?}"
+        );
+        let tests = message_of(&report, "Tests");
+        let first = tests.lines().next().unwrap_or_default();
+        assert!(
+            first.contains("failed with this change")
+                && first.contains("tests::checks_value")
+                && first.contains("-p corpus-member --lib")
+                && !first.contains("already_fails"),
+            "warm={warm}: {tests}"
+        );
+        assert!(
+            tests.contains("crates/member/src/lib.rs"),
+            "the new failure's own panic: {tests}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("crates/member/src/lib.rs")).unwrap(),
+            TESTED_MEMBER_RS
+        );
+    }
+}
+
 /// Validation never writes to the project it validates.
 fn assert_unchanged(root: &Path) {
     for (path, content) in [

@@ -152,7 +152,7 @@ check belongs to the attempt and is cancelled when the attempt ends.
 | `TypeCheck` | `cargo check --workspace --quiet`; skipped when the materialized root has no `Cargo.toml`. A passing check still fails when the change creates a `.rs` file under a package's `src/` that no `mod` line declares (a `.rs` file beside it, or `D.rs` for a file in `D/`), naming where to declare it, since `cargo check` never read it; crate roots (`src/lib.rs`, `src/main.rs`, `src/bin/`), files the manifest names, and packages using `#[path]` or `include!` are exempt (I-084 R3) | hard |
 | `Lint` | `cargo clippy --workspace --quiet --no-deps -- -D warnings`; skipped when the materialized root has no `Cargo.toml` | soft |
 | `SourcePolicy` | Rejects `unsafe {` and the API-key names `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` in proposed bytes; running a process (`std::process::Command`) is allowed since I-083 F32 | hard |
-| `Tests` | `cargo test --workspace --quiet`; skipped when the materialized root has no `Cargo.toml` | soft |
+| `Tests` | `cargo test --workspace --quiet --no-fail-fast`; skipped when the materialized root has no `Cargo.toml`. A test that also fails without the change does not fail it (I-085 S2, below) | soft |
 | `Semantic` | Confirms every proposed path is writable in the task scope | hard |
 | `files_written` | Fails a worker's attempt that wrote no file, before every other check and the build; never run for a coordinator's own output ([design](#an-attempt-that-wrote-no-file-design)) | soft |
 | `writes_unchanged` | Fails a change whose written file no longer holds the version it was made from and cannot be merged onto the new one (changed, removed, or created by someone else): before validation, and when the repository refuses the commit as a `MergeConflict`; retried, never fatal ([design](consistency-model.md#commit-conflict-resolution-design)) | hard |
@@ -190,7 +190,20 @@ project) runs `Lint` without `-D warnings`, so style lints do not fail it;
 an existing project keeps `cargo clippy -- -D warnings`, unless its code
 without the change already fails that line: when `Lint` fails, validation
 lints the project as it was, and if that fails too it judges the change
-without `-D warnings` and says why (I-083 S11). A failed compile's
+without `-D warnings` and says why (I-083 S11). `Tests` is judged the
+same way by test (I-085 S2): when it fails and its output names each failed
+test with the target cargo would rerun it with (`-p legacy --lib`), the
+same command runs on the project without the change, in the same slot,
+and the change fails only for tests that failed with it and not without
+it. Its message then starts `failed with this change: …`, quotes what those
+tests printed, and ends `already failing without it: …`; when every failed
+test failed before too, `Tests` passes with `already failing without this
+change, so they do not fail it: …`, which the delegation report quotes, and
+a `test:` criterion naming one of them is unmet. An output that does not
+name its failed tests (a test target that did not compile, a test binary
+that crashed, output cut off, a run in a microVM, whose streams arrive
+interleaved), or a run without the change that cannot be read, keeps the
+failure as it was. A failed compile's
 message leaves out warnings when the output holds an error. An
 accepted change returns `WorkflowResult::Committed { commit, checks }` with
 every result it was accepted on, skipped ones included. The runtime keeps each

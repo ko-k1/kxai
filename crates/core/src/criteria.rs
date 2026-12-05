@@ -139,6 +139,20 @@ pub fn test_outcome(name: &str, listed: &[String], ignored: &[String]) -> Outcom
     Outcome::Met
 }
 
+/// The outcome of a `test:` criterion naming one of `failing`, or `None`
+/// when it names none of them.
+///
+/// WHY (I-085 S2): `Tests` passes over tests that already failed without
+/// the change, so a passing suite no longer means every listed test
+/// passed ([`test_outcome`]); a criterion naming one that failed is unmet.
+pub fn failing_test_outcome(name: &str, failing: &[String]) -> Option<Outcome> {
+    failing.iter().any(|test| names(test, name)).then(|| {
+        Outcome::Unmet(format!(
+            "the test `{name}` failed (it fails without this change too)"
+        ))
+    })
+}
+
 /// Whether a `file:` (`wanted` true) or `no file:` criterion for `path`
 /// holds, given whether the path exists after the change.
 pub fn file_outcome(path: &str, wanted: bool, exists: bool) -> Outcome {
@@ -342,6 +356,21 @@ mod tests {
             test_outcome("slow_adds", &listed, &ignored),
             Outcome::Unmet("the test `slow_adds` is ignored, so it never ran".into())
         );
+    }
+
+    #[test]
+    fn a_test_that_failed_is_unmet_though_the_suite_passed() {
+        let failing = vec!["tests::adds".to_owned()];
+        assert_eq!(
+            failing_test_outcome("adds", &failing),
+            Some(Outcome::Unmet(
+                "the test `adds` failed (it fails without this change too)".into()
+            ))
+        );
+        assert!(failing_test_outcome("tests::adds", &failing).is_some());
+        assert_eq!(failing_test_outcome("dds", &failing), None);
+        assert_eq!(failing_test_outcome("subtracts", &failing), None);
+        assert_eq!(failing_test_outcome("adds", &[]), None);
     }
 
     #[test]

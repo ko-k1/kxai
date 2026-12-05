@@ -40,6 +40,8 @@ const CHECK_MESSAGE_MAX_CHARS: usize = 160;
 const DISPUTE_MESSAGE_MAX_CHARS: usize = 600;
 /// The validation pipeline's name for the project's test run.
 const TESTS_CHECK: &str = "Tests";
+/// The validation pipeline's name for the project's lint run.
+const LINT_CHECK: &str = "Lint";
 const NO_FAILURE_DETAIL: &str = "the runtime retained no failure detail";
 
 /// How a delegated task ended, as far as the runtime can say.
@@ -843,9 +845,14 @@ fn describe_checks(checks: &[ValidationResult]) -> String {
                 .map(|message| truncate_chars(message.trim(), limit));
             match (check.status, message) {
                 // WHY the message: the gate's says who approved the merge,
-                // and the criteria check's which criteria were met.
+                // the criteria check's which criteria were met, and a
+                // passed `Tests` or `Lint` one which failures or warnings
+                // were already there without the change (I-085 S2).
                 (ValidationStatus::Passed, Some(message))
-                    if name == GATE_CHECK || name == CRITERIA_CHECK =>
+                    if name == GATE_CHECK
+                        || name == CRITERIA_CHECK
+                        || name == TESTS_CHECK
+                        || name == LINT_CHECK =>
                 {
                     format!("`{name}` passed ({message})")
                 }

@@ -1110,9 +1110,11 @@ What a run works on:
   text is `test: <name>` is checked by the system at every risk level
   (`koteli_core::criteria`). After `Tests` passed,
   `CommandValidationPipeline` lists the suite with `cargo test --workspace
-  --quiet -- --list` and `--list --ignored` in the same checkout, sandbox, and time
+  --quiet --no-fail-fast -- --list` and `--list --ignored` in the same checkout, sandbox, and time
   limit. The criterion is met when a listed test's full path is the name or
-  ends in `::<name>` and that test is not ignored. The outcomes form one
+  ends in `::<name>` and that test is not ignored, nor one of the tests
+  `Tests` passed over because they failed without the change too (I-085
+  S2). The outcomes form one
   soft `Criteria` check: any unmet criterion fails it, so the change is
   rejected and the retry gets the reason; otherwise any criterion the
   system could not check (`Tests` failed or did not run, the listing

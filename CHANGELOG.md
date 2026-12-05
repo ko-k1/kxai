@@ -2173,6 +2173,14 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A test that already fails without a change no longer fails it (I-085 S2)**: a test failing
+  outside a task's files sent every change back to its worker, who could not fix it, until the
+  retries ran out. When `Tests` fails, validation now runs the same command on the project without
+  the change and fails the change only for the tests it broke, named first with what they printed;
+  when every failed test failed before too, `Tests` passes and names them, the delegation report
+  quotes that (and Lint's note on warnings the project already had), and a `test:` criterion naming
+  one of them is unmet. Failed tests are told apart by their crate and target. `Tests` runs
+  `cargo test --workspace --quiet --no-fail-fast`, so one failing crate no longer hides the rest.
 - **Validation checks every member of a workspace, not only its root package (I-085 S1)**: at the
   root of a workspace that is itself a package, `cargo check`, `clippy`, and `test` select only that
   package, so a change that broke a member the root does not depend on, or a member's test, passed

@@ -25,7 +25,17 @@ use crate::process::{
 };
 use crate::project_path::is_reparse_point;
 
+mod test_failures;
+use test_failures::TestFailures;
+
 const MAX_MATERIALIZED_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
+/// The whole stdout and stderr of a check's command that finished and
+/// failed, which its result holds only the first lines of.
+struct CapturedOutput {
+    stdout: String,
+    stderr: String,
+}
 
 /// Baseline validator used when no materialized project checkout is available.
 ///
@@ -96,7 +106,10 @@ const LINT_ARGS: &[&str] = &[
 ];
 /// Lint on a project the change creates: clippy's warnings do not fail it.
 const NEW_PROJECT_LINT_ARGS: &[&str] = &["clippy", "--workspace", "--quiet", "--no-deps"];
-const TESTS_ARGS: &[&str] = &["test", "--workspace", "--quiet"];
+/// WHY `--no-fail-fast` (I-085 S2): cargo stops at the first test binary
+/// that fails, so a test failing before the change hid every later one,
+/// and a run without the change could not be compared with it.
+const TESTS_ARGS: &[&str] = &["test", "--workspace", "--quiet", "--no-fail-fast"];
 
 /// Lint's arguments for `changes`: without `-D warnings` when they create
 /// the manifest of `project`, a new project.
@@ -623,20 +636,35 @@ impl CommandValidationPipeline {
         args: &[&str],
         hard: bool,
     ) -> ValidationResult {
+        self.run_check_capturing(site, name, program, args, hard)
+            .await
+            .0
+    }
+
+    /// [`Self::run_check`], with what a run that finished and failed
+    /// printed ([`Self::run_command_capturing`]).
+    async fn run_check_capturing(
+        &self,
+        site: &BuildSite<'_>,
+        name: &str,
+        program: &str,
+        args: &[&str],
+        hard: bool,
+    ) -> (ValidationResult, Option<CapturedOutput>) {
         let mut runs = 1;
         let mut spent = 0;
-        let mut result = self
-            .run_command(site, name, program, args, hard, REPORT_LINES)
+        let (mut result, mut output) = self
+            .run_command_capturing(site, name, program, args, hard, REPORT_LINES)
             .await;
         while site.resumable && result.timed_out() && runs <= RESUMES_AFTER_TIMEOUT {
             spent += result.run.as_ref().map_or(0, |run| run.duration_ms);
             runs += 1;
-            result = self
-                .run_command(site, name, program, args, hard, REPORT_LINES)
+            (result, output) = self
+                .run_command_capturing(site, name, program, args, hard, REPORT_LINES)
                 .await;
         }
         let Some(run) = result.run.clone().filter(|run| run.timed_out) else {
-            return result;
+            return (result, output);
         };
         let total = CheckRun {
             duration_ms: spent + run.duration_ms,
@@ -648,13 +676,14 @@ impl CommandValidationPipeline {
             site.timeout.as_secs(),
             if runs == 1 { "" } else { "s" }
         );
-        if hard {
+        let result = if hard {
             ValidationResult::failed(name, true, format!("validation could not finish: {limit}"))
                 .with_run(total)
         } else {
             ValidationResult::skipped(name, false, format!("{limit}; not a verdict on the change"))
                 .with_run(total)
-        }
+        };
+        (result, None)
     }
 
     async fn run_command(
@@ -666,21 +695,40 @@ impl CommandValidationPipeline {
         hard: bool,
         max_lines: usize,
     ) -> ValidationResult {
+        self.run_command_capturing(site, name, program, args, hard, max_lines)
+            .await
+            .0
+    }
+
+    /// [`Self::run_command`], with the whole stdout and stderr of a command
+    /// that finished and failed on the host or in the container, whose
+    /// result holds only their first lines. `None` otherwise: the microVM
+    /// returns one stream, interleaved.
+    async fn run_command_capturing(
+        &self,
+        site: &BuildSite<'_>,
+        name: &str,
+        program: &str,
+        args: &[&str],
+        hard: bool,
+        max_lines: usize,
+    ) -> (ValidationResult, Option<CapturedOutput>) {
         if let Some(runner) = &self.firecracker {
-            return self
+            let result = self
                 .run_in_microvm(runner, site, name, program, args, hard, max_lines)
                 .await;
+            return (result, None);
         }
         if let Some(runner) = &self.container {
             return match self
                 .run_in_container(runner, site, name, program, args, hard, max_lines)
                 .await
             {
-                Ok(result) => result,
+                Ok(outcome) => outcome,
                 // WHY hard whatever the check: the change was never
                 // checked, and a soft failure would send it back to the
                 // agent as if it were the change's fault.
-                Err(failure) => failure.into_hard_failure(name),
+                Err(failure) => (failure.into_hard_failure(name), None),
             };
         }
         let mut command = Command::new(program);
@@ -705,14 +753,15 @@ impl CommandValidationPipeline {
                 // WHY from the variant: whether a check ran out of time is
                 // data for retry decisions (S3), never read from its text.
                 let timed_out = matches!(error, ProcessError::Timeout(_));
-                return ValidationResult::failed(name, hard, error.to_string())
+                let result = ValidationResult::failed(name, hard, error.to_string())
                     .with_run(CheckRun::new(started.elapsed(), timed_out));
+                return (result, None);
             }
         };
         let run = CheckRun::new(started.elapsed(), false);
 
         if output.status.success() {
-            ValidationResult::passed(name, hard).with_run(run)
+            (ValidationResult::passed(name, hard).with_run(run), None)
         } else {
             let stderr = String::from_utf8_lossy(&output.stderr);
             let stdout = String::from_utf8_lossy(&output.stdout);
@@ -720,7 +769,14 @@ impl CommandValidationPipeline {
                 failure_message(&stderr, &stdout, max_lines),
                 site.grant.as_deref(),
             );
-            ValidationResult::failed(name, hard, message).with_run(run)
+            let captured = CapturedOutput {
+                stdout: redact(stdout.into_owned(), site.grant.as_deref()),
+                stderr: redact(stderr.into_owned(), site.grant.as_deref()),
+            };
+            (
+                ValidationResult::failed(name, hard, message).with_run(run),
+                Some(captured),
+            )
         }
     }
 
@@ -738,7 +794,7 @@ impl CommandValidationPipeline {
         args: &[&str],
         hard: bool,
         max_lines: usize,
-    ) -> Result<ValidationResult, ContainerFailure> {
+    ) -> Result<(ValidationResult, Option<CapturedOutput>), ContainerFailure> {
         let build = Self::container_build(site)?;
         let command: Vec<String> = std::iter::once(program.to_owned())
             .chain(args.iter().map(|arg| (*arg).to_owned()))
@@ -750,8 +806,9 @@ impl CommandValidationPipeline {
         {
             Ok(output) => output,
             Err(error @ ProcessError::Timeout(_)) => {
-                return Ok(ValidationResult::failed(name, hard, error.to_string())
-                    .with_run(CheckRun::new(started.elapsed(), true)));
+                let result = ValidationResult::failed(name, hard, error.to_string())
+                    .with_run(CheckRun::new(started.elapsed(), true));
+                return Ok((result, None));
             }
             Err(error) => {
                 return Err(ContainerFailure {
@@ -762,24 +819,34 @@ impl CommandValidationPipeline {
         };
         let run = CheckRun::new(started.elapsed(), false);
         if output.exit_code == 0 {
-            return Ok(ValidationResult::passed(name, hard).with_run(run));
+            return Ok((ValidationResult::passed(name, hard).with_run(run), None));
         }
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
         let message = failure_message(&stderr, &stdout, max_lines);
-        Ok(ValidationResult::failed(name, hard, message).with_run(run))
+        let captured = CapturedOutput {
+            stdout: stdout.into_owned(),
+            stderr: stderr.into_owned(),
+        };
+        Ok((
+            ValidationResult::failed(name, hard, message).with_run(run),
+            Some(captured),
+        ))
     }
 
     /// The outcome of each criterion of `checkable`, in order, given the
-    /// status of the `Tests` check this validation ran. `file:`, `no file:`,
-    /// and `pub:` read the checkout these checks built, so they hold for the
-    /// project with the change applied.
+    /// status of the `Tests` check this validation ran and the tests that
+    /// failed in it (`failing`, when it passed over failures that were
+    /// there before the change). `file:`, `no file:`, and `pub:` read the
+    /// checkout these checks built, so they hold for the project with the
+    /// change applied.
     async fn criteria_outcomes(
         &self,
         site: &BuildSite<'_>,
         project: &CargoProject,
         checkable: &[(String, Checkable)],
         tests: Option<ValidationStatus>,
+        failing: &[String],
     ) -> Vec<(String, Outcome)> {
         let wants_tests = checkable
             .iter()
@@ -793,7 +860,8 @@ impl CommandValidationPipeline {
             .map(|(text, form)| {
                 let outcome = match form {
                     Checkable::Test(name) => match &listing {
-                        Ok((listed, ignored)) => criteria::test_outcome(name, listed, ignored),
+                        Ok((listed, ignored)) => criteria::failing_test_outcome(name, failing)
+                            .unwrap_or_else(|| criteria::test_outcome(name, listed, ignored)),
                         Err(reason) => Outcome::Unchecked(reason.clone()),
                     },
                     Checkable::File(path) => match path_exists(site.root, path) {
@@ -1103,22 +1171,45 @@ impl CommandValidationPipeline {
         change_root: &Path,
         task: &Task,
     ) -> Result<bool, SystemError> {
+        let args = project.args(LINT_ARGS);
+        let Some((result, _)) = self
+            .run_on_base(site, project, change_root, task, "Lint", &args)
+            .await?
+        else {
+            return Ok(false);
+        };
+        Ok(result.is_failed() && !result.timed_out())
+    }
+
+    /// Run `args` as the check `name` on the project as it was, without
+    /// the change: in the warm slot's checkout, given the base and then the
+    /// change again, or in a fresh checkout of the base. `None` when the
+    /// base has no manifest for `project` (the change creates the project).
+    async fn run_on_base(
+        &self,
+        site: &BuildSite<'_>,
+        project: &CargoProject,
+        change_root: &Path,
+        task: &Task,
+        name: &str,
+        args: &[&str],
+    ) -> Result<Option<(ValidationResult, Option<CapturedOutput>)>, SystemError> {
         let empty = WorkspaceView::try_new(Vec::new())
             .map_err(|error| SystemError::Internal(format!("empty workspace: {error}")))?;
         let base = self.materialize(&empty).await?;
         if !base.root().join(project.manifest()).is_file() {
-            return Ok(false);
+            return Ok(None);
         }
-        let result = match site.slot {
+        let outcome = match site.slot {
             // INVARIANT: the slot's checkout holds the change again before
             // any later check builds it.
             Some(_) => {
                 mirror_into(base.root(), site.root).await?;
-                let result = self
-                    .run_check(site, "Lint", "cargo", &project.args(LINT_ARGS), false)
+                let outcome = self
+                    .run_check_capturing(site, name, "cargo", args, false)
                     .await;
                 mirror_into(change_root, site.root).await?;
-                result
+                outcome
             }
             None => {
                 let base_site = BuildSite {
@@ -1129,11 +1220,84 @@ impl CommandValidationPipeline {
                     slot: None,
                     grant: self.grant_of(task),
                 };
-                self.run_check(&base_site, "Lint", "cargo", &project.args(LINT_ARGS), false)
+                self.run_check_capturing(&base_site, name, "cargo", args, false)
                     .await
             }
         };
-        Ok(result.is_failed() && !result.timed_out())
+        Ok(Some(outcome))
+    }
+
+    /// `Tests`' `result` judged by what the change broke (I-085 S2), with
+    /// the paths of the tests that failed, which a `test:` criterion must
+    /// not count as met.
+    ///
+    /// WHY: a test failing outside a task's targets sent every change back
+    /// as a soft failure its worker could not fix, until the retries ran
+    /// out; this repository's own workspace build has one. When `Tests`
+    /// failed and its output names the failed tests by target, the same
+    /// command runs on the project without the change, and only the tests
+    /// that failed with the change and not without it fail it. Anything
+    /// that cannot be compared keeps its verdict. Run only after `Tests`
+    /// failed, so a passing suite runs once.
+    #[allow(clippy::too_many_arguments)]
+    async fn tests_against_base(
+        &self,
+        site: &BuildSite<'_>,
+        project: &CargoProject,
+        change_root: &Path,
+        task: &Task,
+        result: ValidationResult,
+        output: Option<CapturedOutput>,
+    ) -> Result<(ValidationResult, Vec<String>), SystemError> {
+        if !result.is_failed() || result.timed_out() {
+            return Ok((result, Vec::new()));
+        }
+        let Some(with_change) = output
+            .as_ref()
+            .and_then(|output| TestFailures::parse(&output.stdout, &output.stderr))
+        else {
+            return Ok((result, Vec::new()));
+        };
+        let args = project.args(TESTS_ARGS);
+        let Some((base_result, base_output)) = self
+            .run_on_base(site, project, change_root, task, "Tests", &args)
+            .await?
+        else {
+            return Ok((result, Vec::new()));
+        };
+        let base = if base_result.status == ValidationStatus::Passed {
+            TestFailures::default()
+        } else {
+            match base_output
+                .as_ref()
+                .filter(|_| !base_result.timed_out())
+                .and_then(|output| TestFailures::parse(&output.stdout, &output.stderr))
+            {
+                Some(base) => base,
+                None => return Ok((result, Vec::new())),
+            }
+        };
+        let (new, old) = with_change.split_by(&base);
+        if old.is_empty() {
+            // Every failure is the change's: the verdict and message as before.
+            return Ok((result, Vec::new()));
+        }
+        let failing = with_change.names();
+        if new.is_empty() {
+            let mut passed = ValidationResult::passed("Tests", false);
+            passed.run = result.run;
+            passed.message = Some(format!(
+                "already failing without this change, so they do not fail it: {}",
+                old.listing()
+            ));
+            return Ok((passed, failing));
+        }
+        let mut lines = vec![format!("failed with this change: {}", new.listing())];
+        lines.extend(new.printed(REPORT_LINES));
+        lines.push(format!("already failing without it: {}", old.listing()));
+        let mut failed = result;
+        failed.message = Some(lines.join("\n"));
+        Ok((failed, failing))
     }
 
     async fn materialize(
@@ -1305,14 +1469,21 @@ impl ValidationPipeline for CommandValidationPipeline {
         } else {
             self.disabled_result("SourcePolicy", true)
         });
+        let mut failing_tests = Vec::new();
         results.push(if self.config.run_tests {
             if !is_rust {
                 ValidationResult::skipped("Tests", false, not_rust)
             } else if fetch_failure.is_some() {
                 unfetched("Tests", false)
             } else if self.cargo_available {
-                self.run_check(&site, "Tests", "cargo", &project.args(TESTS_ARGS), false)
-                    .await
+                let (result, output) = self
+                    .run_check_capturing(&site, "Tests", "cargo", &project.args(TESTS_ARGS), false)
+                    .await;
+                let (result, failing) = self
+                    .tests_against_base(&site, &project, materialized.root(), task, result, output)
+                    .await?;
+                failing_tests = failing;
+                result
             } else {
                 self.unavailable_result("Tests", false)
             }
@@ -1329,7 +1500,7 @@ impl ValidationPipeline for CommandValidationPipeline {
             let tests = results.iter().find(|result| result.check_name == "Tests");
             let tests = tests.map(|result| result.status);
             let outcomes = self
-                .criteria_outcomes(&site, &project, &checkable, tests)
+                .criteria_outcomes(&site, &project, &checkable, tests, &failing_tests)
                 .await;
             results.extend(criteria::check(&outcomes));
         }
@@ -1432,7 +1603,7 @@ impl ChangeCheck for CommandValidationPipeline {
                     )
                     .await
                 {
-                    Ok(result) => result,
+                    Ok((result, _)) => result,
                     // WHY no verdict, not a failure: the check is a hint
                     // and the container, not the change, failed; validation
                     // still checks the change.
@@ -2425,7 +2596,7 @@ mod tests {
                 ),
                 (
                     "Tests".to_owned(),
-                    "cargo test --workspace --quiet".to_owned()
+                    "cargo test --workspace --quiet --no-fail-fast".to_owned()
                 ),
             ]
         );
@@ -2438,7 +2609,7 @@ mod tests {
             only_tests.commands(),
             [(
                 "Tests".to_owned(),
-                "cargo test --workspace --quiet".to_owned()
+                "cargo test --workspace --quiet --no-fail-fast".to_owned()
             )]
         );
     }
@@ -3778,7 +3949,7 @@ mod tests {
         for (call, command) in calls.iter().zip([
             "local/rust:test cargo check --workspace --quiet",
             "local/rust:test cargo clippy --workspace --quiet --no-deps -- -D warnings",
-            "local/rust:test cargo test --workspace --quiet",
+            "local/rust:test cargo test --workspace --quiet --no-fail-fast",
         ]) {
             assert!(call.ends_with(command), "{call}");
             for required in [
