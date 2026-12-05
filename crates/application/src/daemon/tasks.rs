@@ -713,6 +713,16 @@ fn validate_target(index: usize, target: String) -> Result<String, DaemonApplica
             "target at index {index} exceeds 4096 bytes"
         )));
     }
+    // WHY the root first (I-086 S1): core's rule is for a file a commit
+    // writes, and the root is no file; as a target it is the whole project,
+    // which the worker's scope, `target_includes_path`, and the risk model
+    // read as `.`. Since 810f8609 took core's rule, every `.` was refused.
+    if Path::new(target)
+        .components()
+        .all(|component| component == std::path::Component::CurDir)
+    {
+        return Ok(".".to_owned());
+    }
     // WHY core's rule: a hand-written check here matched `.koteli/store`
     // case-sensitively and accepted targets the commit later refused.
     if let Err(error) = validate_workspace_path(Path::new(target)) {
@@ -1332,9 +1342,16 @@ mod tests {
             ".koteli/store/blob",
             ".KOTELI/Store/blob",
             "./.koteli/store/blob",
+            ".koteli/store",
+            "..",
+            "./..",
+            "/",
         ] {
             let error = build_task(TaskRequest::new("work", [target], "fix")).unwrap_err();
-            assert!(matches!(error, DaemonApplicationError::InvalidInput(_)));
+            assert!(
+                matches!(error, DaemonApplicationError::InvalidInput(_)),
+                "{target}"
+            );
         }
     }
 
@@ -1345,6 +1362,24 @@ mod tests {
                 build_task(TaskRequest::new("work", [target], "fix")).is_ok(),
                 "{target} must be accepted"
             );
+        }
+    }
+
+    /// I-086 S1: the project root is a target, kept as `.`, the one
+    /// spelling the worker's scope, the write check, and the risk model
+    /// read as the whole project. Refused since 810f8609 (2026-10-13), which
+    /// took core's file-path rule for targets.
+    #[test]
+    fn typed_submission_accepts_the_project_root_as_dot() {
+        for target in [".", "./", ".//", " . "] {
+            let task = build_task(TaskRequest::new("work", [target], "fix"))
+                .unwrap_or_else(|error| panic!("{target:?} must be accepted: {error}"));
+            assert_eq!(
+                task.writable_paths(),
+                [std::path::PathBuf::from(".")],
+                "{target:?}"
+            );
+            assert!(task.can_write_path(std::path::Path::new("src/main.rs")));
         }
     }
 

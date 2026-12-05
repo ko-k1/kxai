@@ -2182,6 +2182,11 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A coding task over the whole project (`.`) runs again**: `run_coding_task` offers `.` as the
+  whole project, but since 2026-10-13 the daemon refused it before the task started ("path targets
+  repository-internal storage"), whether a model or the router chose it. `.`, `./`, and `.//` are
+  now accepted as `.`; `..`, `/`, and `.koteli/store` are still refused, and a worker over `.` still
+  cannot write `.git` or the store.
 - **A test that already fails without a change no longer fails it (I-085 S2)**: a test failing
   outside a task's files sent every change back to its worker, who could not fix it, until the
   retries ran out. When `Tests` fails, validation now runs the same command on the project without
