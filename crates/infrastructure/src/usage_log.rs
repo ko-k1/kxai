@@ -134,6 +134,9 @@ mod tests {
             .await
             .unwrap();
         file.write_all(torn.as_bytes()).await.unwrap();
+        // WHY flush: a tokio `File` write returns once a blocking task holds
+        // the bytes, so without it `read` can run before they reach the file.
+        file.flush().await.unwrap();
 
         let logged = log.read().await.unwrap();
 
