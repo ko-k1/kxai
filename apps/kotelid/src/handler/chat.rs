@@ -146,6 +146,12 @@ pub(super) async fn attach_session(
 /// Run `completion` while sending each delta it produces to `writer` as
 /// `frame(delta)`, and return its result. Sending stops at the first frame
 /// that cannot be encoded or written.
+///
+/// WHY the receiver is dropped when sending stops: the producer awaits room
+/// in the channel and stops only when a send fails. Kept open, the channel
+/// filled while nothing read it and the producer — a session attach still
+/// counted as an attached client — waited for the turn's whole life, so a
+/// prompt parked later ran on the attached deadline with no one there.
 async fn forward_deltas<R, D, F: Serialize>(
     completion: impl Future<Output = R>,
     mut deltas: mpsc::Receiver<D>,
@@ -153,7 +159,7 @@ async fn forward_deltas<R, D, F: Serialize>(
     request_id: u64,
     frame: impl Fn(D) -> Result<F, serde_json::Error>,
 ) -> R {
-    let forward = async {
+    let forward = async move {
         while let Some(delta) = deltas.recv().await {
             let sent = match frame(delta) {
                 Ok(frame) => send_message(writer, &frame)
@@ -225,4 +231,81 @@ pub(super) fn session_error_response(request_id: u64, error: ChatSessionError) -
         | ChatSessionError::TaskNotWorking(_) => ProtocolErrorCode::Conflict,
     };
     ResponseEnvelope::coded_err(request_id, code, error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::pin::Pin;
+    use std::sync::Arc;
+    use std::task::{Context, Poll};
+    use std::time::Duration;
+
+    use koteli_protocol::frame;
+    use tokio::sync::Mutex;
+
+    use super::*;
+
+    /// A connection whose every write fails, as one whose client is gone.
+    struct GoneClient;
+
+    impl tokio::io::AsyncWrite for GoneClient {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            _: &[u8],
+        ) -> Poll<std::io::Result<usize>> {
+            Poll::Ready(Err(std::io::ErrorKind::BrokenPipe.into()))
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    /// Sends `count` deltas as a session attach does, stopping at the first
+    /// send that fails; returns the delta it stopped at.
+    async fn producer(output: mpsc::Sender<usize>, count: usize) -> Option<usize> {
+        for delta in 0..count {
+            if output.send(delta).await.is_err() {
+                return Some(delta);
+            }
+        }
+        None
+    }
+
+    #[tokio::test]
+    async fn a_stream_whose_client_is_gone_releases_its_producer() {
+        let writer: SharedWriter = Arc::new(Mutex::new(Box::new(GoneClient)));
+        let (output, deltas) = mpsc::channel(STREAM_BUFFER_CAPACITY);
+        let count = STREAM_BUFFER_CAPACITY * 4;
+
+        let stopped = tokio::time::timeout(
+            Duration::from_secs(5),
+            forward_deltas(producer(output, count), deltas, &writer, 1, Ok),
+        )
+        .await
+        .expect("the producer was left blocked on a full channel nobody reads");
+
+        assert!(stopped.is_some(), "every delta was taken by a gone client");
+    }
+
+    #[tokio::test]
+    async fn a_stream_sends_every_delta_in_order() {
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let writer: SharedWriter = Arc::new(Mutex::new(Box::new(server)));
+        let (output, deltas) = mpsc::channel(STREAM_BUFFER_CAPACITY);
+
+        let stopped = forward_deltas(producer(output, 10), deltas, &writer, 1, Ok).await;
+
+        assert_eq!(stopped, None);
+        let mut client = tokio::io::BufReader::new(client);
+        for expected in 0..10 {
+            let delta = frame::recv_frame(&mut client).await.unwrap().unwrap();
+            assert_eq!(delta, serde_json::json!(expected));
+        }
+    }
 }

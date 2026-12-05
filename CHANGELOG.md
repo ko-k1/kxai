@@ -2169,6 +2169,12 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A client that drops in the middle of a turn no longer stays attached**: when a client following
+  a turn over TCP went away (a TUI quit, a dropped network), the daemon stopped writing its deltas
+  but kept their channel open; once 64 were waiting, the turn's attach to that client blocked until
+  the turn ended, still counted as an attached client, so a prompt parked later in the turn expired
+  on the attached 300 s deadline instead of waiting for whoever came back. The channel now closes
+  when writing stops, and the attach ends with it.
 - **A daemon request no longer waits about 90 ms on TCP acknowledgements**: every frame was written
   as its 4-byte length and then its body, so on a socket with Nagle's algorithm on each body waited
   for the peer's delayed ACK, once in each direction; a `daemon_status` round trip took 91 ms on
