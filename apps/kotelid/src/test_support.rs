@@ -53,9 +53,16 @@ pub async fn authenticate(stream: &mut TcpStream) {
 /// platform-specific handling of a trailing `.`. The returned guard must stay
 /// alive for as long as the runtime is used.
 pub async fn daemon() -> (TempDir, DaemonRuntime, Arc<DaemonApplication>) {
+    daemon_with(DaemonConfigOverrides::default()).await
+}
+
+/// [`daemon`], configured with `overrides`.
+pub async fn daemon_with(
+    overrides: DaemonConfigOverrides,
+) -> (TempDir, DaemonRuntime, Arc<DaemonApplication>) {
     let project_root = tempfile::tempdir().unwrap();
     let config = resolve_daemon_config(
-        DaemonConfigOverrides::default(),
+        overrides,
         DaemonFileConfig::default(),
         project_root.path().to_path_buf(),
     )

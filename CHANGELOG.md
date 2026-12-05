@@ -2169,6 +2169,10 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **Stopping the daemon no longer waits on a client in the middle of a chat stream**: a connection
+  noticed the stop only between requests, so a `chat_completion_stream` or `attach` still running
+  held the daemon's exit for the two-second drain deadline, after which the connection was aborted
+  without shutting its subscriptions down. The connection now closes as soon as the stop arrives.
 - **A client token's connection no longer rewrites `clients.json` each time**: every connection
   that authenticated with a client token recorded its last use by rewriting and syncing the file on
   the daemon's async runtime, and one `koteli-cli` command opens several connections. A use within

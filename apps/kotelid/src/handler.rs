@@ -254,8 +254,14 @@ async fn serve_connection<S>(
         };
 
         // WHY race the request: a chat stream or attach can run for a whole
-        // turn, and a revoked token must not keep following it.
+        // turn; a revoked token must not keep following it, and daemon
+        // shutdown must not wait out the listener's drain deadline and abort
+        // the connection before its subscriptions are shut down.
         let keep_serving = tokio::select! {
+            () = crate::shutdown::requested(&mut shutdown) => {
+                info!("closing client connection for daemon shutdown");
+                false
+            }
             keep = serve_request(
                 &request,
                 &state,
@@ -723,6 +729,74 @@ mod tests {
         assert_eq!(nameless.error_code, Some(ProtocolErrorCode::InvalidRequest));
         assert_eq!(deleted["deleted"], true);
         assert_eq!(gone.error_code, Some(ProtocolErrorCode::NotFound));
+    }
+
+    /// A stream runs for a whole turn: daemon shutdown must close its
+    /// connection, not wait out the listener's drain deadline and abort it.
+    #[tokio::test]
+    async fn shutdown_closes_a_connection_whose_request_is_still_running() {
+        let silent_model = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}", silent_model.local_addr().unwrap());
+        let _model = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((stream, _)) = silent_model.accept().await {
+                held.push(stream);
+            }
+        });
+        let (_project, runtime, application) =
+            test_support::daemon_with(koteli_application::daemon::DaemonConfigOverrides {
+                llm_provider: Some("stub".into()),
+                llm_base_url: Some(base_url),
+                llm_model: Some("stub".into()),
+                llm_api_key: Some("stub-key".into()),
+                ..Default::default()
+            })
+            .await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let connection = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            handle_connection(
+                stream,
+                application,
+                test_support::authenticator(),
+                shutdown_rx,
+                slot(),
+            )
+            .await;
+        });
+        let mut client = TcpStream::connect(address).await.unwrap();
+        test_support::authenticate(&mut client).await;
+        let params = ChatCompletionParams {
+            profile_name: None,
+            messages: vec![ChatMessage::user("hello")],
+            system_prompt: None,
+            tools: Vec::new(),
+            request_context: LlmRequestContext::default(),
+        };
+        frame::send_frame(
+            &mut client,
+            &RequestEnvelope::new(
+                7,
+                RpcMethod::ChatCompletionStream.to_string(),
+                serde_json::to_value(params).unwrap(),
+            ),
+        )
+        .await
+        .unwrap();
+        // The stream is waiting on the model, not finished.
+        let early =
+            tokio::time::timeout(Duration::from_millis(300), frame::recv_frame(&mut client));
+        assert!(early.await.is_err(), "the stream ended before shutdown");
+
+        shutdown_tx.send(true).unwrap();
+        let closed = tokio::time::timeout(Duration::from_secs(1), connection).await;
+        assert!(
+            matches!(closed, Ok(Ok(()))),
+            "the connection outlived a shutdown request"
+        );
+        runtime.shutdown().await.unwrap();
     }
 
     #[tokio::test]
