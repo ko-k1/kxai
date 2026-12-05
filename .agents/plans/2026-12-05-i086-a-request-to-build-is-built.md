@@ -250,3 +250,41 @@ live.
       (I-084).
     - `koteli-application` 680 passed; `end_to_end` 30 passed.
   - Next: S2.
+- 2026-12-05, S2 (T-371), done:
+  - **Built:**
+    - The router classes a change naming nothing, in a project with
+      files, as `new_task` with no targets. Its reason is `asks to <verb>
+      but names no project file or definition: choose its targets and
+      delegate it`, with scope `project`.
+    - `Route::delegates()` (a `new_task` with targets) gates the routed
+      backend, so a route with no targets keeps the turn's model call.
+  - **Not in D2, my call:** the turn-end notice now goes only to a route
+    with targets. Its line is advice to the model ("choose its targets"),
+    and as a stored notice the user would read it as advice meant for
+    them. The linked test asserts that no notice is stored.
+  - **Tests seen failing first:**
+    - Router unit tests: 4 failed on `left: Answer` / `left: Ephemeral`.
+    - Linked test `a_change_naming_nothing_in_a_project_with_files_reaches_the_model_as_a_task`:
+      - the fixture model received `Routing: answer (asks to add but
+        names no project file or definition; scope ephemeral)`;
+      - a temporary assertion showed the user's request stored with
+        `scope: Some("ephemeral")`.
+    - With the notice guard reverted, the notice assertion failed twice
+      in a row, showing the stored `Routing: new_task (…)` notice.
+  - **Harness additions:**
+    - The fixture model logs each unwrapped `Routing:` note
+      (`routing_notes()`).
+    - `Scenario::only_session_messages()` reads stored messages over
+      `conversation.get`.
+  - **Behavior to note:**
+    - "update ../etc/passwd" is now a `new_task` with no targets where it
+      was an `answer`. The model is told to choose targets, but
+      `validate_target` still refuses `..`, and under `decide` the turn
+      has no writing tools.
+  - **After the change:**
+    - `koteli-application`: 681 passed.
+    - `end_to_end`: 31 passed, 3 ignored.
+  - **Gate:** `gate.py --exclude-gui` passed all 12 steps. With the GUI,
+    step 5 failed only in `kotelid`'s
+    `every_answer_keeps_its_code_and_message` (1 of 98), as on `dev`.
+  - Next: S3.

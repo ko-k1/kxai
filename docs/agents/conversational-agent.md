@@ -239,10 +239,13 @@ Each fresh daemon turn is first classed by the deterministic
 [interaction router](../semantic/interaction-routing.md#what-exists-today)
 (`[router] mode`): its `Routing:` note follows the project instructions on
 the turn's model calls and is never stored, and the conversation gets the
-same line as a notice when a `new_task` turn ends; under `decide` (the
-default since I-082 S5, whatever agent the turn names) a `new_task` turn
-delegates the message to a coding task with the routed targets without a chat
-model call (I-066).
+same line as a notice when a `new_task` turn with targets ends; under
+`decide` (the default since I-082 S5, whatever agent the turn names) such a
+turn delegates the message to a coding task with the routed targets without
+a chat model call (I-066). A change that names no file is a `new_task`
+too: over the whole project in an empty one, delegated the same way, and
+elsewhere with no targets, so the turn's model chooses them and delegates,
+without writing tools of its own under `decide` (I-086).
 
 Whatever the router's mode, a fresh turn whose last user message names
 project files or definitions (at most 8 files) also gets their compiled

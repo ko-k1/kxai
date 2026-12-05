@@ -1574,8 +1574,15 @@ Highlights since 0.1.0:
   a project whose root holds nothing but dot-entries (`.git`, `.koteli`), such a request is now a
   task over the whole project, delegated with the message as its description and no chat model call
   in auto mode and under `[router] mode = "decide"`, and confirmed like any delegation (`ask` needs
-  `--yes`). A question, a message with no change word, and the same request in a project with files
-  route as before.
+  `--yes`). A question and a message with no change word route as before.
+- **A change that names no file is a task in any project (I-086 S2)**: in a project with files,
+  "add a --verbose flag that prints each step" was routed as an ephemeral answer. It is now a new
+  task whose files the turn's model chooses: the routing note reads `new_task (asks to add but names
+  no project file or definition: choose its targets and delegate it; scope project)`, the request
+  stays in later turns instead of leaving them after three, and under `[router] mode = "decide"`
+  (the default, and auto mode) the turn has no writing tools of its own, so a named agent such as
+  `build` delegates it rather than editing. No notice is added for it, since the line is advice to
+  the model.
 - **The daemon log no longer records every client connection at the default level**: each TCP
   connection logged `new connection from` and `client disconnected` at info, and one `koteli-cli`
   command opens several connections, so they buried what the daemon did. Both lines are now debug;
