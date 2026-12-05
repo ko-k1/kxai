@@ -106,6 +106,150 @@ fn lint_args(
     }
 }
 
+/// `result` of a `TypeCheck` that passed, failed when `changes` create a Rust
+/// file no module in the checkout at `root` declares: `cargo check` passed
+/// without compiling it.
+///
+/// WHY (I-084 R3): live, a split step's new `src/csv.rs` passed `TypeCheck`
+/// in 111 ms because nothing declared it, its sibling's worker removed the
+/// declaration, and the task merged `VERIFIED` with the module out of the
+/// crate. Naming the declaring file lets a split parent re-plan the step
+/// with the sibling that owns it.
+fn with_undeclared_modules(
+    result: ValidationResult,
+    root: &Path,
+    changes: &[koteli_shared::event::FileChange],
+) -> ValidationResult {
+    if result.status != ValidationStatus::Passed {
+        return result;
+    }
+    let undeclared: Vec<String> = changes
+        .iter()
+        .filter(|change| matches!(change.change_type, ChangeType::Create | ChangeType::Rename))
+        .filter_map(|change| undeclared_module(root, &change.path.replace('\\', "/")))
+        .collect();
+    if undeclared.is_empty() {
+        return result;
+    }
+    ValidationResult::failed("TypeCheck", true, undeclared.join("\n"))
+}
+
+/// Why the new file `path` (`/`-separated, relative to `root`) is not part of
+/// its crate, or `None` when a module declares it or none needs to: a file
+/// outside a package's `src/`, a crate root, a file the manifest names, or a
+/// package using `#[path]` or `include!`, which no text search can follow.
+fn undeclared_module(root: &Path, path: &str) -> Option<String> {
+    let stem = path.strip_suffix(".rs")?;
+    let (directory, file) = stem.rsplit_once('/')?;
+    // The nearest package above the file, and the file's path inside it.
+    let package = std::iter::successors(Some(directory), |current| {
+        current.rsplit_once('/').map(|(parent, _)| parent)
+    })
+    .chain([""])
+    .find(|candidate| root.join(candidate).join("Cargo.toml").is_file())?;
+    let inside = match package {
+        "" => path,
+        package => path.strip_prefix(package)?.strip_prefix('/')?,
+    };
+    let source = inside.strip_prefix("src/")?;
+    let root_file = matches!(source, "lib.rs" | "main.rs")
+        || source
+            .strip_prefix("bin/")
+            .is_some_and(|binary| !binary.contains('/') || binary.ends_with("/main.rs"));
+    let manifest = fs::read_to_string(root.join(package).join("Cargo.toml")).unwrap_or_default();
+    if root_file || manifest.contains(&format!("\"{inside}\"")) {
+        return None;
+    }
+    let sources = root.join(package).join("src");
+    if escapes_text_search(&sources) {
+        return None;
+    }
+    // `D/x/mod.rs` is module `x` of `D`, as `D/x.rs` is.
+    let (name, declaring) = match file {
+        "mod" => match directory.rsplit_once('/') {
+            Some((parent, module)) => (module, parent),
+            None => return None,
+        },
+        module => (module, directory),
+    };
+    let mut candidates: Vec<String> = fs::read_dir(root.join(declaring))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|entry| entry.ends_with(".rs"))
+        .map(|entry| format!("{declaring}/{entry}"))
+        .filter(|candidate| candidate != path)
+        .collect();
+    if root.join(format!("{declaring}.rs")).is_file() {
+        candidates.push(format!("{declaring}.rs"));
+    }
+    candidates.sort();
+    let declaration = regex::Regex::new(&format!(
+        r"(?m)(?:^|[^A-Za-z0-9_])mod\s+(?:r#)?{}\s*;",
+        regex::escape(name)
+    ))
+    .ok()?;
+    if candidates.iter().any(|candidate| {
+        fs::read_to_string(root.join(candidate)).is_ok_and(|content| declaration.is_match(&content))
+    }) {
+        return None;
+    }
+    // WHY the usual declaring files first: they are where a model should
+    // add the line, and the sibling step owning one is what a re-plan joins.
+    let usual: Vec<&String> = candidates
+        .iter()
+        .filter(|candidate| {
+            ["lib.rs", "main.rs", "mod.rs"]
+                .iter()
+                .any(|usual| candidate.ends_with(&format!("/{usual}")))
+                || **candidate == format!("{declaring}.rs")
+        })
+        .collect();
+    let named = if usual.is_empty() {
+        candidates.iter().collect::<Vec<_>>()
+    } else {
+        usual
+    };
+    let place = if named.is_empty() {
+        format!("a new `{declaring}/mod.rs` or `{declaring}.rs`")
+    } else {
+        named
+            .iter()
+            .map(|candidate| candidate.as_str())
+            .collect::<Vec<_>>()
+            .join(" or ")
+    };
+    Some(format!(
+        "{path} is a new Rust file no module declares, so the build did not compile it: \
+         declare it with `mod {name};` in {place}"
+    ))
+}
+
+/// Whether a `.rs` file under `sources` uses `#[path` or `include!(`, which
+/// can place a module where a text search for `mod x;` would not find it.
+fn escapes_text_search(sources: &Path) -> bool {
+    let mut pending = vec![sources.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        let Ok(entries) = fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|extension| extension == "rs")
+                && fs::read_to_string(&path).is_ok_and(|content| {
+                    content.contains("#[path") || content.contains("include!(")
+                })
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// The Cargo project a change's checks build.
 #[derive(Debug, PartialEq, Eq)]
 enum CargoProject {
@@ -1081,14 +1225,16 @@ impl ValidationPipeline for CommandValidationPipeline {
             } else if fetch_failure.is_some() {
                 unfetched("TypeCheck", true)
             } else if self.cargo_available {
-                self.run_check(
-                    &site,
-                    "TypeCheck",
-                    "cargo",
-                    &project.args(TYPECHECK_ARGS),
-                    true,
-                )
-                .await
+                let checked = self
+                    .run_check(
+                        &site,
+                        "TypeCheck",
+                        "cargo",
+                        &project.args(TYPECHECK_ARGS),
+                        true,
+                    )
+                    .await;
+                with_undeclared_modules(checked, site.root, workspace.changes())
             } else {
                 self.unavailable_result("TypeCheck", true)
             }
@@ -2647,6 +2793,124 @@ mod tests {
             .into_iter()
             .find(|result| result.check_name == "TypeCheck")
             .expect("a TypeCheck result")
+    }
+
+    /// `TypeCheck` of a change creating `files` in [`rust_project`] after its
+    /// `src/lib.rs` became `lib` and its manifest gained `manifest`.
+    async fn typecheck_of_new_files(
+        lib: &str,
+        manifest: &str,
+        files: &[(&str, &str)],
+    ) -> koteli_core::validation::ValidationResult {
+        let project = rust_project();
+        fs::write(project.path().join("src/lib.rs"), lib).unwrap();
+        let cargo = project.path().join("Cargo.toml");
+        let mut toml = fs::read_to_string(&cargo).unwrap();
+        toml.push_str(manifest);
+        fs::write(&cargo, toml).unwrap();
+        let pipeline =
+            CommandValidationPipeline::new(project.path().to_path_buf(), typecheck_only());
+        let workspace = WorkspaceView::try_new(
+            files
+                .iter()
+                .map(|(path, content)| FileChange {
+                    path: (*path).into(),
+                    old_hash: None,
+                    new_content: content.as_bytes().to_vec(),
+                    change_type: ChangeType::Create,
+                })
+                .collect(),
+        )
+        .unwrap();
+        let mut new_task = task();
+        new_task.context_refs[0].id = files[0].0.into();
+        let report = pipeline
+            .validate(&workspace, &new_task, &WaitClock::default())
+            .await
+            .unwrap();
+        report
+            .results
+            .into_iter()
+            .find(|result| result.check_name == "TypeCheck")
+            .expect("a TypeCheck result")
+    }
+
+    /// WHY (I-084 R3): live, a new `src/csv.rs` no module declared passed
+    /// `cargo check` unread, and the task merged `VERIFIED`.
+    #[tokio::test]
+    async fn a_new_rust_file_no_module_declares_fails_the_type_check() {
+        const LIB: &str = "pub fn value() -> u8 { 1 }\n";
+        let undeclared =
+            typecheck_of_new_files(LIB, "", &[("src/csv.rs", "pub fn to_csv() {}\n")]).await;
+
+        assert_eq!(
+            undeclared.status,
+            ValidationStatus::Failed,
+            "{undeclared:?}"
+        );
+        let message = undeclared.message.as_deref().unwrap_or_default();
+        for named in ["src/csv.rs", "mod csv;", "src/lib.rs"] {
+            assert!(message.contains(named), "{named} not in {message:?}");
+        }
+        // A new directory module declared nowhere fails as well.
+        let nested = typecheck_of_new_files(
+            "pub mod net;\n",
+            "",
+            &[
+                ("src/net/mod.rs", "\n"),
+                ("src/net/tcp.rs", "pub fn open() {}\n"),
+            ],
+        )
+        .await;
+        assert_eq!(nested.status, ValidationStatus::Failed, "{nested:?}");
+        assert!(
+            nested
+                .message
+                .as_deref()
+                .unwrap_or_default()
+                .contains("src/net/tcp.rs"),
+            "{nested:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_new_rust_file_that_is_declared_or_a_root_passes_the_type_check() {
+        for (lib, manifest, files) in [
+            (
+                "pub mod csv;\n",
+                "",
+                &[("src/csv.rs", "pub fn to_csv() {}\n")][..],
+            ),
+            (
+                "pub(crate) mod net;\n",
+                "",
+                &[
+                    ("src/net/mod.rs", "pub mod tcp;\n"),
+                    ("src/net/tcp.rs", "pub fn open() {}\n"),
+                ][..],
+            ),
+            ("", "", &[("src/bin/tool.rs", "fn main() {}\n")][..]),
+            ("", "", &[("tests/it.rs", "#[test]\nfn works() {}\n")][..]),
+            (
+                "",
+                "\n[[bin]]\nname = \"cli\"\npath = \"src/cli.rs\"\n",
+                &[("src/cli.rs", "fn main() {}\n")][..],
+            ),
+            // WHY passed: a `#[path]` module is out of a text search's reach.
+            (
+                "#[path = \"impls/x.rs\"]\nmod x;\n",
+                "",
+                &[("src/impls/x.rs", "pub fn y() {}\n")][..],
+            ),
+        ] {
+            let result = typecheck_of_new_files(lib, manifest, files).await;
+
+            assert_eq!(
+                result.status,
+                ValidationStatus::Passed,
+                "{files:?}: {result:?}"
+            );
+        }
     }
 
     /// WHY (I-083 F30): live, a crate in `clipq/` with no root manifest

@@ -2173,6 +2173,12 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A new Rust file no module declares fails `TypeCheck` instead of passing as `VERIFIED` (I-084
+  S3)**: `cargo check` never reads a file without a `mod` declaration, so a change adding one passed
+  every check; live, a task merged `VERIFIED` and its report said not to re-run the build while the
+  module it was asked for was not in the crate. The check now fails, naming the file and where to
+  write `mod <name>;`. Crate roots, binaries, files the manifest names, and packages using `#[path]`
+  or `include!` are exempt.
 - **A new Rust module and the file declaring it run as one step (I-084 S2)**: a split task put a new
   `src/csv.rs` and the `src/lib.rs` that must declare it in parallel steps, where neither compiles
   alone; live, one worker removed the `pub mod csv;` it was asked for to make its step pass, and the
