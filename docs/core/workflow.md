@@ -118,7 +118,7 @@ A worker that may write gets the `check_change` tool when the project has a
 warm slot and cargo (so only under `kotelid`). With `[validation] sandbox =
 "oci"` it fetches the dependencies on the host and builds in the container,
 as validation does; a runtime failure there answers "no verdict". By default
-it takes no arguments and the worker waits: it builds the worker's overlay as it stands (`cargo check --quiet
+it takes no arguments and the worker waits: it builds the worker's overlay as it stands (`cargo check --workspace --quiet
 --message-format=short`) in the same slot validations use, and returns up to
 40 diagnostic lines, so a compile error costs another turn instead of the
 task. `UTF-8`, `SourcePolicy`, and `Semantic` run first, and a change they
@@ -149,10 +149,10 @@ check belongs to the attempt and is cancelled when the attempt ends.
 | Check | Current behavior | Default hardness |
 |---|---|---|
 | `UTF-8` | Modified/created text must be UTF-8 | hard |
-| `TypeCheck` | `cargo check --quiet`; skipped when the materialized root has no `Cargo.toml`. A passing check still fails when the change creates a `.rs` file under a package's `src/` that no `mod` line declares (a `.rs` file beside it, or `D.rs` for a file in `D/`), naming where to declare it, since `cargo check` never read it; crate roots (`src/lib.rs`, `src/main.rs`, `src/bin/`), files the manifest names, and packages using `#[path]` or `include!` are exempt (I-084 R3) | hard |
-| `Lint` | `cargo clippy --quiet --no-deps -- -D warnings`; skipped when the materialized root has no `Cargo.toml` | soft |
+| `TypeCheck` | `cargo check --workspace --quiet`; skipped when the materialized root has no `Cargo.toml`. A passing check still fails when the change creates a `.rs` file under a package's `src/` that no `mod` line declares (a `.rs` file beside it, or `D.rs` for a file in `D/`), naming where to declare it, since `cargo check` never read it; crate roots (`src/lib.rs`, `src/main.rs`, `src/bin/`), files the manifest names, and packages using `#[path]` or `include!` are exempt (I-084 R3) | hard |
+| `Lint` | `cargo clippy --workspace --quiet --no-deps -- -D warnings`; skipped when the materialized root has no `Cargo.toml` | soft |
 | `SourcePolicy` | Rejects `unsafe {` and the API-key names `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` in proposed bytes; running a process (`std::process::Command`) is allowed since I-083 F32 | hard |
-| `Tests` | `cargo test --quiet`; skipped when the materialized root has no `Cargo.toml` | soft |
+| `Tests` | `cargo test --workspace --quiet`; skipped when the materialized root has no `Cargo.toml` | soft |
 | `Semantic` | Confirms every proposed path is writable in the task scope | hard |
 | `files_written` | Fails a worker's attempt that wrote no file, before every other check and the build; never run for a coordinator's own output ([design](#an-attempt-that-wrote-no-file-design)) | soft |
 | `writes_unchanged` | Fails a change whose written file no longer holds the version it was made from and cannot be merged onto the new one (changed, removed, or created by someone else): before validation, and when the repository refuses the commit as a `MergeConflict`; retried, never fatal ([design](consistency-model.md#commit-conflict-resolution-design)) | hard |
@@ -164,6 +164,12 @@ is not a vulnerability scanner, and `Semantic` is not tree-sitter interface
 analysis.
 
 Every result is `Passed`, `Failed`, or `Skipped`. Disabled checks are skipped.
+Every Cargo check, `check_change`, and the `test:` criteria listing select
+the whole workspace (`--workspace`, I-085 S1): at the root of a workspace
+that is itself a package, cargo otherwise selects only that package, and a
+member the root does not depend on was never compiled, linted, or tested
+(reproduced 2026-12-05: a member that did not compile and another member's
+failing test both passed). In a virtual workspace the flag changes nothing.
 If Cargo is unavailable, required Cargo checks fail and optional checks skip.
 When the materialized root has no `Cargo.toml`, the three Cargo checks (and a
 worker's own `check_change`) build the manifest nearest above the changed

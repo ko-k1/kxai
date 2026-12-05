@@ -296,6 +296,108 @@ async fn run_corpus(root: &tempfile::TempDir, pipeline: &CommandValidationPipeli
     println!("corpus total: {} ms", started.elapsed().as_millis());
 }
 
+const APP_TOML: &str = "[package]\nname = \"corpus-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+     [dependencies]\ncorpus-used = { path = \"crates/used\" }\n\n\
+     [workspace]\nmembers = [\"crates/*\"]\n";
+const APP_MAIN_RS: &str = "fn main() {\n    println!(\"{}\", corpus_used::two());\n}\n";
+const USED_TOML: &str =
+    "[package]\nname = \"corpus-used\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+const USED_RS: &str = "pub fn two() -> u8 {\n    2\n}\n\n#[cfg(test)]\nmod tests {\n    \
+     #[test]\n    fn two_is_two() {\n        assert_eq!(super::two(), 2);\n    }\n}\n";
+const MEMBER_TOML: &str =
+    "[package]\nname = \"corpus-member\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+const MEMBER_RS: &str = "pub fn three() -> u8 {\n    3\n}\n";
+
+/// A workspace whose root is itself a package (I-085 E2): `crates/used` is
+/// the root's dependency, `crates/member` nobody's. Cargo run at such a
+/// root selects only the root package unless told `--workspace`.
+fn member_workspace() -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    for (path, content) in [
+        ("Cargo.toml", APP_TOML),
+        ("src/main.rs", APP_MAIN_RS),
+        ("crates/used/Cargo.toml", USED_TOML),
+        ("crates/used/src/lib.rs", USED_RS),
+        ("crates/member/Cargo.toml", MEMBER_TOML),
+        ("crates/member/src/lib.rs", MEMBER_RS),
+    ] {
+        let path = root.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+    root
+}
+
+fn member_scenarios() -> Vec<Scenario> {
+    vec![
+        Scenario {
+            name: "a valid change to a member",
+            changes: vec![modify(
+                "crates/member/src/lib.rs",
+                MEMBER_RS,
+                "pub fn three() -> u8 {\n    1 + 2\n}\n",
+            )],
+            type_check: ValidationStatus::Passed,
+            tests: ValidationStatus::Passed,
+        },
+        // WHY: the root does not depend on `member`, so a check of the
+        // root package alone never compiles it.
+        Scenario {
+            name: "a member no package uses stops compiling",
+            changes: vec![modify(
+                "crates/member/src/lib.rs",
+                MEMBER_RS,
+                "pub fn three() -> u8 {\n    \"three\"\n}\n",
+            )],
+            type_check: ValidationStatus::Failed,
+            tests: ValidationStatus::Failed,
+        },
+        // WHY: the root builds `used` as a dependency, but runs only its
+        // own tests, so a member's broken test never ran.
+        Scenario {
+            name: "a member's unit test fails",
+            changes: vec![modify(
+                "crates/used/src/lib.rs",
+                USED_RS,
+                &USED_RS.replace("    2\n}", "    3\n}"),
+            )],
+            type_check: ValidationStatus::Passed,
+            tests: ValidationStatus::Failed,
+        },
+    ]
+}
+
+/// Every member of a workspace whose root is a package is compiled and
+/// tested, not only the root (I-085 S1).
+#[tokio::test]
+async fn every_member_of_a_root_package_workspace_is_checked() {
+    let root = member_workspace();
+    let pipeline = CommandValidationPipeline::new(root.path().to_path_buf(), config());
+    for scenario in member_scenarios() {
+        let workspace = WorkspaceView::try_new(scenario.changes).unwrap();
+        let report = pipeline
+            .validate(&workspace, &task(), &WaitClock::default())
+            .await
+            .unwrap();
+        assert!(
+            report.results.iter().all(|result| !result.timed_out()),
+            "{}: a check ran out of time: {report:?}",
+            scenario.name
+        );
+        assert_eq!(
+            (status_of(&report, "TypeCheck"), status_of(&report, "Tests")),
+            (scenario.type_check, scenario.tests),
+            "{}: {report:?}",
+            scenario.name
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("crates/member/src/lib.rs")).unwrap(),
+        MEMBER_RS
+    );
+    assert!(!root.path().join("target").exists());
+}
+
 /// Validation never writes to the project it validates.
 fn assert_unchanged(root: &Path) {
     for (path, content) in [
