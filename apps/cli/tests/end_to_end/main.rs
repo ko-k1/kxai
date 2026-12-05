@@ -540,6 +540,56 @@ fn a_new_binary_and_its_manifest_change_merge_together() {
     );
 }
 
+/// The fixture worker's edit for a new module with a test: its declaration
+/// in the crate root and its file, each useless without the other.
+fn add_tested_module(path: &str, content: &str) -> String {
+    match path {
+        "src/lib.rs" => format!("{content}pub mod stats;\n"),
+        "src/stats.rs" => "pub fn total(xs: &[u32]) -> u32 { xs.iter().sum() }\n\
+             #[cfg(test)]\n\
+             mod tests { #[test] fn stats_total() { assert_eq!(super::total(&[1, 2]), 3); } }\n"
+            .into(),
+        _ => content.to_owned(),
+    }
+}
+
+/// A new module and the crate root that declares it run on one worker, so
+/// the module is compiled and its test runs; split, the root's step failed
+/// `E0583` and the module's step passed without being compiled (I-084 R2,
+/// seen live).
+#[test]
+fn a_new_module_and_its_declaration_merge_together() {
+    let scenario = Scenario::start(add_tested_module);
+
+    let run = ask(&scenario, "TARGETS: src/stats.rs src/lib.rs");
+
+    let task = root_task(&scenario);
+    assert_eq!(
+        task["state"],
+        "Merged",
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert_eq!(
+        task["plan"]["steps"],
+        serde_json::json!([["src/lib.rs", "src/stats.rs"]]),
+        "the module and its declaration are not one step: {:#}",
+        task["plan"]
+    );
+    assert_eq!(run.code, Some(0), "{run}");
+    let tested = std::process::Command::new("cargo")
+        .args(["test", "-q", "stats_total"])
+        .current_dir(scenario.project())
+        .output()
+        .expect("cargo test");
+    assert!(
+        String::from_utf8_lossy(&tested.stdout).contains("1 passed"),
+        "the merged module's test did not run: {}{}",
+        String::from_utf8_lossy(&tested.stdout),
+        String::from_utf8_lossy(&tested.stderr)
+    );
+}
+
 /// The one task, once it has left the running states.
 fn settled_task(scenario: &Scenario) -> serde_json::Value {
     let started = std::time::Instant::now();

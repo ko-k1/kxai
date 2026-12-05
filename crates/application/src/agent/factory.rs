@@ -3067,7 +3067,8 @@ mod tests {
     async fn distinct_writable_files_require_and_use_the_installed_runtime() {
         let repository: Arc<dyn Repository> = Arc::new(InMemoryRepository::new());
         let factory = factory(repository.clone(), HashMap::new());
-        let multi_file_task = task(&["src/lib.rs", "src/config.rs"]);
+        // WHY no crate root among them: a new module would join it.
+        let multi_file_task = task(&["src/api.rs", "src/config.rs"]);
 
         let error = match factory
             .create_application_behavior(&multi_file_task, AgentId::new())
@@ -4245,7 +4246,8 @@ sys = { package = "demo-sys", path = "../sys" }
         let runtime_handle = runtime.handle();
         factory.install_runtime(runtime_handle.clone()).unwrap();
         let runtime_task = tokio::spawn(async move { runtime.run().await });
-        let mut parent = task(&["src/lib.rs", "src/config.rs"]);
+        // WHY no crate root among them: a new module would join it.
+        let mut parent = task(&["src/api.rs", "src/config.rs"]);
         // WHY more than the default: each child's share pays for the turn
         // the push-back adds, with the context it sends again.
         parent.budget.max_tokens = 20_000;

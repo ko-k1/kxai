@@ -125,3 +125,18 @@ A new Initiative (I-084) in `dev/now.md`. Nothing else on the ask-first list.
 
 - 2026-12-05 — drafted from the live runs above; agreed by the user ("yes"),
   S3 included.
+- 2026-12-05 — S1 done (`05ed61f8`): unit tests seen failing first ("failed:
+  malformed answer: no JSON object"; `Some("planner")` on `mock`), the
+  linked `the_split_question_reaches_the_model_its_turn_chose` seen failing
+  without the fix (the fixture saw no `gateway` question).
+- 2026-12-05 — S2 narrowed while building: the candidate declaring files are
+  `D/lib.rs`, `D/main.rs`, `D/mod.rs`, and `D.rs` only (every `.rs` in `D`
+  would join sibling modules), and only a module the index has not read
+  joins (`Coupling::indexed`, a new field of the in-process type, carried
+  through a gateway answer). Joining every module made the crate root a hub
+  and broke I-051 S4b's ordering (`lib.rs` waits for `parser.rs`), seen in
+  `coupled_targets_share_a_plan_step_and_independent_ones_get_their_own`.
+  Two factory tests used `src/lib.rs` as an arbitrary second file and were
+  renamed to `src/api.rs`. The linked
+  `a_new_module_and_its_declaration_merge_together` seen failing under
+  sabotage (two steps); core 418, application 668 tests pass.

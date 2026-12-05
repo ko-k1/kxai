@@ -40,6 +40,7 @@ impl CodeGraphService {
         // be independent only when every target was analyzed fresh.
         let mut complete = freshness != Freshness::Pending;
         let mut edges = BTreeSet::new();
+        let mut indexed = BTreeSet::new();
         for &callee in &targets {
             let Some(definitions) = view
                 .definitions_in(callee)
@@ -50,6 +51,9 @@ impl CodeGraphService {
                 complete = false;
                 continue;
             };
+            // WHY kept: a module the index read exists, so it needs no join
+            // with the file declaring it (I-084 R2).
+            indexed.insert(callee.to_owned());
             for definition in definitions
                 .into_iter()
                 .filter(|definition| definition.symbol.kind.is_callable() && !definition.is_test())
@@ -79,6 +83,7 @@ impl CodeGraphService {
                 })
                 .collect(),
             complete,
+            indexed,
         }
     }
 }
@@ -107,6 +112,11 @@ pub fn len() -> usize { 0 }
 ";
 
     const NOTES: &str = "# notes\n";
+
+    /// `targets` as the set a coupling reads them in.
+    fn indexed(targets: &[&str]) -> BTreeSet<String> {
+        targets.iter().map(|target| (*target).to_owned()).collect()
+    }
 
     fn project() -> tempfile::TempDir {
         let root = tempfile::tempdir().unwrap();
@@ -151,6 +161,7 @@ pub fn len() -> usize { 0 }
                     edge("src/parser.rs", "src/util.rs"),
                 ],
                 complete: true,
+                indexed: indexed(&["src/lib.rs", "src/parser.rs", "src/util.rs"]),
             }
         );
     }
@@ -166,6 +177,7 @@ pub fn len() -> usize { 0 }
             Coupling {
                 edges: Vec::new(),
                 complete: true,
+                indexed: indexed(&["src/lib.rs", "src/util.rs"]),
             }
         );
     }
@@ -181,7 +193,10 @@ pub fn len() -> usize { 0 }
         ] {
             assert_eq!(
                 coupling_of(root.path(), targets).await,
-                Coupling::unknown(),
+                Coupling {
+                    indexed: indexed(&["src/lib.rs"]),
+                    ..Coupling::unknown()
+                },
                 "{targets:?}"
             );
         }
@@ -200,6 +215,7 @@ pub fn len() -> usize { 0 }
             Coupling {
                 edges: vec![edge("src/parser.rs", "src/util.rs")],
                 complete: false,
+                indexed: indexed(&["src/parser.rs", "src/util.rs"]),
             }
         );
     }

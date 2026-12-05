@@ -65,6 +65,10 @@ pub struct Coupling {
     /// Whether every target was analyzed, so that targets without an edge
     /// are known to be independent rather than merely not seen coupled.
     pub complete: bool,
+    /// The targets the analysis read from its index: files that exist. A
+    /// Rust module target outside it may be new, so it joins the targets
+    /// that may declare it ([`module_joins`], I-084 R2).
+    pub indexed: BTreeSet<String>,
 }
 
 impl Coupling {
@@ -220,6 +224,7 @@ impl GatewayAnswer {
         Coupling {
             edges,
             complete: true,
+            indexed: coupling.indexed.clone(),
         }
     }
 }
@@ -453,9 +458,91 @@ fn manifest_joins(names: &[String]) -> Vec<(usize, usize)> {
     joins
 }
 
+/// Directories whose `.rs` files are crate roots: each a binary, test,
+/// example, or benchmark of its own, declared by no module.
+const ROOT_DIRECTORIES: &[&str] = &["bin", "tests", "examples", "benches"];
+
+/// Pairs of indexes into `names` (`/`-separated paths) that Rust's module
+/// tree joins: a module file with each target that may declare it.
+///
+/// `D/x.rs` and `D/x/mod.rs` are declared (`mod x;`) by `D/lib.rs`,
+/// `D/main.rs`, `D/mod.rs`, or the file `D.rs` beside the directory. A
+/// crate root (`lib.rs`, `main.rs`, and the files directly in a
+/// [`ROOT_DIRECTORIES`] directory) is declared by none.
+///
+/// WHY: a new module and the file declaring it validate only together —
+/// the declaration without the file fails `E0583`, the file without it is
+/// never compiled — and a new file has no call edges to join them (I-084
+/// R2: live, `src/csv.rs` and `src/lib.rs` ran as parallel steps; one
+/// worker removed the declaration it was asked for to make its step pass).
+/// Only files that can declare a module count, so sibling modules stay apart.
+///
+/// WHY not a module in `indexed`: a file the index read exists, so its
+/// declaration does too, and the code graph's edges and ordering already
+/// say how it and its parent change (a crate root waits for the module it
+/// calls, I-051 S4b).
+fn module_joins(names: &[String], indexed: &BTreeSet<String>) -> Vec<(usize, usize)> {
+    let mut joins = Vec::new();
+    for (module, name) in names.iter().enumerate() {
+        if indexed.contains(name) {
+            continue;
+        }
+        let Some(path) = name.strip_suffix(".rs") else {
+            continue;
+        };
+        let (directory, file) = match path.rsplit_once('/') {
+            Some((directory, file)) => (Some(directory), file),
+            None => (None, path),
+        };
+        // `D/x/mod.rs` is module `x` of `D`; `D/x.rs` is module `x` of `D`.
+        let declaring = match (file, directory) {
+            ("lib" | "main", _) => continue,
+            ("mod", Some(directory)) => directory.rsplit_once('/').map(|(parent, _)| parent),
+            ("mod", None) => continue,
+            (_, directory) => {
+                let root = directory
+                    .and_then(|directory| directory.rsplit('/').next())
+                    .is_some_and(|last| ROOT_DIRECTORIES.contains(&last));
+                if root {
+                    continue;
+                }
+                directory
+            }
+        };
+        let within = |file: &str| match declaring {
+            Some(directory) => format!("{directory}/{file}"),
+            None => file.to_owned(),
+        };
+        let mut parents: Vec<String> = ["lib.rs", "main.rs", "mod.rs"]
+            .into_iter()
+            .map(within)
+            .collect();
+        if let Some(directory) = declaring {
+            parents.push(format!("{directory}.rs"));
+        }
+        for (parent, other) in names.iter().enumerate() {
+            if parent != module && parents.contains(other) {
+                joins.push((parent, module));
+            }
+        }
+    }
+    joins
+}
+
+/// The pairs of targets that must change together whatever the code graph
+/// says: a build manifest with its package ([`manifest_joins`]) and a Rust
+/// module the index has not read with the files that may declare it
+/// ([`module_joins`]).
+fn structural_joins(names: &[String], indexed: &BTreeSet<String>) -> Vec<(usize, usize)> {
+    let mut joins = manifest_joins(names);
+    joins.extend(module_joins(names, indexed));
+    joins
+}
+
 /// The task's distinct writable targets, grouped so that targets joined by a
-/// chain of call edges, or by a build manifest above them
-/// ([`manifest_joins`]), share a group.
+/// chain of call edges, or by the build structure ([`structural_joins`]: a
+/// build manifest above them, a Rust module and its declaring file), share a
+/// group.
 ///
 /// Groups and their members are in path order, so the same task and
 /// coupling always give the same groups. Targets are named as the task
@@ -477,7 +564,7 @@ pub fn target_groups(task: &Task, coupling: &Coupling) -> Vec<Vec<String>> {
         .edges
         .iter()
         .filter_map(|edge| Some((index(&edge.caller)?, index(&edge.callee)?)))
-        .chain(manifest_joins(&names));
+        .chain(structural_joins(&names, &coupling.indexed));
     for (caller, callee) in joined {
         let (caller, callee) = (root(&parent, caller), root(&parent, callee));
         // INVARIANT: the smaller index is the root, so each group's root
@@ -561,6 +648,9 @@ fn layer_group(group: &[String], edges: &[CallEdge]) -> Vec<(usize, Vec<String>)
     }
     // WHY both ways: a manifest and its package are one strongly connected
     // part, so ordering never runs the manifest as a step of its own.
+    // INVARIANT: no module joins here: a plan is ordered only on a complete
+    // analysis, which read every target, and `module_joins` joins only
+    // targets the index has not read.
     for (manifest, member) in manifest_joins(&names) {
         for (from, to) in [(manifest, member), (member, manifest)] {
             if !calls[from].contains(&to) {
@@ -742,6 +832,7 @@ pub(crate) mod tests {
                 })
                 .collect(),
             complete: true,
+            indexed: BTreeSet::new(),
         }
     }
 
@@ -954,6 +1045,101 @@ pub(crate) mod tests {
             &Coupling::unknown(),
         );
         assert_eq!(split.mode, ExecutionMode::SmallMultiAgent);
+    }
+
+    #[test]
+    fn a_rust_module_joins_the_targets_that_may_declare_it() {
+        // WHY unknown coupling: a new module has no edges yet; split from its
+        // declaring file, neither step compiles alone (I-084 R2, seen live).
+        for targets in [
+            &["src/csv.rs", "src/lib.rs"][..],
+            &["src/csv.rs", "src/main.rs"][..],
+            &["src/a/b.rs", "src/a.rs"][..],
+            &["src/a/b.rs", "src/a/mod.rs"][..],
+            &["src/a/mod.rs", "src/main.rs"][..],
+            &["crates/x/src/net/tcp.rs", "crates/x/src/net.rs"][..],
+            &["src/bin/tool/helper.rs", "src/bin/tool/main.rs"][..],
+            &[
+                "src/csv.rs",
+                "src/item.rs",
+                "src/lib.rs",
+                "src/main.rs",
+                "src/report.rs",
+                "src/store.rs",
+            ][..],
+        ] {
+            let decision = decide(&task(targets), &Coupling::unknown());
+
+            assert_eq!(decision.mode, ExecutionMode::Single, "{targets:?}");
+            assert_eq!(
+                decision.reasons,
+                vec![PolicyReason::AllTargetsCoupled],
+                "{targets:?}"
+            );
+        }
+        // A gateway answer that groups nothing keeps the join.
+        let answer = GatewayAnswer {
+            groups: Vec::new(),
+            uncertainty: Uncertainty::Low,
+            rationale: String::new(),
+            recommended_mode: None,
+            missing_information: Vec::new(),
+            before: Vec::new(),
+        };
+        let answered = decide_with_answer(
+            &task(&["src/csv.rs", "src/lib.rs"]),
+            &Coupling::unknown(),
+            Some(&answer),
+        );
+        assert_eq!(answered.mode, ExecutionMode::Single, "{answered:?}");
+    }
+
+    #[test]
+    fn a_module_the_index_read_keeps_its_own_ordered_step() {
+        // WHY: an existing module is declared already, so its crate root
+        // waits for it as a step of its own (I-051 S4b) instead of joining.
+        let targets = ["src/lib.rs", "src/parser.rs"];
+        let existing = Coupling {
+            indexed: targets.iter().map(|target| (*target).to_owned()).collect(),
+            ..coupled(&[("src/lib.rs", "src/parser.rs")])
+        };
+
+        let decision = decide(&task(&targets), &existing);
+
+        assert_eq!(
+            decision.mode,
+            ExecutionMode::SmallMultiAgent,
+            "{decision:?}"
+        );
+        let fresh = decide(
+            &task(&["src/lib.rs", "src/stats.rs"]),
+            &Coupling {
+                indexed: BTreeSet::from(["src/lib.rs".to_owned()]),
+                ..Coupling::unknown()
+            },
+        );
+        assert_eq!(fresh.mode, ExecutionMode::Single, "{fresh:?}");
+    }
+
+    #[test]
+    fn a_rust_module_joins_nothing_that_cannot_declare_it() {
+        for targets in [
+            // Siblings declare each other only through their parent.
+            &["src/a.rs", "src/b.rs"][..],
+            // Declared in src/a.rs or src/a/mod.rs, not the crate root.
+            &["src/a/b.rs", "src/lib.rs"][..],
+            // Binaries and integration tests are crate roots of their own.
+            &["src/bin/x.rs", "src/lib.rs"][..],
+            &["src/bin/x.rs", "src/bin/main.rs"][..],
+            &["tests/x.rs", "src/lib.rs"][..],
+            // Another package's root, and a file that is not Rust.
+            &["src/csv.rs", "other/src/lib.rs"][..],
+            &["src/csv.md", "src/lib.rs"][..],
+        ] {
+            let decision = decide(&task(targets), &Coupling::unknown());
+
+            assert_eq!(decision.mode, ExecutionMode::SmallMultiAgent, "{targets:?}");
+        }
     }
 
     #[test]

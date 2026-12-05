@@ -2173,6 +2173,12 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A new Rust module and the file declaring it run as one step (I-084 S2)**: a split task put a new
+  `src/csv.rs` and the `src/lib.rs` that must declare it in parallel steps, where neither compiles
+  alone; live, one worker removed the `pub mod csv;` it was asked for to make its step pass, and the
+  task merged with the module undeclared. A new module now joins `lib.rs`, `main.rs`, `mod.rs`, or
+  the `D.rs` that may declare it, whatever the policy gateway answers; an existing module keeps its
+  own step and order.
 - **A change asked on a picked model has its split question answered by that model (I-084 S1)**:
   the seeded `[agent.planner]` names no provider, so on a daemon started on `mock` it took `mock`,
   and the policy gateway's question of which files must change together went to the offline model,

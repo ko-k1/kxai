@@ -698,10 +698,10 @@ mod tests {
     #[test]
     fn coupled_targets_share_a_step_and_independent_ones_get_their_own() {
         let plan = compile(
-            &task(&["src/lib.rs", "src/util.rs", "src/parser.rs"]),
+            &task(&["src/api.rs", "src/util.rs", "src/parser.rs"]),
             &coupled(&[
-                ("src/lib.rs", "src/parser.rs"),
-                ("src/parser.rs", "src/lib.rs"),
+                ("src/api.rs", "src/parser.rs"),
+                ("src/parser.rs", "src/api.rs"),
             ]),
         );
 
@@ -709,7 +709,7 @@ mod tests {
         assert_eq!(plan.runs_as(), ExecutionShape::Coordinator);
         assert_eq!(
             writes(&plan),
-            vec![vec!["src/lib.rs", "src/parser.rs"], vec!["src/util.rs"]]
+            vec![vec!["src/api.rs", "src/parser.rs"], vec!["src/util.rs"]]
         );
     }
 

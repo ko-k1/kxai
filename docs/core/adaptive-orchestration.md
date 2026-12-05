@@ -877,6 +877,20 @@ What a run works on:
   directory split a new crate into a `Cargo.toml` step ("no targets
   specified in the manifest") and a source step, and failed. Like
   references, this only joins targets.
+- **A new Rust module joins the files that may declare it (I-084 R2)** — a
+  target `D/x.rs` or `D/x/mod.rs` that the code-graph index has not read
+  (`Coupling::indexed`: a new file, or one outside the index) joins the
+  targets `D/lib.rs`, `D/main.rs`, `D/mod.rs`, and `D.rs`
+  (`task_policy::module_joins`), and a gateway answer keeps the join; crate
+  roots (`lib.rs`, `main.rs`, and the files directly in `bin/`, `tests/`,
+  `examples/`, `benches/`) join no declaring file, and sibling modules stay
+  apart. WHY: a new module and its `mod` declaration validate only together
+  — the declaration alone fails `E0583`, the file alone is never compiled —
+  and a new file has no call edges; live, a new `src/csv.rs` ran beside the
+  step owning `src/lib.rs`, and one model's worker removed the declaration
+  it was asked for so its step would pass. A module the index read exists
+  and is declared already, so it keeps its own step and its order (a crate
+  root waits for the module it calls). It only joins targets.
 - **LLM gateway (AO2b)** — when a decision is unresolved and the task has at
   most 12 targets, `ApplicationBehaviorFactory` asks the task's own model one
   question (`crates/application/src/agent/policy_gateway.rs`): which targets
