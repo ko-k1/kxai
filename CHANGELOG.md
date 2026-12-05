@@ -2169,6 +2169,11 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A `kotelid --daemonize` that reports a failure no longer leaves the daemon running**: a
+  background daemon that did not publish its endpoint, or did not answer its health check, within
+  15 seconds was reported as failed and left running, where it could still start serving or hold
+  its port while the user started another. It is now stopped, the message says so, and a failed
+  health check shows the log's last lines too.
 - **`kotelid --daemonize` no longer hangs on a daemon that never answers its health check**: the
   launch's `GET /healthz` had no timeout, so a background daemon that accepted the connection and
   never answered held the launch forever. Each check now ends with the launch's 15-second wait.

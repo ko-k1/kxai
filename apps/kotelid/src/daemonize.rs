@@ -8,7 +8,7 @@
 use std::ffi::OsString;
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -58,18 +58,13 @@ pub async fn launch() -> Result<()> {
         .context("failed to start the background daemon")?;
     let pid = child.id();
 
-    let started = Instant::now();
-    let readiness = wait_until_ready(pid, READY_WAIT, || {
-        if let Ok(Some(status)) = child.try_wait() {
-            return Probe::Exited(status.to_string());
-        }
-        match config_dir::user_endpoint().and_then(|path| read_endpoint(&path)) {
-            Some(endpoint) if endpoint.pid == pid => Probe::Published(endpoint),
-            _ => Probe::Pending,
-        }
+    let serving = until_serving(&mut child, READY_WAIT, |pid| {
+        config_dir::user_endpoint()
+            .and_then(|path| read_endpoint(&path))
+            .filter(|endpoint| endpoint.pid == pid)
     })
     .await;
-    let endpoint = match readiness {
+    let endpoint = match serving {
         Ok(endpoint) => endpoint,
         Err(error) => {
             bail!(
@@ -79,9 +74,6 @@ pub async fn launch() -> Result<()> {
             );
         }
     };
-    if let Some(http_port) = endpoint.http_port {
-        wait_for_health(http_port, READY_WAIT.saturating_sub(started.elapsed())).await?;
-    }
 
     println!("kotelid is running in the background (pid {pid})");
     println!("  TCP   {}", endpoint.authority());
@@ -98,6 +90,70 @@ pub(crate) fn child_args(args: impl IntoIterator<Item = OsString>) -> Vec<OsStri
     args.into_iter()
         .filter(|arg| arg.as_os_str() != DAEMONIZE_FLAG)
         .collect()
+}
+
+/// The background daemon, as the launch sees it.
+pub(crate) trait Background {
+    fn pid(&self) -> u32;
+    /// How it exited, once it has.
+    fn exited(&mut self) -> Option<String>;
+    /// End it and wait until it has exited.
+    fn stop(&mut self);
+}
+
+impl Background for Child {
+    fn pid(&self) -> u32 {
+        self.id()
+    }
+
+    fn exited(&mut self) -> Option<String> {
+        self.try_wait()
+            .ok()
+            .flatten()
+            .map(|status| status.to_string())
+    }
+
+    // WHY a kill, not a stop request: the standard library sends no other
+    // signal, and an endpoint record the daemon leaves behind is one
+    // clients already skip when nothing answers on it.
+    fn stop(&mut self) {
+        let _ = self.kill();
+        let _ = self.wait();
+    }
+}
+
+/// Wait until `daemon` serves: `published(pid)` finds its endpoint record
+/// and, when the record has an HTTP port, its health check answers; at most
+/// `timeout`. A daemon still running when the wait fails is stopped.
+///
+/// WHY stop it: told the launch failed, the user starts another daemon,
+/// while the first one could still start serving, or keep a port.
+pub(crate) async fn until_serving(
+    daemon: &mut impl Background,
+    timeout: Duration,
+    mut published: impl FnMut(u32) -> Option<DaemonEndpoint>,
+) -> Result<DaemonEndpoint> {
+    let started = Instant::now();
+    let pid = daemon.pid();
+    let serving = async {
+        let endpoint = wait_until_ready(pid, timeout, || match daemon.exited() {
+            Some(status) => Probe::Exited(status),
+            None => published(pid).map_or(Probe::Pending, Probe::Published),
+        })
+        .await?;
+        if let Some(http_port) = endpoint.http_port {
+            wait_for_health(http_port, timeout.saturating_sub(started.elapsed())).await?;
+        }
+        Ok(endpoint)
+    }
+    .await;
+    if let Err(error) = &serving
+        && daemon.exited().is_none()
+    {
+        daemon.stop();
+        bail!("{error}; it was stopped");
+    }
+    serving
 }
 
 /// What one look at the background daemon found.
@@ -323,6 +379,95 @@ mod tests {
         };
         assert!(error.to_string().contains("did not answer"), "{error}");
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    /// A background daemon that runs until it is stopped.
+    #[derive(Default)]
+    struct Running {
+        stopped: bool,
+    }
+
+    impl Background for Running {
+        fn pid(&self) -> u32 {
+            7
+        }
+
+        fn exited(&mut self) -> Option<String> {
+            self.stopped.then(|| "signal: 9 (SIGKILL)".into())
+        }
+
+        fn stop(&mut self) {
+            self.stopped = true;
+        }
+    }
+
+    fn published_with(http_port: Option<u16>) -> impl FnMut(u32) -> Option<DaemonEndpoint> {
+        move |pid| {
+            let mut endpoint = DaemonEndpoint::loopback(42137);
+            endpoint.pid = pid;
+            endpoint.http_port = http_port;
+            Some(endpoint)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_serving_daemon_is_left_running() {
+        let mut daemon = Running::default();
+        let port = http_port(Some(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n")).await;
+
+        let endpoint = until_serving(
+            &mut daemon,
+            Duration::from_secs(5),
+            published_with(Some(port)),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(endpoint.pid, 7);
+        assert!(!daemon.stopped);
+    }
+
+    /// Told the launch failed, the user would start another daemon, and the
+    /// first one could still start serving.
+    #[tokio::test]
+    async fn a_daemon_that_never_serves_is_stopped() {
+        let mut silent = Running::default();
+        let error = until_serving(&mut silent, Duration::from_millis(250), |_| None)
+            .await
+            .unwrap_err();
+        assert!(
+            silent.stopped,
+            "a daemon that never published was left running"
+        );
+        assert!(error.to_string().contains("it was stopped"), "{error}");
+
+        let mut unhealthy = Running::default();
+        let port = http_port(None).await;
+        let error = until_serving(
+            &mut unhealthy,
+            Duration::from_millis(300),
+            published_with(Some(port)),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            unhealthy.stopped,
+            "a daemon that never answered was left running"
+        );
+        assert!(error.to_string().contains("did not answer"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_child_process_that_never_serves_is_killed() {
+        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+
+        let error = until_serving(&mut child, Duration::from_millis(200), |_| None)
+            .await
+            .unwrap_err();
+
+        assert!(error.to_string().contains("it was stopped"), "{error}");
+        assert!(child.try_wait().unwrap().is_some(), "the child still runs");
     }
 
     #[tokio::test]
