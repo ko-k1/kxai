@@ -40,18 +40,19 @@ pub(super) async fn respond(
             Err(error) => return session_error_response(request.id, error),
         }
     }
-    let Some((legacy, legacy_params)) = request_to_legacy(method, params.clone()) else {
+    let Some((legacy, legacy_params)) = request_to_legacy(method, params) else {
         return invalid(request, "is not a session request");
     };
-    let mut forwarded = request.clone();
-    forwarded.method = legacy.to_string();
     // WHY the request as sent for a session's own method: its handler's
-    // type speaks the `session.*` shape already.
-    forwarded.params = if request_is_session_shaped(legacy) {
-        params
+    // type speaks the `session.*` shape already. INVARIANT: such a method
+    // addresses no run, so nothing above changed its params.
+    let params = if request_is_session_shaped(legacy) {
+        debug_assert!(!addresses_a_run(method));
+        request.params.clone()
     } else {
         legacy_params
     };
+    let forwarded = forwarded(request, legacy, params);
     let mut response = if legacy == RpcMethod::ChatSessionAttach {
         into_response(chat::attach_session(&forwarded, state.chat(), writer, true).await)
     } else {
@@ -75,10 +76,11 @@ pub(super) async fn respond_legacy(
     state: &DaemonApplication,
     client: &str,
 ) -> ResponseEnvelope {
-    let mut forwarded = request.clone();
-    if let Some((_, params)) = request_from_legacy(legacy, request.params.clone()) {
-        forwarded.params = params;
-    }
+    let params = match request_from_legacy(legacy, request.params.clone()) {
+        Some((_, params)) => params,
+        None => request.params.clone(),
+    };
+    let forwarded = forwarded(request, legacy, params);
     let mut response = dispatch::dispatch(legacy, &forwarded, state, client).await;
     if result_is_session_shaped(legacy) {
         response.result = response
@@ -87,6 +89,20 @@ pub(super) async fn respond_legacy(
             .map(|result| result_to_legacy(legacy, result));
     }
     response
+}
+
+/// `request` as a `method` request with `params`.
+///
+/// WHY not a clone of `request`: its params are replaced anyway, and a
+/// `session.import` carries a whole transcript.
+fn forwarded(request: &RequestEnvelope, method: RpcMethod, params: Value) -> RequestEnvelope {
+    RequestEnvelope {
+        id: request.id,
+        method: method.to_string(),
+        params,
+        protocol_version: request.protocol_version,
+        idempotency_key: request.idempotency_key.clone(),
+    }
 }
 
 fn invalid(request: &RequestEnvelope, why: &str) -> ResponseEnvelope {
