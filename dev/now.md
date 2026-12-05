@@ -15,28 +15,24 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-085
-- **Status**: approved (by the user 2026-12-05, "approve, D3 keep the rejection, go ahead with S1"; D1 and D2 as the plan states them)
-- **Outcome**: **the whole workspace is checked, and asking for a check fails nothing**: asked to verify the project in auto mode, koteli runs the project's own checks over every workspace member and answers with what they found, with no task and `ask` exiting 0; a delegated change is built, linted, and tested across every member and fails only on what it broke. Plan and evidence: [I-085 plan](../.agents/plans/2026-12-05-i085-whole-workspace-checks.md).
-- **Why now**: the user's request (2026-12-05, "repo wide validate check and failure logic fixing"), an [override](../docs/quality/agent-development-flow.md#overrides) for integrity: a check request failed its turn (exit 5) in I-084's live run, and in a workspace whose root is a package koteli's checks pass a member that does not compile (reproduced 2026-12-05).
-- **Source gaps**: Evidence-based completion (AO6, Partial; its check-only entry), Validation pipeline (Done, whose checks build only the root package of such a workspace), Interaction routing (Partial; an auto turn runs no check). Owning pages: [workflow](../docs/core/workflow.md), [conversational agent](../docs/agents/conversational-agent.md).
-- **Scope**: S1 every Cargo check selects the whole workspace; S2 a test already failing without the change does not fail it; S3 a `run_checks` chat tool, offered with `run_coding_task`, runs the project's checks with no task.
-- **Non-goals**: a "nothing needed changing" outcome for a delegated task (decision D3 in the plan); a `TypeCheck` baseline; keeping a `run_checks` result as world evidence; non-Cargo checks; the greenfield `answer` routing gap.
-- **First Vertical Slice**: S1.
-- **Dependencies**: LM Studio at `192.168.0.200:1234`; the Kilo gateway.
-- **Verification**: real-cargo corpus scenarios and a linked `koteli-cli ask` scenario, each seen failing first; the gate; live on Kilo and LM Studio in auto mode.
-- **Exit criteria**: S1–S3 done; live on both models, "verify the workspace builds" on a scratch root-package workspace with a broken member is answered through `run_checks` with that member's error, no task, exit 0, and a delegated change to a member merges only when the member compiles and its hidden test passes; or each blocker is named and deferred by the user. **Evidenced 2026-12-05**: S1–S3 done; in auto mode on a scratch root-package workspace whose member did not compile, "verify the workspace builds" called `run_checks` and answered with the member's `E0308`, no task, exit 0, on Kilo nemotron-3-ultra and LM Studio `qwen4-35b-a3b`; a delegated `clamp_percent` added to that member merged `VERIFIED` on both and passed its hidden tests and Clippy ([plan](../.agents/plans/2026-12-05-i085-whole-workspace-checks.md)); waiting for the user to close.
-- **Deferred**: see the plan's Out list.
-
-## Queue
-
-| Slice | Observable acceptance | Task | State |
-|---|---|---|---|
-| S1 | Real cargo, root-package workspace: a change breaking a member the root does not depend on fails `TypeCheck` (passes today); one breaking a member's test fails `Tests`. | T-367 | done |
-| S2 | Real cargo: a change leaving a pre-existing test failure as it was passes `Tests`, naming it; one that also breaks another test fails, naming only that one. | T-368 | done |
-| S3 | Linked: an auto turn "verify the workspace builds" on a broken member calls `run_checks`, names the failing check, creates no task, and `ask` exits 0. | T-369 | done |
+None
 
 ## Last closed
+
+I-085 (the whole workspace is checked, and asking for a check fails nothing)
+closed 2026-12-05 by the user ("close it") on its exit criteria: every
+Cargo check selects the whole workspace (S1, T-367); a test already failing
+without a change does not fail it (S2, T-368); `run_checks` runs the
+project's checks for a chat turn with no task (S3, T-369). Live in auto
+mode on a scratch root-package workspace whose member did not compile,
+"verify the workspace builds" was answered through `run_checks` with the
+member's `E0308`, no task, exit 0, on Kilo nemotron-3-ultra and LM Studio
+`qwen4-35b-a3b`; a delegated change to that member merged `VERIFIED` on
+both and passed its hidden tests. Left as found: a repeated test failure
+never stops the retries early (its panic line's thread id differs every
+run), the greenfield `answer` routing gap (both in `dev/gaps.md`), and
+`kotelid`'s `every_answer_keeps_its_code_and_message` failing in a
+workspace build with the GUI.
 
 I-084 (a split change validates what it claims) closed 2026-12-05 by the
 user ("close it") on its exit criteria: the policy gateway asks the task's

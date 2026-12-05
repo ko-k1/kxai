@@ -1,6 +1,6 @@
 # I-085: the whole workspace is checked, and asking for a check fails nothing
 
-Status: in progress — 2026-12-05
+Status: complete — 2026-12-05
 
 ## Goal
 
@@ -295,3 +295,4 @@ only be seen live.
     not on these records.
 
   Exit criteria evidenced; waiting for the user to close.
+- 2026-12-05 — closed by the user ("close it").
