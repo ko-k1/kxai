@@ -21,7 +21,10 @@ use tokio::net::TcpStream;
 use tokio::sync::{Mutex, watch};
 use tracing::{info, warn};
 
-use self::response::{method_not_found_response, send_response, unsupported_version_response};
+use self::response::{
+    into_response, method_not_found_response, reply, send_message, serialized_response,
+    unsupported_version_response,
+};
 use self::subscription::SubscriptionSet;
 use crate::auth::Authenticator;
 use crate::client_tokens::{ClientIdentity, ClientTokenCheck, now_unix_ms};
@@ -36,7 +39,10 @@ pub(crate) async fn dispatch_request(
     request: &RequestEnvelope,
     state: &DaemonApplication,
 ) -> ResponseEnvelope {
-    dispatch::dispatch(request, state, "http").await
+    match request.method.parse() {
+        Ok(method) => dispatch::dispatch(method, request, state, "http").await,
+        Err(_) => method_not_found_response(request),
+    }
 }
 
 /// A label for the next connection, which chat events name as the client
@@ -207,14 +213,14 @@ async fn serve_connection<S>(
                 // WHY close before authentication: an unauthenticated peer
                 // gets one answer, whatever it sent, so it cannot use the
                 // socket to probe the protocol.
-                if send_response(&writer, &response).await.is_err() || !authenticated {
+                if send_message(&writer, &response).await.is_err() || !authenticated {
                     break;
                 }
                 continue;
             }
         };
         if let Some(response) = unsupported_version_response(&request) {
-            if send_response(&writer, &response).await.is_err() || !authenticated {
+            if send_message(&writer, &response).await.is_err() || !authenticated {
                 break;
             }
             continue;
@@ -232,7 +238,7 @@ async fn serve_connection<S>(
                     }
                     credential = Some(accepted);
                     waiting.release();
-                    if send_response(&writer, &response).await.is_err() {
+                    if send_message(&writer, &response).await.is_err() {
                         break;
                     }
                     continue;
@@ -240,7 +246,7 @@ async fn serve_connection<S>(
                 Authentication::Refused(response) => {
                     // WHY close: an unauthenticated peer gets one answer, so
                     // it cannot use the socket to probe the API.
-                    let _ = send_response(&writer, &response).await;
+                    let _ = send_message(&writer, &response).await;
                     warn!("closing unauthenticated client connection");
                     break;
                 }
@@ -282,70 +288,70 @@ async fn serve_request(
     credential: &Credential,
     authenticator: &Authenticator,
 ) -> bool {
+    let Ok(method) = request.method.parse::<RpcMethod>() else {
+        return send_message(writer, &method_not_found_response(request))
+            .await
+            .is_ok();
+    };
     // WHY before routing: a repeat of a keyed request is answered with the
     // first one's response and never runs again (I-059 S4a).
-    let ticket = match idempotent_begin(request, state, credential).await {
+    let ticket = match idempotent_begin(method, request, state, credential).await {
         Ok(ticket) => ticket,
-        Err(response) => return send_response(writer, &response).await.is_ok(),
+        Err(response) => return send_message(writer, &response).await.is_ok(),
     };
-    if let Ok(method) = request.method.parse::<RpcMethod>() {
-        session::note_legacy_call(method, client);
-    }
-    let response = match request.method.parse::<RpcMethod>() {
-        Ok(RpcMethod::Subscribe) => {
+    session::note_legacy_call(method, client);
+    let response = match method {
+        RpcMethod::Subscribe => {
             let (response, prepared) = match subscriptions.prepare(request, state.events()).await {
                 Ok(prepared) => prepared,
-                Err(response) => return send_response(writer, &response).await.is_ok(),
+                Err(response) => return send_message(writer, &response).await.is_ok(),
             };
-            if send_response(writer, &response).await.is_err() {
+            if send_message(writer, &response).await.is_err() {
                 return false;
             }
             subscriptions.activate(prepared, writer.clone());
             return true;
         }
-        Ok(RpcMethod::Unsubscribe) => subscriptions.unsubscribe(request).await,
-        Ok(RpcMethod::ChatCompletionStream) => {
-            chat::complete_stream(request, state.chat(), writer).await
+        RpcMethod::Unsubscribe => into_response(subscriptions.unsubscribe(request).await),
+        RpcMethod::ChatCompletionStream => {
+            into_response(chat::complete_stream(request, state.chat(), writer).await)
         }
-        Ok(RpcMethod::ChatSessionAttach) => {
-            chat::attach_session(request, state.chat(), writer, false).await
+        RpcMethod::ChatSessionAttach => {
+            into_response(chat::attach_session(request, state.chat(), writer, false).await)
         }
-        Ok(method) if koteli_protocol::session_wire::is_session_method(method) => {
+        method if koteli_protocol::session_wire::is_session_method(method) => {
             session::respond(method, request, state, writer, client).await
         }
         // WHY here: these names' handlers now take the `session.*` shape,
         // so the old shape is renamed in and out around them.
-        Ok(method) if koteli_protocol::session_wire::request_is_session_shaped(method) => {
+        method if koteli_protocol::session_wire::request_is_session_shaped(method) => {
             session::respond_legacy(method, request, state, client).await
         }
-        Ok(
-            method @ (RpcMethod::ClientTokenIssue
-            | RpcMethod::ClientTokenList
-            | RpcMethod::ClientTokenRevoke),
-        ) => client_token::respond(
-            method,
-            request,
-            credential,
-            authenticator.clients(),
-            authenticator.remote_listener(),
-        ),
+        RpcMethod::ClientTokenIssue | RpcMethod::ClientTokenList | RpcMethod::ClientTokenRevoke => {
+            client_token::respond(
+                method,
+                request,
+                credential,
+                authenticator.clients(),
+                authenticator.remote_listener(),
+            )
+        }
         // WHY here: whether the caller is a peer is its client token's label,
         // which only this handler knows (I-059 S2).
-        Ok(method @ (RpcMethod::PeerRunTask | RpcMethod::PeerTask | RpcMethod::PeerEvents)) => {
+        RpcMethod::PeerRunTask | RpcMethod::PeerTask | RpcMethod::PeerEvents => {
             let label = match credential {
                 Credential::Client(identity) => Some(identity.label.as_str()),
                 Credential::Daemon => None,
             };
             peer_request(method, request, state, label).await
         }
-        Ok(_) => dispatch::dispatch(request, state, client).await,
-        Err(_) => method_not_found_response(request),
+        method => dispatch::dispatch(method, request, state, client).await,
     };
     if let Some(ticket) = ticket {
         // WHY only a success is kept: a failed request may run again.
         ticket.finish(response.result.clone().filter(|_| response.error.is_none()));
     }
-    send_response(writer, &response).await.is_ok()
+    send_message(writer, &response).await.is_ok()
 }
 
 /// The methods whose repeats an idempotency key answers here;
@@ -360,14 +366,12 @@ const IDEMPOTENT_METHODS: [RpcMethod; 4] = [
 /// For a keyed request to an idempotent method: the ticket to run it, or the
 /// response to send instead (the kept answer, or an invalid key's refusal).
 async fn idempotent_begin(
+    method: RpcMethod,
     request: &RequestEnvelope,
     state: &DaemonApplication,
     credential: &Credential,
 ) -> Result<Option<koteli_application::idempotency::Ticket>, Box<ResponseEnvelope>> {
     let Some(key) = request.idempotency_key.as_deref() else {
-        return Ok(None);
-    };
-    let Ok(method) = request.method.parse::<RpcMethod>() else {
         return Ok(None);
     };
     if !IDEMPOTENT_METHODS.contains(&method) {
@@ -432,50 +436,34 @@ async fn peer_request(
     state: &DaemonApplication,
     label: Option<&str>,
 ) -> ResponseEnvelope {
-    let params = match serde_json::from_value::<koteli_protocol::PeerRunTaskParams>(
-        request.params.clone(),
-    ) {
-        Ok(params) => params,
-        Err(error) => {
-            return ResponseEnvelope::coded_err(
+    let params: koteli_protocol::PeerRunTaskParams =
+        match serde_json::from_value(request.params.clone()) {
+            Ok(params) => params,
+            Err(error) => {
+                return ResponseEnvelope::coded_err(
+                    request.id,
+                    ProtocolErrorCode::InvalidRequest,
+                    format!("invalid `{method}` parameters: {error}"),
+                );
+            }
+        };
+    match method {
+        RpcMethod::PeerRunTask => {
+            let key = request.idempotency_key.as_deref();
+            reply(
                 request.id,
-                ProtocolErrorCode::InvalidRequest,
-                format!("invalid `{method}` parameters: {error}"),
-            );
+                state.peer_run_task(label, params.request, key).await,
+            )
         }
-    };
-    let answer = match method {
-        RpcMethod::PeerRunTask => state
-            .peer_run_task(label, params.request, request.idempotency_key.as_deref())
-            .await
-            .and_then(|result| {
-                serde_json::to_value(result).map_err(|error| internal(error.to_string()))
-            }),
-        RpcMethod::PeerTask => {
-            state
-                .peer_read_task(label, params.request)
-                .await
-                .and_then(|result| {
-                    serde_json::to_value(result).map_err(|error| internal(error.to_string()))
-                })
-        }
-        _ => state
-            .peer_read_events(label, params.request)
-            .await
-            .and_then(|result| {
-                serde_json::to_value(result).map_err(|error| internal(error.to_string()))
-            }),
-    };
-    match answer {
-        Ok(value) => ResponseEnvelope::ok(request.id, value),
-        Err(error) => {
-            ResponseEnvelope::coded_err(request.id, error.protocol_code(), error.message())
-        }
+        RpcMethod::PeerTask => reply(
+            request.id,
+            state.peer_read_task(label, params.request).await,
+        ),
+        _ => reply(
+            request.id,
+            state.peer_read_events(label, params.request).await,
+        ),
     }
-}
-
-fn internal(message: String) -> koteli_application::daemon::DaemonApplicationError {
-    koteli_application::daemon::DaemonApplicationError::Internal(message)
 }
 
 /// Check a connection's first request: it must be `authenticate` carrying
@@ -544,11 +532,7 @@ fn authenticate(request: &RequestEnvelope, authenticator: &Authenticator) -> Aut
     let result = AuthenticateResult {
         authenticated: true,
     };
-    Authentication::Accepted(
-        ResponseEnvelope::ok(request.id, serde_json::to_value(result).unwrap_or_default()),
-        credential,
-        slot,
-    )
+    Authentication::Accepted(serialized_response(request.id, result), credential, slot)
 }
 
 /// The answer to a connection's first request.

@@ -16,6 +16,7 @@ use serde_json::Value;
 use tracing::warn;
 
 use super::chat::{self, session_error_response};
+use super::response::into_response;
 use super::{SharedWriter, dispatch};
 
 /// Answer `session.*` `method` through the method it replaces.
@@ -52,9 +53,9 @@ pub(super) async fn respond(
         legacy_params
     };
     let mut response = if legacy == RpcMethod::ChatSessionAttach {
-        chat::attach_session(&forwarded, state.chat(), writer, true).await
+        into_response(chat::attach_session(&forwarded, state.chat(), writer, true).await)
     } else {
-        dispatch::dispatch(&forwarded, state, client).await
+        dispatch::dispatch(legacy, &forwarded, state, client).await
     };
     if !result_is_session_shaped(legacy) {
         response.result = response
@@ -78,7 +79,7 @@ pub(super) async fn respond_legacy(
     if let Some((_, params)) = request_from_legacy(legacy, request.params.clone()) {
         forwarded.params = params;
     }
-    let mut response = dispatch::dispatch(&forwarded, state, client).await;
+    let mut response = dispatch::dispatch(legacy, &forwarded, state, client).await;
     if result_is_session_shaped(legacy) {
         response.result = response
             .result
