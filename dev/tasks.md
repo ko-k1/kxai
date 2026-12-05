@@ -28,6 +28,10 @@ None.
 
 ### I-085: the whole workspace is checked, and asking for a check fails nothing
 
+#### T-369: I-085 S3 — asking to check the project runs its checks with no task
+- **Status**: ✅ done | **Priority**: high | **Area**: core (validation port), infrastructure (validation), application (chat tools, auto prompt, bootstrap), cli (linked tests), docs (conversational agent, interaction routing, workflow)
+- **Desc**: E1 of the [I-085 plan](../.agents/plans/2026-12-05-i085-whole-workspace-checks.md).
+
 #### T-368: I-085 S2 — a test failing without the change does not fail it
 - **Status**: ✅ done | **Priority**: high | **Area**: infrastructure (validation), core (criteria), application (delegation report), docs (workflow)
 - **Desc**: E3 of the [I-085 plan](../.agents/plans/2026-12-05-i085-whole-workspace-checks.md).

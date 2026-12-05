@@ -15,8 +15,8 @@ use chrono::Utc;
 use koteli_core::message::WaitClock;
 use koteli_core::repository::content_hash;
 use koteli_infrastructure::validation::{
-    CommandValidationPipeline, ValidationConfig, ValidationPipeline, ValidationStatus,
-    WorkspaceView,
+    CommandValidationPipeline, ProjectCheck, ProjectChecks, ValidationConfig, ValidationPipeline,
+    ValidationStatus, WorkspaceView,
 };
 use koteli_shared::event::{ChangeType, FileChange};
 use koteli_shared::id::TaskId;
@@ -524,6 +524,202 @@ async fn a_test_failing_without_the_change_does_not_fail_it() {
             TESTED_MEMBER_RS
         );
     }
+}
+
+const BROKEN_MEMBER_RS: &str = "pub fn three() -> u8 {\n    \"three\"\n}\n";
+
+/// Each check's name, status, and command line, in the order they ran.
+fn outline(checks: &ProjectChecks) -> Vec<(&str, ValidationStatus, Option<&str>)> {
+    checks
+        .checks
+        .iter()
+        .map(|run| {
+            (
+                run.result.check_name.as_str(),
+                run.result.status,
+                run.command.as_deref(),
+            )
+        })
+        .collect()
+}
+
+fn project_message<'a>(checks: &'a ProjectChecks, name: &str) -> &'a str {
+    checks
+        .checks
+        .iter()
+        .find(|run| run.result.check_name == name)
+        .and_then(|run| run.result.message.as_deref())
+        .unwrap_or_default()
+}
+
+/// Asked to check the project, the system runs its enabled Cargo checks on
+/// the files as they are, with no task or change (I-085 S3): every member
+/// is built, and a chat turn's staged change is checked with the files
+/// without reaching them. Cold and through one warm slot.
+#[tokio::test]
+async fn the_project_is_checked_as_it_is_without_a_task() {
+    for warm in [false, true] {
+        let root = member_workspace();
+        let slot = tempfile::tempdir().unwrap();
+        let mut pipeline = CommandValidationPipeline::new(root.path().to_path_buf(), config());
+        if warm {
+            pipeline = pipeline.with_warm_slot(slot.path());
+        }
+        let started = Instant::now();
+        let sound = pipeline
+            .check_project(&WorkspaceView::try_new(Vec::new()).unwrap(), None)
+            .await
+            .unwrap();
+        println!(
+            "project check (warm: {warm}): {} ms",
+            started.elapsed().as_millis()
+        );
+        assert_eq!(sound.manifest.as_deref(), Some("Cargo.toml"), "{sound:?}");
+        assert_eq!(
+            outline(&sound),
+            [
+                (
+                    "TypeCheck",
+                    ValidationStatus::Passed,
+                    Some("cargo check --workspace --quiet")
+                ),
+                (
+                    "Tests",
+                    ValidationStatus::Passed,
+                    Some("cargo test --workspace --quiet --no-fail-fast")
+                ),
+            ],
+            "warm: {warm}: {sound:?}"
+        );
+
+        let staged = WorkspaceView::try_new(vec![modify(
+            "crates/member/src/lib.rs",
+            MEMBER_RS,
+            BROKEN_MEMBER_RS,
+        )])
+        .unwrap();
+        let broken = pipeline.check_project(&staged, None).await.unwrap();
+        assert_eq!(
+            outline(&broken)[0].1,
+            ValidationStatus::Failed,
+            "warm: {warm}: {broken:?}"
+        );
+        assert!(
+            project_message(&broken, "TypeCheck").contains("crates/member/src/lib.rs"),
+            "warm: {warm}: {broken:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("crates/member/src/lib.rs")).unwrap(),
+            MEMBER_RS
+        );
+        assert!(!root.path().join("target").exists());
+    }
+}
+
+/// A project whose test already fails reads as failing: with no change,
+/// there is nothing to compare it against (I-085 S3).
+#[tokio::test]
+async fn a_failing_test_of_the_project_is_reported_as_failing() {
+    let root = failing_workspace();
+    let pipeline = CommandValidationPipeline::new(root.path().to_path_buf(), config());
+    let checks = pipeline
+        .check_project(&WorkspaceView::try_new(Vec::new()).unwrap(), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        outline(&checks)
+            .iter()
+            .map(|(name, status, _)| (*name, *status))
+            .collect::<Vec<_>>(),
+        [
+            ("TypeCheck", ValidationStatus::Passed),
+            ("Tests", ValidationStatus::Failed),
+        ],
+        "{checks:?}"
+    );
+    assert!(
+        project_message(&checks, "Tests").contains("already_fails"),
+        "{checks:?}"
+    );
+}
+
+/// With no root manifest, the crates below the root are named until one is
+/// asked for, and then it is built; a directory outside the project, or
+/// one with no manifest, is refused before anything runs (I-085 S3).
+#[tokio::test]
+async fn a_crate_below_a_root_without_a_manifest_is_checked_when_named() {
+    let root = tempfile::tempdir().unwrap();
+    for (path, content) in [
+        ("README.md", "notes\n"),
+        ("tool/Cargo.toml", CARGO_TOML),
+        ("tool/build.rs", BUILD_RS),
+        ("tool/src/lib.rs", LIB_RS),
+        ("tool/src/helper.rs", HELPER_RS),
+    ] {
+        let path = root.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+    let pipeline = CommandValidationPipeline::new(root.path().to_path_buf(), config());
+    let empty = WorkspaceView::try_new(Vec::new()).unwrap();
+
+    let unnamed = pipeline.check_project(&empty, None).await.unwrap();
+    assert_eq!(unnamed.manifest, None, "{unnamed:?}");
+    assert!(!unnamed.checks.is_empty(), "{unnamed:?}");
+    for run in &unnamed.checks {
+        assert_eq!(run.result.status, ValidationStatus::Skipped, "{unnamed:?}");
+        assert_eq!(run.command, None, "{unnamed:?}");
+        assert!(
+            run.result
+                .message
+                .as_deref()
+                .unwrap_or_default()
+                .contains("`tool`"),
+            "{unnamed:?}"
+        );
+    }
+
+    let named = pipeline.check_project(&empty, Some("tool")).await.unwrap();
+    assert_eq!(
+        named.manifest.as_deref(),
+        Some("tool/Cargo.toml"),
+        "{named:?}"
+    );
+    assert_eq!(
+        outline(&named),
+        [
+            (
+                "TypeCheck",
+                ValidationStatus::Passed,
+                Some("cargo check --manifest-path tool/Cargo.toml --workspace --quiet")
+            ),
+            (
+                "Tests",
+                ValidationStatus::Passed,
+                Some(
+                    "cargo test --manifest-path tool/Cargo.toml --workspace --quiet \
+                     --no-fail-fast"
+                )
+            ),
+        ],
+        "{named:?}"
+    );
+
+    for refused_directory in ["../tool", "/tmp", "missing"] {
+        let refused = pipeline
+            .check_project(&empty, Some(refused_directory))
+            .await
+            .unwrap();
+        assert_eq!(refused.manifest, None, "{refused_directory}: {refused:?}");
+        assert!(
+            refused
+                .checks
+                .iter()
+                .all(|run| run.command.is_none() && run.result.status == ValidationStatus::Skipped),
+            "{refused_directory}: {refused:?}"
+        );
+    }
+    assert!(!root.path().join("tool/target").exists());
 }
 
 /// Validation never writes to the project it validates.

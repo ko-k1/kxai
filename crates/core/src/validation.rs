@@ -246,6 +246,42 @@ pub trait ChangeCheck: Send + Sync {
     ) -> Result<ValidationResult, SystemError>;
 }
 
+/// One of the project's checks, as [`ProjectCheck`] ran it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectCheckRun {
+    /// The command line it ran; `None` when it ran none (no Cargo project,
+    /// no cargo, or its dependencies could not be fetched).
+    pub command: Option<String>,
+    pub result: ValidationResult,
+}
+
+/// What [`ProjectCheck`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectChecks {
+    /// The manifest the checks built, relative to the project root:
+    /// `Cargo.toml` for the workspace there, or a crate's below a root that
+    /// has none. `None` when there was no Cargo project to build.
+    pub manifest: Option<String>,
+    /// Each enabled check, in the order they ran.
+    pub checks: Vec<ProjectCheckRun>,
+}
+
+/// The project's own build, lint, and test checks, run on demand on its
+/// files as they are: no task, no worker, and no change to commit (I-085
+/// S3). A failed check describes the project; it refuses nothing.
+#[async_trait]
+pub trait ProjectCheck: Send + Sync {
+    /// Run the enabled checks on the project's files with `staged` applied:
+    /// a chat turn's writes that are not committed yet, usually none.
+    /// `directory`, relative to the project root, names the crate to build
+    /// when the root has no `Cargo.toml`.
+    async fn check_project(
+        &self,
+        staged: &WorkspaceView,
+        directory: Option<&str>,
+    ) -> Result<ProjectChecks, SystemError>;
+}
+
 #[cfg(test)]
 mod tests {
     use koteli_shared::event::{ChangeType, FileChange};

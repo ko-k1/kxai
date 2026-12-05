@@ -53,7 +53,8 @@ pub fn definition() -> ToolDef {
             outcome and the agent's report. Describe the change completely; make small edits \
             yourself with the file tools. Do not target files you already changed in this turn. \
             Several calls in one response run at the same time; tasks whose targets overlap \
-            wait for each other."
+            wait for each other. It is for changes: to only build, lint, or test the project, \
+            call run_checks."
             .into(),
         input_schema: serde_json::json!({
             "type": "object",

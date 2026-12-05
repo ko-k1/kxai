@@ -8,7 +8,7 @@ reading_order: 4
 
 # Conversational Agent
 
-Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-11-28.
+Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-12-05.
 
 ## Current implementation
 
@@ -289,9 +289,9 @@ starting `AGENTS.md` when the project has none (I-016 S5).
 Presence is authorization; confirmation is a separate step:
 `read = false` omits search/grep/read/data_analyze, `describe_image`, the code-graph tools, and `world_why`; `write = false` omits edit/write-file;
 `bash = false` omits the shell tool and every `[[command_tool]]`; `create_image` needs both `write` and
-`web`, and a daemon `[image]` section; `run_coding_task` needs both `write`
-and `bash`, because validating a delegated change builds and tests the
-project. A present
+`web`, and a daemon `[image]` section; `run_coding_task` and `run_checks`
+need both `write` and `bash`, because validating a delegated change, or
+checking the project, builds and tests it. A present
 destructive tool still emits `ConfirmRequest` until the session authorizes it —
 confirmation never adds an omitted tool or overrides a profile permission.
 "Allow for this session" (`AllowSession`) authorizes the whole session, not
@@ -327,6 +327,7 @@ itself follows the daemon's configured `[agent_shell].mode`.
 | `web_fetch` | `{ url, format?, max_chars?, offset? }` | Public http/https only; private, loopback, and link-local targets refused; page chrome stripped, returned as Markdown or JSON, cached by the daemon outside the project |
 | `create_image` | `{ prompt, path, size? }` | Daemon turns with an `[image]` endpoint only; destructive, so each call is confirmed (each costs money); prompt at most 4,000 characters; `path` must end in `.png` and lies under the turn root; `size` is `WIDTHxHEIGHT` or `auto`; written through the turn's overlay, so `/undo` takes it back; overwrites |
 | `[[command_tool]]` entries | the declared parameters, all strings | Daemon turns with `bash` only; run like `bash` (on the host or in the OCI sandbox, in the turn's materialized workspace, changes staged into the overlay) but as the declared program with argv, never a shell; a value starting with `-` or `@`, naming an absolute or parent path, holding NUL, or over 4,096 characters is refused; confirmed unless the entry sets `destructive = false`; output like `bash` |
+| `run_checks` | `{ directory? }` | Destructive, offered wherever `run_coding_task` is; runs validation's enabled Cargo checks (`TypeCheck`, `Lint`, `Tests`, the [current checks](../core/workflow.md#current-checks)' command lines) on the project's files with the turn's uncommitted ones, in validation's warm slot or sandbox, with no task, no worker, and no commit; `directory`, inside the turn root, names the crate to build when the project root has no `Cargo.toml` (a turn rooted below the repository defaults to its own root), and with none found the crates below the root are named; returns each check's outcome, time, command, and up to 40 lines of its output; a failed check is the result, not an error (I-085 S3) |
 | `run_coding_task` | `{ description, targets, kind?, acceptance_criteria?, constraints? }` | Destructive; 1–8 targets relative to the turn root, never a path the turn already changed; up to 8 criteria and 8 constraints of at most 512 bytes each, listed in the worker's instruction; a high-risk task ([risk](../core/task-system.md#task-contract)) without acceptance criteria is refused before it starts; submits one task and waits for its outcome, which names an elevated or high risk and its factors |
 
 `describe_image` never puts the image in the conversation: history, the
@@ -464,7 +465,7 @@ file reads, search and grep, code-graph queries, `describe_image`,
 `web_search`, `web_fetch`, and `run_coding_task`. Every other tool (edits,
 writes, shells, commands, image creation, `spawn_subtask`, `check_change`) is
 exclusive: it starts after every earlier call finished, and later calls wait
-for it. Results enter the conversation in the model's order; clients hear
+for it; so is `run_checks`, which waits for validation's build slot anyway. Results enter the conversation in the model's order; clients hear
 each one as it finishes. The chat turn always allows this; a worker allows it
 only while it runs on its own, so a human steering or interrupting it still
 sees each call's effect before deciding the next.

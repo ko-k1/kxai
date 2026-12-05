@@ -254,3 +254,44 @@ only be seen live.
   test's `thread '…' (<id>) panicked` line differs every run, so a
   repeated test failure never stops the retries early (before S2 too).
   Next: S3.
+- 2026-12-05 — S3 done (T-369). Changed from the plan, inside D1:
+  `ProjectCheck::check_project(&self, staged: &WorkspaceView, directory:
+  Option<&str>) -> Result<ProjectChecks, SystemError>`. `staged` is the
+  turn's uncommitted writes, since a `build` turn's file tools stage into
+  its overlay and a check of the disk alone would pass without them. The
+  result carries the manifest and each check's command line. `waits` is
+  dropped: a chat turn has no task deadline to keep slot waits off. A
+  failure keeps 40 output lines (the change check's bound), not
+  validation's 8, and a timeout says it is no verdict on the project.
+  `validate` and `check_project` share the slot acquisition
+  (`build_site`). The tool lives in `chat_tools/run_checks.rs`
+  (definition, arguments, text) and `daemon/chat/run_checks.rs` (offered
+  with `delegation_granted` inside the task repository; a turn rooted
+  below it defaults `directory` to its root). Seen failing first:
+  - the three new corpus tests against a stub `check_project`;
+  - the linked `checking_a_broken_project_answers_with_the_failed_check`
+    on a `kotelid` that did not hand the chat service the check (the
+    turn answered "fixture answer to: verify the workspace builds" with
+    no check run);
+  - a mutant dropping the turn-root prefix from staged paths.
+
+  Gate: `--exclude-gui` 12 steps passed; with the GUI, step 5 fails only
+  in `every_answer_keeps_its_code_and_message`, as on `dev`.
+
+  Live, auto mode, `ask --yes`:
+  - "verify the workspace builds" on a scratch root-package workspace
+    whose member `crates/member` (no dependent) returned `"three"` from a
+    `u8` function. Kilo nemotron-3-ultra and LM Studio `qwen4-35b-a3b`
+    (loaded at 65536, then unloaded) each called `run_checks` and
+    answered that `TypeCheck`, `Lint`, and `Tests` fail on
+    `crates/member/src/lib.rs` with `E0308`; `task list` read "No
+    tasks."; `ask` exited 0.
+  - "add `pub fn clamp_percent(value: i32) -> u8` to
+    `crates/member/src/lib.rs`" merged `VERIFIED` on both, every check
+    passed; the hidden tests (2, kept outside the project) and
+    `cargo clippy --workspace -- -D warnings` passed on both results.
+    Validation records no command line, so that these runs built the
+    member through `--workspace` rests on S1's live check and the code,
+    not on these records.
+
+  Exit criteria evidenced; waiting for the user to close.

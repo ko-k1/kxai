@@ -32,6 +32,15 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **Asking to check the project runs its checks (I-085 S3)**: "verify the workspace builds" was
+  delegated as a coding task that changed nothing, so it failed and the turn exited 5. A chat turn
+  that may delegate, auto mode included, now gets `run_checks`: it runs the project's own build,
+  lint, and test checks (the commands validation runs, over the whole workspace) on its files as
+  they are, with no task and no commit, confirmed like a delegation, and answers with each check's
+  outcome, time, command, and output; a failed check is the answer, so `ask` exits 0. A turn's
+  uncommitted files are checked with the rest, and with no `Cargo.toml` at the root it names the
+  crates below. A `[[command_tool]]` named `run_checks` now stops `kotelid` at start, as other
+  built-in tool names do.
 - **The TUI says when Shift+Enter will send**: in a terminal without the kitty keyboard protocol
   (WezTerm by default), Shift+Enter and Ctrl+Enter arrive as Enter and send the draft. The TUI now
   asks the terminal at startup and, when it lacks the protocol, shows one notice naming Alt+Enter

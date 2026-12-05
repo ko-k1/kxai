@@ -14,7 +14,7 @@ use koteli_core::runtime::Runtime;
 use koteli_core::scheduler::Scheduler;
 use koteli_core::snapshot_pins::{PinRegistry, PinningRepository};
 use koteli_core::staging::StagingRegistry;
-use koteli_core::validation::{ChangeCheck, ValidationPipeline};
+use koteli_core::validation::{ChangeCheck, ProjectCheck, ValidationPipeline};
 use koteli_core::workflow::WorkflowDriver;
 use koteli_infrastructure::checkpoint_store::FileCheckpointStore;
 use koteli_infrastructure::event_journal::FileEventJournal;
@@ -377,6 +377,7 @@ pub async fn bootstrap_daemon_runtime(
     info!(node = %node.node_id, rank = node.rank, "node identity");
     let grants = crate::grants::GrantRegistry::default();
     let mut change_check: Option<Arc<dyn ChangeCheck>> = None;
+    let mut project_check: Option<Arc<dyn ProjectCheck>> = None;
     let validation: Arc<dyn ValidationPipeline> = match config.repository_mode {
         super::RepositoryMode::Project => {
             let mut pipeline = CommandValidationPipeline::new(
@@ -461,6 +462,9 @@ pub async fn bootstrap_daemon_runtime(
             if pipeline.checks_changes() {
                 change_check = Some(pipeline.clone());
             }
+            // WHY the same pipeline: a chat turn's check takes its turn in
+            // the one slot too, and reuses the build (I-085 S3).
+            project_check = Some(pipeline.clone());
             pipeline
         }
         super::RepositoryMode::Memory => Arc::new(BaselineValidationPipeline),
@@ -753,6 +757,10 @@ pub async fn bootstrap_daemon_runtime(
     .with_router(config.router, world.clone())
     .with_default_agent(config.default_agent.clone())
     .with_turn_context(behaviors.clone());
+    let chat = match project_check {
+        Some(checks) => chat.with_project_checks(checks),
+        None => chat,
+    };
     // WHY after the chat service: a gate no turn waits on is announced in
     // its conversation, which the chat service stores (ADR-0017).
     approvals.install_notices(chat.notice_board());
