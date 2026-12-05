@@ -1585,6 +1585,25 @@ impl ApplicationBehaviorFactory {
         toml::from_str(&String::from_utf8(bytes).ok()?).ok()
     }
 
+    /// The profile the gateway's question runs on instead of the task's own
+    /// model: the Planner's, when `agents.toml` declares one on a real model.
+    ///
+    /// WHY a profile of its own: deciding a split is the Planner's job,
+    /// whatever model the task's attempt runs on (I-052 S3).
+    ///
+    /// WHY not on the offline model: the seeded `[agent.planner]` names no
+    /// provider, so it takes the daemon's startup model; on a daemon started
+    /// on `mock` while the turn picked a real model, the question went to a
+    /// model that answers only in prose, every unknown coupling stayed
+    /// unknown, and a new module was split from the file declaring it
+    /// (I-084 R1). The task's own model is never worse than that.
+    fn gateway_profile(&self) -> Option<&'static str> {
+        self.profiles()
+            .get(PLANNER_PROFILE)
+            .is_some_and(|planner| planner.provider != OFFLINE_PROVIDER)
+            .then_some(PLANNER_PROFILE)
+    }
+
     /// Ask the task's own model which of its targets must change together;
     /// also what the question spent.
     async fn ask_gateway(
@@ -1592,12 +1611,9 @@ impl ApplicationBehaviorFactory {
         task: &Task,
         targets: &[String],
     ) -> (Result<GatewayAnswer, String>, GatewaySpent) {
-        // WHY a profile of its own: deciding a split is the Planner's job,
-        // whatever model the task's attempt runs on (I-052 S3).
-        let resolved = if self.profiles().contains_key(PLANNER_PROFILE) {
-            self.resolve_chat_backend(Some(PLANNER_PROFILE)).await
-        } else {
-            self.resolve_task_backend(task).await
+        let resolved = match self.gateway_profile() {
+            Some(planner) => self.resolve_chat_backend(Some(planner)).await,
+            None => self.resolve_task_backend(task).await,
         };
         let resolved = match resolved {
             Ok(resolved) => resolved,
@@ -2856,6 +2872,9 @@ pub const TESTER_PROFILE: &str = "tester";
 /// The profile the Planner (the policy gateway) asks on when declared.
 pub const PLANNER_PROFILE: &str = "planner";
 
+/// The provider of the offline model a fresh daemon starts on.
+const OFFLINE_PROVIDER: &str = "mock";
+
 /// Whether `task` is a Tester step: every file it may write is a Tester's
 /// test file (I-052 S2).
 fn is_tester_step(task: &Task) -> bool {
@@ -3863,6 +3882,63 @@ sys = { package = "demo-sys", path = "../sys" }
             step_of("lib/shop/cart.rb"),
             "{steps:?}"
         );
+    }
+
+    /// A `planner` profile on `provider`, as `agents.toml` declares it or as
+    /// the daemon's model fills it in.
+    fn planner_on(provider: &str) -> HashMap<String, AgentProfile> {
+        let mut planner = openai_profile(PLANNER_PROFILE, "", None);
+        planner.provider = provider.into();
+        HashMap::from([(PLANNER_PROFILE.to_owned(), planner)])
+    }
+
+    /// I-084 R1: the seeded `[agent.planner]` names no provider and takes
+    /// the daemon's startup model; on a daemon started on `mock` while the
+    /// turn picked a real model, the split question went to the offline
+    /// model, which answers in prose, and the coupling stayed unknown.
+    #[tokio::test]
+    async fn a_planner_on_the_offline_model_leaves_the_gateway_to_the_tasks_model() {
+        use super::super::policy_gateway::tests::{GROUPED, ScriptedBackend};
+
+        // WHY the scripted model as the default: a task that names no
+        // profile or model runs on it, so it stands for the task's model.
+        let factory = ApplicationBehaviorFactory::with_profiles_and_context(
+            Arc::new(ScriptedBackend::answering(GROUPED)),
+            Arc::new(InMemoryRepository::new()),
+            "offline".into(),
+            "mock".into(),
+            None,
+            None,
+            planner_on("mock"),
+        );
+
+        let (plan, gateway, _) = factory
+            .execution_plan(&task(&["docs/b.md", "docs/a.md"]))
+            .await;
+
+        assert!(matches!(gateway, GatewayOutcome::Answered(..)), "{gateway}");
+        assert_eq!(plan.steps.len(), 1);
+    }
+
+    #[test]
+    fn the_planner_answers_the_gateway_only_on_a_real_model() {
+        let profile = |profiles| {
+            ApplicationBehaviorFactory::with_profiles_and_context(
+                Arc::new(OfflineBackend),
+                Arc::new(InMemoryRepository::new()),
+                "offline".into(),
+                "mock".into(),
+                None,
+                None,
+                profiles,
+            )
+            .gateway_profile()
+        };
+
+        assert_eq!(profile(planner_on("openai")), Some(PLANNER_PROFILE));
+        assert_eq!(profile(planner_on("lm-studio")), Some(PLANNER_PROFILE));
+        assert_eq!(profile(planner_on("mock")), None);
+        assert_eq!(profile(HashMap::new()), None);
     }
 
     #[tokio::test]

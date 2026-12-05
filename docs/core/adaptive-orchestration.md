@@ -880,7 +880,12 @@ What a run works on:
 - **LLM gateway (AO2b)** — when a decision is unresolved and the task has at
   most 12 targets, `ApplicationBehaviorFactory` asks the task's own model one
   question (`crates/application/src/agent/policy_gateway.rs`): which targets
-  must change together. The task's description, criteria, constraints, and
+  must change together. A `planner` profile in `agents.toml` asks it instead
+  (I-052 S3), unless that profile runs on the offline `mock` model, as the
+  seeded `[agent.planner]` does on a daemon started on `mock`: then the
+  task's own model answers (I-084 R1; live, a turn on a picked model sent the
+  question to `mock`, which answers in prose, and a new module was split
+  from the file declaring it). The task's description, criteria, constraints, and
   target paths go as untrusted data, plus the first 2,048 characters of each
   target only when the task may read, and then, since I-065, the targets'
   compiled history (project memory, Semantic World facts, recent events,

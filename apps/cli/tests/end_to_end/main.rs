@@ -403,6 +403,49 @@ fn a_delegated_change_runs_on_the_model_its_turn_chose() {
     );
 }
 
+/// The split question of a change asked on a picked model goes to that
+/// model, though the seeded `[agent.planner]` took the daemon's `mock`
+/// (I-084 R1: live, both runs' gateway answered in prose and a new module
+/// was split from the file declaring it).
+#[test]
+fn the_split_question_reaches_the_model_its_turn_chose() {
+    let scenario = Scenario::logged_in_on_mock(append_marker);
+    let seeded = std::fs::read_to_string(scenario.home().join(".koteli/agents.toml"))
+        .expect("the daemon seeds agents.toml");
+    assert!(seeded.contains("[agent.planner]"), "{seeded}");
+
+    let run = scenario.cli(
+        &[
+            "ask",
+            "--yes",
+            "--timeout",
+            ASK_TIMEOUT_SECS,
+            "--model",
+            "stub/stub-large",
+            "TARGETS: notes/a.md notes/b.md",
+        ],
+        ASK_DEADLINE,
+    );
+
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert!(
+        scenario.model.seen().iter().any(|line| line == "gateway"),
+        "the split question never reached the chosen model: {:?}\ndaemon log:\n{}",
+        scenario.model.seen(),
+        scenario.daemon_log()
+    );
+    assert!(
+        !scenario.daemon_log().contains("malformed answer"),
+        "the offline model answered the split question\n{}",
+        scenario.daemon_log()
+    );
+}
+
 /// A turn on an `agents.toml` profile picked as the model, as the TUI sends
 /// it, delegates a change whose worker runs on that profile's model, not on
 /// the daemon's `mock` (I-083 R1: the user's run wrote nothing, both

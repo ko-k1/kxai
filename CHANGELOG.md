@@ -2173,6 +2173,12 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A change asked on a picked model has its split question answered by that model (I-084 S1)**:
+  the seeded `[agent.planner]` names no provider, so on a daemon started on `mock` it took `mock`,
+  and the policy gateway's question of which files must change together went to the offline model,
+  which answers in prose. Every unknown coupling stayed unknown; live, a new module was split from
+  the `lib.rs` that declares it and merged undeclared. A planner on `mock` now leaves the question
+  to the task's own model; a planner on a real model still answers it.
 - **A failed `kotelid --daemonize` shows why even when its log holds an undecodable byte**: the
   log's last lines were read by decoding the whole file, so one byte that was not UTF-8, from any
   earlier run, left them empty and hid the reason, such as a port already in use. The launch now
