@@ -18,17 +18,19 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-### I-086: a request to build something new is built, not answered
-
-#### T-370: I-086 S1 — a change naming nothing in an empty project is delegated over the project
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: application (router, chat), cli (linked tests), docs (interaction routing)
-- **Desc**: D1 and D3 of the [I-086 plan](../.agents/plans/2026-12-05-i086-a-request-to-build-is-built.md).
+None.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-086: a request to build something new is built, not answered
+
+#### T-370: I-086 S1 — a change naming nothing in an empty project is delegated over the project
+- **Status**: ✅ done | **Priority**: high | **Area**: application (router, chat, task targets), cli (linked tests), docs (interaction routing)
+- **Desc**: D1 and D3 of the [I-086 plan](../.agents/plans/2026-12-05-i086-a-request-to-build-is-built.md), and `.` accepted as a task target again (refused since 810f8609).
 
 ### I-085: the whole workspace is checked, and asking for a check fails nothing
 
