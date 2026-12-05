@@ -1559,6 +1559,10 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **The daemon log no longer records every client connection at the default level**: each TCP
+  connection logged `new connection from` and `client disconnected` at info, and one `koteli-cli`
+  command opens several connections, so they buried what the daemon did. Both lines are now debug;
+  `RUST_LOG=kotelid=debug` shows them.
 - **`koteli-cli chat` opens with a banner and takes input in a gray box**: on a terminal, the chat
   opens with the koteli mark beside three status rows (`koteli cli` and its version; provider and
   model; agent and project directory; `chat --resume` shows its session instead of the agent). Input

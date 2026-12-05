@@ -10,7 +10,7 @@ use koteli_application::daemon::{
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::auth::{AuthToken, AuthTokenFile, Authenticator};
 use crate::client_tokens::ClientTokens;
@@ -229,7 +229,7 @@ pub(crate) async fn serve_tcp(
             accepted = accept_client(&listener) => {
                 match accepted {
                     Ok((stream, peer)) => {
-                        info!("new connection from {peer}");
+                        debug!("new connection from {peer}");
                         match &tls {
                             None => connections.spawn(handle_connection(
                                 stream,
@@ -553,6 +553,92 @@ mod tests {
         ] {
             assert_eq!(accept_retry_delay(&error), expected, "{error}");
         }
+    }
+
+    /// What this thread logs while the guards `capture_logs` returns live.
+    #[derive(Clone, Default)]
+    struct Logged(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Logged {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Logged {
+        fn text(&self) -> String {
+            String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+        }
+    }
+
+    fn capture_logs(
+        level: tracing::Level,
+    ) -> (Logged, tracing::subscriber::DefaultGuard, tracing::Dispatch) {
+        let logged = Logged::default();
+        let writer = logged.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(level)
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .finish();
+        let guard = tracing::subscriber::set_default(subscriber);
+        // WHY a second dispatcher: with one registered, a line's interest is
+        // decided by the first thread to reach it, which may log nowhere and
+        // cache "never" for the process (T-192).
+        let peer = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        (logged, guard, peer)
+    }
+
+    /// One client command opens several connections and a dashboard polls:
+    /// at the default level a connection's open and close would bury what
+    /// the daemon did.
+    #[tokio::test]
+    async fn a_connections_open_and_close_are_logged_at_debug_only() {
+        let (_project_root, runtime, application) = test_support::daemon().await;
+        for (level, shown) in [(tracing::Level::INFO, false), (tracing::Level::DEBUG, true)] {
+            let (logged, _guard, _peer) = capture_logs(level);
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let (shutdown_tx, shutdown_rx) = watch::channel(false);
+            let server = tokio::spawn(serve_tcp(
+                listener,
+                application.clone(),
+                test_support::authenticator(),
+                None,
+                shutdown_rx,
+                WaitingConnections::new(ListenerKind::Tcp, DEFAULT_WAITING_CONNECTIONS),
+            ));
+            let mut client = TcpStream::connect(address).await.unwrap();
+            test_support::authenticate(&mut client).await;
+            drop(client);
+            // The close is seen at once on loopback; at INFO nothing shows.
+            let _ = tokio::time::timeout(Duration::from_millis(500), async {
+                while !logged.text().contains("client disconnected") {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await;
+            shutdown_tx.send(true).unwrap();
+            server.await.unwrap().unwrap();
+
+            let text = logged.text();
+            assert_eq!(
+                text.contains("new connection from"),
+                shown,
+                "{level}: {text}"
+            );
+            assert_eq!(
+                text.contains("client disconnected"),
+                shown,
+                "{level}: {text}"
+            );
+        }
+        runtime.shutdown().await.unwrap();
     }
 
     #[tokio::test]

@@ -19,7 +19,7 @@ use koteli_protocol::{
 use tokio::io::BufReader;
 use tokio::net::TcpStream;
 use tokio::sync::{Mutex, watch};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use self::response::{
     into_response, method_not_found_response, reply, send_message, serialized_response,
@@ -194,7 +194,7 @@ async fn serve_connection<S>(
         let value = match frame {
             Ok(Some(value)) => value,
             Ok(None) => {
-                info!("client disconnected");
+                debug!("client disconnected");
                 break;
             }
             Err(error) => {
