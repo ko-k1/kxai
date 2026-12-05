@@ -5,103 +5,82 @@ use koteli_protocol::{
     ProtocolErrorCode, RequestEnvelope, ResponseEnvelope, SessionCreateParams, SessionIdParams,
     SessionMessagesParams, SessionPermissionsParams, SessionRenameParams, SessionSendParams,
 };
+use serde::Serialize;
 
-use super::chat::session_error_response;
-use super::response::{parse_params_or_reply, serialized_response};
+use super::chat::session_reply;
+use super::response::{
+    Reply, parse_optional_params_or_reply, parse_params_or_reply, serialized_response,
+};
 
-pub(super) async fn create(request: &RequestEnvelope, service: &ChatService) -> ResponseEnvelope {
+pub(super) async fn create(request: &RequestEnvelope, service: &ChatService) -> Reply {
     // WHY lenient: every field is optional, so `null` params create one too.
-    let params = if request.params.is_null() {
-        SessionCreateParams::default()
-    } else {
-        match parse_params_or_reply(request) {
-            Ok(params) => params,
-            Err(reply) => return *reply,
-        }
-    };
-    match service.create_conversation(params).await {
-        Ok(summary) => serialized_response(request.id, summary),
-        Err(error) => conversation_error_response(request.id, &error),
-    }
+    let params: SessionCreateParams = parse_optional_params_or_reply(request)?;
+    Ok(conversation_reply(
+        request.id,
+        service.create_conversation(params).await,
+    ))
 }
 
 pub(super) async fn list(request: &RequestEnvelope, service: &ChatService) -> ResponseEnvelope {
-    match service.list_conversations().await {
-        Ok(listed) => serialized_response(request.id, listed),
-        Err(error) => conversation_error_response(request.id, &error),
-    }
+    conversation_reply(request.id, service.list_conversations().await)
 }
 
-pub(super) async fn get(request: &RequestEnvelope, service: &ChatService) -> ResponseEnvelope {
-    let params: SessionMessagesParams = match parse_params_or_reply(request) {
-        Ok(params) => params,
-        Err(reply) => return *reply,
-    };
-    match service.get_conversation(params).await {
-        Ok(page) => serialized_response(request.id, page),
-        Err(error) => conversation_error_response(request.id, &error),
-    }
+pub(super) async fn get(request: &RequestEnvelope, service: &ChatService) -> Reply {
+    let params: SessionMessagesParams = parse_params_or_reply(request)?;
+    Ok(conversation_reply(
+        request.id,
+        service.get_conversation(params).await,
+    ))
 }
 
-pub(super) async fn send(
-    request: &RequestEnvelope,
-    service: &ChatService,
-    client: &str,
+pub(super) async fn send(request: &RequestEnvelope, service: &ChatService, client: &str) -> Reply {
+    let params: SessionSendParams = parse_params_or_reply(request)?;
+    Ok(session_reply(
+        request.id,
+        service.send_to_conversation_from(params, client).await,
+    ))
+}
+
+pub(super) async fn rename(request: &RequestEnvelope, service: &ChatService) -> Reply {
+    let params: SessionRenameParams = parse_params_or_reply(request)?;
+    Ok(conversation_reply(
+        request.id,
+        service.rename_conversation(params).await,
+    ))
+}
+
+pub(super) async fn permissions(request: &RequestEnvelope, service: &ChatService) -> Reply {
+    let params: SessionPermissionsParams = parse_params_or_reply(request)?;
+    Ok(conversation_reply(
+        request.id,
+        service.set_conversation_permissions(params).await,
+    ))
+}
+
+pub(super) async fn compact(request: &RequestEnvelope, service: &ChatService) -> Reply {
+    let params: koteli_protocol::SessionCompactParams = parse_params_or_reply(request)?;
+    Ok(conversation_reply(
+        request.id,
+        service.compact_conversation(params).await,
+    ))
+}
+
+pub(super) async fn delete(request: &RequestEnvelope, service: &ChatService) -> Reply {
+    let params: SessionIdParams = parse_params_or_reply(request)?;
+    Ok(conversation_reply(
+        request.id,
+        service.delete_conversation(params.session_id).await,
+    ))
+}
+
+/// A conversation store's answer: its value, or its refusal's code.
+fn conversation_reply<T: Serialize>(
+    request_id: u64,
+    result: Result<T, SessionError>,
 ) -> ResponseEnvelope {
-    let params: SessionSendParams = match parse_params_or_reply(request) {
-        Ok(params) => params,
-        Err(reply) => return *reply,
-    };
-    match service.send_to_conversation_from(params, client).await {
-        Ok(started) => serialized_response(request.id, started),
-        Err(error) => session_error_response(request.id, error),
-    }
-}
-
-pub(super) async fn rename(request: &RequestEnvelope, service: &ChatService) -> ResponseEnvelope {
-    let params: SessionRenameParams = match parse_params_or_reply(request) {
-        Ok(params) => params,
-        Err(reply) => return *reply,
-    };
-    match service.rename_conversation(params).await {
-        Ok(summary) => serialized_response(request.id, summary),
-        Err(error) => conversation_error_response(request.id, &error),
-    }
-}
-
-pub(super) async fn permissions(
-    request: &RequestEnvelope,
-    service: &ChatService,
-) -> ResponseEnvelope {
-    let params: SessionPermissionsParams = match parse_params_or_reply(request) {
-        Ok(params) => params,
-        Err(reply) => return *reply,
-    };
-    match service.set_conversation_permissions(params).await {
-        Ok(summary) => serialized_response(request.id, summary),
-        Err(error) => conversation_error_response(request.id, &error),
-    }
-}
-
-pub(super) async fn compact(request: &RequestEnvelope, service: &ChatService) -> ResponseEnvelope {
-    let params: koteli_protocol::SessionCompactParams = match parse_params_or_reply(request) {
-        Ok(params) => params,
-        Err(reply) => return *reply,
-    };
-    match service.compact_conversation(params).await {
-        Ok(compacted) => serialized_response(request.id, compacted),
-        Err(error) => conversation_error_response(request.id, &error),
-    }
-}
-
-pub(super) async fn delete(request: &RequestEnvelope, service: &ChatService) -> ResponseEnvelope {
-    let params: SessionIdParams = match parse_params_or_reply(request) {
-        Ok(params) => params,
-        Err(reply) => return *reply,
-    };
-    match service.delete_conversation(params.session_id).await {
-        Ok(deleted) => serialized_response(request.id, deleted),
-        Err(error) => conversation_error_response(request.id, &error),
+    match result {
+        Ok(value) => serialized_response(request_id, value),
+        Err(error) => conversation_error_response(request_id, &error),
     }
 }
 
@@ -145,6 +124,7 @@ mod tests {
         params: serde_json::Value,
     ) -> ResponseEnvelope {
         dispatch(
+            method,
             &RequestEnvelope::new(1, method.as_str(), params),
             application,
             "client-test",

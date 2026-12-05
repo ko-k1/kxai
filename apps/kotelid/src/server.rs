@@ -7,10 +7,10 @@ use anyhow::Context;
 use koteli_application::daemon::{
     DaemonApplication, OTLP_ENDPOINT_ENV, bootstrap_daemon_runtime, load_daemon_config,
 };
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
-use tracing::{error, info};
+use tracing::{debug, error, info, warn};
 
 use crate::auth::{AuthToken, AuthTokenFile, Authenticator};
 use crate::client_tokens::ClientTokens;
@@ -21,7 +21,7 @@ use crate::waiting::{Connections, DEFAULT_WAITING_CONNECTIONS, WaitingConnection
 
 pub async fn run(cli: Cli) -> anyhow::Result<()> {
     let project_root = std::env::current_dir().context("failed to determine current directory")?;
-    let mut config = load_daemon_config(cli.into_overrides(), project_root)?
+    let mut config = load_daemon_config(cli.overrides, project_root)?
         .with_otlp_endpoint_env(std::env::var(OTLP_ENDPOINT_ENV).ok())?;
     // WHY here, not in the resolver: only the real daemon saves agent
     // snapshots under the user's home; daemons in tests keep them in memory.
@@ -43,30 +43,24 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
 
     let runtime = bootstrap_daemon_runtime(&config).await?;
     let application = runtime.application();
-    // WHY before the endpoint files: a client that can discover the daemon
-    // must also find its token.
-    let token_file = match publish_token(tcp_address.port()) {
-        Ok(file) => file,
+    // WHY the token before the endpoint files: a client that can discover
+    // the daemon must also find its token.
+    let published = publish_token(tcp_address.port()).and_then(|token_file| {
+        let endpoint =
+            build_daemon_endpoint(tcp_address, http_address.port(), &config.project_root);
+        EndpointFiles::publish(config.project_state_dir().as_deref(), endpoint)
+            .map(|endpoint_files| (token_file, endpoint_files))
+    });
+    let (token_file, endpoint_files) = match published {
+        Ok(published) => published,
         Err(error) => {
             if let Err(shutdown_error) = runtime.shutdown().await {
-                error!(%shutdown_error, "runtime cleanup failed after token setup error");
+                error!(%shutdown_error, "runtime cleanup failed after a setup error");
             }
             return Err(error);
         }
     };
     let token = token_file.token().clone();
-    let daemon_endpoint =
-        build_daemon_endpoint(tcp_address, http_address.port(), &config.project_root);
-    let endpoint_files =
-        match EndpointFiles::publish(config.project_state_dir().as_deref(), daemon_endpoint) {
-            Ok(files) => files,
-            Err(error) => {
-                if let Err(shutdown_error) = runtime.shutdown().await {
-                    error!(%shutdown_error, "runtime cleanup failed after endpoint setup error");
-                }
-                return Err(error);
-            }
-        };
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     // One set per listener: each listener fills its own, `GET /metrics`
@@ -76,22 +70,23 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
     // refuses client tokens; the per-start token keeps working.
     let clients = Arc::new(ClientTokens::new(koteli_shared::config_dir::client_tokens()));
     let mut authenticator = Authenticator::new(token.clone(), clients.clone());
-    let mut remote_server = None;
+    let mut servers = Vec::new();
     if let Some(remote) = remote {
         authenticator = authenticator.with_remote_listener(koteli_protocol::RemoteListenerInfo {
             listen: remote.address.to_string(),
             tls_fingerprint: remote.identity.fingerprint.clone(),
         });
-        remote_server = Some(tokio::spawn(serve_tcp(
+        let remote_server = tokio::spawn(serve_tcp(
             remote.listener,
             application.clone(),
             Authenticator::remote(clients, remote.max_clients),
             Some(tokio_rustls::TlsAcceptor::from(remote.identity.config)),
             shutdown_rx.clone(),
             connections.remote.clone(),
-        )));
+        ));
+        servers.push(("remote TLS", remote_server));
     }
-    let mut tcp_server = tokio::spawn(serve_tcp(
+    let tcp_server = tokio::spawn(serve_tcp(
         tcp_listener,
         application.clone(),
         authenticator,
@@ -99,69 +94,41 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
         shutdown_rx.clone(),
         connections.tcp.clone(),
     ));
-    let mut http_server = tokio::spawn(crate::http::serve_http_with(
+    servers.push(("TCP", tcp_server));
+    let http_server = tokio::spawn(crate::http::serve_http_with(
         http_listener,
         application,
         token,
         shutdown_rx,
         connections,
     ));
+    servers.push(("HTTP", http_server));
 
-    enum FirstExit {
-        Signal(std::io::Result<()>),
-        Tcp(Result<std::io::Result<()>, tokio::task::JoinError>),
-        Http(Result<std::io::Result<()>, tokio::task::JoinError>),
-        Remote(Result<std::io::Result<()>, tokio::task::JoinError>),
-    }
-
-    let first_exit = tokio::select! {
-        signal = stop_requested() => FirstExit::Signal(signal),
-        result = &mut tcp_server => FirstExit::Tcp(result),
-        result = &mut http_server => FirstExit::Http(result),
-        result = async {
-            match remote_server.as_mut() {
-                Some(server) => server.await,
-                None => std::future::pending().await,
+    // WHY the first to end stops the rest: a listener that stops serving
+    // leaves the daemon half reachable, so it stops and says why.
+    let mut failure = tokio::select! {
+        signal = stop_requested() => match signal {
+            Ok(()) => {
+                info!("received a stop request, shutting down daemon");
+                None
             }
-        } => FirstExit::Remote(result),
+            Err(error) => Some(anyhow::Error::new(error).context("failed to listen for ctrl-c")),
+        },
+        (result, index, _) = futures::future::select_all(
+            servers.iter_mut().map(|(_, server)| server),
+        ) => {
+            let (name, _) = servers.remove(index);
+            Some(completed_server_failure(name, result))
+        }
     };
-    let mut tcp_done = false;
-    let mut http_done = false;
-    let mut remote_done = false;
-    let mut failure = None;
-    match first_exit {
-        FirstExit::Signal(Ok(())) => {
-            info!("received ctrl-c, shutting down daemon");
-        }
-        FirstExit::Signal(Err(error)) => {
-            failure = Some(anyhow::Error::new(error).context("failed to listen for ctrl-c"));
-        }
-        FirstExit::Tcp(result) => {
-            tcp_done = true;
-            failure = Some(completed_server_failure("TCP", result));
-        }
-        FirstExit::Http(result) => {
-            http_done = true;
-            failure = Some(completed_server_failure("HTTP", result));
-        }
-        FirstExit::Remote(result) => {
-            remote_done = true;
-            failure = Some(completed_server_failure("remote TLS", result));
-        }
-    }
 
-    let _ = shutdown_tx.send(true);
-    if !tcp_done && let Some(error) = join_server("TCP", &mut tcp_server).await {
-        record_failure(&mut failure, error);
-    }
-    if !http_done && let Some(error) = join_server("HTTP", &mut http_server).await {
-        record_failure(&mut failure, error);
-    }
-    if !remote_done
-        && let Some(server) = remote_server.as_mut()
-        && let Some(error) = join_server("remote TLS", server).await
-    {
-        record_failure(&mut failure, error);
+    // WHY `send_replace`: it cannot fail; a server that already ended has
+    // dropped its receiver, which is no reason to stop the others less.
+    shutdown_tx.send_replace(true);
+    for (name, mut server) in servers {
+        if let Some(error) = join_server(name, &mut server).await {
+            record_failure(&mut failure, error);
+        }
     }
     drop(endpoint_files);
     drop(token_file);
@@ -259,10 +226,10 @@ pub(crate) async fn serve_tcp(
             () = crate::shutdown::requested(&mut shutdown) => {
                 break Ok(());
             }
-            accepted = listener.accept() => {
+            accepted = accept_client(&listener) => {
                 match accepted {
                     Ok((stream, peer)) => {
-                        info!("new connection from {peer}");
+                        debug!("new connection from {peer}");
                         match &tls {
                             None => connections.spawn(handle_connection(
                                 stream,
@@ -330,6 +297,21 @@ pub(crate) async fn serve_tcp(
         }
     }
     result
+}
+
+/// Accept one client connection with Nagle's algorithm off.
+///
+/// WHY: the daemon writes a reply, a chat delta, or an event as soon as it
+/// has one; with Nagle on, a frame written while an earlier one waits for
+/// its ACK is held for the peer's delayed ACK (about 40 ms on Linux).
+pub(crate) async fn accept_client(
+    listener: &TcpListener,
+) -> std::io::Result<(TcpStream, std::net::SocketAddr)> {
+    let (stream, peer) = listener.accept().await?;
+    if let Err(error) = stream.set_nodelay(true) {
+        warn!(%error, %peer, "could not turn off Nagle's algorithm for a connection");
+    }
+    Ok((stream, peer))
 }
 
 /// Backoff before accepting again after `error`; `None` retries at once.
@@ -538,6 +520,18 @@ mod tests {
     use crate::test_support;
     use crate::waiting::ListenerKind;
 
+    #[tokio::test]
+    async fn accepted_clients_have_nagles_algorithm_off() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let client = tokio::spawn(TcpStream::connect(address));
+
+        let (stream, _) = accept_client(&listener).await.unwrap();
+
+        assert!(stream.nodelay().unwrap());
+        drop(client.await.unwrap().unwrap());
+    }
+
     #[test]
     fn accept_errors_retry_instead_of_stopping_the_daemon() {
         use std::io::{Error, ErrorKind};
@@ -559,6 +553,92 @@ mod tests {
         ] {
             assert_eq!(accept_retry_delay(&error), expected, "{error}");
         }
+    }
+
+    /// What this thread logs while the guards `capture_logs` returns live.
+    #[derive(Clone, Default)]
+    struct Logged(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Logged {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Logged {
+        fn text(&self) -> String {
+            String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+        }
+    }
+
+    fn capture_logs(
+        level: tracing::Level,
+    ) -> (Logged, tracing::subscriber::DefaultGuard, tracing::Dispatch) {
+        let logged = Logged::default();
+        let writer = logged.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(level)
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .finish();
+        let guard = tracing::subscriber::set_default(subscriber);
+        // WHY a second dispatcher: with one registered, a line's interest is
+        // decided by the first thread to reach it, which may log nowhere and
+        // cache "never" for the process (T-192).
+        let peer = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        (logged, guard, peer)
+    }
+
+    /// One client command opens several connections and a dashboard polls:
+    /// at the default level a connection's open and close would bury what
+    /// the daemon did.
+    #[tokio::test]
+    async fn a_connections_open_and_close_are_logged_at_debug_only() {
+        let (_project_root, runtime, application) = test_support::daemon().await;
+        for (level, shown) in [(tracing::Level::INFO, false), (tracing::Level::DEBUG, true)] {
+            let (logged, _guard, _peer) = capture_logs(level);
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let (shutdown_tx, shutdown_rx) = watch::channel(false);
+            let server = tokio::spawn(serve_tcp(
+                listener,
+                application.clone(),
+                test_support::authenticator(),
+                None,
+                shutdown_rx,
+                WaitingConnections::new(ListenerKind::Tcp, DEFAULT_WAITING_CONNECTIONS),
+            ));
+            let mut client = TcpStream::connect(address).await.unwrap();
+            test_support::authenticate(&mut client).await;
+            drop(client);
+            // The close is seen at once on loopback; at INFO nothing shows.
+            let _ = tokio::time::timeout(Duration::from_millis(500), async {
+                while !logged.text().contains("client disconnected") {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await;
+            shutdown_tx.send(true).unwrap();
+            server.await.unwrap().unwrap();
+
+            let text = logged.text();
+            assert_eq!(
+                text.contains("new connection from"),
+                shown,
+                "{level}: {text}"
+            );
+            assert_eq!(
+                text.contains("client disconnected"),
+                shown,
+                "{level}: {text}"
+            );
+        }
+        runtime.shutdown().await.unwrap();
     }
 
     #[tokio::test]

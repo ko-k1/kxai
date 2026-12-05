@@ -29,6 +29,13 @@ pub const DEFAULT_EXPIRY: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 pub const MAX_EXPIRY: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 /// The longest label.
 const MAX_LABEL_CHARS: usize = 64;
+/// How old a token's recorded last use may be before an authentication
+/// records it again.
+///
+/// WHY: recording it rewrites and syncs `clients.json` on the async runtime,
+/// and one client command opens several connections; the listing shows the
+/// minute.
+const LAST_USED_PRECISION_MS: u64 = 60_000;
 
 /// Why a token operation failed, in categories the RPC layer maps to codes.
 #[derive(Debug)]
@@ -210,8 +217,13 @@ impl ClientTokens {
     pub fn list(&self) -> Result<Vec<ClientTokenSummary>, ClientTokenError> {
         let path = self.path()?;
         let mut cache = self.lock();
-        let tokens = load(&path, &mut cache)?;
-        let mut summaries: Vec<_> = tokens.tokens.iter().map(StoredToken::summary).collect();
+        refresh(&path, &mut cache)?;
+        let mut summaries: Vec<_> = cache
+            .tokens
+            .tokens
+            .iter()
+            .map(StoredToken::summary)
+            .collect();
         summaries.sort_by_key(|summary| summary.expires_at_unix_ms);
         Ok(summaries)
     }
@@ -232,7 +244,8 @@ impl ClientTokens {
         Ok(removed.summary())
     }
 
-    /// Check a token a connection sent; on success record when it was used.
+    /// Check a token a connection sent; on success record when it was used,
+    /// to the minute.
     pub fn authenticate(&self, candidate: &str, now_ms: u64) -> ClientTokenCheck {
         let Some((id, secret)) = parse(candidate) else {
             return ClientTokenCheck::Refused;
@@ -241,15 +254,12 @@ impl ClientTokens {
             return ClientTokenCheck::Refused;
         };
         let mut cache = self.lock();
-        let mut tokens = match load(&path, &mut cache) {
-            Ok(tokens) => tokens,
-            Err(error) => {
-                // WHY refuse: a file that cannot be read cannot vouch for anyone.
-                warn!("refusing a client token: {error}");
-                return ClientTokenCheck::Refused;
-            }
-        };
-        let Some(token) = tokens.tokens.iter_mut().find(|token| token.id == id) else {
+        if let Err(error) = refresh(&path, &mut cache) {
+            // WHY refuse: a file that cannot be read cannot vouch for anyone.
+            warn!("refusing a client token: {error}");
+            return ClientTokenCheck::Refused;
+        }
+        let Some(token) = cache.tokens.tokens.iter().find(|token| token.id == id) else {
             return ClientTokenCheck::Refused;
         };
         let Ok(expected) = blake3::Hash::from_hex(&token.secret_blake3) else {
@@ -263,11 +273,20 @@ impl ClientTokens {
         if token.expires_at_unix_ms <= now_ms {
             return ClientTokenCheck::Expired;
         }
-        token.last_used_at_unix_ms = Some(now_ms);
         let identity = ClientIdentity {
             id: token.id.clone(),
             label: token.label.clone(),
         };
+        let recorded_lately = token
+            .last_used_at_unix_ms
+            .is_some_and(|last| now_ms.saturating_sub(last) < LAST_USED_PRECISION_MS);
+        if recorded_lately {
+            return ClientTokenCheck::Accepted(identity);
+        }
+        let mut tokens = cache.tokens.clone();
+        if let Some(token) = tokens.tokens.iter_mut().find(|token| token.id == id) {
+            token.last_used_at_unix_ms = Some(now_ms);
+        }
         // WHY only a warning: when it was last used is for the user's
         // listing; failing to record it must not lock a client out.
         if let Err(error) = save(&path, &mut cache, tokens) {
@@ -283,8 +302,9 @@ impl ClientTokens {
             return false;
         };
         let mut cache = self.lock();
-        match load(&path, &mut cache) {
-            Ok(tokens) => tokens
+        match refresh(&path, &mut cache) {
+            Ok(()) => cache
+                .tokens
                 .tokens
                 .iter()
                 .any(|token| token.id == id && token.expires_at_unix_ms > now_ms),
@@ -339,11 +359,8 @@ fn parse(candidate: &str) -> Option<(&str, &str)> {
 }
 
 fn random_hex(bytes: usize) -> Result<String, ClientTokenError> {
-    let mut buffer = vec![0_u8; bytes];
-    getrandom::fill(&mut buffer).map_err(|error| {
-        ClientTokenError::Unavailable(format!("no secure random source: {error}"))
-    })?;
-    Ok(buffer.iter().map(|byte| format!("{byte:02x}")).collect())
+    crate::auth::random_hex(bytes)
+        .map_err(|error| ClientTokenError::Unavailable(format!("no secure random source: {error}")))
 }
 
 fn stamp(path: &Path) -> Result<Option<Stamp>, ClientTokenError> {
@@ -360,11 +377,19 @@ fn stamp(path: &Path) -> Result<Option<Stamp>, ClientTokenError> {
     }
 }
 
-/// The stored tokens, re-read only when the file changed since the cache.
+/// The stored tokens to change and [`save`]: a copy, so a failed save
+/// leaves the cache as the file is.
 fn load(path: &Path, cache: &mut Cache) -> Result<StoredTokens, ClientTokenError> {
+    refresh(path, cache)?;
+    Ok(cache.tokens.clone())
+}
+
+/// Bring `cache` up to date with the file, re-reading it only when it
+/// changed since.
+fn refresh(path: &Path, cache: &mut Cache) -> Result<(), ClientTokenError> {
     let current = stamp(path)?;
     if cache.stamp == Some(current) {
-        return Ok(cache.tokens.clone());
+        return Ok(());
     }
     let tokens = match current {
         None => StoredTokens {
@@ -391,8 +416,8 @@ fn load(path: &Path, cache: &mut Cache) -> Result<StoredTokens, ClientTokenError
         }
     };
     cache.stamp = Some(current);
-    cache.tokens = tokens.clone();
-    Ok(tokens)
+    cache.tokens = tokens;
+    Ok(())
 }
 
 fn save(path: &Path, cache: &mut Cache, tokens: StoredTokens) -> Result<(), ClientTokenError> {
@@ -404,17 +429,8 @@ fn save(path: &Path, cache: &mut Cache, tokens: StoredTokens) -> Result<(), Clie
 
 /// Write the file readable by the user only, as the per-start token is.
 fn write(path: &Path, tokens: &StoredTokens) -> anyhow::Result<()> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(parent)
-        .with_context(|| format!("failed to create {}", parent.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
-            .with_context(|| format!("failed to restrict {}", parent.display()))?;
-    }
     let bytes = serde_json::to_vec_pretty(tokens).context("failed to encode client tokens")?;
-    crate::endpoint::file::atomic_replace(path, &bytes)
+    crate::endpoint::file::write_private(path, &bytes)
 }
 
 #[cfg(test)]
@@ -453,6 +469,36 @@ mod tests {
             ClientTokenCheck::Expired
         );
         assert!(!tokens.still_valid(&issued.summary.id, NOW + 60_000));
+    }
+
+    /// Recording a use rewrites and syncs the file, and one client command
+    /// opens several connections; the listing shows the minute.
+    #[test]
+    fn a_tokens_use_is_recorded_at_most_once_a_minute() {
+        let (home, tokens) = store();
+        let path = home.path().join("auth").join("clients.json");
+        let issued = tokens.issue("laptop", None, NOW).unwrap();
+        let last_used = || tokens.list().unwrap()[0].last_used_at_unix_ms;
+
+        assert!(matches!(
+            tokens.authenticate(&issued.token, NOW + 1_000),
+            ClientTokenCheck::Accepted(_)
+        ));
+        assert_eq!(last_used(), Some(NOW + 1_000));
+        let written = std::fs::read(&path).unwrap();
+
+        assert!(matches!(
+            tokens.authenticate(&issued.token, NOW + 59_000),
+            ClientTokenCheck::Accepted(_)
+        ));
+        assert_eq!(last_used(), Some(NOW + 1_000), "rewritten within a minute");
+        assert_eq!(std::fs::read(&path).unwrap(), written);
+
+        assert!(matches!(
+            tokens.authenticate(&issued.token, NOW + 61_000),
+            ClientTokenCheck::Accepted(_)
+        ));
+        assert_eq!(last_used(), Some(NOW + 61_000));
     }
 
     #[test]

@@ -6,15 +6,36 @@
 //! that user.
 
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use tracing::warn;
 
 /// Random bytes in a token.
 ///
 /// WHY 32: 256 bits, beyond guessing over a loopback socket.
 const TOKEN_BYTES: usize = 32;
+
+/// `bytes` as lowercase hex.
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    bytes
+        .iter()
+        .flat_map(|byte| {
+            [
+                char::from(DIGITS[usize::from(byte >> 4)]),
+                char::from(DIGITS[usize::from(byte & 0x0f)]),
+            ]
+        })
+        .collect()
+}
+
+/// `len` bytes from the operating system's secure random source, as hex.
+pub(crate) fn random_hex(len: usize) -> std::result::Result<String, getrandom::Error> {
+    let mut bytes = vec![0_u8; len];
+    getrandom::fill(&mut bytes)?;
+    Ok(hex(&bytes))
+}
 
 /// A daemon's client token.
 #[derive(Clone)]
@@ -23,12 +44,9 @@ pub struct AuthToken(String);
 impl AuthToken {
     /// A fresh token from the operating system's secure random source.
     pub fn generate() -> Result<Self> {
-        let mut bytes = [0_u8; TOKEN_BYTES];
-        getrandom::fill(&mut bytes)
-            .map_err(|error| anyhow::anyhow!("no secure random source: {error}"))?;
-        Ok(Self(
-            bytes.iter().map(|byte| format!("{byte:02x}")).collect(),
-        ))
+        random_hex(TOKEN_BYTES)
+            .map(Self)
+            .map_err(|error| anyhow::anyhow!("no secure random source: {error}"))
     }
 
     /// A known token, for tests that drive the daemon's controllers.
@@ -204,22 +222,8 @@ pub(crate) struct AuthTokenFile {
 
 impl AuthTokenFile {
     /// Write `token` to `path`, readable by the daemon's user only.
-    ///
-    /// WHY those permissions: on Unix the directory is made 0700 and the file
-    /// is created 0600 by the temporary-file writer; on Windows the file
-    /// inherits the user profile's access list, which admits only that user
-    /// and administrators.
     pub(crate) fn publish(path: PathBuf, token: AuthToken) -> Result<Self> {
-        let parent = path.parent().unwrap_or_else(|| Path::new("."));
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("failed to create {}", parent.display()))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
-                .with_context(|| format!("failed to restrict {}", parent.display()))?;
-        }
-        crate::endpoint::file::atomic_replace(&path, token.as_str().as_bytes())?;
+        crate::endpoint::file::write_private(&path, token.as_str().as_bytes())?;
         Ok(Self { path, token })
     }
 
@@ -246,6 +250,15 @@ impl Drop for AuthTokenFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hex_spells_each_byte_as_two_lowercase_digits() {
+        assert_eq!(hex(&[0x00, 0x0f, 0xa5, 0xff]), "000fa5ff");
+        assert_eq!(hex(&[]), "");
+        let token = AuthToken::generate().unwrap();
+        assert_eq!(token.as_str().len(), TOKEN_BYTES * 2);
+        assert!(token.as_str().bytes().all(|byte| byte.is_ascii_hexdigit()));
+    }
 
     #[test]
     fn remote_slots_count_tokens_not_connections() {

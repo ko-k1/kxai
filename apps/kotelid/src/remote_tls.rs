@@ -56,13 +56,7 @@ pub fn load_or_create(path: &Path) -> Result<RemoteTlsIdentity> {
 
 /// The SHA-256 fingerprint of a DER certificate, `sha256:<lowercase hex>`.
 pub fn fingerprint(certificate: &[u8]) -> String {
-    let hash = sha256(certificate);
-    format!(
-        "sha256:{}",
-        hash.iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>()
-    )
+    format!("sha256:{}", crate::auth::hex(&sha256(certificate)))
 }
 
 /// SHA-256 through rustls' own provider, so no other hashing crate is needed.
@@ -81,18 +75,9 @@ fn create(path: &Path) -> Result<Vec<u8>> {
     let issued = rcgen::generate_simple_self_signed(vec![CERTIFICATE_NAME.to_owned()])
         .map_err(|error| anyhow!("failed to create a TLS certificate: {error}"))?;
     let pem = format!("{}{}", issued.cert.pem(), issued.key_pair.serialize_pem());
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(parent)
-        .with_context(|| format!("failed to create {}", parent.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
-            .with_context(|| format!("failed to restrict {}", parent.display()))?;
-    }
-    // WHY this writer: its temporary file is created 0600 on Unix, so the
-    // private key is never readable by others, not even for a moment.
-    crate::endpoint::file::atomic_replace(path, pem.as_bytes())?;
+    // WHY this writer: the private key is never readable by others, not
+    // even for a moment.
+    crate::endpoint::file::write_private(path, pem.as_bytes())?;
     Ok(pem.into_bytes())
 }
 

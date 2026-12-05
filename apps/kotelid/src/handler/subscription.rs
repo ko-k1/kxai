@@ -14,7 +14,7 @@ use tracing::{error, warn};
 
 use super::SharedWriter;
 use super::response::{
-    params_error_response, parse_params, send_message, serialized_response, service_error_response,
+    Reply, parse_params_or_reply, send_message, serialized_response, service_error_response,
 };
 
 pub(super) struct SubscriptionSet {
@@ -53,8 +53,7 @@ impl SubscriptionSet {
         request: &RequestEnvelope,
         service: &EventService,
     ) -> Result<(ResponseEnvelope, PreparedSubscription), Box<ResponseEnvelope>> {
-        let params: SubscribeParams = parse_params(request)
-            .map_err(|error| Box::new(params_error_response(request, error)))?;
+        let params: SubscribeParams = parse_params_or_reply(request)?;
         let filter = EventStreamFilter::try_from(params.filter)
             .map_err(|error| Box::new(service_error_response(request.id, error)))?;
         let id = self.allocate_id();
@@ -89,12 +88,8 @@ impl SubscriptionSet {
         debug_assert!(previous.is_none());
     }
 
-    pub(super) async fn unsubscribe(&mut self, request: &RequestEnvelope) -> ResponseEnvelope {
-        let params: UnsubscribeParams = match parse_params(request) {
-            Ok(params) => params,
-            Err(error) => return params_error_response(request, error),
-        };
-        let id = match params {
+    pub(super) async fn unsubscribe(&mut self, request: &RequestEnvelope) -> Reply {
+        let id = match parse_params_or_reply(request)? {
             UnsubscribeParams::Id { subscription_id } => subscription_id,
             UnsubscribeParams::Value(subscription_id) => subscription_id,
         };
@@ -102,7 +97,10 @@ impl SubscriptionSet {
             task.abort();
             join_subscription(id, task).await;
         }
-        serialized_response(request.id, UnsubscribeResult { unsubscribed: id })
+        Ok(serialized_response(
+            request.id,
+            UnsubscribeResult { unsubscribed: id },
+        ))
     }
 
     pub(super) async fn reap_finished(&mut self) {
@@ -139,49 +137,65 @@ impl SubscriptionSet {
     }
 }
 
-async fn forward_subscription(mut prepared: PreparedSubscription, writer: SharedWriter) {
-    match &mut prepared.source {
+async fn forward_subscription(prepared: PreparedSubscription, writer: SharedWriter) {
+    let id = prepared.id;
+    let mut stream = match prepared.source {
         SubscriptionSource::Gap(gap) => {
-            let frame = SubscriptionFrame::Gap(EventGapFrame {
-                subscription_id: prepared.id,
-                gap: gap.clone(),
-            });
-            let _ = send_message(&writer, &frame).await;
+            send_frame(
+                id,
+                &writer,
+                SubscriptionFrame::Gap(EventGapFrame {
+                    subscription_id: id,
+                    gap,
+                }),
+            )
+            .await;
+            return;
         }
-        SubscriptionSource::Events(stream) => loop {
-            let frame = match stream.recv().await {
-                Ok(Some(event)) => SubscriptionFrame::Event(Box::new(EventFrame {
-                    subscription_id: prepared.id,
-                    cursor: event.cursor,
-                    event: event.record,
-                })),
-                Ok(None) => break,
-                Err(EventServiceError::Gap(gap)) => {
-                    let frame = SubscriptionFrame::Gap(EventGapFrame {
-                        subscription_id: prepared.id,
+        SubscriptionSource::Events(stream) => stream,
+    };
+    loop {
+        let frame = match stream.recv().await {
+            Ok(Some(event)) => SubscriptionFrame::Event(Box::new(EventFrame {
+                subscription_id: id,
+                cursor: event.cursor,
+                event: event.record,
+            })),
+            Ok(None) => return,
+            // WHY the last frame: after a gap the client must resubscribe
+            // from a cursor it still has, so the subscription ends here.
+            Err(EventServiceError::Gap(gap)) => {
+                send_frame(
+                    id,
+                    &writer,
+                    SubscriptionFrame::Gap(EventGapFrame {
+                        subscription_id: id,
                         gap,
-                    });
-                    let _ = send_message(&writer, &frame).await;
-                    break;
-                }
-                Err(EventServiceError::Internal(message)) => {
-                    error!(
-                        subscription_id = prepared.id,
-                        %message,
-                        "event subscription failed"
-                    );
-                    break;
-                }
-            };
-            if let Err(error) = send_message(&writer, &frame).await {
-                warn!(
-                    subscription_id = prepared.id,
-                    %error,
-                    "event subscription write failed"
-                );
-                break;
+                    }),
+                )
+                .await;
+                return;
             }
-        },
+            Err(EventServiceError::Internal(message)) => {
+                error!(subscription_id = id, %message, "event subscription failed");
+                return;
+            }
+        };
+        if !send_frame(id, &writer, frame).await {
+            return;
+        }
+    }
+}
+
+/// Send one frame of subscription `id`; `false` when the write failed, which
+/// ends the subscription.
+async fn send_frame(id: u64, writer: &SharedWriter, frame: SubscriptionFrame) -> bool {
+    match send_message(writer, &frame).await {
+        Ok(()) => true,
+        Err(error) => {
+            warn!(subscription_id = id, %error, "event subscription write failed");
+            false
+        }
     }
 }
 

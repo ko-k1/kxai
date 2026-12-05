@@ -1559,6 +1559,10 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **The daemon log no longer records every client connection at the default level**: each TCP
+  connection logged `new connection from` and `client disconnected` at info, and one `koteli-cli`
+  command opens several connections, so they buried what the daemon did. Both lines are now debug;
+  `RUST_LOG=kotelid=debug` shows them.
 - **`koteli-cli chat` opens with a banner and takes input in a gray box**: on a terminal, the chat
   opens with the koteli mark beside three status rows (`koteli cli` and its version; provider and
   model; agent and project directory; `chat --resume` shows its session instead of the agent). Input
@@ -2169,6 +2173,38 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A failed `kotelid --daemonize` shows why even when its log holds an undecodable byte**: the
+  log's last lines were read by decoding the whole file, so one byte that was not UTF-8, from any
+  earlier run, left them empty and hid the reason, such as a port already in use. The launch now
+  reads only the log's last 64 KiB, which it decodes lossily.
+- **A `kotelid --daemonize` that reports a failure no longer leaves the daemon running**: a
+  background daemon that did not publish its endpoint, or did not answer its health check, within
+  15 seconds was reported as failed and left running, where it could still start serving or hold
+  its port while the user started another. It is now stopped, the message says so, and a failed
+  health check shows the log's last lines too.
+- **`kotelid --daemonize` no longer hangs on a daemon that never answers its health check**: the
+  launch's `GET /healthz` had no timeout, so a background daemon that accepted the connection and
+  never answered held the launch forever. Each check now ends with the launch's 15-second wait.
+- **Stopping the daemon no longer waits on a client in the middle of a chat stream**: a connection
+  noticed the stop only between requests, so a `chat_completion_stream` or `attach` still running
+  held the daemon's exit for the two-second drain deadline, after which the connection was aborted
+  without shutting its subscriptions down. The connection now closes as soon as the stop arrives.
+- **A client token's connection no longer rewrites `clients.json` each time**: every connection
+  that authenticated with a client token recorded its last use by rewriting and syncing the file on
+  the daemon's async runtime, and one `koteli-cli` command opens several connections. A use within
+  a minute of the recorded one is no longer recorded; `koteli-cli clients` shows the minute.
+- **A client that drops in the middle of a turn no longer stays attached**: when a client following
+  a turn over TCP went away (a TUI quit, a dropped network), the daemon stopped writing its deltas
+  but kept their channel open; once 64 were waiting, the turn's attach to that client blocked until
+  the turn ended, still counted as an attached client, so a prompt parked later in the turn expired
+  on the attached 300 s deadline instead of waiting for whoever came back. The channel now closes
+  when writing stops, and the attach ends with it.
+- **A daemon request no longer waits about 90 ms on TCP acknowledgements**: every frame was written
+  as its 4-byte length and then its body, so on a socket with Nagle's algorithm on each body waited
+  for the peer's delayed ACK, once in each direction; a `daemon_status` round trip took 91 ms on
+  Linux, 0.22 ms of it work. A frame is now one write, and the daemon turns Nagle's algorithm off for
+  its TCP, remote, and HTTP connections so streamed deltas and events go out at once; the same round
+  trip takes 0.15 ms. The bytes on the wire are unchanged.
 - **`/undo` in `koteli-cli chat --resume` says when a delegated task keeps its change**: a new chat's
   `/undo` added "The coding task it delegated keeps its merged change." and a resumed chat's left it
   out; both now print the same line.

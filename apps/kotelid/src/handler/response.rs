@@ -21,6 +21,18 @@ impl ParamsError {
     }
 }
 
+/// A handler's answer: `Err` is a refusal it settled on early, such as
+/// invalid parameters, so `?` can return it. Both sides are sent as is.
+///
+/// The refusal is boxed: a `ResponseEnvelope` is large enough that an
+/// unboxed `Err` would bloat every `Ok` path.
+pub(super) type Reply = Result<ResponseEnvelope, Box<ResponseEnvelope>>;
+
+/// The response a [`Reply`] sends.
+pub(super) fn into_response(reply: Reply) -> ResponseEnvelope {
+    reply.unwrap_or_else(|refusal| *refusal)
+}
+
 pub(super) async fn send_message(
     writer: &SharedWriter,
     message: &impl Serialize,
@@ -31,11 +43,15 @@ pub(super) async fn send_message(
         .inspect_err(|error| error!("failed to send frame: {error}"))
 }
 
-pub(super) async fn send_response(
-    writer: &SharedWriter,
-    response: &ResponseEnvelope,
-) -> Result<(), koteli_protocol::ProtocolError> {
-    send_message(writer, response).await
+/// A use case's answer: its value, or its error's code and message.
+pub(super) fn reply<T: Serialize>(
+    request_id: u64,
+    result: Result<T, DaemonApplicationError>,
+) -> ResponseEnvelope {
+    match result {
+        Ok(value) => serialized_response(request_id, value),
+        Err(error) => service_error_response(request_id, error),
+    }
 }
 
 pub(super) fn serialized_response(request_id: u64, value: impl Serialize) -> ResponseEnvelope {
@@ -61,20 +77,28 @@ pub(super) fn parse_params<T: DeserializeOwned>(
 }
 
 /// Parse the request's params, or produce the invalid-request reply to send.
-///
-/// The reply is boxed: a `ResponseEnvelope` is large enough that an unboxed
-/// `Err` would bloat every `Ok` path.
 pub(super) fn parse_params_or_reply<T: DeserializeOwned>(
     request: &RequestEnvelope,
 ) -> Result<T, Box<ResponseEnvelope>> {
-    parse_params(request).map_err(|error| Box::new(params_error_response(request, error)))
+    parse_params(request).map_err(|error| {
+        Box::new(ResponseEnvelope::coded_err(
+            request.id,
+            ProtocolErrorCode::InvalidRequest,
+            error.message,
+        ))
+    })
 }
 
-pub(super) fn params_error_response(
+/// [`parse_params_or_reply`] for params whose every field is optional:
+/// `null` params, a request without any, mean the defaults.
+pub(super) fn parse_optional_params_or_reply<T: DeserializeOwned + Default>(
     request: &RequestEnvelope,
-    error: ParamsError,
-) -> ResponseEnvelope {
-    ResponseEnvelope::coded_err(request.id, ProtocolErrorCode::InvalidRequest, error.message)
+) -> Result<T, Box<ResponseEnvelope>> {
+    if request.params.is_null() {
+        Ok(T::default())
+    } else {
+        parse_params_or_reply(request)
+    }
 }
 
 pub(super) fn unsupported_version_response(request: &RequestEnvelope) -> Option<ResponseEnvelope> {

@@ -3,7 +3,8 @@
 //! WHY written by hand: the format is a few lines of text, and every number
 //! comes from the snapshots the JSON API already serves.
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
 use koteli_application::daemon::{ChatUsage, DURATION_BUCKETS_MS, DurationHistogram};
@@ -27,6 +28,28 @@ pub fn render(
     chat_turns: &BTreeMap<&str, DurationHistogram>,
 ) -> String {
     let mut out = Metrics::default();
+    status_metrics(&mut out, status);
+    task_states(&mut out, tasks);
+    task_usage(&mut out, tasks);
+    chat_usage(&mut out, chat);
+    agent_states(&mut out, graph);
+    durations(&mut out, tasks);
+    out.family(
+        "koteli_chat_turn_seconds",
+        "histogram",
+        "Chat agent turns since the daemon started, by how they ended; waits for a human or a delegated task included.",
+    );
+    for (outcome, histogram) in chat_turns {
+        out.histogram(
+            "koteli_chat_turn_seconds",
+            Some(("outcome", outcome)),
+            histogram,
+        );
+    }
+    out.0
+}
+
+fn status_metrics(out: &mut Metrics, status: &DaemonStatusResult) {
     out.family(
         "koteli_uptime_seconds",
         "gauge",
@@ -49,40 +72,51 @@ pub fn render(
         &[],
         status.subscriber_count as u64,
     );
+}
 
+/// How many tasks are in each state, every state listed.
+///
+/// WHY counted in one pass: a scrape used to walk every task once per state.
+fn task_states(out: &mut Metrics, tasks: &[TaskSummary]) {
+    let mut counts: HashMap<&str, u64> = HashMap::new();
+    for task in tasks {
+        *counts.entry(task.state.as_str()).or_default() += 1;
+    }
     out.family("koteli_tasks", "gauge", "Tasks the daemon holds, by state.");
     for state in TaskState::ALL {
         let name = format!("{state:?}");
-        let count = tasks.iter().filter(|task| task.state == name).count();
-        out.sample(
-            "koteli_tasks",
-            &[("state", &snake_case(&name))],
-            count as u64,
-        );
+        let count = counts.get(name.as_str()).copied().unwrap_or(0);
+        out.sample("koteli_tasks", &[("state", &snake_case(&name))], count);
     }
+}
 
+/// What the agents of the daemon's tasks spent, in total and by the model
+/// that answered, and what it cost when prices are configured.
+fn task_usage(out: &mut Metrics, tasks: &[TaskSummary]) {
     let mut usage = Totals::default();
     let mut by_model: BTreeMap<&str, Totals> = BTreeMap::new();
     let mut cost = None::<(u64, u64)>;
     for timing in tasks.iter().filter_map(|task| task.timing.as_ref()) {
-        for attempt in &timing.attempts {
-            if let Some(spent) = &attempt.usage {
-                let mut own = Totals::default();
-                own.add(spent);
-                for fallback in &spent.fallback_calls {
-                    let answered = Totals::of_fallback(fallback);
-                    own.take(&answered);
-                    by_model
-                        .entry(fallback.model.as_str())
-                        .or_default()
-                        .merge(&answered);
-                }
+        for spent in timing
+            .attempts
+            .iter()
+            .filter_map(|attempt| attempt.usage.as_ref())
+        {
+            let mut own = Totals::default();
+            own.add(spent);
+            for fallback in &spent.fallback_calls {
+                let answered = Totals::of_fallback(fallback);
+                own.take(&answered);
                 by_model
-                    .entry(spent.model.as_deref().unwrap_or_default())
+                    .entry(fallback.model.as_str())
                     .or_default()
-                    .merge(&own);
-                usage.add(spent);
+                    .merge(&answered);
             }
+            by_model
+                .entry(spent.model.as_deref().unwrap_or_default())
+                .or_default()
+                .merge(&own);
+            usage.add(spent);
         }
         if let Some(spent) = timing.cost {
             let (micro_usd, unpriced) = cost.get_or_insert((0, 0));
@@ -156,7 +190,10 @@ pub fn render(
         );
         out.sample("koteli_task_unpriced_tokens", &[], unpriced);
     }
+}
 
+/// What chat turns spent themselves since the daemon started, by model.
+fn chat_usage(out: &mut Metrics, chat: &BTreeMap<String, ChatUsage>) {
     out.family(
         "koteli_chat_model_calls_total",
         "counter",
@@ -201,7 +238,9 @@ pub fn render(
             );
         }
     }
+}
 
+fn agent_states(out: &mut Metrics, graph: &GraphSnapshotResult) {
     out.family(
         "koteli_agents",
         "gauge",
@@ -215,26 +254,11 @@ pub fn render(
             .count();
         out.sample("koteli_agents", &[("state", label)], count as u64);
     }
-
-    durations(&mut out, tasks);
-    out.family(
-        "koteli_chat_turn_seconds",
-        "histogram",
-        "Chat agent turns since the daemon started, by how they ended; waits for a human or a delegated task included.",
-    );
-    for (outcome, histogram) in chat_turns {
-        out.histogram(
-            "koteli_chat_turn_seconds",
-            Some(("outcome", outcome)),
-            histogram,
-        );
-    }
-    out.0
 }
 
 /// Each listener's waiting-connection bound: how many connections wait to
 /// authenticate now, and how many were closed to make room, labelled by
-/// `listener` (`tcp`, `http`).
+/// `listener` (`tcp`, `http`, `remote`).
 pub fn render_connections(listeners: &[(&str, usize, u64)]) -> String {
     let mut out = Metrics::default();
     out.family(
@@ -460,15 +484,18 @@ impl Metrics {
     }
 
     fn sample(&mut self, name: &str, labels: &[(&str, &str)], value: u64) {
-        let _ = if labels.is_empty() {
-            writeln!(self.0, "{name} {value}")
-        } else {
-            let labels: Vec<String> = labels
-                .iter()
-                .map(|(key, label)| format!("{key}=\"{}\"", escape(label)))
-                .collect();
-            writeln!(self.0, "{name}{{{}}} {value}", labels.join(","))
-        };
+        self.0.push_str(name);
+        if !labels.is_empty() {
+            self.0.push('{');
+            for (at, (key, label)) in labels.iter().enumerate() {
+                if at > 0 {
+                    self.0.push(',');
+                }
+                let _ = write!(self.0, "{key}=\"{}\"", escape(label));
+            }
+            self.0.push('}');
+        }
+        let _ = writeln!(self.0, " {value}");
     }
 
     fn histogram(
@@ -510,11 +537,16 @@ impl Metrics {
 /// A label value as the text format quotes it.
 ///
 /// WHY: check names can come from the project's configuration.
-fn escape(value: &str) -> String {
-    value
-        .replace('\\', r"\\")
-        .replace('"', "\\\"")
-        .replace('\n', r"\n")
+fn escape(value: &str) -> Cow<'_, str> {
+    if !value.contains(['\\', '"', '\n']) {
+        return Cow::Borrowed(value);
+    }
+    Cow::Owned(
+        value
+            .replace('\\', r"\\")
+            .replace('"', "\\\"")
+            .replace('\n', r"\n"),
+    )
 }
 
 /// `RetryExhausted` → `retry_exhausted`.

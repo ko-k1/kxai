@@ -1,176 +1,117 @@
 //! TCP adaptation for application-owned chat use cases.
 
+use std::future::Future;
+
 use koteli_application::daemon::{ChatService, ChatSessionError};
 use koteli_protocol::{
     ChatAgentConfirmParams, ChatAgentInputParams, ChatAgentStartParams, ChatAgentUndoParams,
-    ChatCompletionParams, ChatSessionAttachParams, ChatSessionCancelParams, ChatSessionDeltaFrame,
-    ChatSessionIdParams, ChatSessionResolveParams, ProtocolErrorCode, RequestEnvelope,
-    ResponseEnvelope,
+    ChatCompletionParams, ChatFailure, ChatSessionAttachParams, ChatSessionCancelParams,
+    ChatSessionDeltaFrame, ChatSessionIdParams, ChatSessionResolveParams, ProtocolErrorCode,
+    RequestEnvelope, ResponseEnvelope,
 };
+use serde::Serialize;
 use tokio::sync::mpsc;
 use tracing::warn;
 
 use super::SharedWriter;
-use super::response::{parse_params, parse_params_or_reply, send_message, serialized_response};
+use super::response::{
+    Reply, parse_params, parse_params_or_reply, send_message, serialized_response,
+};
 
 const STREAM_BUFFER_CAPACITY: usize = 64;
 
-pub(super) async fn complete(request: &RequestEnvelope, service: &ChatService) -> ResponseEnvelope {
-    let params: ChatCompletionParams = match parse_chat_params(request) {
-        Ok(params) => params,
-        Err(response) => return *response,
-    };
-    match service.complete(params).await {
-        Ok(result) => serialized_response(request.id, result),
-        Err(failure) => ResponseEnvelope::chat_err(request.id, failure),
-    }
+pub(super) async fn complete(request: &RequestEnvelope, service: &ChatService) -> Reply {
+    let params = parse_chat_params(request)?;
+    Ok(provider_reply(request.id, service.complete(params).await))
 }
 
 pub(super) async fn complete_stream(
     request: &RequestEnvelope,
     service: &ChatService,
     writer: &SharedWriter,
-) -> ResponseEnvelope {
-    let params: ChatCompletionParams = match parse_chat_params(request) {
-        Ok(params) => params,
-        Err(response) => return *response,
-    };
-    let (output, mut deltas) = mpsc::channel(STREAM_BUFFER_CAPACITY);
+) -> Reply {
+    let params = parse_chat_params(request)?;
+    let (output, deltas) = mpsc::channel(STREAM_BUFFER_CAPACITY);
     let completion = service.complete_stream(request.id, params, output);
-    let forward = async {
-        while let Some(delta) = deltas.recv().await {
-            if let Err(error) = send_message(writer, &delta).await {
-                warn!(
-                    request_id = request.id,
-                    %error,
-                    "failed to forward chat stream delta"
-                );
-                break;
-            }
-        }
-    };
-    let (result, ()) = tokio::join!(completion, forward);
-
-    match result {
-        Ok(result) => serialized_response(request.id, result),
-        Err(failure) => ResponseEnvelope::chat_err(request.id, failure),
-    }
+    let result = forward_deltas(completion, deltas, writer, request.id, Ok).await;
+    Ok(provider_reply(request.id, result))
 }
 
-pub(super) async fn start_session(
-    request: &RequestEnvelope,
-    service: &ChatService,
-) -> ResponseEnvelope {
-    let params: ChatCompletionParams = match parse_chat_params(request) {
-        Ok(params) => params,
-        Err(response) => return *response,
-    };
-    match service.start_session(params).await {
-        Ok(result) => serialized_response(request.id, result),
-        Err(error) => session_error_response(request.id, error),
-    }
+pub(super) async fn start_session(request: &RequestEnvelope, service: &ChatService) -> Reply {
+    let params = parse_chat_params(request)?;
+    Ok(session_reply(
+        request.id,
+        service.start_session(params).await,
+    ))
 }
 
 pub(super) async fn start_agent_turn(
     request: &RequestEnvelope,
     service: &ChatService,
     client: &str,
-) -> ResponseEnvelope {
-    let params: ChatAgentStartParams = match parse_params_or_reply(request) {
-        Ok(params) => params,
-        Err(reply) => return *reply,
-    };
-    match service.start_agent_turn_from(params, client).await {
-        Ok(result) => serialized_response(request.id, result),
-        Err(error) => session_error_response(request.id, error),
-    }
+) -> Reply {
+    let params: ChatAgentStartParams = parse_params_or_reply(request)?;
+    Ok(session_reply(
+        request.id,
+        service.start_agent_turn_from(params, client).await,
+    ))
 }
 
 pub(super) async fn confirm_agent_tool(
     request: &RequestEnvelope,
     service: &ChatService,
     client: &str,
-) -> ResponseEnvelope {
-    let params: ChatAgentConfirmParams = match parse_params_or_reply(request) {
-        Ok(params) => params,
-        Err(reply) => return *reply,
-    };
-    serialized_response(
+) -> Reply {
+    let params: ChatAgentConfirmParams = parse_params_or_reply(request)?;
+    Ok(serialized_response(
         request.id,
         service.confirm_agent_tool_from(params, client).await,
-    )
+    ))
 }
 
 /// Deliver one line of input to a running interactive `bash` call.
-pub(super) async fn input_agent_tool(
-    request: &RequestEnvelope,
-    service: &ChatService,
-) -> ResponseEnvelope {
-    let params: ChatAgentInputParams = match parse_params_or_reply(request) {
-        Ok(params) => params,
-        Err(reply) => return *reply,
-    };
-    serialized_response(request.id, service.input_agent_tool(params).await)
+pub(super) async fn input_agent_tool(request: &RequestEnvelope, service: &ChatService) -> Reply {
+    let params: ChatAgentInputParams = parse_params_or_reply(request)?;
+    Ok(serialized_response(
+        request.id,
+        service.input_agent_tool(params).await,
+    ))
 }
 
-pub(super) async fn undo_agent_turn(
-    request: &RequestEnvelope,
-    service: &ChatService,
-) -> ResponseEnvelope {
-    let params: ChatAgentUndoParams = match parse_params_or_reply(request) {
-        Ok(params) => params,
-        Err(reply) => return *reply,
-    };
-    match service.undo_agent_turn(params).await {
+pub(super) async fn undo_agent_turn(request: &RequestEnvelope, service: &ChatService) -> Reply {
+    let params: ChatAgentUndoParams = parse_params_or_reply(request)?;
+    Ok(match service.undo_agent_turn(params).await {
         Ok(result) => serialized_response(request.id, result),
         // Every refusal is a state the client can wait out or resolve: a
         // running turn, a later turn to undo first, or a file edited since.
         Err(error) => {
             ResponseEnvelope::coded_err(request.id, ProtocolErrorCode::Conflict, error.to_string())
         }
-    }
+    })
 }
 
-pub(super) async fn get_session(
-    request: &RequestEnvelope,
-    service: &ChatService,
-) -> ResponseEnvelope {
-    let params: ChatSessionIdParams = match parse_params_or_reply(request) {
-        Ok(params) => params,
-        Err(reply) => return *reply,
-    };
-    match service.get_session(&params.session_id).await {
-        Ok(result) => serialized_response(request.id, result),
-        Err(error) => session_error_response(request.id, error),
-    }
+pub(super) async fn get_session(request: &RequestEnvelope, service: &ChatService) -> Reply {
+    let params: ChatSessionIdParams = parse_params_or_reply(request)?;
+    Ok(session_reply(
+        request.id,
+        service.get_session(&params.session_id).await,
+    ))
 }
 
-pub(super) async fn cancel_session(
-    request: &RequestEnvelope,
-    service: &ChatService,
-) -> ResponseEnvelope {
-    let params: ChatSessionCancelParams = match parse_params_or_reply(request) {
-        Ok(params) => params,
-        Err(reply) => return *reply,
-    };
-    match service.cancel_session(&params.conversation_id).await {
-        Ok(result) => serialized_response(request.id, result),
-        Err(error) => session_error_response(request.id, error),
-    }
+pub(super) async fn cancel_session(request: &RequestEnvelope, service: &ChatService) -> Reply {
+    let params: ChatSessionCancelParams = parse_params_or_reply(request)?;
+    Ok(session_reply(
+        request.id,
+        service.cancel_session(&params.conversation_id).await,
+    ))
 }
 
-pub(super) async fn resolve_session(
-    request: &RequestEnvelope,
-    service: &ChatService,
-) -> ResponseEnvelope {
-    let params: ChatSessionResolveParams = match parse_params_or_reply(request) {
-        Ok(params) => params,
-        Err(reply) => return *reply,
-    };
-    match service.resolve_session(&params.conversation_id).await {
-        Ok(result) => serialized_response(request.id, result),
-        Err(error) => session_error_response(request.id, error),
-    }
+pub(super) async fn resolve_session(request: &RequestEnvelope, service: &ChatService) -> Reply {
+    let params: ChatSessionResolveParams = parse_params_or_reply(request)?;
+    Ok(session_reply(
+        request.id,
+        service.resolve_session(&params.conversation_id).await,
+    ))
 }
 
 /// Stream a run's deltas to `writer`; `run_id_frames` names the run
@@ -180,53 +121,60 @@ pub(super) async fn attach_session(
     service: &ChatService,
     writer: &SharedWriter,
     run_id_frames: bool,
-) -> ResponseEnvelope {
-    let params: ChatSessionAttachParams = match parse_params_or_reply(request) {
-        Ok(params) => params,
-        Err(reply) => return *reply,
-    };
-    let (output, mut deltas) = mpsc::channel(STREAM_BUFFER_CAPACITY);
+) -> Reply {
+    let params: ChatSessionAttachParams = parse_params_or_reply(request)?;
+    let (output, deltas) = mpsc::channel(STREAM_BUFFER_CAPACITY);
     let completion = service.attach_session_accepting(
         &params.session_id,
         params.cursor.unwrap_or(0),
         output,
         &params.events,
     );
-    let forward = async {
+    let request_id = request.id;
+    let result = forward_deltas(completion, deltas, writer, request_id, |delta| {
+        let frame = serde_json::to_value(ChatSessionDeltaFrame { request_id, delta })?;
+        Ok(if run_id_frames {
+            koteli_protocol::session_wire::delta_frame_from_legacy(frame)
+        } else {
+            frame
+        })
+    })
+    .await;
+    Ok(session_reply(request.id, result))
+}
+
+/// Run `completion` while sending each delta it produces to `writer` as
+/// `frame(delta)`, and return its result. Sending stops at the first frame
+/// that cannot be encoded or written.
+///
+/// WHY the receiver is dropped when sending stops: the producer awaits room
+/// in the channel and stops only when a send fails. Kept open, the channel
+/// filled while nothing read it and the producer — a session attach still
+/// counted as an attached client — waited for the turn's whole life, so a
+/// prompt parked later ran on the attached deadline with no one there.
+async fn forward_deltas<R, D, F: Serialize>(
+    completion: impl Future<Output = R>,
+    mut deltas: mpsc::Receiver<D>,
+    writer: &SharedWriter,
+    request_id: u64,
+    frame: impl Fn(D) -> Result<F, serde_json::Error>,
+) -> R {
+    let forward = async move {
         while let Some(delta) = deltas.recv().await {
-            let frame = ChatSessionDeltaFrame {
-                request_id: request.id,
-                delta,
-            };
-            let sent = if run_id_frames {
-                match serde_json::to_value(&frame) {
-                    Ok(frame) => {
-                        let frame = koteli_protocol::session_wire::delta_frame_from_legacy(frame);
-                        send_message(writer, &frame).await
-                    }
-                    Err(error) => {
-                        warn!(request_id = request.id, %error, "could not encode a delta");
-                        break;
-                    }
-                }
-            } else {
-                send_message(writer, &frame).await
+            let sent = match frame(delta) {
+                Ok(frame) => send_message(writer, &frame)
+                    .await
+                    .map_err(|error| error.to_string()),
+                Err(error) => Err(format!("could not encode a delta: {error}")),
             };
             if let Err(error) = sent {
-                warn!(
-                    request_id = request.id,
-                    %error,
-                    "failed to forward chat session delta"
-                );
+                warn!(request_id, %error, "failed to forward a streamed delta");
                 break;
             }
         }
     };
     let (result, ()) = tokio::join!(completion, forward);
-    match result {
-        Ok(result) => serialized_response(request.id, result),
-        Err(error) => session_error_response(request.id, error),
-    }
+    result
 }
 
 fn parse_chat_params(
@@ -235,7 +183,7 @@ fn parse_chat_params(
     parse_params(request).map_err(|error| {
         Box::new(ResponseEnvelope::chat_err(
             request.id,
-            koteli_protocol::ChatFailure {
+            ChatFailure {
                 error: koteli_shared::error::LLMError::InvalidResponse {
                     reason: error.message().to_owned(),
                 },
@@ -245,28 +193,119 @@ fn parse_chat_params(
     })
 }
 
+/// A provider call's answer: its value, or the failure as a chat error.
+fn provider_reply<T: Serialize>(
+    request_id: u64,
+    result: Result<T, ChatFailure>,
+) -> ResponseEnvelope {
+    match result {
+        Ok(result) => serialized_response(request_id, result),
+        Err(failure) => ResponseEnvelope::chat_err(request_id, failure),
+    }
+}
+
+/// A chat session use case's answer: its value, or its error's code.
+pub(super) fn session_reply<T: Serialize>(
+    request_id: u64,
+    result: Result<T, ChatSessionError>,
+) -> ResponseEnvelope {
+    match result {
+        Ok(result) => serialized_response(request_id, result),
+        Err(error) => session_error_response(request_id, error),
+    }
+}
+
 pub(super) fn session_error_response(request_id: u64, error: ChatSessionError) -> ResponseEnvelope {
-    match error {
-        error @ ChatSessionError::NotFound => {
-            ResponseEnvelope::coded_err(request_id, ProtocolErrorCode::NotFound, error.to_string())
+    let code = match error {
+        ChatSessionError::Provider(failure) => {
+            return ResponseEnvelope::chat_err(request_id, failure);
         }
-        error @ ChatSessionError::ReplayGap { .. } => {
-            ResponseEnvelope::coded_err(request_id, ProtocolErrorCode::Conflict, error.to_string())
-        }
-        error @ ChatSessionError::CursorAhead { .. } => ResponseEnvelope::coded_err(
-            request_id,
-            ProtocolErrorCode::InvalidRequest,
-            error.to_string(),
-        ),
-        error @ ChatSessionError::Detached => {
-            ResponseEnvelope::coded_err(request_id, ProtocolErrorCode::Internal, error.to_string())
-        }
-        error @ (ChatSessionError::TurnInProgress | ChatSessionError::TaskNotWorking(_)) => {
-            ResponseEnvelope::coded_err(request_id, ProtocolErrorCode::Conflict, error.to_string())
-        }
-        ChatSessionError::Provider(failure) => ResponseEnvelope::chat_err(request_id, failure),
         ChatSessionError::Conversation(error) => {
-            super::conversation::conversation_error_response(request_id, &error)
+            return super::conversation::conversation_error_response(request_id, &error);
+        }
+        ChatSessionError::NotFound => ProtocolErrorCode::NotFound,
+        ChatSessionError::CursorAhead { .. } => ProtocolErrorCode::InvalidRequest,
+        ChatSessionError::Detached => ProtocolErrorCode::Internal,
+        ChatSessionError::ReplayGap { .. }
+        | ChatSessionError::TurnInProgress
+        | ChatSessionError::TaskNotWorking(_) => ProtocolErrorCode::Conflict,
+    };
+    ResponseEnvelope::coded_err(request_id, code, error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::pin::Pin;
+    use std::sync::Arc;
+    use std::task::{Context, Poll};
+    use std::time::Duration;
+
+    use koteli_protocol::frame;
+    use tokio::sync::Mutex;
+
+    use super::*;
+
+    /// A connection whose every write fails, as one whose client is gone.
+    struct GoneClient;
+
+    impl tokio::io::AsyncWrite for GoneClient {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            _: &[u8],
+        ) -> Poll<std::io::Result<usize>> {
+            Poll::Ready(Err(std::io::ErrorKind::BrokenPipe.into()))
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    /// Sends `count` deltas as a session attach does, stopping at the first
+    /// send that fails; returns the delta it stopped at.
+    async fn producer(output: mpsc::Sender<usize>, count: usize) -> Option<usize> {
+        for delta in 0..count {
+            if output.send(delta).await.is_err() {
+                return Some(delta);
+            }
+        }
+        None
+    }
+
+    #[tokio::test]
+    async fn a_stream_whose_client_is_gone_releases_its_producer() {
+        let writer: SharedWriter = Arc::new(Mutex::new(Box::new(GoneClient)));
+        let (output, deltas) = mpsc::channel(STREAM_BUFFER_CAPACITY);
+        let count = STREAM_BUFFER_CAPACITY * 4;
+
+        let stopped = tokio::time::timeout(
+            Duration::from_secs(5),
+            forward_deltas(producer(output, count), deltas, &writer, 1, Ok),
+        )
+        .await
+        .expect("the producer was left blocked on a full channel nobody reads");
+
+        assert!(stopped.is_some(), "every delta was taken by a gone client");
+    }
+
+    #[tokio::test]
+    async fn a_stream_sends_every_delta_in_order() {
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let writer: SharedWriter = Arc::new(Mutex::new(Box::new(server)));
+        let (output, deltas) = mpsc::channel(STREAM_BUFFER_CAPACITY);
+
+        let stopped = forward_deltas(producer(output, 10), deltas, &writer, 1, Ok).await;
+
+        assert_eq!(stopped, None);
+        let mut client = tokio::io::BufReader::new(client);
+        for expected in 0..10 {
+            let delta = frame::recv_frame(&mut client).await.unwrap().unwrap();
+            assert_eq!(delta, serde_json::json!(expected));
         }
     }
 }

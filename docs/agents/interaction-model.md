@@ -213,7 +213,7 @@ logged once by the daemon
 | `workspace.open` / `workspace.call` / `workspace.commit` / `workspace.rollback` | workspace ops | receipts |
 | `daemon_status` | — | scheduler + event bus stats, and `default_agent` (`auto`, or the profile new sessions start with) |
 | `client_token.issue` | `label` (1 to 64 of `A-Z a-z 0-9 . _ -`), `expires_in_secs?` (default 30 days, at most 365) | the whole `token`, shown once, its `summary`, and `remote?` (the TLS listener's `listen` and `tls_fingerprint`, when `[remote]` started one); `Conflict` when the label is taken; per-start token only ([client tokens](#client-tokens)) |
-| `client_token.list` | — | `tokens`: each one's `id`, `label`, `created_at_unix_ms`, `expires_at_unix_ms`, `last_used_at_unix_ms?`, soonest to expire first; never a secret; per-start token only |
+| `client_token.list` | — | `tokens`: each one's `id`, `label`, `created_at_unix_ms`, `expires_at_unix_ms`, `last_used_at_unix_ms?` (to the minute: a use within a minute of the recorded one is not recorded), soonest to expire first; never a secret; per-start token only |
 | `client_token.revoke` | `label` | the `revoked` summary; its connections close; `NotFound` for an unknown label; per-start token only |
 | `subscribe` | `filter`, optional next `cursor` | `subscription_id`, `start_cursor` |
 | `unsubscribe` | `subscription_id` | — |

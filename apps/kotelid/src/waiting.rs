@@ -216,7 +216,7 @@ impl WaitingSlot {
     /// Leave the set: the connection authenticated and can no longer be
     /// evicted.
     pub fn release(&mut self) {
-        self.set.lock().slots.remove(&self.id);
+        self.release_handle().release();
         self.evicted = None;
     }
 }
@@ -263,7 +263,7 @@ impl axum::serve::Listener for WaitingListener {
 
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
         loop {
-            match self.inner.accept().await {
+            match crate::server::accept_client(&self.inner).await {
                 Ok((stream, peer)) => {
                     let slot = self.waiting.admit();
                     return (WaitingStream::new(stream, slot), peer);
