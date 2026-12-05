@@ -1,6 +1,6 @@
 # kotelid cleanup: one copy of each path, no per-frame stall, predicted bugs fixed
 
-Status: agreed — 2026-12-05
+Status: complete — 2026-12-05 (the gate's workspace cargo steps left to CI; see the log)
 
 ## Goal
 
@@ -78,3 +78,28 @@ library shape, S7 e and f.
 ## Progress log
 
 - 2026-12-05 — plan agreed; worktree `refactor/kotelid-cleanup` from `origin/dev` 81b9d1ca.
+- S1 `015a147f`: probe on the real daemon, a split-write client 91 ms → 44 ms per
+  round trip (its own Nagle stall remains), a one-write client 0.24 ms; `koteli-client`
+  sends through `frame::send_frame`, so it is a one-write client.
+- S2 `cab2b673`, with `0dd8c232` (found while extracting the delta loop: a stream
+  whose client dropped kept its session attachment counted). Dropped from the
+  plan: the "unreachable" `PermissionDenied` refusal arms stay as defensive answers.
+- S3 `5cebc050`; S4 `12e867f7`.
+- S5 `daf509ee`: real binary checked, SIGTERM exit removes the endpoint and token
+  files; a setup error exits 1 without publishing an endpoint.
+- S6 `751299be`: deviation, the golden test was a temporary dump of all four
+  renderers on a rich input, compared byte for byte (223 lines, identical) and
+  removed, not a committed golden string; the per-family tests stay.
+- S7 f `0455c2a5`, a `c42c7e52` (SIGTERM during a waiting stream 2.02 s → 0.01 s on
+  the real daemon), c `cd70b7f2`, b `528944aa` (real `--daemonize` success path
+  checked; the failure path on a real child only by the Unix `sleep` test), d
+  `733f44be` (real failed launch: the tail was empty, now shows
+  `Address already in use`), e `689b3170`.
+- Verification: `kotelid` 98, `koteli-protocol` 101 + 15 + 3, `koteli-client` 49
+  passed; focused clippy `-D warnings` clean; fmt, boundaries, dependency graph,
+  links, docs, agent files, and script tests pass. Not run locally: the gate's
+  workspace check, clippy, and test, because `/home` was full (a focused test
+  build hit ENOSPC); left to CI.
+- Found, not fixed (follow-ups): `clients.json` stamp race between two daemons
+  writing within one stamp; two daemons for one project overwrite each other's
+  endpoint record.
