@@ -216,7 +216,7 @@ impl WaitingSlot {
     /// Leave the set: the connection authenticated and can no longer be
     /// evicted.
     pub fn release(&mut self) {
-        self.set.lock().slots.remove(&self.id);
+        self.release_handle().release();
         self.evicted = None;
     }
 }

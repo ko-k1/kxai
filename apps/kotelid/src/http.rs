@@ -38,9 +38,7 @@ use tokio::sync::watch;
 use tracing::error;
 
 use crate::auth::AuthToken;
-use crate::waiting::{
-    Connections, DEFAULT_WAITING_CONNECTIONS, SlotRelease, WaitingListener, WaitingStream,
-};
+use crate::waiting::{Connections, SlotRelease, WaitingListener, WaitingStream};
 
 /// Name prefix of the cookie a browser holds after opening a dashboard login
 /// link; the daemon's HTTP port completes it.
@@ -130,27 +128,30 @@ struct GraphNodeQuery {
 
 enum SseSource {
     Events(EventStream),
-    Gap(Option<EventGap>),
+    Gap(EventGap),
     Done,
 }
 
-pub async fn serve_http(
+/// [`serve_http_with`] with waiting sets of its own, for tests.
+#[cfg(test)]
+pub(crate) async fn serve_http(
     listener: TcpListener,
     application: Arc<DaemonApplication>,
     token: AuthToken,
     shutdown: watch::Receiver<bool>,
 ) -> std::io::Result<()> {
-    let connections = Connections::new(DEFAULT_WAITING_CONNECTIONS);
+    let connections = Connections::new(crate::waiting::DEFAULT_WAITING_CONNECTIONS);
     serve_http_with(listener, application, token, shutdown, connections).await
 }
 
-/// [`serve_http`], bounding its connections by `connections.http` and
-/// reporting both listeners' sets on `GET /metrics`.
+/// Serve the loopback HTTP API and dashboard until shutdown, bounding its
+/// connections by `connections.http` and reporting every listener's set on
+/// `GET /metrics`.
 pub async fn serve_http_with(
     listener: TcpListener,
     application: Arc<DaemonApplication>,
     token: AuthToken,
-    shutdown: watch::Receiver<bool>,
+    mut shutdown: watch::Receiver<bool>,
     connections: Connections,
 ) -> std::io::Result<()> {
     let cookie = SessionCookie::for_port(listener.local_addr()?.port())?;
@@ -168,7 +169,7 @@ pub async fn serve_http_with(
         listener,
         router(state).into_make_service_with_connect_info::<HttpConnection>(),
     )
-    .with_graceful_shutdown(wait_for_shutdown(shutdown))
+    .with_graceful_shutdown(async move { crate::shutdown::requested(&mut shutdown).await })
     .await
 }
 
@@ -311,8 +312,8 @@ async fn same_origin_only(request: Request, next: Next) -> Response {
     }
 }
 
-// WHY: the API is unauthenticated and a submitted or retried task runs
-// model-written code through validation, so no other site may drive it. A
+// WHY: a retried task runs model-written code through validation, so no
+// other site may drive the API, even one riding the dashboard's cookie. A
 // loopback bind alone does not stop a browser: a page can POST body-less
 // routes cross-site without a preflight, and DNS rebinding makes a hostile
 // name resolve to 127.0.0.1. Requiring a loopback `Host` defeats rebinding;
@@ -569,7 +570,7 @@ async fn event_stream_handler(
         .await
     {
         Ok(events) => SseSource::Events(events),
-        Err(EventServiceError::Gap(gap)) => SseSource::Gap(Some(gap)),
+        Err(EventServiceError::Gap(gap)) => SseSource::Gap(gap),
         Err(EventServiceError::Internal(message)) => {
             return Err(ApiError::application(DaemonApplicationError::Internal(
                 format!("failed to open event stream: {message}"),
@@ -587,54 +588,42 @@ fn event_stream(
     source: SseSource,
     shutdown: watch::Receiver<bool>,
 ) -> impl Stream<Item = Result<SseEvent, Infallible>> {
-    stream::unfold(
-        (source, shutdown),
-        |(mut source, mut shutdown)| async move {
-            loop {
-                match &mut source {
-                    SseSource::Gap(gap) => {
-                        let gap = gap.take()?;
-                        source = SseSource::Done;
-                        return Some((Ok(sse_data("gap", None, &gap)), (source, shutdown)));
-                    }
-                    SseSource::Done => return None,
-                    SseSource::Events(events) => {
-                        let result = tokio::select! {
-                            changed = shutdown.changed() => {
-                                if changed.is_err() || *shutdown.borrow() {
-                                    return None;
-                                }
-                                continue;
-                            }
-                            result = events.recv() => result,
-                        };
-                        match result {
-                            Ok(Some(event)) => {
-                                let frame = EventFrame {
-                                    subscription_id: 0,
-                                    cursor: event.cursor,
-                                    event: event.record,
-                                };
-                                return Some((
-                                    Ok(sse_data("event", Some(event.cursor), &frame)),
-                                    (source, shutdown),
-                                ));
-                            }
-                            Ok(None) => return None,
-                            Err(EventServiceError::Gap(gap)) => {
-                                source = SseSource::Done;
-                                return Some((Ok(sse_data("gap", None, &gap)), (source, shutdown)));
-                            }
-                            Err(EventServiceError::Internal(message)) => {
-                                error!(%message, "HTTP event stream failed");
-                                return None;
-                            }
-                        }
-                    }
-                }
+    stream::unfold((source, shutdown), |(source, mut shutdown)| async move {
+        let mut events = match source {
+            SseSource::Done => return None,
+            // WHY the last event: after a gap the client must reconnect
+            // from a cursor it still has.
+            SseSource::Gap(gap) => {
+                return Some((Ok(sse_data("gap", None, &gap)), (SseSource::Done, shutdown)));
             }
-        },
-    )
+            SseSource::Events(events) => events,
+        };
+        let result = tokio::select! {
+            () = crate::shutdown::requested(&mut shutdown) => return None,
+            result = events.recv() => result,
+        };
+        match result {
+            Ok(Some(event)) => {
+                let frame = EventFrame {
+                    subscription_id: 0,
+                    cursor: event.cursor,
+                    event: event.record,
+                };
+                Some((
+                    Ok(sse_data("event", Some(event.cursor), &frame)),
+                    (SseSource::Events(events), shutdown),
+                ))
+            }
+            Ok(None) => None,
+            Err(EventServiceError::Gap(gap)) => {
+                Some((Ok(sse_data("gap", None, &gap)), (SseSource::Done, shutdown)))
+            }
+            Err(EventServiceError::Internal(message)) => {
+                error!(%message, "HTTP event stream failed");
+                None
+            }
+        }
+    })
 }
 
 fn sse_data(event_name: &'static str, cursor: Option<u64>, value: &impl Serialize) -> SseEvent {
@@ -727,12 +716,6 @@ impl ApiError {
     }
 }
 
-async fn wait_for_shutdown(mut shutdown: watch::Receiver<bool>) {
-    // WHY: single level-based helper shared with TCP/connection tasks;
-    // a dropped sender counts as shutdown so no task outlives the supervisor.
-    crate::shutdown::requested(&mut shutdown).await;
-}
-
 #[cfg(test)]
 mod tests {
     use koteli_protocol::{RequestEnvelope, ResponseEnvelope, RpcMethod, TaskIdParams};
@@ -740,6 +723,7 @@ mod tests {
     use super::*;
     use crate::handler::dispatch_request;
     use crate::test_support;
+    use crate::waiting::DEFAULT_WAITING_CONNECTIONS;
 
     fn test_cookie() -> SessionCookie {
         SessionCookie {
