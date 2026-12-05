@@ -361,6 +361,51 @@ impl Scenario {
     /// `model_profile` (I-083 R1). The endpoint and token come from the
     /// scenario's home, so the test process's own home is never read.
     pub fn start_turn(&self, mut params: koteli_protocol::ChatAgentStartParams) -> String {
+        params.root = self.project().to_string_lossy().into_owned();
+        let conversation = params.conversation_id.clone();
+        self.with_client(|mut client| async move {
+            client.chat_agent_start(params).await.expect("turn started");
+        });
+        conversation
+    }
+
+    /// The stored messages of the daemon's only session, as
+    /// `conversation.get` returns them (each with its `scope`).
+    pub fn only_session_messages(&self) -> Vec<koteli_protocol::ChatMessage> {
+        let list = self.cli(
+            &["--output", "json", "session", "list"],
+            Duration::from_secs(30),
+        );
+        assert_eq!(list.code, Some(0), "session list failed\n{list}");
+        let sessions: Vec<serde_json::Value> = list
+            .stdout
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("a session summary"))
+            .collect();
+        assert_eq!(sessions.len(), 1, "expected one session\n{list}");
+        let session_id = sessions[0]["session_id"]
+            .as_str()
+            .expect("session_id")
+            .to_owned();
+        self.with_client(|mut client| async move {
+            client
+                .session_messages(koteli_protocol::SessionMessagesParams {
+                    session_id,
+                    offset: 0,
+                    limit: None,
+                })
+                .await
+                .expect("conversation.get")
+                .messages
+        })
+    }
+
+    /// Run `call` on a client of this scenario's daemon, authenticated with
+    /// its per-start token.
+    fn with_client<T, F>(&self, call: impl FnOnce(koteli_client::DaemonClient) -> F) -> T
+    where
+        F: std::future::Future<Output = T>,
+    {
         let koteli = self.home().join(".koteli");
         let mut endpoint =
             koteli_client::discovery::read_endpoint_file(&koteli.join("daemon.json"))
@@ -368,19 +413,16 @@ impl Scenario {
         let token = std::fs::read_to_string(koteli.join(format!("auth/{}.token", endpoint.port)))
             .expect("client token");
         endpoint.auth_token = Some(koteli_protocol::ClientToken::new(token.trim()));
-        params.root = self.project().to_string_lossy().into_owned();
-        let conversation = params.conversation_id.clone();
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .expect("runtime")
             .block_on(async {
-                let mut client = koteli_client::DaemonClient::connect_endpoint(endpoint)
+                let client = koteli_client::DaemonClient::connect_endpoint(endpoint)
                     .await
                     .expect("connect to kotelid");
-                client.chat_agent_start(params).await.expect("turn started");
-            });
-        conversation
+                call(client).await
+            })
     }
 
     /// Run `koteli-cli <args>` in the project, killed after `deadline`.

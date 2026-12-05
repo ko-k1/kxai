@@ -9,7 +9,7 @@ reading_order: 8
 
 # Interaction Routing
 
-Status: **Partial — design, proposed; a deterministic router that classes each chat turn and advises or constrains it is built ([what exists today](#what-exists-today), I-056 S5), and in `decide` mode delegates a new task without a model call (I-066); [task injection](#task-injection-design-i-063) built (I-063 S2), interruption from chat (I-074 S2), scopes that keep ephemeral turns out of later context (I-074 S3), and auto mode, the default when no agent is named, and its project checks (`run_checks`, I-085 S3) are built; a change naming nothing in an empty project is delegated over the whole project (I-086 S1)** as of 2026-12-05.
+Status: **Partial — design, proposed; a deterministic router that classes each chat turn and advises or constrains it is built ([what exists today](#what-exists-today), I-056 S5), and in `decide` mode delegates a new task without a model call (I-066); [task injection](#task-injection-design-i-063) built (I-063 S2), interruption from chat (I-074 S2), scopes that keep ephemeral turns out of later context (I-074 S3), and auto mode, the default when no agent is named, and its project checks (`run_checks`, I-085 S3) are built; a change naming nothing in an empty project is delegated over the whole project (I-086 S1), and elsewhere is a new task whose targets the turn's model chooses (I-086 S2)** as of 2026-12-05.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -248,7 +248,7 @@ Amended 2026-12-05 by the user (I-086 D1–D3), replacing decision 1's
   target `.`, delegated as any routed change is (built, I-086 S1).
 - D2: in a project with files, it is `new_task` with no targets, and the
   note tells the turn's model to choose them and delegate; scope `project`
-  (I-086 S2, not built yet).
+  (built, I-086 S2).
 - D3: a project is empty when its root holds nothing but entries whose
   names start with `.`.
 
@@ -320,15 +320,23 @@ that cannot be listed counts as not empty), a change naming nothing is
 an empty project` and scope `project` (I-086 S1): "create some useful cli
 for linux terminal qol" in a new directory is delegated, where it was an
 `answer` the model could build or not. A question, a message with no change
-word, and a change naming new files route as before. Under
+word, and a change naming new files route as before. In a project with
+files, a change naming nothing is `new_task` with no targets (I-086 S2),
+with the reason `asks to <verb> but names no project file or definition:
+choose its targets and delegate it` and scope `project`, where it was an
+ephemeral `answer`: the turn's model chooses the targets and delegates, and
+the router does not (`Route::delegates` holds only for a `new_task` with
+targets). Under
 `[router] mode = "advise"` (the default until I-082 S5, when a real model
 told a change was a new task edited the file itself; `decide` is the
 default since) a `Routing: …` note goes ahead of the
 conversation on the turn's model calls (untrusted data, source `router`,
 after the project instructions, never stored), and once a `new_task` turn
-ends the conversation gets a notice with the same line (an `answer` or
-`control` turn gets none, so turns do not crowd it); under `"decide"` a fresh
-`new_task` turn runs without a chat model call (I-066, as item 3 above
+with targets ends the conversation gets a notice with the same line (one
+with no targets, an `answer`, or a `control` turn gets none, so turns do not
+crowd it and advice meant for the model is not shown as the user's); under
+`"decide"` a fresh `new_task` turn with targets runs without a chat model
+call (I-066, as item 3 above
 designed it): a routed backend answers its first call with one
 `run_coding_task` (the message as the description, the routed files as
 targets, no criteria) and its second with the task's report, so the turn

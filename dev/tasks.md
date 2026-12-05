@@ -28,6 +28,10 @@ None.
 
 ### I-086: a request to build something new is built, not answered
 
+#### T-371: I-086 S2 — a change naming nothing in a project with files is a task whose targets the model chooses
+- **Status**: ✅ done | **Priority**: high | **Area**: application (router, chat), cli (linked tests), docs (interaction routing, conversational agent)
+- **Desc**: D2 of the [I-086 plan](../.agents/plans/2026-12-05-i086-a-request-to-build-is-built.md); the router delegates and the turn-end notice is added only for a `new_task` with targets.
+
 #### T-370: I-086 S1 — a change naming nothing in an empty project is delegated over the project
 - **Status**: ✅ done | **Priority**: high | **Area**: application (router, chat, task targets), cli (linked tests), docs (interaction routing)
 - **Desc**: D1 and D3 of the [I-086 plan](../.agents/plans/2026-12-05-i086-a-request-to-build-is-built.md), and `.` accepted as a task target again (refused since 810f8609).

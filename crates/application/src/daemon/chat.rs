@@ -1278,11 +1278,12 @@ impl ChatService {
         let context = self.turn_context(&params).await;
         // WHY a routed backend: under `decide` a `new_task` turn delegates
         // the message itself, without a chat model call (I-066; the router
-        // design's item 3).
+        // design's item 3). WHY only with targets: a change naming nothing
+        // in a project with files leaves them to the model (I-086 S2).
         let backend: Arc<dyn koteli_core::model::SamplingBackend> = match route.as_ref() {
             Some(route)
                 if router == crate::router::RouterMode::Decide
-                    && route.class == crate::router::RouteClass::NewTask
+                    && route.delegates()
                     && params.retry.is_none() =>
             {
                 let message = params
@@ -1427,16 +1428,16 @@ impl ChatService {
             unattended: self.unattended.settings().unattended_wait,
         };
         // WHY only a task's route: an answer's route says nothing the reply
-        // does not, and a notice per turn would crowd the conversation.
-        let notice = route
-            .filter(|route| route.class == crate::router::RouteClass::NewTask)
-            .map(|route| {
-                (
-                    self.notice_board(),
-                    params.conversation_id.clone(),
-                    route.line(),
-                )
-            });
+        // does not, and a notice per turn would crowd the conversation. A
+        // task with no targets is left out too: its line is advice to the
+        // model ("choose its targets"), and the delegation shows the task.
+        let notice = route.filter(crate::router::Route::delegates).map(|route| {
+            (
+                self.notice_board(),
+                params.conversation_id.clone(),
+                route.line(),
+            )
+        });
         let handle = tokio::spawn(async move {
             let ended = agent::run_turn(prepared, session_for_task, pending, timings).await;
             // WHY after the turn: the notice follows the turn it routed in

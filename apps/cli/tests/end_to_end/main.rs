@@ -983,6 +983,52 @@ fn a_build_request_in_a_project_with_files_reaches_the_model() {
     assert!(tasks.is_empty(), "a task started: {tasks:?}");
 }
 
+/// I-086 S2: in a project with files a change that names no file reaches the
+/// turn's model as a new task whose targets it chooses, where the router
+/// called it an `answer`, and the request is kept for later turns instead of
+/// being marked ephemeral.
+#[test]
+fn a_change_naming_nothing_in_a_project_with_files_reaches_the_model_as_a_task() {
+    let scenario = Scenario::start(append_marker);
+
+    let run = ask(&scenario, "add a --verbose flag that prints each step");
+
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert_eq!(
+        scenario.model.routing_notes(),
+        [
+            "Routing: new_task (asks to add but names no project file or definition: \
+             choose its targets and delegate it; scope project)"
+        ],
+        "{:?}",
+        scenario.model.seen()
+    );
+    let messages = scenario.only_session_messages();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.content.contains("--verbose")),
+        "the request is not stored: {messages:?}"
+    );
+    let ephemeral: Vec<_> = messages
+        .iter()
+        .filter(|message| message.scope.as_deref() == Some("ephemeral"))
+        .collect();
+    assert!(ephemeral.is_empty(), "marked ephemeral: {ephemeral:?}");
+    // WHY none: the line tells the model to choose targets; as a notice to
+    // the user it would read as advice meant for them.
+    let notices: Vec<_> = messages
+        .iter()
+        .filter(|message| message.content.starts_with("Routing:"))
+        .collect();
+    assert!(notices.is_empty(), "a routing notice: {notices:?}");
+}
+
 /// A named agent keeps today's model-led turn: the same request is handed
 /// to the model, which answers it, and no task starts.
 #[test]
