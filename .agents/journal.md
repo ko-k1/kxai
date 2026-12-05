@@ -768,3 +768,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-05 | review | approve change P60, applied by hand | used: - | helped: - | misled: - | changed: P60
 - 2026-12-05 | task | I-084 S1-S3: gateway off mock, new Rust module joins its declaring file, TypeCheck fails an undeclared module; live reruns pass hidden tests on Kilo and LM Studio | used: improve-agents, live-check-delegation, plan-change, rules/architecture, rules/compatibility, rules/docs, rules/git, rules/rust, rules/workers, verify-change | helped: live-check-delegation, plan-change | misled: - | changed: live-check-real-model
 - 2026-12-05 | task | close I-084 on its exit criteria; fix the live-check-real-model draft link | used: improve-agents, rules/docs, rules/git | helped: - | misled: - | changed: -
+- 2026-12-05 | review | approve skill live-check-real-model | used: - | helped: - | misled: - | changed: live-check-real-model
