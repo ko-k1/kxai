@@ -1580,6 +1580,16 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **A delegation of one file or one coupled group is refused (I-087 S3)**: a chat turn's
+  `run_coding_task` of one file, or of files that use each other, ran on one worker that saw only
+  the description, and coupled work split across workers broke builds. Now such a call is refused
+  before any task starts, and the turn's model hears the files and what joins them (``its targets
+  `src/lib.rs`, `src/util.rs` must change together (`src/lib.rs` uses `src/util.rs`)``) and makes
+  the change itself; the tool's description says so. The guard reads the coupling the plan is
+  compiled from, with a build manifest joining the files under it and a file joining the new
+  module it declares, so a delegation it accepts is one the plan splits into two or more groups.
+  Targets the analysis did not join, a lone directory, and a paired peer's delegation are not
+  refused.
 - **Every message reaches the model (I-087 S2)**: the daemon delegated a change naming project
   files to a coding task itself, without a chat model call, in auto mode and under `[router] mode
   = "decide"`, the default, so "now fix that in src/util.rs" after a question reached a worker that

@@ -345,3 +345,50 @@ guide; the security-boundary change (the auto turn writes and runs commands).
   failing at the assertion; it now waits for the count to grow. Full gate
   passed: 12 steps, 3,519 tests, 0 failed, 20 ignored. UNVERIFIED: real
   models (S4), and the TUI and GUI on screen. S3 next.
+- 2026-12-06 — S3 starts (T-375) at the user's "next". The guard runs in
+  `run_coding_task` after its targets are resolved and before any task is
+  built: one file target, or targets the task policy joins into one group,
+  is refused with the files and what joins them (one uses the other: a call
+  or a path reference; a build manifest builds the other; a file declares a
+  new module). It reads the coupling the behavior factory plans from (the
+  code graph's calls and the targets' references), moved into one function
+  both call, so the guard and the plan cannot disagree. Refusing needs
+  evidence: targets not seen joined (non-Rust, new, or a stale index) are
+  separate groups and accepted, and the plan may still join them through
+  the policy gateway. Decided here, each to confirm at the checkpoint: a
+  lone directory target (`src/`, `.`) is accepted, as it is neither one file
+  nor a group the analysis read; a paired peer's delegation is not guarded,
+  as its agent cannot edit this daemon's files. Nothing outside a chat turn
+  submits a task (ADR-0012), so the linked tests that delegated
+  `src/util.rs` alone to check the task pipeline (records, world, memory,
+  status words, a rejected change, the turn's model) delegate it beside an
+  independent new `notes/a.md`, two groups; the new-binary one (I-083 R2,
+  a root `Cargo.toml` with `src/bin/qol.rs`) becomes the guard's refusal by
+  a build manifest, and the new-module one (I-084 R2) keeps its claim, one
+  step for the module and its declaration, beside `notes/a.md`. The unit
+  harness of `run_coding_task`'s pipeline mechanics turns the guard off.
+- 2026-12-06 — S3 built (T-375): `task_policy::delegation_refusal` over
+  the joins `target_groups` makes, kept with their kind (uses, builds,
+  declares); `run_coding_task` refuses before any task when a chat turn's
+  resolved targets are one file or one group, naming the files and the
+  joins that connect them; the factory's coupling moved into
+  `coupling_and_references`, which the plan and the guard both read.
+  Linked checks on the fixture model, each seen failing against a broken
+  part: `TARGETS: src/util.rs` refused as one file, `src/lib.rs
+  src/util.rs` as `src/lib.rs` uses `src/util.rs`, `Cargo.toml
+  src/bin/qol.rs` as `Cargo.toml` builds it, each with no task and
+  `src/util.rs` unchanged (without the guard call); the uses case alone
+  fails without the factory's coupling wired at bootstrap; `src/util.rs
+  notes/a.md` merges in two steps (fails against a guard refusing
+  everything). Found while migrating the linked tests: a split task's
+  coordinator records the world version it started on, and the step that
+  changes a file records the one it read, so the outside-edit and
+  rejected-change checks now read the step. Gate: the GUI-inclusive
+  check and Clippy passed; the full gate then passed without the GUI
+  (12 steps, 3,451 tests, 0 failed, 20 ignored), as the disk filled
+  during the GUI test build; `koteli-gui` depends on no changed crate.
+  Left for S4: the ignored live test that expects a one-file change
+  delegated (`live_a_change_on_the_picked_model_runs_through_the_pipeline`)
+  now meets the root's own edit or the guard; UNVERIFIED on real models.
+  Open for the user at the checkpoint: a lone directory target and a
+  peer's delegation stay unguarded. S4 next.

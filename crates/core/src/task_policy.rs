@@ -529,19 +529,94 @@ fn module_joins(names: &[String], indexed: &BTreeSet<String>) -> Vec<(usize, usi
     joins
 }
 
-/// The pairs of targets that must change together whatever the code graph
-/// says: a build manifest with its package ([`manifest_joins`]) and a Rust
-/// module the index has not read with the files that may declare it
-/// ([`module_joins`]).
-fn structural_joins(names: &[String], indexed: &BTreeSet<String>) -> Vec<(usize, usize)> {
-    let mut joins = manifest_joins(names);
-    joins.extend(module_joins(names, indexed));
+/// Why two targets must change together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinKind {
+    /// The first target uses code the second defines: a call, or a path
+    /// that names it.
+    Uses,
+    /// The first target is a build manifest that builds the second
+    /// ([`manifest_joins`]).
+    Builds,
+    /// The first target may declare the second, a Rust module the index has
+    /// not read ([`module_joins`]).
+    Declares,
+}
+
+/// Two targets that must change together, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetJoin {
+    pub from: String,
+    pub to: String,
+    pub kind: JoinKind,
+}
+
+impl fmt::Display for TargetJoin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (from, to) = (&self.from, &self.to);
+        match self.kind {
+            JoinKind::Uses => write!(f, "`{from}` uses `{to}`"),
+            JoinKind::Builds => write!(f, "`{from}` builds `{to}`"),
+            JoinKind::Declares => write!(f, "`{from}` declares the new module `{to}`"),
+        }
+    }
+}
+
+/// Two names, by index, that must change together, and why.
+type IndexJoin = (usize, usize, JoinKind);
+
+/// Every pair of `names` (`/`-separated, distinct) that must change
+/// together, and why: the coupling's edges, and the build structure the
+/// code graph cannot see (a build manifest above them, a Rust module the
+/// index has not read with the files that may declare it).
+fn joins(names: &[String], coupling: &Coupling) -> Vec<IndexJoin> {
+    let index = |name: &str| names.iter().position(|known| *known == separators(name));
+    let mut joins: Vec<IndexJoin> = coupling
+        .edges
+        .iter()
+        .filter_map(|edge| Some((index(&edge.caller)?, index(&edge.callee)?, JoinKind::Uses)))
+        .collect();
+    joins.extend(
+        manifest_joins(names)
+            .into_iter()
+            .map(|(manifest, member)| (manifest, member, JoinKind::Builds)),
+    );
+    joins.extend(
+        module_joins(names, &coupling.indexed)
+            .into_iter()
+            .map(|(parent, module)| (parent, module, JoinKind::Declares)),
+    );
     joins
 }
 
+/// The groups `joins` make of `count` names, as indexes in index order,
+/// and the joins that merged two groups: the fewest that explain them.
+fn union(count: usize, joins: &[IndexJoin]) -> (Vec<Vec<usize>>, Vec<IndexJoin>) {
+    let mut parent: Vec<usize> = (0..count).collect();
+    let mut merging = Vec::new();
+    for &(from, to, kind) in joins {
+        let (a, b) = (root(&parent, from), root(&parent, to));
+        if a == b {
+            continue;
+        }
+        // INVARIANT: the smaller index is the root, so each group's root
+        // is its first name.
+        parent[a.max(b)] = a.min(b);
+        merging.push((from, to, kind));
+    }
+    let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for position in 0..count {
+        groups
+            .entry(root(&parent, position))
+            .or_default()
+            .push(position);
+    }
+    (groups.into_values().collect(), merging)
+}
+
 /// The task's distinct writable targets, grouped so that targets joined by a
-/// chain of call edges, or by the build structure ([`structural_joins`]: a
-/// build manifest above them, a Rust module and its declaring file), share a
+/// chain of call edges, or by the build structure ([`joins`]: a build
+/// manifest above them, a Rust module and its declaring file), share a
 /// group.
 ///
 /// Groups and their members are in path order, so the same task and
@@ -556,29 +631,75 @@ pub fn target_groups(task: &Task, coupling: &Coupling) -> Vec<Vec<String>> {
             (separators(&target), target)
         })
         .collect();
-    let keys: Vec<&String> = targets.keys().collect();
-    let mut parent: Vec<usize> = (0..keys.len()).collect();
-    let index = |name: &str| keys.iter().position(|key| *key == &separators(name));
-    let names: Vec<String> = keys.iter().map(|key| (*key).clone()).collect();
-    let joined = coupling
-        .edges
+    let names: Vec<String> = targets.keys().cloned().collect();
+    let (groups, _) = union(names.len(), &joins(&names, coupling));
+    groups
+        .into_iter()
+        .map(|group| {
+            group
+                .into_iter()
+                .map(|position| targets[&names[position]].clone())
+                .collect()
+        })
+        .collect()
+}
+
+/// Why a chat turn's delegation is refused: its work is one agent's, and
+/// the turn is that agent (I-087 S3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DelegationRefusal {
+    /// The only target is one file.
+    OneFile(String),
+    /// Every target joins the others into one group: `files` in path order,
+    /// and the joins that connect them, one fewer than the files.
+    OneGroup {
+        files: Vec<String>,
+        joins: Vec<TargetJoin>,
+    },
+}
+
+/// Why a delegation of `targets` (`/`-separated, relative to one root) is
+/// refused, or `None` when it is accepted: two or more groups that
+/// [`target_groups`] would keep apart, or a lone directory.
+///
+/// WHY refused (D3 of the agentic core reset): one file or one coupled
+/// group runs on one worker, which sees only its brief, while the turn that
+/// delegates it can make the change itself with the conversation in hand;
+/// and coupled work split across workers broke builds (`E0004`, `E0063` in
+/// the local runs' project memory). WHY only on evidence: targets the
+/// coupling did not join (non-Rust, new, or unindexed files) are separate
+/// groups here, as in the plan, which may still join them by asking the
+/// policy gateway.
+pub fn delegation_refusal(targets: &[String], coupling: &Coupling) -> Option<DelegationRefusal> {
+    let names: Vec<String> = targets
         .iter()
-        .filter_map(|edge| Some((index(&edge.caller)?, index(&edge.callee)?)))
-        .chain(structural_joins(&names, &coupling.indexed));
-    for (caller, callee) in joined {
-        let (caller, callee) = (root(&parent, caller), root(&parent, callee));
-        // INVARIANT: the smaller index is the root, so each group's root
-        // is its first target in path order.
-        parent[caller.max(callee)] = caller.min(callee);
+        .map(|target| separators(target))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    match names.as_slice() {
+        [] => return None,
+        // WHY a directory is accepted: it grants files the analysis never
+        // read, so nothing shows its work is one group.
+        [only] if only == "." || only.ends_with('/') => return None,
+        [only] => return Some(DelegationRefusal::OneFile(only.clone())),
+        _ => {}
     }
-    let mut groups: BTreeMap<usize, Vec<String>> = BTreeMap::new();
-    for (position, key) in keys.iter().enumerate() {
-        groups
-            .entry(root(&parent, position))
-            .or_default()
-            .push(targets[*key].clone());
+    let (groups, merging) = union(names.len(), &joins(&names, coupling));
+    if groups.len() > 1 {
+        return None;
     }
-    groups.into_values().collect()
+    Some(DelegationRefusal::OneGroup {
+        joins: merging
+            .into_iter()
+            .map(|(from, to, kind)| TargetJoin {
+                from: names[from].clone(),
+                to: names[to].clone(),
+                kind,
+            })
+            .collect(),
+        files: names,
+    })
 }
 
 /// `reasons`, plus the ordered steps when ordering added any.
@@ -1285,5 +1406,139 @@ pub(crate) mod tests {
         );
 
         assert_eq!(groups, vec![vec![r"src\a.rs", "src/b.rs"]]);
+    }
+
+    fn refusal(targets: &[&str], coupling: &Coupling) -> Option<DelegationRefusal> {
+        let targets: Vec<String> = targets.iter().map(|target| (*target).into()).collect();
+        delegation_refusal(&targets, coupling)
+    }
+
+    fn join(from: &str, to: &str, kind: JoinKind) -> TargetJoin {
+        TargetJoin {
+            from: from.into(),
+            to: to.into(),
+            kind,
+        }
+    }
+
+    fn indexed(mut coupling: Coupling, files: &[&str]) -> Coupling {
+        coupling.indexed = files.iter().map(|file| (*file).into()).collect();
+        coupling
+    }
+
+    /// I-087 S3: one file, or targets joined into one group, is one agent's
+    /// work, and each join that connects the group is named.
+    #[test]
+    fn a_delegation_of_one_file_or_one_joined_group_is_refused_with_its_joins() {
+        let files = |names: &[&str]| names.iter().map(|name| (*name).into()).collect();
+        let cases = [
+            (
+                vec!["src/util.rs"],
+                Coupling::unknown(),
+                DelegationRefusal::OneFile("src/util.rs".into()),
+            ),
+            // Separators and duplicates are folded before counting files.
+            (
+                vec![r"src\util.rs", "src/util.rs"],
+                Coupling::unknown(),
+                DelegationRefusal::OneFile("src/util.rs".into()),
+            ),
+            (
+                vec!["src/util.rs", "src/lib.rs"],
+                indexed(
+                    coupled(&[("src/lib.rs", "src/util.rs")]),
+                    &["src/lib.rs", "src/util.rs"],
+                ),
+                DelegationRefusal::OneGroup {
+                    files: files(&["src/lib.rs", "src/util.rs"]),
+                    joins: vec![join("src/lib.rs", "src/util.rs", JoinKind::Uses)],
+                },
+            ),
+            // A chain is named by the joins that connect it, not every edge.
+            (
+                vec!["src/a.rs", "src/b.rs", "src/c.rs"],
+                coupled(&[
+                    ("src/a.rs", "src/b.rs"),
+                    ("src/b.rs", "src/c.rs"),
+                    ("src/a.rs", "src/c.rs"),
+                ]),
+                DelegationRefusal::OneGroup {
+                    files: files(&["src/a.rs", "src/b.rs", "src/c.rs"]),
+                    joins: vec![
+                        join("src/a.rs", "src/b.rs", JoinKind::Uses),
+                        join("src/b.rs", "src/c.rs", JoinKind::Uses),
+                    ],
+                },
+            ),
+            (
+                vec!["Cargo.toml", "src/bin/qol.rs"],
+                Coupling::unknown(),
+                DelegationRefusal::OneGroup {
+                    files: files(&["Cargo.toml", "src/bin/qol.rs"]),
+                    joins: vec![join("Cargo.toml", "src/bin/qol.rs", JoinKind::Builds)],
+                },
+            ),
+            (
+                vec!["src/stats.rs", "src/lib.rs"],
+                indexed(Coupling::unknown(), &["src/lib.rs"]),
+                DelegationRefusal::OneGroup {
+                    files: files(&["src/lib.rs", "src/stats.rs"]),
+                    joins: vec![join("src/lib.rs", "src/stats.rs", JoinKind::Declares)],
+                },
+            ),
+        ];
+        for (targets, coupling, expected) in cases {
+            assert_eq!(refusal(&targets, &coupling), Some(expected), "{targets:?}");
+        }
+    }
+
+    /// I-087 S3: two groups kept apart, or a lone directory, is accepted;
+    /// targets the analysis did not join are not refused as one group.
+    #[test]
+    fn a_delegation_of_independent_groups_or_one_directory_is_accepted() {
+        let cases = [
+            (vec!["src/"], Coupling::unknown()),
+            (vec!["."], Coupling::unknown()),
+            (vec![], Coupling::unknown()),
+            (vec!["src/a.rs", "src/b.rs"], coupled(&[])),
+            (vec!["src/util.rs", "notes/a.md"], Coupling::unknown()),
+            (
+                vec!["src/a.rs", "src/b.rs", "src/c.rs"],
+                coupled(&[("src/a.rs", "src/b.rs")]),
+            ),
+            // A module the index read is declared already: no join.
+            (
+                vec!["src/stats.rs", "src/lib.rs"],
+                indexed(coupled(&[]), &["src/lib.rs", "src/stats.rs"]),
+            ),
+            (
+                vec!["src/lib.rs", "src/stats.rs", "notes/a.md"],
+                indexed(Coupling::unknown(), &["src/lib.rs"]),
+            ),
+            // An edge to a file outside the targets joins nothing.
+            (
+                vec!["src/a.rs", "src/b.rs"],
+                coupled(&[("src/a.rs", "src/x.rs"), ("src/x.rs", "src/b.rs")]),
+            ),
+        ];
+        for (targets, coupling) in cases {
+            assert_eq!(refusal(&targets, &coupling), None, "{targets:?}");
+        }
+    }
+
+    #[test]
+    fn each_join_reads_as_what_ties_the_files() {
+        assert_eq!(
+            join("src/lib.rs", "src/util.rs", JoinKind::Uses).to_string(),
+            "`src/lib.rs` uses `src/util.rs`"
+        );
+        assert_eq!(
+            join("Cargo.toml", "src/main.rs", JoinKind::Builds).to_string(),
+            "`Cargo.toml` builds `src/main.rs`"
+        );
+        assert_eq!(
+            join("src/lib.rs", "src/stats.rs", JoinKind::Declares).to_string(),
+            "`src/lib.rs` declares the new module `src/stats.rs`"
+        );
     }
 }

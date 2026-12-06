@@ -711,7 +711,10 @@ pub async fn bootstrap_daemon_runtime(
             .with_plans(behaviors.plans())
             .with_reviews(behaviors.reviews())
             .with_resumes(behaviors.resumes())
-            .with_tester(config.tester);
+            .with_tester(config.tester)
+            // WHY the factory: the guard reads the coupling each task's plan
+            // is compiled from (I-087 S3).
+            .with_coupling(behaviors.clone());
         // WHY only with a home: the usage log the limit reads lives there.
         match &config.execution_home {
             Some(home) => pipeline.with_spend_limits(

@@ -23,6 +23,7 @@ use koteli_core::chat::ChatEvent;
 use koteli_core::repository::WorkspaceRepository;
 use koteli_core::runtime::{RuntimeError, RuntimeHandle};
 use koteli_core::state_delta::{DeltaKind, DeltaLog, EvidenceRef};
+use koteli_core::task_policy::{self, Coupling, DelegationRefusal, TargetJoin};
 use koteli_core::tool::{Tool, ToolCall, ToolConcurrency, ToolDef, ToolResult};
 use koteli_core::validation::{ValidationResult, ValidationStatus};
 use koteli_protocol::{EventGap, EventGapReason};
@@ -36,7 +37,7 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, MissedTickBehavior};
 use tracing::{debug, info, warn};
 
-use crate::agent::{PlanLog, ResumePlan, Resumes, ReviewSpend};
+use crate::agent::{PlanLog, ResumePlan, Resumes, ReviewSpend, TargetCoupling};
 use crate::chat_tools::coding_task::{self, CodingTaskArgs, tests_as_prose, without_covered};
 use crate::chat_tools::paths::{root_prefix, to_inner, to_outer};
 use crate::daemon::{
@@ -557,6 +558,13 @@ pub struct CodingTaskPipeline {
     /// What a domain may spend, the prices that weigh it, and the log of
     /// finished tasks' spend (I-073 S2).
     spend: Option<SpendGate>,
+    /// Whether a chat turn's delegation of one file or one coupled group is
+    /// refused (I-087 S3).
+    guard: bool,
+    /// Where the guard reads the targets' coupling: the behavior factory's,
+    /// which plans each task. Without it only the build structure joins
+    /// targets.
+    coupling: Option<Arc<dyn TargetCoupling>>,
 }
 
 /// The test file a Tester writes for `task`, when it gets one: its risk is
@@ -702,7 +710,16 @@ impl CodingTaskPipeline {
             provider_cooldowns: PROVIDER_COOLDOWNS.to_vec(),
             tester: false,
             spend: None,
+            guard: true,
+            coupling: None,
         }
+    }
+
+    /// Read the delegation guard's coupling from `coupling`, the one each
+    /// task's plan is compiled from (I-087 S3).
+    pub(crate) fn with_coupling(mut self, coupling: Arc<dyn TargetCoupling>) -> Self {
+        self.coupling = Some(coupling);
+        self
     }
 
     /// Refuse a delegation whose domain spent its `limits` (I-073 S2), as
@@ -794,6 +811,7 @@ impl CodingTaskPipeline {
             progress: turn.progress,
             session: turn.session,
             started: AtomicUsize::new(0),
+            guarded: self.guard,
         }))
     }
 
@@ -823,6 +841,9 @@ impl CodingTaskPipeline {
             progress: ProgressSink::default(),
             session,
             started: AtomicUsize::new(0),
+            // WHY unguarded: the guard tells a turn to make the change
+            // itself, and a peer's agent cannot edit this daemon's files.
+            guarded: false,
         };
         tool.delegate_with(args, &ProgressSink::default()).await
     }
@@ -1257,6 +1278,42 @@ fn in_turn<'a>(prefix: &str, target: &'a str) -> &'a str {
     to_inner(prefix, target).unwrap_or(target)
 }
 
+/// What the turn's model hears when the delegation guard refuses its call:
+/// the files and what joins them, as the turn names them, and what to do
+/// instead (I-087 S3).
+fn undivided_report(refusal: &DelegationRefusal, prefix: &str) -> String {
+    let named = |file: &str| format!("`{}`", in_turn(prefix, file));
+    let what = match refusal {
+        DelegationRefusal::OneFile(file) => {
+            format!("its only target, {}, is one file", named(file))
+        }
+        DelegationRefusal::OneGroup { files, joins } => {
+            let files: Vec<String> = files.iter().map(|file| named(file)).collect();
+            let joins: Vec<String> = joins
+                .iter()
+                .map(|join| {
+                    TargetJoin {
+                        from: in_turn(prefix, &join.from).to_owned(),
+                        to: in_turn(prefix, &join.to).to_owned(),
+                        kind: join.kind,
+                    }
+                    .to_string()
+                })
+                .collect();
+            format!(
+                "its targets {} must change together ({})",
+                files.join(", "),
+                joins.join("; ")
+            )
+        }
+    };
+    format!(
+        "the coding task was refused: {what}, so one agent would make the whole change from \
+         your description alone. Make it yourself in this turn with the file tools; delegate \
+         only a change whose files form two or more groups that do not use each other."
+    )
+}
+
 /// Repository-relative `targets` as the turn names them, `, `-joined.
 fn all_in_turn(prefix: &str, targets: &[String]) -> String {
     targets
@@ -1287,6 +1344,9 @@ struct RunCodingTask {
     session: String,
     /// Delegations this turn has started.
     started: AtomicUsize,
+    /// Whether a delegation of one file or one coupled group is refused
+    /// (I-087 S3).
+    guarded: bool,
 }
 
 #[async_trait]
@@ -1331,6 +1391,7 @@ impl RunCodingTask {
             )
             .await;
         let targets = without_covered(targets);
+        self.refuse_undivided(&targets).await?;
         if self.all_new(&targets).await {
             args.acceptance_criteria =
                 tests_as_prose(std::mem::take(&mut args.acceptance_criteria));
@@ -1572,6 +1633,33 @@ impl RunCodingTask {
             });
         }
         targets
+    }
+
+    /// Refuse `targets` (as the turn names them, with the entry file a
+    /// manifest gets) that are one file or one coupled group (I-087 S3).
+    ///
+    /// WHY: such a change runs on one worker that sees only the
+    /// description, while this turn, which writes (delegating takes the
+    /// `write` grant), can make it with the conversation in hand. WHY the
+    /// plan's coupling: what the guard accepts as separate groups is what
+    /// the plan splits.
+    async fn refuse_undivided(&self, targets: &[String]) -> Result<(), String> {
+        if !self.guarded {
+            return Ok(());
+        }
+        let outer: Vec<String> = targets
+            .iter()
+            .map(|target| to_outer(&self.prefix, target))
+            .collect();
+        let coupling = match &self.pipeline.coupling {
+            Some(source) if outer.len() > 1 => source.coupling(&outer).await,
+            _ => Coupling::unknown(),
+        };
+        let Some(refusal) = task_policy::delegation_refusal(&outer, &coupling) else {
+            return Ok(());
+        };
+        info!(targets = ?outer, ?refusal, "a delegation was refused: its change is one agent's");
+        Err(undivided_report(&refusal, &self.prefix))
     }
 
     /// Refuse targets covering a path this turn has already staged.

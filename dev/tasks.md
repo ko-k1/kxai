@@ -28,6 +28,10 @@ None.
 
 ### I-087: the root does the work
 
+#### T-375: I-087 S3 — a delegation of one file or one coupled group is refused
+- **Status**: ✅ done | **Priority**: high | **Area**: core (task policy), application (behavior factory, `run_coding_task`, daemon bootstrap), cli (linked tests), docs (adaptive orchestration, conversational agent, interaction routing)
+- **Desc**: D3 of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#i-087-the-root-does-the-work): a chat turn's `run_coding_task` whose targets are one file, or one group the task policy joins (calls and references between them, a build manifest with its package, a new module with its declaring file), is refused before any task starts, naming the files and what joins them; two or more independent groups are accepted. The guard reads the same coupling the behavior factory plans from.
+
 #### T-374: I-087 S2 — every message reaches the model
 - **Status**: ✅ done | **Priority**: high | **Area**: application (router, daemon config, chat turn), cli (`config validate`, linked tests), docs (routing, conversational agent, configuration, interaction model, migration guide)
 - **Desc**: D2 of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#i-087-the-root-does-the-work): `[router] mode` defaults to `advise`, an auto turn follows it, and no message is delegated without a model call; `decide` is read as `advise` with a warning, and the routed backend (`daemon/chat/routed.rs`) is deleted, as the user chose on 2026-12-06.
