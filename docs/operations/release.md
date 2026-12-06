@@ -20,18 +20,24 @@ the milestones that lead to the pre-release and the official release.
 
 Milestones are counted in commits on `dev`, the default branch
 (`git rev-list --count origin/dev`), not in dates. The user set them on
-2026-11-19, when the default branch (then named `master`) had 1,491 commits.
+2026-11-19, when the default branch (then named `master`) had 1,491 commits,
+and postponed the pre-release (alpha) line on 2026-12-06, at 2,459 commits:
+the features built so far had not made koteli work as well as the harnesses
+it is measured against, so the [agentic core
+reset](../../.agents/plans/2026-12-06-agentic-core-reset.md) comes first.
 
 | Phase | Commits | What it is for |
 |-------|---------|----------------|
-| Implementation | now to about 2,300 | Bring every row in [release scope](../../dev/gaps.md#release-scope) to Done, chosen by the [development flow](../quality/agent-development-flow.md). |
-| Consistency and polish | about 2,300 to 2,500 | Make the systems agree with each other: names, options, and messages across `koteli-cli`, the TUI, and the GUI; docs that state shipped behavior. It runs as Initiatives the user approves, since consistency is not a gap class. |
-| Pre-release | about 2,500 | Cut a pre-release version (such as `0.2.0-rc.1`; the number is chosen when it is cut) by the [steps below](#steps-to-cut-a-release). |
-| Feedback and operational testing | about 2,500 to 3,000 | Fix what user feedback and real-world runs find. No new systems: a row deferred past the official release stays deferred. |
-| Official release | about 3,000 | Cut the first version that is not a pre-release. |
+| Reset | now to about 3,000 | Make koteli work the way opencode, Claude Code, Codex, and pi do, and better where the system adds something measurable: the reset's Initiatives, each approved by the user, then the consistency and polish Initiatives (names, options, and messages that agree across `koteli-cli`, the TUI, and the GUI; docs that state shipped behavior). |
+| Comparison | about 3,000 | The user compares koteli with opencode, Claude Code, pi, and Codex. If it is not comparable, the pre-release is postponed again and the reset goes on. |
+| Pre-release | after the comparison | Cut a pre-release version (such as `0.2.0-rc.1`; the number is chosen when it is cut) by the [steps below](#steps-to-cut-a-release). |
+| Feedback and operational testing | after the pre-release | Fix what user feedback and real-world runs find. No new systems: a row deferred past the official release stays deferred. |
+| Official release | after feedback and testing | Cut the first version that is not a pre-release. |
 
 The pre-release is ready when:
 
+- the user has judged koteli comparable to opencode, Claude Code, pi, and
+  Codex, at about 3,000 commits or later;
 - every `dev/gaps.md` row in release scope is Done, and every other row is
   deferred there with the user's approval;
 - the consistency and polish Initiatives are closed;
