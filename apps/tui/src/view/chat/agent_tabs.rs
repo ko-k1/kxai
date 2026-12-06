@@ -16,7 +16,7 @@ use crate::markdown::str_display_width;
 use crate::model::chat::ChatModel;
 use crate::model::graph::{GraphNode, GraphNodeState, is_working};
 use crate::theme::*;
-use crate::view::tasks::{middle_fit, pane_lines, state_color};
+use crate::view::tasks::{middle_fit, state_color};
 
 use super::shimmer::{WaveColors, thinking_colors, wave_spans};
 
@@ -25,10 +25,6 @@ const TAB_TITLE_WIDTH: usize = 16;
 
 /// The chat's own tab.
 const MAIN_TAB: &str = "main";
-
-/// What the agent view says under a tool call that waits for a decision:
-/// the chat's keys do not answer it, the graph's pane does.
-const APPROVAL_HINT: &str = "  Approve or deny it in the graph (Ctrl+G)";
 
 /// One tab: the chat's own, `main` (`node` is `None`), or an agent's.
 struct Tab<'a> {
@@ -290,11 +286,12 @@ pub(super) fn render_agent_tabs(
     }
 }
 
-/// Draws `node` in the transcript's place: its title, state, and metrics,
-/// then everything it did, kept at its newest entry unless scrolled back.
-pub(super) fn render_agent_view(f: &mut Frame, area: Rect, chat: &mut ChatModel, node: &GraphNode) {
+/// Draws `node`'s head (its title, state, and metrics) at the top of `area`
+/// and the steering hint at its foot, and returns the rows between them,
+/// where its transcript goes.
+pub(super) fn render_agent_frame(f: &mut Frame, area: Rect, node: &GraphNode) -> Rect {
     if area.is_empty() {
-        return;
+        return area;
     }
     let width = area.width as usize;
     let metrics = node.metrics.detail();
@@ -305,7 +302,9 @@ pub(super) fn render_agent_view(f: &mut Frame, area: Rect, chat: &mut ChatModel,
     let sections = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(2 + u16::from(metrics.is_some())),
+            // WHY the blank row: the transcript's first row starts apart
+            // from the head, as the chat's starts apart from the pane's top.
+            Constraint::Length(3 + u16::from(metrics.is_some())),
             Constraint::Min(1),
             Constraint::Length(u16::from(hint.is_some())),
         ])
@@ -347,19 +346,6 @@ pub(super) fn render_agent_view(f: &mut Frame, area: Rect, chat: &mut ChatModel,
     }));
     f.render_widget(Paragraph::new(head), sections[0]);
 
-    let lines = pane_lines(node, width, APPROVAL_HINT);
-    let bottom = lines.len().saturating_sub(sections[1].height as usize);
-    // WHY here: only a frame knows how far back there is to scroll, so the
-    // wheel cannot push the view past the timeline's first row.
-    let scroll_back = chat.viewed_agent.as_mut().map_or(0, |view| {
-        view.scroll_back = view.scroll_back.min(bottom);
-        view.scroll_back
-    });
-    let top = bottom - scroll_back;
-    f.render_widget(
-        Paragraph::new(lines).scroll((top.min(u16::MAX as usize) as u16, 0)),
-        sections[1],
-    );
     if let Some(hint) = hint {
         f.render_widget(
             Paragraph::new(Span::styled(
@@ -369,6 +355,7 @@ pub(super) fn render_agent_view(f: &mut Frame, area: Rect, chat: &mut ChatModel,
             sections[2],
         );
     }
+    sections[1]
 }
 
 #[cfg(test)]

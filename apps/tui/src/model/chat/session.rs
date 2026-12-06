@@ -11,7 +11,7 @@ use super::{
     message_tail_matches,
 };
 
-fn restored_tool_result(content: &str) -> (bool, &str) {
+pub(super) fn restored_tool_result(content: &str) -> (bool, &str) {
     content
         .strip_prefix("error: ")
         .map_or((true, content), |error| (false, error))

@@ -302,12 +302,13 @@ fn a_chosen_agent_takes_the_transcripts_place() {
     let buffer = fixture.draw(80, 24, 0.0);
     let text = screen(&buffer);
 
-    assert!(text.contains("fix the parser"), "{text}");
-    assert!(text.contains("reading the parser"), "{text}");
+    assert!(text.contains("> task: fix the parser"), "{text}");
+    assert!(text.contains("▶ Thought"), "{text}");
     assert!(!text.contains("the chat's own reply"), "{text}");
-    assert!(fixture.render.agent_view_area.is_some());
-    // The transcript's clicks stop where the agent covers it.
-    assert_eq!(fixture.render.transcript.area, Rect::default());
+    // The transcript's clicks land on the agent's rows.
+    let view = fixture.render.agent_view_area.expect("the agent is drawn");
+    let transcript = fixture.render.transcript.area;
+    assert!(!transcript.is_empty() && transcript.intersection(view) == transcript);
     assert!(underlined_in_accent(
         &buffer,
         fixture.tab(Some(fixture.working)),
@@ -330,7 +331,7 @@ fn a_chosen_agent_takes_the_transcripts_place() {
     let buffer = fixture.draw(80, 24, 0.0);
     let text = screen(&buffer);
     assert!(text.contains("the chat's own reply"), "{text}");
-    assert!(!text.contains("reading the parser"), "{text}");
+    assert!(!text.contains("> task: fix the parser"), "{text}");
     assert_eq!(fixture.render.agent_view_area, None);
     assert!(
         underlined_in_accent(&buffer, fixture.tab(None), "main".len() as u16),
@@ -411,26 +412,140 @@ fn an_agent_no_longer_in_the_session_shows_the_chat() {
     assert!(underlined_in_accent(&buffer, fixture.tab(None), 4));
 }
 
+/// Gives the working agent a tool call and a markdown reply.
+fn with_work(fixture: &mut Fixture) {
+    let graph = &mut fixture.graph;
+    graph.add_tool_call(
+        fixture.working,
+        "read_file",
+        r#"{"path":"src/parser.rs"}"#,
+        "fn parse() {}",
+    );
+    graph.add_message(
+        fixture.working,
+        AgentMessageRole::Assistant,
+        "The parser is **fixed**:\n\n```rust\nfn parse() -> Ast {}\n```",
+    );
+}
+
 #[test]
-fn an_agents_view_scrolls_back_no_further_than_its_first_row() {
+fn a_shown_agent_reads_as_the_chat_does() {
     let mut fixture = Fixture::new();
-    for step in 0..40 {
+    with_work(&mut fixture);
+    fixture.chat.view_agent(Some(&fixture.working.to_string()));
+    for (width, height) in [(80, 24), (140, 40)] {
+        let buffer = fixture.draw(width, height, 0.0);
+        let text = screen(&buffer);
+        // Its task as a prompt, its reasoning folded, its tool call as a
+        // tool row, and its reply in markdown with a copyable code block.
+        for row in [
+            "> task: fix the parser",
+            "▶ Thought",
+            "Read src/parser.rs",
+            "The parser is fixed:",
+            "fn parse() -> Ast {}",
+            "copy",
+        ] {
+            assert!(text.contains(row), "{width}x{height}: no {row:?}\n{text}");
+        }
+        assert!(!text.contains("**"), "{text}");
+        let fixed = cell_of(&buffer, "fixed:");
+        assert!(buffer[fixed].modifier.contains(Modifier::BOLD));
+        assert!(!text.contains("the chat's own reply"), "{text}");
+
+        // Its folds and rows answer the mouse where they are drawn.
+        let view = fixture.render.agent_view_area.expect("the agent is drawn");
+        let toggles = &fixture.render.detail_toggle_areas;
+        assert!(!toggles.is_empty());
+        assert!(
+            toggles
+                .iter()
+                .all(|hit| view.contains(hit.area.as_position()))
+        );
+        assert_eq!(
+            fixture.render.transcript.area.intersection(view),
+            fixture.render.transcript.area
+        );
+    }
+}
+
+#[test]
+fn a_shown_agent_opens_on_its_newest_row() {
+    let mut fixture = Fixture::new();
+    for part in 0..6 {
+        let text = (0..12)
+            .map(|line| format!("part {part} line {line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
         fixture
             .graph
-            .add_thinking_step(fixture.working, &format!("step number {step}"));
+            .add_message(fixture.working, AgentMessageRole::Task, &text);
     }
     fixture.chat.view_agent(Some(&fixture.working.to_string()));
+    let text = screen(&fixture.draw(80, 24, 0.0));
+    let transcript = &fixture.chat.viewed_agent.as_ref().unwrap().transcript;
+    assert_eq!(transcript.scroll, transcript.max_scroll, "{text}");
+    assert!(text.contains("part 5 line 11"), "{text}");
+}
 
-    let newest = screen(&fixture.draw(80, 24, 0.0));
-    assert!(newest.contains("step number 39"), "{newest}");
-    assert!(!newest.contains("step number 0 "), "{newest}");
+#[test]
+fn switching_transcripts_keeps_each_layout_and_drops_the_others_marks() {
+    let mut fixture = Fixture::new();
+    with_work(&mut fixture);
+    fixture.draw(80, 24, 0.0);
+    assert_eq!(fixture.render.entry_caches_of, None);
+    assert_eq!(fixture.render.entry_caches.len(), 1, "the chat's one reply");
+    // A mark only the laid-out rows carry, which a fresh layout would lack.
+    fixture.render.entry_caches[0]
+        .lines
+        .push(Line::from("laid out before"));
 
-    fixture.chat.viewed_agent.as_mut().unwrap().scroll_back = 100_000;
-    let oldest = screen(&fixture.draw(80, 24, 0.0));
-    assert!(oldest.contains("Task prompt"), "{oldest}");
-    assert!(!oldest.contains("step number 39"), "{oldest}");
-    let clamped = fixture.chat.viewed_agent.as_ref().unwrap().scroll_back;
-    assert!(clamped < 100_000 && clamped > 0, "{clamped}");
+    // A cursor on the chat's rows names nothing in the agent's.
+    fixture.render.transcript_mode = Some(crate::app::TranscriptMode::default());
+    let working = fixture.working.to_string();
+    fixture.chat.view_agent(Some(&working));
+    fixture.draw(80, 24, 0.0);
+    assert_eq!(
+        fixture.render.entry_caches_of.as_deref(),
+        Some(working.as_str())
+    );
+    let agent_rows = fixture
+        .chat
+        .viewed_agent
+        .as_ref()
+        .unwrap()
+        .transcript
+        .entries
+        .len();
+    assert_eq!(fixture.render.entry_caches.len(), agent_rows);
+    assert_eq!(fixture.render.stashed_entry_caches.1.len(), 1);
+    assert_eq!(fixture.render.transcript_mode, None);
+
+    // Back on the chat, its laid-out rows come back from the stash.
+    fixture.chat.view_agent(None);
+    fixture.draw(80, 24, 0.0);
+    assert_eq!(fixture.render.entry_caches_of, None);
+    assert_eq!(fixture.render.entry_caches.len(), 1);
+    assert!(
+        fixture.render.entry_caches[0]
+            .lines
+            .iter()
+            .any(|line| line.to_string() == "laid out before"),
+        "the chat's rows were not laid out again"
+    );
+    assert_eq!(fixture.render.stashed_entry_caches.1.len(), agent_rows);
+    assert!(screen(&fixture.draw(80, 24, 0.0)).contains("the chat's own reply"));
+}
+
+/// Where `needle` starts on the screen.
+fn cell_of(buffer: &Buffer, needle: &str) -> Position {
+    (0..buffer.area.height)
+        .find_map(|y| {
+            let line = row(buffer, y);
+            line.find(needle)
+                .map(|at| Position::new(line[..at].chars().count() as u16, y))
+        })
+        .unwrap_or_else(|| panic!("no {needle:?} on the screen"))
 }
 
 #[test]

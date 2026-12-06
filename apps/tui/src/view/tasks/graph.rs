@@ -576,11 +576,7 @@ const APPROVAL_KEYS: &str = "  Alt+a approve · Alt+d deny (the draft is the rea
 /// line, and switching between working and waiting under control is left to
 /// the footer, as the web pane does. `approval_hint` goes under a tool call
 /// that waits for a decision: how the view showing it answers one.
-pub(crate) fn pane_lines(
-    node: &GraphNode,
-    width: usize,
-    approval_hint: &str,
-) -> Vec<Line<'static>> {
+fn pane_lines(node: &GraphNode, width: usize, approval_hint: &str) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     let label = |text: &str, color: Color| {
         Line::from(Span::styled(

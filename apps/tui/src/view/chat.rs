@@ -522,20 +522,28 @@ fn draw_chat_pane(
     } else {
         (transcript_outer_area, None)
     };
-    let notice_area = match agent_tabs::viewed_agent(chat, agents) {
-        Some(node) => {
-            // WHY: the transcript's hit areas would answer clicks on rows
-            // the agent now covers.
-            pane_render.scrollbar_area = Rect::default();
-            pane_render.scrollbar_thumb = ScrollbarThumb::default();
-            pane_render.sticky_user_msg_area = None;
-            pane_render.sticky_user_msg_scroll_target = None;
-            pane_render.transcript.area = Rect::default();
-            pane_render.agent_view_area = Some(transcript_track_area);
-            agent_tabs::render_agent_view(f, transcript_track_area, chat, node);
-            transcript_track_area
+    let shown = agent_tabs::viewed_agent(chat, agents);
+    pane_render.show_transcript_of(shown.map(|node| node.id.as_str()));
+    let notice_area = match (shown, chat.viewed_agent.as_mut()) {
+        // The agent shows as the chat does, in a transcript of its own
+        // between its head and the steering hint.
+        (Some(node), Some(view)) => {
+            let track = agent_tabs::render_agent_frame(f, transcript_track_area, node);
+            view.sync(node);
+            pane_render.agent_view_area = Some(track);
+            draw_transcript(
+                f,
+                &mut view.transcript,
+                pane_render,
+                TranscriptArea {
+                    track,
+                    thinking_wave_phase,
+                    avail,
+                    width,
+                },
+            )
         }
-        None => draw_transcript(
+        _ => draw_transcript(
             f,
             chat,
             pane_render,
