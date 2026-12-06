@@ -18,7 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-088: real models by default
+
+#### T-380: I-088 S3 — live from a fresh scratch home: no model set up, a login and a pick, the greenfield prompt, a re-attach
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: live evidence (no code change expected), dev and plan records
+- **Desc**: S3 of [I-088](../.agents/plans/2026-12-06-agentic-core-reset.md#i-088-real-models-by-default), on LM Studio `qwen4-35b-a3b` and Kilo nemotron, PASS / PARTIAL / FAIL per run: `ask` with nothing set up exits 3 with the setup line and calls no model; `koteli-cli login`, a pick, then the user's greenfield prompt built and run by hand; a client detached mid-turn re-attaches and follows the turn to its end.
 
 ## Backlog
 

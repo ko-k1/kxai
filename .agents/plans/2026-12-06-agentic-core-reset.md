@@ -713,3 +713,38 @@ migration guide; the reversal of I-082 S2.
   started with `--llm-provider`, an auto turn runs on a remembered pick
   while the status names the flag's model. Next: S3, live on LM Studio and
   Kilo.
+- 2026-12-07 — S3 starts (T-380) at the user's "approve P73, so next",
+  after S2 merged. Kilo: the user's pick `nvidia/nemotron-3.5-super-vl:free`,
+  still listed and free. LM Studio is not reachable from this host (no
+  server on `localhost:1234`, the login's URL, and no `~/.lmstudio`), so
+  its runs wait for the user to start it. Plan per provider, one scratch
+  home: `ask "What does add do?"` with nothing set up; `koteli-cli login`;
+  `ask` again (logged in, nothing picked); a pick with `ask --model`; then,
+  in an empty directory on a new daemon, the user's greenfield prompt
+  ("create some useful cli for linux terminal qol") through `ask --yes`
+  with no `--model`, so it runs on the kept pick; `ask` is SIGKILLed after
+  its first tool row and `chat --resume` in a pty follows the turn to its
+  end, which is the re-attach check; what it built is then built and run
+  by hand under a throwaway `HOME`.
+- 2026-12-07 — S3 on Kilo done, judged by the result; LM Studio waits for
+  the user. Debug `kotelid` and `koteli-cli` at `b9513e62` (code as
+  `origin/dev` `0945f316`), one scratch home, Kilo
+  `nvidia/nemotron-3.5-super-vl:free`.
+
+  | Step | Kilo |
+  |---|---|
+  | `ask "What does add do?"`, nothing set up | PASS: exit 3, `error: No model is set up: log in to a provider with …`, no model called |
+  | `koteli-cli login kilo` (key piped), then `ask` | PASS: exit 3, `No model is picked: logged in to kilo; pick one with /models or … kilo/<model>` |
+  | The pick: `ask --model kilo/nvidia/nemotron-3.5-super-vl:free` | PASS, 5 s: answered from `lib.rs`; `status` then read `kilo`, `configured`, the model |
+  | A later `ask` with no `--model` | PASS, 5 s: answered on the kept pick |
+  | Greenfield ("create some useful cli for linux terminal qol", empty directory, a new daemon, no `--model`) | PASS with flaws, 619 s, no task: `tqol`, 8 subcommands (`jump`, `note`, `sysinfo`, `cheat`, `dupfind`, `repeat`, `timer`, `list`); builds, 3 tests pass, clippy `-D warnings` clean; each did what its help says under a throwaway `HOME`, and a missing id, name, or directory exits 1; flaws: `remove` prints `removed removed …`, empty files are grouped as duplicates |
+  | Re-attach (the same prompt in a new directory; `ask` SIGKILLed after its first tool row, `chat --resume` in a pty) | PASS: killed at 2 s while `running`; the resumed client said `a turn is running in this session; following it`, replayed it from `[client-3] > create …`, and followed it to `● done · 8 files changed` at 397 s with no prompt to answer; it built `tq` (`todo`, `note`, `timer`, `pass`): builds, clippy clean, each subcommand works by hand; flaws: 0 tests while the answer says "tests passed", empty help lines for sub-subcommands, `pass --length 0` prints an empty password with exit 0 |
+
+  The first run's launcher looked for tool rows on stdout, where `ask`
+  writes only the answer (its rows and ids go to stderr), so it ran to the
+  end unkilled; the re-attach was rerun with the rows read from stderr.
+  Cleanup: only the user's `kotelid` runs, `~/.koteli/daemon.json` and
+  `runtime/model.json` kept their times, and no scratch `credentials.json`
+  is left. LM Studio: no server answers at `localhost:1234` and no
+  `~/.lmstudio` exists on this host, so its runs need the user to start it
+  with `qwen4-35b-a3b`.
