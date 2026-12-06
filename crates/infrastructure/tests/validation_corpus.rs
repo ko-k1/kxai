@@ -532,7 +532,10 @@ async fn a_test_failing_without_the_change_does_not_fail_it() {
 ///
 /// WHY: the checks read cargo's `to rerun pass` lines, and colored ones
 /// matched nothing, so a run with the change was never compared with one
-/// without it; `CARGO_TERM_COLOR=always`, as CI sets it, did the same.
+/// without it; `CARGO_TERM_COLOR=always`, as CI sets it, did the same. The
+/// project's configuration turns color on here because a test cannot set
+/// the daemon's environment; the gate runs every test with CI's
+/// `CARGO_TERM_COLOR=always`, which covers the inherited variable.
 #[tokio::test]
 async fn colored_cargo_output_still_tells_old_failures_from_new_ones() {
     for warm in [false, true] {
