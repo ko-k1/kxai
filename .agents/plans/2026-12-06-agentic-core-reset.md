@@ -193,8 +193,8 @@ Rules for every Initiative in the program:
 
 Only D1–D3 are needed before I-087 starts; each other decision is asked when
 its Initiative is proposed. D1–D3 were decided by the user on 2026-12-06
-("D1-D3 as recommended, approve I-087 and start S1"); D4–D11 are open, D9–D11
-before I-087 S5 starts.
+("D1-D3 as recommended, approve I-087 and start S1"); D9–D11 were decided by the user on 2026-12-07 ("D9–D11 as
+recommended, next"); D4–D8 are open.
 
 | # | Decision | Recommended |
 |---|---|---|
@@ -471,3 +471,16 @@ guide; the security-boundary change (the auto turn writes and runs commands).
   `crates/core/src/tool_loop.rs` and `chat.rs`, the fixture model and a
   linked test, the conversational-agent and interaction-model docs,
   CHANGELOG. D9–D11 to be confirmed before S5 starts.
+- 2026-12-07 — S5 starts (T-377) at the user's "D9–D11 as recommended,
+  next". Plan: `ToolLoopConfig::with_max_identical_calls(n)`, off by
+  default so a worker's loop is unchanged: after `n` calls in a row of one
+  tool with equal JSON arguments, the next is not run (no confirmation is
+  asked) and its result names the repetition; refused calls count as
+  failed rounds, so `MAX_FAILED_TOOL_ROUNDS` stops a model that persists.
+  The chat turn sets `n = 2`. A turn that reaches the turn limit commits
+  its staged writes and ends with an answer naming the limit and how to go
+  on, as the failed-rounds stop does; `ask` then exits 0 (D11). No test
+  pins the old rollback, and no client reads the old error text. Linked:
+  fixture-model directives `REPEAT:` and `LIMIT:`, each writing a file
+  first. Workers' own turn limit (`crates/agents/src/worker/mod.rs`) is
+  out of scope.

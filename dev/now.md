@@ -37,7 +37,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S2 | Linked: in auto mode with no `[router]` setting, "now fix that in src/a.rs" after a first turn reaches the model with that turn, and nothing is delegated without a model call; a migration guide states the new default. | T-374 | done |
 | S3 | Linked: `run_coding_task` with one target file or one coupled group is refused, naming the files and the coupling; two independent groups are accepted. | T-375 | done |
 | S4 | Live, LM Studio `qwen4-35b-a3b` and Kilo nemotron, PASS / PARTIAL / FAIL per run: a one-file fix and a coupled two-file change by the root that build, a question answered with no edit, the greenfield prompt built and run, a re-attached client following the turn; compared with 2 merges in 44 delegations. | T-376 | done |
-| S5 | Linked: a model repeating one tool call with the same arguments has the third call in a row refused with a result naming the repetition and stops within 7, the file it wrote first kept; a turn that reaches the turn limit keeps what it wrote and ends with an answer naming the limit; live, LM Studio's one-file fix ends with the fix on disk. Decisions D9–D11 in the plan. | to create | pending |
+| S5 | Linked: a model repeating one tool call with the same arguments has the third call in a row refused with a result naming the repetition and stops within 7, the file it wrote first kept; a turn that reaches the turn limit keeps what it wrote and ends with an answer naming the limit; live, LM Studio's one-file fix ends with the fix on disk. Decisions D9–D11 in the plan. | T-377 | in_progress |
 
 ## Last closed
 
