@@ -1580,6 +1580,21 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **The chat agent makes changes itself in auto mode (I-087 S1)**: an auto turn, the default when
+  no agent is named, could only read and hand every change to `run_coding_task`, so a one-line fix
+  started a task with its own worker, checks, and budget. It now reads, writes, edits, and runs
+  commands itself, each write and each command confirmed unless the session allowed them; unlike a
+  `build` turn's, even a command the shell's risk check runs unasked (`ls`, `cargo test`) asks. On a
+  daemon whose `[agent_shell].mode` is `"disabled"` it has no shell. Its prompt says to make a
+  small change, or one whose files depend on each other, itself, and to delegate only a change whose
+  parts can be made independently; the `run_coding_task` description says the same, and a change
+  naming no file is routed `new_task (asks to fix but names no project file or definition; scope
+  project)` without telling the model to delegate it. `[router] mode = "decide"` no longer takes a
+  turn's writing and shell tools away. A change naming project files is still delegated without a
+  model call.
+- **`koteli-cli ask` fails when the turn's own file write is denied (I-087 S1)**: without `--yes`
+  a denied `write_file` or `edit_file` now exits 5 naming `--yes`, as a denied delegation does,
+  since the change asked for was not made; before, it exited 0.
 - **Asking to build something in an empty directory builds it (I-086 S1)**: a change that names no
   file ("create some useful cli for linux terminal qol") was routed as a question, and the routing
   note told the turn's model so; on LM Studio it answered with a menu of ideas and built nothing. In

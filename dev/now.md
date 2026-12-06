@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-087
-- **Status**: proposed
+- **Status**: approved (by the user 2026-12-06, "D1-D3 as recommended, approve I-087 and start S1")
 - **Outcome**: **the root does the work**: in auto mode a one-file or coupled change is made by the chat agent itself, every message reaches the model with its conversation, and a delegation of one file or one coupled group is refused with the reason. The first Initiative of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md), which holds the diagnosis, the comparison with opencode, Claude Code, Codex, pi, and Kilo, and the program.
 - **Why now**: [override](../docs/quality/agent-development-flow.md#overrides) 4, the user's instruction of 2026-12-06 (below). Orchestration is unusable: the router delegates a change by its verbs before any model reads it, the auto-mode root cannot edit, the design's Single mode (the root alone) runs as a delegated worker, and the user's local runtimes merged 2 of 44 delegated tasks (plan, F1–F6).
 - **Source gaps**: Interaction routing and the Adaptive Orchestration rows (Partial). Owning pages: [interaction routing](../docs/semantic/interaction-routing.md), [adaptive orchestration](../docs/core/adaptive-orchestration.md).
@@ -33,7 +33,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | Linked: `ask --yes "fix the off-by-one in src/a.rs"` in auto mode is the model's own edit, with no `run_coding_task`, exit 0; the same message delegates without the change. | to create | pending |
+| S1 | Linked: `ask --yes "fix the off-by-one bug"` (a change naming no file, which reaches the model) in auto mode is the model's own edit, with no `run_coding_task`, exit 0; without the change the turn has no writing tool and nothing changes; without `--yes` the write is denied, nothing changes, and `ask` exits 5. | T-373 | done |
 | S2 | Linked: in auto mode with no `[router]` setting, "now fix that in src/a.rs" after a first turn reaches the model with that turn, and nothing is delegated without a model call; a migration guide states the new default. | to create | pending |
 | S3 | Linked: `run_coding_task` with one target file or one coupled group is refused, naming the files and the coupling; two independent groups are accepted. | to create | pending |
 | S4 | Live, LM Studio `qwen4-35b-a3b` and Kilo nemotron, PASS / PARTIAL / FAIL per run: a one-file fix and a coupled two-file change by the root that build, a question answered with no edit, the greenfield prompt built and run, a re-attached client following the turn; compared with 2 merges in 44 delegations. | to create | pending |

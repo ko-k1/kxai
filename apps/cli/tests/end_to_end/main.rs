@@ -17,7 +17,10 @@ mod status_words;
 
 use std::time::Duration;
 
-use fixture_model::{ANSWER_PREFIX, FIXTURE_MODELS, SCOPE_FILE};
+use fixture_model::{
+    ANSWER_PREFIX, CHAT_COMMAND_PROMPT, CHAT_FIX_PROMPT, CHAT_WRITE, COMMAND_PREFIX,
+    FIXTURE_MODELS, SCOPE_FILE,
+};
 use harness::{LOGIN_KEY, Run, Scenario, UTIL_RS};
 
 /// A chat turn or delegation's own bound inside `ask`.
@@ -1002,8 +1005,8 @@ fn a_change_naming_nothing_in_a_project_with_files_reaches_the_model_as_a_task()
     assert_eq!(
         scenario.model.routing_notes(),
         [
-            "Routing: new_task (asks to add but names no project file or definition: \
-             choose its targets and delegate it; scope project)"
+            "Routing: new_task (asks to add but names no project file or definition; \
+             scope project)"
         ],
         "{:?}",
         scenario.model.seen()
@@ -1020,13 +1023,178 @@ fn a_change_naming_nothing_in_a_project_with_files_reaches_the_model_as_a_task()
         .filter(|message| message.scope.as_deref() == Some("ephemeral"))
         .collect();
     assert!(ephemeral.is_empty(), "marked ephemeral: {ephemeral:?}");
-    // WHY none: the line tells the model to choose targets; as a notice to
-    // the user it would read as advice meant for them.
+    // WHY none: the line is advice to the model, which finds the files; as
+    // a notice to the user it would read as advice meant for them.
     let notices: Vec<_> = messages
         .iter()
         .filter(|message| message.content.starts_with("Routing:"))
         .collect();
     assert!(notices.is_empty(), "a routing notice: {notices:?}");
+}
+
+/// Every task the daemon knows, from `task list --output json`.
+fn all_tasks(scenario: &Scenario) -> Vec<serde_json::Value> {
+    let run = scenario.cli(&["--output", "json", "task", "list"], READ_DEADLINE);
+    assert_eq!(run.code, Some(0), "task list failed\n{run}");
+    let list = run.json();
+    list.as_array()
+        .or_else(|| list["tasks"].as_array())
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// I-087 S1: in auto mode the turn makes a change itself, through its own
+/// writing tool, where it could only read and delegate; the `Routing:`
+/// note no longer tells it to delegate.
+#[test]
+fn in_auto_mode_the_turn_makes_a_change_itself() {
+    let scenario = Scenario::start(append_marker);
+
+    let run = ask(&scenario, CHAT_FIX_PROMPT);
+
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    // WHY the whole exchange: one write, then the answer to its result,
+    // and no worker or gateway call, so nothing was delegated.
+    assert_eq!(
+        scenario.model.seen(),
+        ["chat writes \"src/util.rs\"", "tool result"],
+        "the turn did not write the file itself"
+    );
+    assert_eq!(
+        std::fs::read_to_string(scenario.project().join("src/util.rs")).unwrap(),
+        CHAT_WRITE,
+        "the turn's own change is not on disk"
+    );
+    let tasks = all_tasks(&scenario);
+    assert!(tasks.is_empty(), "a task started: {tasks:?}");
+    // WHY twice: the note rides on each model call of the turn.
+    let note =
+        "Routing: new_task (asks to fix but names no project file or definition; scope project)";
+    assert_eq!(scenario.model.routing_notes(), [note, note]);
+}
+
+/// I-087 S1: the turn's own write is still confirmed. Without `--yes` it is
+/// denied, nothing changes, and `ask` fails as for a denied delegation,
+/// since the change asked for was not made (I-082 F20).
+#[test]
+fn in_auto_mode_a_denied_write_changes_nothing_and_fails_the_command() {
+    let scenario = Scenario::start(append_marker);
+
+    let run = scenario.cli(
+        &["ask", "--timeout", ASK_TIMEOUT_SECS, CHAT_FIX_PROMPT],
+        ASK_DEADLINE,
+    );
+
+    assert_eq!(
+        run.code,
+        Some(5),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert!(
+        run.stderr
+            .contains("denied write_file: rerun with --yes to allow it"),
+        "{run}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(scenario.project().join("src/util.rs")).unwrap(),
+        UTIL_RS,
+        "a denied write changed the file"
+    );
+    let tasks = all_tasks(&scenario);
+    assert!(tasks.is_empty(), "a task started: {tasks:?}");
+}
+
+/// I-087 D1: an auto turn's commands are each confirmed, even one the
+/// shell's risk check runs unasked for a `build` turn. Without `--yes` the
+/// `build` turn's `ls` runs and the auto turn's is denied, and `ask` still
+/// succeeds, since a refused command changed nothing.
+#[test]
+fn in_auto_mode_each_command_is_confirmed() {
+    let scenario = Scenario::start(append_marker);
+    let unconfirmed = |agent: &[&str]| {
+        let mut args = vec!["ask", "--timeout", ASK_TIMEOUT_SECS];
+        args.extend_from_slice(agent);
+        args.push(CHAT_COMMAND_PROMPT);
+        scenario.cli(&args, ASK_DEADLINE)
+    };
+
+    let build = unconfirmed(&["--agent", "build"]);
+    assert_eq!(build.code, Some(0), "{build}");
+    assert!(!build.stderr.contains("denied bash"), "{build}");
+    assert!(
+        build.stdout.contains(COMMAND_PREFIX) && build.stdout.contains("Cargo.toml"),
+        "the build turn's ls did not run\n{build}"
+    );
+
+    let auto = unconfirmed(&[]);
+    assert_eq!(
+        auto.code,
+        Some(0),
+        "{auto}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert!(
+        auto.stderr
+            .contains("denied bash: rerun with --yes to allow it"),
+        "{auto}"
+    );
+    assert!(
+        auto.stdout.contains(COMMAND_PREFIX) && auto.stdout.contains("bash was not run"),
+        "{auto}"
+    );
+    assert!(!auto.stdout.contains("Cargo.toml"), "{auto}");
+    assert_eq!(
+        scenario.model.seen(),
+        [
+            "chat runs \"ls\"",
+            "command result",
+            "chat runs \"ls\"",
+            "command result"
+        ]
+    );
+}
+
+/// I-087 S1: `decide`, the default `[router] mode`, no longer takes a named
+/// agent's writing tools away when a change reaches its model: a `build`
+/// turn asked for a change naming no file writes it itself.
+#[test]
+fn under_decide_a_named_agent_keeps_its_writing_tools() {
+    let scenario = Scenario::start(append_marker);
+
+    let run = scenario.cli(
+        &[
+            "ask",
+            "--yes",
+            "--timeout",
+            ASK_TIMEOUT_SECS,
+            "--agent",
+            "build",
+            CHAT_FIX_PROMPT,
+        ],
+        ASK_DEADLINE,
+    );
+
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert_eq!(
+        scenario.model.seen(),
+        ["chat writes \"src/util.rs\"", "tool result"],
+        "the build turn did not write the file itself"
+    );
+    assert_eq!(
+        std::fs::read_to_string(scenario.project().join("src/util.rs")).unwrap(),
+        CHAT_WRITE
+    );
 }
 
 /// A named agent keeps today's model-led turn: the same request is handed

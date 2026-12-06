@@ -103,33 +103,6 @@ fn effective_system_prompt<'a>(
         .or(caller_prompt)
 }
 
-/// Decide what one agent turn may touch.
-///
-/// A named profile's grant wins outright. Without one there is nothing to
-/// inherit, so the turn falls back to the interactive chat tool set. Shell
-/// stays off there: it is the one capability a per-call confirmation cannot
-/// bound, so it has to be granted by name. Writes are still gated per call
-/// unless the caller asked for `allow_destructive`.
-/// The tools a turn's own workspace gets: under `decide`, a `new_task` turn
-/// loses writing and the shell, keeping reading and delegation (I-056 S5).
-fn routed_permissions(
-    mode: crate::router::RouterMode,
-    route: Option<&crate::router::Route>,
-    permissions: ToolPermissions,
-) -> ToolPermissions {
-    use crate::router::{RouteClass, RouterMode};
-    match route {
-        Some(route) if mode == RouterMode::Decide && route.class == RouteClass::NewTask => {
-            ToolPermissions {
-                write: false,
-                bash: false,
-                ..permissions
-            }
-        }
-        _ => permissions,
-    }
-}
-
 /// Whether `root` holds anything but dot-entries (`.git`, `.koteli`), the
 /// router's [`ProjectState`](crate::router::ProjectState) (I-086 D3).
 ///
@@ -168,37 +141,42 @@ fn turn_role<'a>(requested: Option<&'a str>, default_agent: &'a str) -> Option<&
     }
 }
 
-/// What an auto turn may delegate with: the authority `run_coding_task`
-/// requires. The delegated worker's own grants, checks, review, and the
-/// user's approval of the delegation still govern what it does.
-const AUTO_DELEGATION_AUTHORITY: ToolPermissions = ToolPermissions {
+/// What an auto turn may do: read, write, run commands, and read the web,
+/// as the seeded `build` profile grants. It is also the authority
+/// `run_coding_task` and `run_checks` require.
+///
+/// WHY the whole set (I-087 S1, the user's D1): the root does the work, as
+/// other harnesses' main agents do. An auto turn that could only read handed
+/// even a one-line fix to a delegated worker, and delegated work merged 2 of
+/// 44 times in the user's own runs. Each write and each command is still
+/// confirmed (`confirm_each_command`), unless the session allowed them.
+const AUTO_PERMISSIONS: ToolPermissions = ToolPermissions {
     read: true,
     write: true,
     bash: true,
     web: true,
 };
 
-/// What an auto turn may do itself: read and look things up.
-///
-/// WHY no writing or shell: auto mode hands every change to the worker
-/// pipeline, which plans, checks, and reviews it. A turn that edited files
-/// itself would skip all three (I-082 F13).
-fn auto_turn_permissions() -> ToolPermissions {
-    ToolPermissions {
-        write: false,
-        bash: false,
-        ..AUTO_DELEGATION_AUTHORITY
-    }
-}
-
 /// The prompt an auto turn runs with when no profile supplies one.
-const AUTO_PROMPT: &str = "You are koteli, a coding assistant in auto mode. Answer questions \
-by reading the project. You cannot edit files or run commands yourself: hand every change to \
-files to run_coding_task, which plans, checks, and reviews it. To check, build, or test the \
-project without changing it, call run_checks and answer with what it found. From the \
-conversation, decide which earlier messages belong to the new request, and give \
-run_coding_task only what it needs.";
+///
+/// WHY it agrees with `run_coding_task`'s description: the model was told
+/// both to hand every change off and to make small edits itself, and could
+/// obey only one (I-087, F3).
+const AUTO_PROMPT: &str = "You are koteli, a coding assistant. Answer questions by reading the \
+project. Make changes yourself with the file tools, and run commands when you need them: a \
+small change, or one whose files depend on each other, is yours to make. Delegate with \
+run_coding_task only a change whose parts can be made independently of each other, and give it \
+everything it needs, since it sees nothing of this conversation. To check, build, or test the \
+project, call run_checks or run the command, and answer with what it found. From the \
+conversation, decide which earlier messages belong to the new request.";
 
+/// Decide what one agent turn may touch.
+///
+/// A named profile's grant wins outright. Without one there is nothing to
+/// inherit, so the turn falls back to the interactive chat tool set. Shell
+/// stays off there: it is the one capability a per-call confirmation cannot
+/// bound, so it has to be granted by name. Writes are still gated per call
+/// unless the caller asked for `allow_destructive`.
 fn turn_permissions(profile_grant: Option<ToolPermissions>) -> ToolPermissions {
     profile_grant.unwrap_or(ToolPermissions {
         read: true,
@@ -206,6 +184,29 @@ fn turn_permissions(profile_grant: Option<ToolPermissions>) -> ToolPermissions {
         bash: false,
         web: true,
     })
+}
+
+/// The tools a turn's own workspace opens with: its whole grant, except
+/// that an auto turn has no `bash` on a daemon whose shell is off.
+///
+/// WHY: a workspace granted `bash` with `[agent_shell].mode = "disabled"`
+/// refuses to open, which is right for an agent profile that asks for a
+/// shell, but auto mode is every turn that names no agent: it still reads,
+/// writes, delegates, and checks (I-087 S1). Delegation and checks keep the
+/// whole grant, as before.
+fn auto_workspace_permissions(
+    auto: bool,
+    shell_mode: AgentShellMode,
+    permissions: ToolPermissions,
+) -> ToolPermissions {
+    if auto && shell_mode == AgentShellMode::Disabled {
+        ToolPermissions {
+            bash: false,
+            ..permissions
+        }
+    } else {
+        permissions
+    }
 }
 
 /// Refuse a retry whose offsets do not fit the history it arrived with.
@@ -1040,8 +1041,8 @@ impl ChatService {
         client: &str,
     ) -> Result<ChatSessionStartResult, ChatSessionError> {
         let role = turn_role(params.profile.as_deref(), &self.default_agent).map(str::to_owned);
-        // WHY: with no agent named, the system decides each turn's shape
-        // from the router: a change is delegated, anything else answered.
+        // WHY: with no agent named, the turn runs on koteli's own prompt and
+        // tools, and the router decides which changes are delegated.
         let auto = role.is_none();
         // WHY the remembered model only in auto mode and only with no model
         // named: an agent profile may pin its own model, and a turn that
@@ -1087,20 +1088,18 @@ impl ChatService {
         } else {
             self.router
         };
+        // WHY the turn's own tools are its whole grant, routed or not
+        // (I-087 S1): `decide` took writing away from a `new_task` turn that
+        // reached its model, so the model could only delegate even a
+        // one-line fix (I-056 S5 built it so).
         let permissions = if auto {
-            AUTO_DELEGATION_AUTHORITY
+            AUTO_PERMISSIONS
         } else {
             turn_permissions(resolved.permissions)
         };
+        let workspace_permissions =
+            auto_workspace_permissions(auto, self.workspace.shell_mode, permissions);
         let route = self.route_turn(&params, router).await;
-        // WHY withheld only from the turn's own workspace: under `decide` a
-        // change naming project files is delegated, so the turn may read and
-        // delegate but not edit them itself (I-056 S5).
-        let workspace_permissions = if auto {
-            auto_turn_permissions()
-        } else {
-            routed_permissions(router, route.as_ref(), permissions)
-        };
         // The daemon caches fetched pages itself rather than per client, in
         // the directory it keeps for this project.
         let web_cache_dir = self
@@ -1139,6 +1138,10 @@ impl ChatService {
                         .for_session(params.conversation_id.clone()),
                 ),
                 validation_commands: self.workspace.validation_commands.clone(),
+                // WHY (I-087 D1): an auto turn's commands are each confirmed,
+                // unless the session allowed them; a named agent's follow
+                // its shell's risk check.
+                confirm_each_command: auto,
             },
             Some(&web_cache_dir),
             interactive,
@@ -1430,7 +1433,7 @@ impl ChatService {
         // WHY only a task's route: an answer's route says nothing the reply
         // does not, and a notice per turn would crowd the conversation. A
         // task with no targets is left out too: its line is advice to the
-        // model ("choose its targets"), and the delegation shows the task.
+        // model, which finds the files, and a delegation shows its task.
         let notice = route.filter(crate::router::Route::delegates).map(|route| {
             (
                 self.notice_board(),
@@ -1841,35 +1844,6 @@ mod tests {
     }
 
     #[test]
-    fn under_decide_a_new_task_turn_loses_writing_and_the_shell_only() {
-        use crate::router::{Route, RouteClass, RouterMode};
-        let all = ToolPermissions {
-            read: true,
-            write: true,
-            bash: true,
-            web: true,
-        };
-        let route = |class| Route {
-            class,
-            targets: Vec::new(),
-            reason: String::new(),
-            scope: crate::router::Scope::Project,
-        };
-        let decided =
-            routed_permissions(RouterMode::Decide, Some(&route(RouteClass::NewTask)), all);
-        assert!(!decided.write && !decided.bash && decided.read && decided.web);
-        assert_eq!(
-            routed_permissions(RouterMode::Decide, Some(&route(RouteClass::Answer)), all),
-            all
-        );
-        assert_eq!(
-            routed_permissions(RouterMode::Advise, Some(&route(RouteClass::NewTask)), all),
-            all
-        );
-        assert_eq!(routed_permissions(RouterMode::Decide, None, all), all);
-    }
-
-    #[test]
     fn a_turn_runs_auto_unless_it_or_the_daemon_names_an_agent() {
         use koteli_protocol::AUTO_AGENT;
         assert_eq!(turn_role(None, AUTO_AGENT), None);
@@ -1879,15 +1853,57 @@ mod tests {
     }
 
     #[test]
-    fn an_auto_turn_reads_and_delegates_but_never_edits_or_runs_commands() {
-        let own = auto_turn_permissions();
-        assert!(own.read && own.web, "{own:?}");
-        assert!(!own.write && !own.bash, "{own:?}");
+    fn an_auto_turn_reads_writes_runs_commands_and_delegates() {
+        // WHY the whole set (I-087 S1): the root makes a change itself.
+        assert_eq!(
+            AUTO_PERMISSIONS,
+            ToolPermissions {
+                read: true,
+                write: true,
+                bash: true,
+                web: true,
+            }
+        );
         assert!(
-            crate::chat_tools::coding_task::delegation_granted(AUTO_DELEGATION_AUTHORITY),
+            crate::chat_tools::coding_task::delegation_granted(AUTO_PERMISSIONS),
             "auto mode cannot delegate"
         );
-        assert!(!crate::chat_tools::coding_task::delegation_granted(own));
+    }
+
+    #[test]
+    fn an_auto_turn_on_a_daemon_whose_shell_is_off_opens_without_bash_only() {
+        let own = auto_workspace_permissions(true, AgentShellMode::Disabled, AUTO_PERMISSIONS);
+        assert_eq!(
+            own,
+            ToolPermissions {
+                bash: false,
+                ..AUTO_PERMISSIONS
+            }
+        );
+        for mode in [AgentShellMode::TransactionalHost, AgentShellMode::Oci] {
+            assert_eq!(
+                auto_workspace_permissions(true, mode, AUTO_PERMISSIONS),
+                AUTO_PERMISSIONS,
+                "{mode:?}"
+            );
+        }
+        // WHY: a profile that grants `bash` with the shell off still fails
+        // to open, as it did, so the operator sees the conflict.
+        assert_eq!(
+            auto_workspace_permissions(false, AgentShellMode::Disabled, AUTO_PERMISSIONS),
+            AUTO_PERMISSIONS
+        );
+    }
+
+    #[test]
+    fn the_auto_prompt_no_longer_hands_every_change_off() {
+        // WHY: the model was told both to delegate every change and to make
+        // small edits itself (I-087, F3).
+        assert!(!AUTO_PROMPT.contains("cannot edit"), "{AUTO_PROMPT}");
+        assert!(
+            AUTO_PROMPT.contains("Make changes yourself"),
+            "{AUTO_PROMPT}"
+        );
     }
 
     #[tokio::test]

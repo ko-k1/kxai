@@ -16,7 +16,12 @@
 //!   `TARGETS:` in the user's message, and otherwise answers
 //!   [`ANSWER_PREFIX`] followed by that message; a message starting
 //!   `WRITE: <path>` instead makes the chat turn itself write that path
-//!   with [`CHAT_WRITE`], through its own `write_file` tool;
+//!   with [`CHAT_WRITE`], through its own `write_file` tool, and a message
+//!   starting [`CHAT_FIX_PROMPT`] makes a chat turn that has `write_file`
+//!   write [`CHAT_WRITE`] to `src/util.rs`, the file it found to change; one
+//!   starting [`CHAT_COMMAND_PROMPT`] makes a chat turn that has `bash` run
+//!   `ls`, and its answer to the result is [`COMMAND_PREFIX`] and the
+//!   result, so a test reads from the reply whether it ran;
 //! - a worker offered `write_file` writes each target its context shows,
 //!   rewritten by the scenario's [`WorkerEdit`]; shown only a directory
 //!   scope, it writes [`SCOPE_FILE`] in it from nothing.
@@ -42,6 +47,24 @@ pub const CHECKED_PREFIX: &str = "fixture checked: ";
 /// What a chat turn's `WRITE: <path>` puts in the path: `src/util.rs`'s
 /// helper unchanged, so the project's test still passes, and a marker line.
 pub const CHAT_WRITE: &str = "pub fn helper(x: u32) -> u32 { x + 1 }\n// written by a chat turn\n";
+
+/// A change that names no file, which a chat turn with `write_file` makes
+/// itself in `src/util.rs` (I-087 S1).
+///
+/// WHY naming no file: a change naming one is delegated by the router
+/// without a model call, so only a change naming none reaches the chat
+/// turn's model, as a real model finds the file it changes by reading.
+pub const CHAT_FIX_PROMPT: &str = "fix the off-by-one bug";
+
+/// The file a chat turn changes for [`CHAT_FIX_PROMPT`].
+const CHAT_FIX_PATH: &str = "src/util.rs";
+
+/// A request that makes a chat turn with `bash` run `ls`, a command the
+/// shell's risk check runs unasked (I-087 D1).
+pub const CHAT_COMMAND_PROMPT: &str = "list the project files";
+
+/// What the answer to [`CHAT_COMMAND_PROMPT`]'s command result starts with.
+pub const COMMAND_PREFIX: &str = "command result: ";
 
 /// How a worker rewrites a target: `(path, content) -> new content`.
 pub type WorkerEdit = fn(&str, &str) -> String;
@@ -316,6 +339,21 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
         let line = format!("chat answers {answer:?}");
         return (text(answer), line);
     }
+    let commanded = messages
+        .iter()
+        .any(|m| role(m, "user") && text_of(m).trim().starts_with(CHAT_COMMAND_PROMPT));
+    let command_result = messages
+        .iter()
+        .rev()
+        .find(|m| role(m, "tool"))
+        .map(|m| unwrapped(&text_of(m)));
+    if let (true, Some(body)) = (commanded, &command_result) {
+        let answer = format!(
+            "{COMMAND_PREFIX}{}",
+            body.split_whitespace().collect::<Vec<_>>().join(" ")
+        );
+        return (text(answer), "command result".into());
+    }
     if messages.iter().any(|m| role(m, "tool")) {
         return (text("done".into()), "tool result".into());
     }
@@ -350,6 +388,29 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
                     calls: vec![("write_file", json!({"path": path, "content": CHAT_WRITE}))],
                 },
                 line,
+            );
+        }
+        if prompt.trim().starts_with(CHAT_COMMAND_PROMPT) && tools.contains(&"bash") {
+            return (
+                Answer {
+                    content: String::new(),
+                    calls: vec![("bash", json!({"command": "ls"}))],
+                },
+                "chat runs \"ls\"".into(),
+            );
+        }
+        // WHY only with `write_file`: a turn that cannot write answers in
+        // text below, as a model with no editing tool would.
+        if prompt.trim().starts_with(CHAT_FIX_PROMPT) && tools.contains(&"write_file") {
+            return (
+                Answer {
+                    content: String::new(),
+                    calls: vec![(
+                        "write_file",
+                        json!({"path": CHAT_FIX_PATH, "content": CHAT_WRITE}),
+                    )],
+                },
+                format!("chat writes {CHAT_FIX_PATH:?}"),
             );
         }
         let Some((_, listed)) = prompt.split_once("TARGETS:") else {

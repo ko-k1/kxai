@@ -4,8 +4,8 @@ use crate::theme::theme;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AgentType {
-    /// No agent chosen: the daemon answers a question and delegates a
-    /// change (auto mode).
+    /// No agent chosen: the turn answers, makes a change itself, and
+    /// delegates a large one (auto mode).
     Auto,
     Build,
     Plan,
@@ -36,7 +36,7 @@ impl AgentType {
 
     pub fn description(&self) -> &'static str {
         match self {
-            AgentType::Auto => "Answer questions, delegate changes as tasks",
+            AgentType::Auto => "Answer questions, make changes, delegate large ones",
             AgentType::Build => "Build and implement features",
             AgentType::Plan => "Plan architecture and design",
             AgentType::Ask => "Ask questions (read-only)",

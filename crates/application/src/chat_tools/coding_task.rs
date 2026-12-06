@@ -50,8 +50,10 @@ pub fn definition() -> ToolDef {
             or modify only those targets, and its change is validated — the project is built \
             and its tests run — then committed on its own once validation passes, \
             independently of this turn. The call waits for the task to finish and returns its \
-            outcome and the agent's report. Describe the change completely; make small edits \
-            yourself with the file tools. Do not target files you already changed in this turn. \
+            outcome and the agent's report. Make a small change, or one whose files depend on \
+            each other, yourself with the file tools: hand off only a change whose parts can be \
+            made independently of each other, and describe it completely. Do not target files \
+            you already changed in this turn. \
             Several calls in one response run at the same time; tasks whose targets overlap \
             wait for each other. It is for changes: to only build, lint, or test the project, \
             call run_checks."
@@ -296,6 +298,23 @@ mod tests {
 
     fn targets(args: Value) -> Result<Vec<String>, String> {
         CodingTaskArgs::parse(&args).map(|parsed| parsed.targets)
+    }
+
+    /// I-087 S1: the description agrees with the auto prompt that a small or
+    /// coupled change is the turn's own; it told the model to hand a change
+    /// off and to make small edits itself, with no line between the two.
+    #[test]
+    fn the_description_keeps_small_and_coupled_changes_with_the_turn() {
+        let description = definition().description;
+        assert!(
+            description
+                .contains("Make a small change, or one whose files depend on each other, yourself"),
+            "{description}"
+        );
+        assert!(
+            description.contains("hand off only a change whose parts can be made independently"),
+            "{description}"
+        );
     }
 
     #[test]

@@ -35,8 +35,9 @@ pub struct AskCommand {
 
     /// Agent profile the turn runs with (`--profile` is the older name), or
     /// `auto`; absent, the daemon's `default_agent` (`auto` unless set). In
-    /// auto mode the daemon answers a question and delegates a change as a
-    /// task; a named profile must grant write and bash to delegate.
+    /// auto mode the turn answers, edits files, and runs commands itself,
+    /// and delegates a large change as a task; a named profile must grant
+    /// write and bash to delegate.
     #[arg(long = "agent", alias = "profile", value_name = "NAME")]
     pub profile: Option<String>,
 
@@ -252,24 +253,38 @@ fn tool_error_line<'a>(call_id: &str, error: &'a str) -> &'a str {
     }
 }
 
-/// The tool a turn delegates work with.
-const DELEGATION_TOOL: &str = "run_coding_task";
-
-/// The command's result: the turn's failure first, then a delegation it
-/// was not allowed to make, then its tasks'.
+/// The tools a turn changes the project with: delegating it, or writing a
+/// file itself.
 ///
-/// WHY a refused delegation fails: the change asked for was not made, and
-/// a script must not read success (I-082 F20).
+/// WHY not `bash`: a refused command may have been a check the turn did
+/// without, and the shell's risk check asks for many commands that change
+/// nothing.
+const CHANGE_TOOLS: [&str; 3] = ["run_coding_task", "write_file", "edit_file"];
+
+/// The command's result: the turn's failure first, then a change it was
+/// not allowed to make, then its tasks'.
+///
+/// WHY a refused change fails: the change asked for was not made, and a
+/// script must not read success (I-082 F20). Since I-087 S1 an auto turn
+/// writes files itself, so a refused write fails as a refused delegation
+/// does.
 fn outcome(report: &AskReport) -> CliResult<()> {
     if let Some(error) = &report.error {
         return Err(CliError::OperationFailed(format!(
             "the turn failed: {error}"
         )));
     }
-    if report.denied.iter().any(|name| name == DELEGATION_TOOL) {
-        return Err(CliError::OperationFailed(
-            "the turn's delegation was not allowed; rerun with --yes to allow it".into(),
-        ));
+    let refused: Vec<&str> = report
+        .denied
+        .iter()
+        .map(String::as_str)
+        .filter(|name| CHANGE_TOOLS.contains(name))
+        .collect();
+    if !refused.is_empty() {
+        return Err(CliError::OperationFailed(format!(
+            "the turn's change was not allowed ({}); rerun with --yes to allow it",
+            refused.join(", ")
+        )));
     }
     let failed = report.failed_tasks();
     if failed.is_empty() {
@@ -1094,11 +1109,31 @@ mod tests {
         assert_eq!(error.exit_status(), 5);
         assert!(error.to_string().contains("--yes"), "{error}");
 
-        let other = AskReport {
-            denied: vec!["bash".into()],
-            ..AskReport::default()
-        };
-        assert!(outcome(&other).is_ok());
+        for name in ["bash", "run_command", "run_checks"] {
+            let other = AskReport {
+                denied: vec![name.into()],
+                ..AskReport::default()
+            };
+            assert!(outcome(&other).is_ok(), "{name}");
+        }
+    }
+
+    /// I-087 S1: an auto turn writes files itself, so a refused write fails
+    /// the command as a refused delegation does, naming what was refused.
+    #[test]
+    fn a_refused_file_write_fails_the_command() {
+        for name in ["write_file", "edit_file"] {
+            let refused = AskReport {
+                denied: vec!["bash".into(), name.into()],
+                ..AskReport::default()
+            };
+            let error = outcome(&refused).unwrap_err();
+            assert_eq!(error.exit_status(), 5, "{name}");
+            let message = error.to_string();
+            assert!(message.contains("--yes"), "{message}");
+            assert!(message.contains(name), "{message}");
+            assert!(!message.contains("bash"), "{message}");
+        }
     }
 
     /// F22: a routed delegation's failed report, which its reply is, shows

@@ -26,6 +26,12 @@ None.
 
 ## Completed
 
+### I-087: the root does the work
+
+#### T-373: I-087 S1 — the auto-mode root edits files and runs commands itself
+- **Status**: ✅ done | **Priority**: high | **Area**: application (chat turn, turn tools, router note, `run_coding_task`), cli (`ask`, linked tests), tui and gui (agent description), docs (routing, conversational agent, interaction model, configuration, security model)
+- **Desc**: D1 of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#i-087-the-root-does-the-work): the auto turn gets writing and the shell, each write and each command confirmed; `decide` no longer removes a turn's writing tools; the auto prompt, the targetless `Routing:` note, and `run_coding_task`'s description agree that the root makes small and coupled changes itself; `ask` fails on a denied write as on a denied delegation.
+
 ### I-086: a request to build something new is built, not answered
 
 #### T-372: I-086 S3 — live: the user's greenfield prompt and a targetless change are delegated on LM Studio and Kilo

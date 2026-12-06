@@ -21,6 +21,8 @@ With `[validation] sandbox = "oci"` validation's cargo checks and a worker's
 [container validation](#workspace-validation-and-commit-binding)).
 Remote clients connect with named, revocable client tokens, through a local
 forward or the opt-in TLS listener (I-047, [remote sessions](#remote-sessions-design)).
+An auto-mode chat turn has a shell and asks before each of its commands
+(I-087 S1, [process execution](#process-execution)), as of 2026-12-06.
 
 ## Scope and trust assumptions
 
@@ -247,6 +249,13 @@ the user's permissions. `[agent_shell].mode = "oci"` isolates the `bash`
 tool only: validation runs cargo, and with it the change's build scripts and
 tests, on the host unless `[validation] sandbox = "oci"` is set too
 ([below](#workspace-validation-and-commit-binding)).
+
+A chat turn in auto mode (no agent named) gets `bash` since I-087 S1, and
+asks before every command in either mode, even one the risk check above
+would run unasked, unless the user allowed the session's destructive tools
+or ran `ask --yes` (I-087 D1); an agent profile's turn follows the risk
+check. With `[agent_shell].mode = "disabled"` an auto turn has no `bash`,
+while a profile that grants it fails to open its workspace.
 
 ## Workspace validation and commit binding
 
