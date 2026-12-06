@@ -407,3 +407,45 @@ guide; the security-boundary change (the auto turn writes and runs commands).
   `ask` with SIGKILL after the turn's first tool starts (no cancel is
   sent) and follows the turn with `chat --resume` in a pty, answering each
   confirmation.
+- 2026-12-06 — S4 done (T-376), live, judged by the result. Every change
+  run was made by the root itself: no task and no `run_coding_task` in any
+  of the 10 runs, against the local baseline of 2 merges in 44
+  delegations.
+
+  | Scenario | Kilo `nemotron-3.5-super-vl:free` | LM Studio `qwen4-35b-a3b` |
+  |---|---|---|
+  | One-file fix (`rect` area `w + h`) | PASS, 15 s: read, edited `src/area.rs`, `run_checks`; hidden 3/3, clippy clean | FAIL, 2,305 s, exit 1: made the same fix and a test, `run_checks` passed, then ran one identical `cargo run --quiet -- shapes rect 2 3; echo …` (passing `shapes` as an argument) about 240 times until `tool loop exhausted maximum turn guard after 250 model turns`; nothing applied, `src/area.rs` unchanged |
+  | Coupled change (a `Triangle` variant, its parse arm, and its `match` arms) | PASS, 72 s: `src/shape.rs` and `src/area.rs`; hidden 3/3, clippy clean | PASS, 208 s: the same two files and the README; hidden 3/3, clippy clean |
+  | Question (`shapes circle 2`) | PASS, 10 s: `circle area 12.57`, decided by `describe`; nothing changed | PASS, 40 s: the same answer; nothing changed |
+  | Re-attach (the coupled change; `ask` SIGKILLed after its first tool line, then `chat --resume` in a pty) | PASS: killed at 2 s while `running`; the resumed client replayed the turn from its start and followed it to `completed` at 52 s, `● done · 2 files changed`; hidden 3/3 | PASS: killed at 9 s; followed to `completed` at 144 s, `● done · 3 files changed`; hidden 3/3 |
+  | Greenfield ("create some useful cli for linux terminal qol", empty directory) | PASS with flaws, 85 s: `tq` (clap, serde, sha2, walkdir) with notes, todos, and a duplicate finder; builds, 5 tests pass; every subcommand did what its help says under a throwaway `HOME`; flaws: `done`/`rm` of a missing id exit 0, empty files never count as duplicates, clippy `-D warnings` fails on one `useless_vec` in a test | PASS with flaws, 2,590 s: `qol`, std-only, `port` (what listens on a TCP port, `--kill`), `recent`, `big`; builds, clippy clean, 13 tests pass; each subcommand did what its help says, `port --kill` stopped a listener; flaw: `recent` of a missing path exits 0 |
+
+  Compared with I-086 S3, where Kilo's routed greenfield task built nothing
+  in 2 of 2 runs (on `nemotron-3-ultra`), Kilo's root built a working tool
+  in 85 s. The re-attach needed no answer from the resumed client: the
+  `ask --yes` session keeps its allowance after its client is gone.
+  Findings, each left for the user:
+  - **F1, a repeated identical tool call is never stopped.** qwen repeated
+    one `bash` call for most of the 250 model turns; the only guard counts
+    rounds whose every call failed, and this command ended in `echo`, so
+    it succeeded. Reference harnesses: unverified (opencode's processor
+    source returned 404, and its permissions page says `doom_loop` is not
+    a current V2 Core permission action).
+  - **F2, a turn that hits the turn limit drops its staged work.** The
+    fix and its test were correct and had passed `run_checks` at step
+    ~10; the failed turn applied none of it.
+  - **F3, the shell runs each call in a fresh materialized copy at a new
+    `/tmp/.tmp…` path** (`transactional_host`). qwen `cd`'d to a path an
+    earlier call printed, which no longer existed, then to the user's home directory,
+    and concluded it "couldn't run the binary"; Claude Code's shell keeps
+    the working directory between calls. Kilo, which stayed where each
+    call started, ran the binary.
+  - **F4, both greenfield answers end with a menu of more features**
+    after building, which I-084 E1 counted only when nothing was built.
+  Harness notes: the first two runs were restarted because the scratch
+  `HOME` hid rustup's toolchains ("no installed toolchains"; proposal
+  P71); the reruns reused those project paths, so their runtime folders
+  also hold the aborted sessions (no memory or history reached the new
+  turns). Exit criteria: met on Kilo; on LM Studio the one-file fix
+  failed (F1, F2). Open for the user: defer F1–F3 out of I-087 and close
+  it, or add a slice for F1 and F2.
