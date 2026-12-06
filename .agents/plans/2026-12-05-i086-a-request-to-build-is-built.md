@@ -1,6 +1,6 @@
 # I-086: a request to build something new is built, not answered
 
-Status: in progress — 2026-12-05
+Status: in progress — 2026-12-06
 
 ## Goal
 
@@ -288,3 +288,49 @@ live.
     step 5 failed only in `kotelid`'s
     `every_answer_keeps_its_code_and_message` (1 of 98), as on `dev`.
   - Next: S3.
+- 2026-12-06, S3 (T-372), done:
+  - **Setup:** debug `kotelid` and `koteli-cli` built from `origin/dev` at
+    `323d5c32`; auto mode, `ask --yes --timeout 3600`; one scratch home per
+    provider and a fresh project per run. LM Studio `qwen4-35b-a3b` loaded
+    at 65536 and unloaded after; Kilo
+    `nvidia/nemotron-3-ultra-550b-a55b:free`, the user's pick.
+  - **Change scenario:** `wordstat`, a small Rust CLI in git. Its hidden
+    test (plain output unchanged; `--verbose` before or after the file
+    prints at least two more lines and the result) failed 2 of 3 on the
+    fixture and passed 3 of 3 on a reference fix.
+  - **Runs:**
+
+    | Run | Model | Exit, time | Route and plan | Outcome |
+    |---|---|---|---|---|
+    | Greenfield 1 | Kilo | 5, 359 s | `new_task with targets .`, no chat call; single over `.`; 1 attempt | FAIL: the token budget ran out (202,015 of 200,000); `TypeCheck` failed on crates used but never declared (`reqwest`, `tokio`, `nix`, `crossterm`, …) and a `#[derive(Args)]` on a tuple struct; the retry refused (242 s left, the attempt took 358 s); nothing applied |
+    | Greenfield 2 | Kilo | 5, 555 s | as above; 2 attempts | FAIL: each attempt ran out of tokens (204,104, then 201,480); `TypeCheck` failed both times on `sysinfo::{ProcessExt, SystemExt}`, an older API (I-083 F38); a third refused (46 s left); nothing applied |
+    | Greenfield | LM Studio | 0, 588 s | as above; 1 attempt, 63,118 tokens | PASS: merged `VERIFIED`; `tq`, std-only, with `tree`, `big`, `count`, `path-add`; `cargo build` and `clippy -D warnings` clean; each subcommand, run by hand under a throwaway `HOME`, did what its help says, `path-add` idempotent; flaw: `count` exits 0 when a file is missing |
+    | Change | Kilo | 5, 311 s | `new_task` with no targets; the chat model delegated `src/main.rs` | PASS: the first task failed `Criteria` on the chat model's own `pub: src/main.rs::main` (a binary's `main` is never public) and its retry stalled (`call_graph` 3 times); the chat model delegated again, merged `VERIFIED`; hidden 3/3, clippy clean, `--verbose` printed 5 step lines; exit 5 from the first task |
+    | Change | LM Studio | 0, 419 s | as above, `src/main.rs` | PASS: merged `VERIFIED`; hidden 3/3 and 5 unit tests of its own, clippy clean; `--verbose` printed 3 step lines to stderr |
+
+  - **Routing works on both models.** S1's route and S2's note were seen
+    live, and no run answered with a menu. LM Studio, which answered the
+    greenfield prompt with a menu on 2026-12-05 (E1), built a working tool,
+    and delegated the targetless change when told it was one.
+  - **Kilo's greenfield fails past routing (2 of 2), so the exit criteria
+    are not met there:**
+    - B1, the budget. A routed greenfield task is one worker over `.` on
+      the remote delegated-task budget: 200,000 tokens and 600 s for the
+      task (`TASK_MAX_TOKENS`, `TASK_MAX_DURATION` in
+      `daemon/chat/coding_task.rs`; local providers get 600,000 and 1800 s
+      since I-083 F31). nemotron spent the tokens on every attempt, and
+      the time left could not cover another. Complexity scores `.` as one
+      file (0.22, tier `fast`).
+    - B2, code that does not build: crates never declared (run 1) and an
+      older `sysinfo` API (run 2, I-083 F38, left as found).
+    - B3, turns wasted: 6 and 10 `write_file` calls refused for sending the
+      written stub as content (F36's refusal holds; each costs a turn).
+    - Before S1 (E1), Kilo's chat model split the same prompt into seven
+      tasks, four merged, and three tools worked. With S1 the sentence goes
+      to one worker and nothing is built. S1 fixed LM Studio's outcome and
+      lost Kilo's.
+  - **Noticed:** the failure reads `Budget exceeded: duration limit 241,
+    actual 358` when the token budget ran out first; `limit` is the time
+    left and `actual` the shortest attempt.
+  - Next: the user decides between deferring B1–B3 (closing on the exit
+    criteria's "named and deferred") and a further slice.

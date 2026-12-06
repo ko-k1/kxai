@@ -1,6 +1,6 @@
 ---
 title: Project Tasks
-last_updated: 2026-12-05
+last_updated: 2026-12-06
 ---
 
 # Project Tasks
@@ -27,6 +27,10 @@ None.
 ## Completed
 
 ### I-086: a request to build something new is built, not answered
+
+#### T-372: I-086 S3 — live: the user's greenfield prompt and a targetless change are delegated on LM Studio and Kilo
+- **Status**: ✅ done | **Priority**: high | **Area**: live checks (LM Studio, Kilo), dev trackers
+- **Desc**: S3 of the [I-086 plan](../.agents/plans/2026-12-05-i086-a-request-to-build-is-built.md), by [live-check-real-model](../.agents/skills/live-check-real-model/SKILL.md).
 
 #### T-371: I-086 S2 — a change naming nothing in a project with files is a task whose targets the model chooses
 - **Status**: ✅ done | **Priority**: high | **Area**: application (router, chat), cli (linked tests), docs (interaction routing, conversational agent)
