@@ -1399,7 +1399,7 @@ impl GuiModel {
                 .starts_with(prefix)
                 .then(|| CommandSuggestion {
                     input: format!("/agent {}", koteli_protocol::AUTO_AGENT),
-                    description: "Answer questions, delegate changes as tasks".into(),
+                    description: "Answer questions, make changes, delegate large ones".into(),
                 });
             return auto
                 .into_iter()

@@ -9,7 +9,7 @@ reading_order: 7
 
 # Configuration
 
-Status: **Current** as of 2026-11-29.
+Status: **Current** as of 2026-12-06.
 
 ## Resolution and ownership
 
@@ -172,7 +172,7 @@ auto_compact_threshold = 80
 # [sandbox]
 # max_blob_size = 1_048_576
 
-# Required only by profiles with bash = true. The image must exist locally.
+# The shell of auto mode and of profiles with bash = true. The image must exist locally.
 # [agent_shell]
 # mode = "transactional_host" # default; disabled or oci are also available
 #
@@ -389,8 +389,10 @@ a new GUI conversation until `/agent` chooses, a blank TUI tab (whose agent
 is the one whose profile it names; a profile the TUI has no agent for
 leaves its own default), and a turn that names no profile. In auto mode no
 role profile is used: the daemon routes each turn as `[router] mode =
-"decide"` does, delegating a change and answering anything else with read
-and web tools only ([interaction routing](../semantic/interaction-routing.md#what-exists-today)).
+"decide"` does, delegating a change that names project files, and the
+turn reads, writes, and runs commands itself, each write and command
+confirmed (I-087 S1;
+[interaction routing](../semantic/interaction-routing.md#what-exists-today)).
 The daemon reports it in `daemon_status`; an empty value refuses to start
 the daemon, and so does a profile named `auto` in `agents.toml`
 ([migration](../migrations/2026-11-auto-mode-default.md)).

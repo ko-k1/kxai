@@ -10,7 +10,7 @@ reading_order: 8
 # Interaction Model
 
 Status: **Current — daemon, CLI, TUI, GUI chat and task, TCP, and HTTP
-boundaries** as of 2026-11-12. GUI session persistence is Future.
+boundaries** as of 2026-12-06. GUI session persistence is Future.
 
 ## Design Principle
 
@@ -328,11 +328,14 @@ then one stderr line per task the turn delegated (`task <id> <state>:
 object (`session`, `reply`, `status`, `denied`, `tasks` — the session's
 task summaries — and `error` when the turn failed). The turn runs with
 `--agent` (default: the daemon's `default_agent`, `auto` unless set;
-`--profile` is its older name, still accepted). In auto mode the daemon
-delegates a change and answers anything else; a named profile must grant
-write and bash for the turn to delegate. The seeded `build` profile names no provider, so a fresh
+`--profile` is its older name, still accepted). In auto mode the turn
+answers, edits files, and runs commands itself, each write and command
+confirmed, and the daemon delegates a change naming project files
+(I-087 S1); a named profile must grant write and bash for the turn to
+delegate. The seeded `build` profile names no provider, so a fresh
 install answers on the daemon's model (`mock` until you pick one, I-082 S2). Without `--yes` every
-confirmation, delegation included, is denied and listed; a denied delegation fails the command
+confirmation, delegation included, is denied and listed; a denied delegation or file write
+(`write_file`, `edit_file`; since I-087 S1) fails the command
 (exit 5, naming `--yes`), since the change asked for was not made, and its reply says so rather
 than asking for acceptance criteria (I-082 F20). A routed delegation's failed report is the reply, and the
 stream shows its first line. With `--interactive` (not with `--yes`, nor a prompt read

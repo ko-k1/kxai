@@ -90,6 +90,11 @@ pub(crate) struct TurnBase {
     /// one in the turn's shell is kept as a check of what the turn commits
     /// (I-081 S3). Used only with `pins`, which hand them to the world.
     pub validation_commands: Vec<(String, String)>,
+    /// Whether the turn's `bash` asks before every command, not only before
+    /// those its shell's risk check flags (I-087 D1: an auto turn's commands
+    /// are each confirmed). An operator's `[[command_tool]]` keeps its own
+    /// `destructive` setting.
+    pub confirm_each_command: bool,
 }
 
 impl From<ChatWorkspaceStore> for TurnBase {
@@ -101,6 +106,7 @@ impl From<ChatWorkspaceStore> for TurnBase {
             pins: None,
             audit: None,
             validation_commands: Vec::new(),
+            confirm_each_command: false,
         }
     }
 }
@@ -344,6 +350,7 @@ pub(crate) fn turn_workspace(
         pins,
         audit,
         validation_commands,
+        confirm_each_command,
     } = base;
     // WHY only with pins: they are what hands a commit to the world.
     let checks = (pins.is_some() && !validation_commands.is_empty())
@@ -474,6 +481,18 @@ pub(crate) fn turn_workspace(
             },
         }
     }
+    if confirm_each_command {
+        tools = tools
+            .into_iter()
+            .map(|tool| -> Arc<dyn Tool> {
+                if tool.def().name == "bash" {
+                    Arc::new(ConfirmEachCall(tool))
+                } else {
+                    tool
+                }
+            })
+            .collect();
+    }
     Ok(TurnWorkspace {
         tools,
         overlay: workspace,
@@ -481,6 +500,46 @@ pub(crate) fn turn_workspace(
         writable: permissions.write,
         shell: shell.map(Arc::new),
     })
+}
+
+/// A tool whose every call asks for confirmation, whatever the tool's own
+/// risk check says, and that otherwise is the tool it wraps.
+///
+/// WHY a wrapper, not a `bash` setting: whether a turn's commands are each
+/// confirmed is the turn's policy (an auto turn's are, I-087 D1), not the
+/// shell's; the same `bash` runs a `build` turn's commands by its risk
+/// check.
+struct ConfirmEachCall(Arc<dyn Tool>);
+
+#[async_trait]
+impl Tool for ConfirmEachCall {
+    fn def(&self) -> ToolDef {
+        self.0.def()
+    }
+
+    fn concurrency(&self) -> koteli_core::tool::ToolConcurrency {
+        self.0.concurrency()
+    }
+
+    fn requires_confirmation(&self, _args: &serde_json::Value) -> bool {
+        true
+    }
+
+    async fn call(&self, args: serde_json::Value) -> koteli_core::tool::ToolResult {
+        self.0.call(args).await
+    }
+
+    async fn invoke(&self, call: &koteli_core::tool::ToolCall) -> koteli_core::tool::ToolResult {
+        self.0.invoke(call).await
+    }
+
+    async fn invoke_streaming(
+        &self,
+        call: &koteli_core::tool::ToolCall,
+        output: Option<Arc<dyn koteli_core::tool::ToolOutputSink>>,
+    ) -> koteli_core::tool::ToolResult {
+        self.0.invoke_streaming(call, output).await
+    }
 }
 
 struct ReloadingTransaction {
@@ -1235,6 +1294,62 @@ mod tests {
         })));
     }
 
+    /// I-087 D1: a turn composed to confirm each command asks before every
+    /// `bash` call, even one the shell's risk check runs unasked, and its
+    /// `bash` is otherwise the same tool; without it the risk check decides.
+    #[test]
+    fn a_turn_that_confirms_each_command_asks_before_every_bash_call() {
+        let compose = |confirm_each_command| {
+            let root = tempfile::tempdir().unwrap();
+            let workspace = turn_workspace(
+                &root.path().to_string_lossy(),
+                ToolPermissions {
+                    read: true,
+                    write: true,
+                    bash: true,
+                    web: false,
+                },
+                AgentShellMode::TransactionalHost,
+                None,
+                TurnBase {
+                    confirm_each_command,
+                    ..ChatWorkspaceStore::Project.into()
+                },
+                None,
+                None,
+            )
+            .unwrap();
+            (root, workspace)
+        };
+        let unasked = serde_json::json!({ "command": "cargo test --workspace" });
+
+        let (_root, confirming) = compose(true);
+        let bash = confirming
+            .tools
+            .iter()
+            .find(|tool| tool.def().name == "bash")
+            .expect("a bash tool");
+        assert!(bash.requires_confirmation(&unasked));
+        assert!(bash.def().description.contains("UNTRUSTED HOST COMMAND"));
+        let read = confirming
+            .tools
+            .iter()
+            .find(|tool| tool.def().name == "read_file")
+            .expect("a read_file tool");
+        assert!(
+            !read.requires_confirmation(&serde_json::json!({ "path": "a.rs" })),
+            "a tool other than bash asks"
+        );
+
+        let (_root, classified) = compose(false);
+        let bash = classified
+            .tools
+            .iter()
+            .find(|tool| tool.def().name == "bash")
+            .expect("a bash tool");
+        assert!(!bash.requires_confirmation(&unasked));
+    }
+
     /// A project turn over `root` that records into `store` as `turn_id`.
     fn undoable_turn(
         root: &tempfile::TempDir,
@@ -1322,6 +1437,7 @@ mod tests {
                 }),
                 audit: None,
                 validation_commands: Vec::new(),
+                confirm_each_command: false,
             },
             None,
             None,
@@ -1389,6 +1505,7 @@ mod tests {
                     pins: None,
                     audit,
                     validation_commands: Vec::new(),
+                    confirm_each_command: false,
                 },
                 None,
                 None,

@@ -36,9 +36,10 @@ pub enum ProjectState {
 /// What kind of turn a message asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RouteClass {
-    /// A change: delegate it, with the named files or definitions' files as
-    /// targets, the whole project in an empty one, or none, for the turn's
-    /// model to choose (I-086).
+    /// A change: the router delegates it when it has targets (the named
+    /// files or definitions' files, or the whole project in an empty one);
+    /// with none, the turn's model finds the files and makes it itself or
+    /// delegates it (I-086, I-087 S1).
     NewTask,
     /// A question, or a message asking for no change: answer it.
     Answer,
@@ -241,16 +242,15 @@ fn route_scanned(
         // WHY a task with no targets (I-086 D2): `answer` told the turn's
         // model a change was not one to make, and in auto mode the class is
         // the one signal it gets besides its prompt. The router cannot pick
-        // the files, so the model does and delegates ([`Route::delegates`]);
-        // under `decide` it has no writing tools of its own. A change is
+        // the files, so the model does ([`Route::delegates`]). WHY the note
+        // does not say to delegate (I-087 S1): the turn makes the change
+        // itself when it is small or coupled, and its prompt says so; a
+        // note saying "delegate it" contradicted the prompt. A change is
         // project work, so it is kept in later turns.
         (false, Some(verb), true) => Route {
             class: RouteClass::NewTask,
             targets: Vec::new(),
-            reason: format!(
-                "asks to {verb} but names no project file or definition: \
-                 choose its targets and delegate it"
-            ),
+            reason: format!("asks to {verb} but names no project file or definition"),
             scope: Scope::Project,
         },
         (false, None, _) => Route {
@@ -679,9 +679,10 @@ mod tests {
     }
 
     /// I-086 S2: in a project with files a change naming nothing is a task
-    /// with no targets: the turn's model is told to choose them and delegate
-    /// it, the router cannot delegate it itself, and the request stays in
-    /// later turns (scope `project`, where it was an ephemeral `answer`).
+    /// with no targets the turn's model finds; the router cannot delegate it
+    /// itself, and the request stays in later turns (scope `project`, where
+    /// it was an ephemeral `answer`). Since I-087 S1 the note no longer tells
+    /// the model to delegate it.
     #[test]
     fn a_change_naming_nothing_in_a_project_with_files_is_a_task_the_model_targets() {
         let unnamed = routed("add a --verbose flag that prints each step");
@@ -690,8 +691,8 @@ mod tests {
         assert_eq!(unnamed.scope, Scope::Project);
         assert_eq!(
             unnamed.line(),
-            "Routing: new_task (asks to add but names no project file or definition: \
-             choose its targets and delegate it; scope project)"
+            "Routing: new_task (asks to add but names no project file or definition; \
+             scope project)"
         );
         assert!(!unnamed.delegates(), "the router has no targets to send");
 

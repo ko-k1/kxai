@@ -8,7 +8,7 @@ reading_order: 4
 
 # Conversational Agent
 
-Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-12-05.
+Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-12-06.
 
 ## Current implementation
 
@@ -244,8 +244,10 @@ same line as a notice when a `new_task` turn with targets ends; under
 turn delegates the message to a coding task with the routed targets without
 a chat model call (I-066). A change that names no file is a `new_task`
 too: over the whole project in an empty one, delegated the same way, and
-elsewhere with no targets, so the turn's model chooses them and delegates,
-without writing tools of its own under `decide` (I-086).
+elsewhere with no targets, so the turn's model finds the files and makes
+the change itself or delegates it (I-086, I-087 S1). `decide` leaves a
+turn's own tools as its profile grants them; an auto turn reads, writes,
+and runs commands itself (I-087 S1).
 
 Whatever the router's mode, a fresh turn whose last user message names
 project files or definitions (at most 8 files) also gets their compiled
@@ -304,10 +306,15 @@ daemon restart — starts with destructive tools allowed and records a
 `pre_allow` decision, until `session.permissions` (the TUI's
 `/permissions reset`) revokes it. The merge gate and a worker's question are
 not destructive-tool confirmations: an allow there approves that one answer.
-A turn names its profile, and the daemon uses that profile's grant verbatim;
-without a named profile it gets read/write/web and never `bash`, because
-shell is the one capability a per-call confirmation cannot bound. The shell
-itself follows the daemon's configured `[agent_shell].mode`.
+A turn names its profile, and the daemon uses that profile's grant verbatim.
+An auto turn, which names none, gets read, write, `bash`, and web, as the
+seeded `build` profile does (I-087 S1; before, read and web only): the user
+chose to let koteli's own agent do the work, each write and each command
+confirmed unless the session allowed them, even a command the shell's risk
+check would run unasked for a `build` turn (I-087 D1). On a daemon whose
+`[agent_shell].mode` is `"disabled"` an auto turn opens without `bash`
+rather than failing, as a profile granting `bash` there does.
+The shell itself follows the daemon's configured `[agent_shell].mode`.
 
 ## Built-in tool contracts
 

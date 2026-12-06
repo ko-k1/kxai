@@ -9,7 +9,7 @@ reading_order: 8
 
 # Interaction Routing
 
-Status: **Partial — design, proposed; a deterministic router that classes each chat turn and advises or constrains it is built ([what exists today](#what-exists-today), I-056 S5), and in `decide` mode delegates a new task without a model call (I-066); [task injection](#task-injection-design-i-063) built (I-063 S2), interruption from chat (I-074 S2), scopes that keep ephemeral turns out of later context (I-074 S3), and auto mode, the default when no agent is named, and its project checks (`run_checks`, I-085 S3) are built; a change naming nothing in an empty project is delegated over the whole project (I-086 S1), and elsewhere is a new task whose targets the turn's model chooses (I-086 S2)** as of 2026-12-05.
+Status: **Partial — design, proposed; a deterministic router that classes each chat turn and advises or constrains it is built ([what exists today](#what-exists-today), I-056 S5), and in `decide` mode delegates a new task without a model call (I-066); [task injection](#task-injection-design-i-063) built (I-063 S2), interruption from chat (I-074 S2), scopes that keep ephemeral turns out of later context (I-074 S3), and auto mode, the default when no agent is named, and its project checks (`run_checks`, I-085 S3) are built; a change naming nothing in an empty project is delegated over the whole project (I-086 S1), and elsewhere is a new task the turn's model makes itself or delegates (I-086 S2, I-087 S1); an auto turn edits and runs commands itself (I-087 S1)** as of 2026-12-06.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -343,23 +343,31 @@ targets, no criteria) and its second with the task's report, so the turn
 streams, asks approvals, and is stored as a model-made delegation is, at no
 chat tokens; a delegation the pipeline refuses (a high-risk target without
 acceptance criteria) is the reply, said to the user (`The routed task did not
-run: …`). The turn keeps `decide`'s missing writing and shell tools; `"off"`
+run: …`). Since I-087 S1 `decide` no longer takes a turn's writing and
+shell tools away: a `new_task` turn that reaches its model keeps what its
+profile grants (before, it could only read and delegate). `"off"`
 routes nothing. A retry is not routed.
 
 Auto mode (the default since 2026-11-29, [migration](../migrations/2026-11-auto-mode-default.md)):
 a turn whose profile is `auto` (`koteli_protocol::AUTO_AGENT`), or that names
 none while `default_agent` is unset or `auto`, runs with no role profile and
-is routed as under `"decide"`, whatever `[router] mode` says. Its own tools
-read the project and the web but never write or run commands; it may still
-delegate with `run_coding_task` (with write and shell authority for the
-task, which its worker, checks, review, and the user's approval of the
-delegation govern), and check the project with `run_checks`, which runs
-validation's build, lint, and test checks on the files as they are, with
-no task, confirmed like a delegation (I-085 S3). It runs on the daemon's
-model with a short prompt of its own: answer questions by reading the
-project, hand every change to `run_coding_task`, check, build, or test the
-project with `run_checks` and answer with what it found, and decide from
-the conversation which earlier messages belong to the new request. A
+is routed as under `"decide"`, whatever `[router] mode` says. Since
+I-087 S1 its own tools read, write, and edit files, run commands, and read
+the web, as a `build` turn's do, and each write and each command is
+confirmed unless the session allowed them: unlike a `build` turn's, even a
+command the shell's risk check runs unasked (`ls`, `git status`,
+`cargo test`) asks (I-087 D1). Before, it could only read and delegate. On a
+daemon whose `[agent_shell].mode` is `"disabled"` it has no shell. It may delegate with `run_coding_task` (its worker, checks,
+review, and the user's approval of the delegation govern the task), and
+check the project with `run_checks`, which runs validation's build, lint,
+and test checks on the files as they are, with no task, confirmed like a
+delegation (I-085 S3). It runs on the daemon's model with a short prompt of
+its own: make a change itself, small or with files that depend on each
+other, and delegate only a change whose parts can be made independently;
+check, build, or test the project with `run_checks` or a command; and
+decide from the conversation which earlier messages belong to the new
+request. A change naming project files is still delegated by the router
+without a model call. A
 request to verify or check routes `answer` (no change word), so it reaches
 the chat model, which picks the tool. A named agent keeps its profile and
 `[router] mode`. Seen in linked tests on the real binaries
