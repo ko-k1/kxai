@@ -193,7 +193,8 @@ Rules for every Initiative in the program:
 
 Only D1–D3 are needed before I-087 starts; each other decision is asked when
 its Initiative is proposed. D1–D3 were decided by the user on 2026-12-06
-("D1-D3 as recommended, approve I-087 and start S1"); D4–D8 are open.
+("D1-D3 as recommended, approve I-087 and start S1"); D4–D11 are open, D9–D11
+before I-087 S5 starts.
 
 | # | Decision | Recommended |
 |---|---|---|
@@ -205,6 +206,9 @@ its Initiative is proposed. D1–D3 were decided by the user on 2026-12-06
 | D6 | The delegated-change pipeline | Agents edit the working tree under leases, one integration check, and review, falsifier, and gate opt-in for high risk; a session spend cap replaces per-task budgets. |
 | D7 | Pre-release condition | Replace "every `dev/gaps.md` row in scope is Done" with this program's exit criteria plus the parity bar. |
 | D8 | How work is chosen meanwhile | From this program's sequence rather than by gap class, recorded as an override in `dev/now.md`. |
+| D9 | I-087 S5 (F1): how a repeated tool call is stopped | The third call in a row of the same tool with the same arguments (equal as JSON) is not run; the model gets a tool error naming the repetition and saying to change the call, use what it has, or answer. Refused calls count as failed rounds, so the existing guard (`MAX_FAILED_TOOL_ROUNDS`, 5) stops a model that persists, after 7 identical calls instead of 250, keeping the turn's work. Kilo's fork of opencode (`DOOM_LOOP_THRESHOLD = 3`, `processor.ts` at `7c44bcc13d`) detects the same three calls but asks the human (`doom_loop`); koteli refuses instead, as the S4 loop ran under `ask --yes`, where a prompt is answered by policy and would not stop it. The alternative asks in an attended session and refuses only unattended. The root's turn only; a worker's loop is unchanged. |
+| D10 | I-087 S5 (F2): what a turn at the turn limit keeps | Its staged writes are committed, as the failed-rounds stop already does and as Kilo and opencode keep the edits made before their last step; the turn ends with an answer naming the limit and that the user can say to go on, and undo reverts it. Today it is rolled back and failed with a retry (since `23374b89`, no recorded reason). The alternative keeps the rollback and names what was discarded. |
+| D11 | I-087 S5: `ask`'s exit status at a guard stop | 0, as the failed-rounds stop exits today: the turn completed, its work is kept, and its answer says it stopped. The alternative is 5 for any guard stop, the failed-rounds stop included, so a script sees the request may be unfinished. Either way the docs are corrected: they say a failed turn exits 5, while S4's turn-limited turn exited 1. |
 
 ## I-087: the root does the work
 
@@ -212,7 +216,9 @@ its Initiative is proposed. D1–D3 were decided by the user on 2026-12-06
 
 - In: the auto-mode turn's tools and prompt, the router's default mode and its
   delegation without a model call, `run_coding_task`'s description and a guard
-  on what it accepts, their docs, a migration guide, and live checks.
+  on what it accepts, their docs, a migration guide, and live checks;
+  since S4, a guard on a repeated tool call and what a turn at the turn limit
+  keeps (S5).
 - Out: the task list (I-090), the split computation and peer agents (I-091),
   memory (I-093), `/btw` and `/fork` (I-094), the `mock` default (I-088), and
   removing any pipeline code.
@@ -225,6 +231,7 @@ its Initiative is proposed. D1–D3 were decided by the user on 2026-12-06
 | S2 | Linked: in auto mode and with no `[router]` setting, a two-turn conversation whose second message is "now fix that in src/a.rs" reaches the model with turn one, and no turn delegates without a model call; a migration guide states the new default. |
 | S3 | Linked: `run_coding_task` with one target file, or targets the code graph couples into one group, is refused with the files and the coupling named; two independent groups are accepted. |
 | S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron, PASS, PARTIAL, or FAIL per run: a one-file fix and a coupled two-file change (a new variant and its `match`) made by the root and building; a question answered with no edit; the user's greenfield prompt built and run by hand; a client detached mid-turn re-attaches and follows the turn to its end. Compared with the local baseline of 2 merges in 44 delegations. |
+| S5 | Added by the user at the S4 checkpoint for F1 and F2 (D9–D11). Linked, on the fixture model: a turn whose model repeats one tool call with the same arguments has the third such call in a row refused, not run, with a result naming the repetition; a model that keeps repeating stops within 7 such calls, its answer naming the repetition, and the file it wrote first is on disk; a different call in between resets the count. A turn that reaches the turn limit (250 model turns) keeps the file it wrote and ends with an answer naming the limit, where today nothing is kept and `ask` exits 1; `ask`'s exit status follows D11. Live: LM Studio `qwen4-35b-a3b`'s one-file fix ends with the fix on disk and its hidden test passing. |
 
 ### Changes
 
@@ -449,3 +456,18 @@ guide; the security-boundary change (the auto turn writes and runs commands).
   turns). Exit criteria: met on Kilo; on LM Studio the one-file fix
   failed (F1, F2). Open for the user: defer F1–F3 out of I-087 and close
   it, or add a slice for F1 and F2.
+- 2026-12-07 — S5 added by the user at the S4 checkpoint ("add a slice
+  for F1 and F2"); F3, the shell's per-call path, and F4 stay out of
+  I-087 and in `dev/gaps.md`. Found while defining it: a turn-limited
+  transactional turn is rolled back and failed on purpose
+  (`crates/core/src/chat.rs`, from `23374b89`, "fixed some issue"), while
+  the failed-rounds stop returns normally and keeps the turn's work; the
+  docs promise exit 5 for a failed turn, and S4's turn-limited turn exited
+  1. Reference: Kilo's fork of opencode asks the human (`doom_loop`) at
+  three identical calls in a row, and opencode-style step limits add a
+  last-step prompt while edits already sit on disk. Neither `max_turns`
+  nor the continuation count is a daemon setting, so the linked turn-limit
+  check runs the real 250 model turns on the fixture. Likely files:
+  `crates/core/src/tool_loop.rs` and `chat.rs`, the fixture model and a
+  linked test, the conversational-agent and interaction-model docs,
+  CHANGELOG. D9–D11 to be confirmed before S5 starts.

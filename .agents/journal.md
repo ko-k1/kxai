@@ -798,3 +798,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-06 | task | I-087 S4: live on Kilo and LM Studio the root made every change itself; LM Studio's one-file fix looped to the turn limit | used: drive-cli-chat, improve-agents, live-check-real-model, rules/docs, select-work, verify-change | helped: drive-cli-chat, live-check-real-model | misled: - | changed: P71
 - 2026-12-06 | review | approve change P71, applied by hand | used: - | helped: - | misled: - | changed: P71, live-check-delegation, live-check-real-model
 - 2026-12-06 | review | approve change P70, applied by hand | used: - | helped: - | misled: - | changed: P70, plan-change
+- 2026-12-07 | task | I-087 S5 added at the S4 checkpoint: a repeated tool call is stopped and a turn at the turn limit keeps its work (D9-D11 open) | used: plan-change, rules/docs, select-work | helped: plan-change | misled: - | changed: -
