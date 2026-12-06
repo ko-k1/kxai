@@ -111,6 +111,24 @@ const NEW_PROJECT_LINT_ARGS: &[&str] = &["clippy", "--workspace", "--quiet", "--
 /// and a run without the change could not be compared with it.
 const TESTS_ARGS: &[&str] = &["test", "--workspace", "--quiet", "--no-fail-fast"];
 
+/// Cargo's color setting in every check, wherever it runs.
+///
+/// WHY never: the checks read cargo's output, pairing each failed test with
+/// the target named on a `to rerun pass` line, and send its failures to the
+/// model as text. Colored by `CARGO_TERM_COLOR=always` in the daemon's
+/// environment, as CI sets it, or by a project's `[term] color`, those lines
+/// matched nothing and the model read escape codes. The variable overrides
+/// cargo's configuration.
+const PLAIN_CARGO_OUTPUT: (&str, &str) = ("CARGO_TERM_COLOR", "never");
+
+/// [`PLAIN_CARGO_OUTPUT`] as an owned variable, for a sandbox's environment.
+fn plain_cargo_output() -> (String, String) {
+    (
+        PLAIN_CARGO_OUTPUT.0.to_owned(),
+        PLAIN_CARGO_OUTPUT.1.to_owned(),
+    )
+}
+
 /// Lint's arguments for `changes`: without `-D warnings` when they create
 /// the manifest of `project`, a new project.
 ///
@@ -522,10 +540,12 @@ impl CommandValidationPipeline {
         let command: Vec<String> = std::iter::once(program.to_owned())
             .chain(args.iter().map(|arg| (*arg).to_owned()))
             .collect();
-        let env: Vec<(String, String)> = site
-            .grant
-            .iter()
-            .map(|grant| (GRANT_ENV.to_owned(), grant.clone()))
+        let env: Vec<(String, String)> = std::iter::once(plain_cargo_output())
+            .chain(
+                site.grant
+                    .iter()
+                    .map(|grant| (GRANT_ENV.to_owned(), grant.clone())),
+            )
             .collect();
         let started = std::time::Instant::now();
         match runner.run(site.root, &command, &env, site.timeout).await {
@@ -738,6 +758,7 @@ impl CommandValidationPipeline {
             .args(args)
             .current_dir(site.root)
             .env("CARGO_TARGET_DIR", &site.target)
+            .env(PLAIN_CARGO_OUTPUT.0, PLAIN_CARGO_OUTPUT.1)
             .kill_on_drop(true)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -968,7 +989,9 @@ impl CommandValidationPipeline {
             let command: Vec<String> = std::iter::once("cargo".to_owned())
                 .chain(args.iter().map(|arg| (*arg).to_owned()))
                 .collect();
-            let output = runner.run(site.root, &command, &[], site.timeout).await?;
+            let output = runner
+                .run(site.root, &command, &[plain_cargo_output()], site.timeout)
+                .await?;
             return if output.exit_code == 0 {
                 Ok(output.output)
             } else {
@@ -991,6 +1014,7 @@ impl CommandValidationPipeline {
                 .args(args)
                 .current_dir(site.root)
                 .env("CARGO_TARGET_DIR", &site.target)
+                .env(PLAIN_CARGO_OUTPUT.0, PLAIN_CARGO_OUTPUT.1)
                 .kill_on_drop(true)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
@@ -1039,6 +1063,7 @@ impl CommandValidationPipeline {
                 ("CARGO_HOME".into(), "/cargo-home".into()),
                 ("CARGO_TARGET_DIR".into(), "/target".into()),
                 ("CARGO_NET_OFFLINE".into(), "true".into()),
+                plain_cargo_output(),
                 // WHY not /tmp: doctests compile into the temporary
                 // directory and run from it, and the sandbox's /tmp is
                 // mounted noexec.
@@ -1069,6 +1094,7 @@ impl CommandValidationPipeline {
             .arg(site.root.join(project.manifest()))
             .current_dir(slot_root)
             .env("CARGO_HOME", cargo_home)
+            .env(PLAIN_CARGO_OUTPUT.0, PLAIN_CARGO_OUTPUT.1)
             .kill_on_drop(true)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -4174,6 +4200,7 @@ mod tests {
                 "--env CARGO_HOME=/cargo-home",
                 "--env CARGO_TARGET_DIR=/target",
                 "--env CARGO_NET_OFFLINE=true",
+                "--env CARGO_TERM_COLOR=never",
                 "--env TMPDIR=/target/tmp",
                 "--user ",
             ] {
@@ -4181,7 +4208,7 @@ mod tests {
             }
             assert_eq!(
                 call.matches("--env ").count(),
-                4,
+                5,
                 "only the build's variables: {call}"
             );
         }
