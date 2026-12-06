@@ -345,3 +345,25 @@ guide; the security-boundary change (the auto turn writes and runs commands).
   failing at the assertion; it now waits for the count to grow. Full gate
   passed: 12 steps, 3,519 tests, 0 failed, 20 ignored. UNVERIFIED: real
   models (S4), and the TUI and GUI on screen. S3 next.
+- 2026-12-06 — S3 starts (T-375) at the user's "next". The guard runs in
+  `run_coding_task` after its targets are resolved and before any task is
+  built: one file target, or targets the task policy joins into one group,
+  is refused with the files and what joins them (one uses the other: a call
+  or a path reference; a build manifest builds the other; a file declares a
+  new module). It reads the coupling the behavior factory plans from (the
+  code graph's calls and the targets' references), moved into one function
+  both call, so the guard and the plan cannot disagree. Refusing needs
+  evidence: targets not seen joined (non-Rust, new, or a stale index) are
+  separate groups and accepted, and the plan may still join them through
+  the policy gateway. Decided here, each to confirm at the checkpoint: a
+  lone directory target (`src/`, `.`) is accepted, as it is neither one file
+  nor a group the analysis read; a paired peer's delegation is not guarded,
+  as its agent cannot edit this daemon's files. Nothing outside a chat turn
+  submits a task (ADR-0012), so the linked tests that delegated
+  `src/util.rs` alone to check the task pipeline (records, world, memory,
+  status words, a rejected change, the turn's model) delegate it beside an
+  independent new `notes/a.md`, two groups; the new-binary one (I-083 R2,
+  a root `Cargo.toml` with `src/bin/qol.rs`) becomes the guard's refusal by
+  a build manifest, and the new-module one (I-084 R2) keeps its claim, one
+  step for the module and its declaration, beside `notes/a.md`. The unit
+  harness of `run_coding_task`'s pipeline mechanics turns the guard off.
