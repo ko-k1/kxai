@@ -56,6 +56,11 @@ pub enum ConfirmationAction {
 /// turn stops and answers with the last error (I-083 F28).
 pub const MAX_FAILED_TOOL_ROUNDS: u32 = 5;
 
+/// Calls in a row of one tool with equal arguments a chat turn runs; a
+/// further one is refused, and a model that keeps repeating is stopped by
+/// [`MAX_FAILED_TOOL_ROUNDS`] (I-087 S5, D9).
+pub const MAX_IDENTICAL_TOOL_CALLS: u32 = 2;
+
 #[derive(Debug, Clone)]
 pub struct ChatConfig {
     pub allow_destructive: bool,
@@ -603,7 +608,13 @@ impl ConversationalAgent {
             let mut config = ToolLoopConfig::new(self.config.max_turns)
                 .with_max_continuations(self.config.max_turn_continuations)
                 .with_context_warning_percent(self.config.auto_compact_threshold)
-                .with_max_failed_rounds(MAX_FAILED_TOOL_ROUNDS);
+                .with_max_failed_rounds(MAX_FAILED_TOOL_ROUNDS)
+                .with_max_identical_calls(MAX_IDENTICAL_TOOL_CALLS);
+            config.max_turn_message = turn_limit_message(
+                self.config
+                    .max_turns
+                    .saturating_mul(self.config.max_turn_continuations.saturating_add(1)),
+            );
             if resumed {
                 config = config.resumed();
             }
@@ -680,19 +691,9 @@ impl ConversationalAgent {
                 return Err(failure);
             }
         };
-        if outcome.hit_turn_limit && self.tool_runtime.transaction().is_some() {
-            if let Some(transaction) = self.tool_runtime.transaction()
-                && let Err(error) = transaction.rollback().await
-            {
-                tracing::error!("failed to roll back turn-limited tool transaction: {error}");
-            }
-            self.conversation.messages.truncate(turn_start);
-            self.failed_turn = Some(FailedTurn::prepared(prepared, turn_start));
-            return Err(ChatFailure::invalid(format!(
-                "tool loop exhausted maximum turn guard after {} model turns",
-                outcome.turns
-            )));
-        }
+        // WHY a turn at the turn limit commits like any other (I-087 S5,
+        // D10): its writes were each allowed, and live a correct, checked fix
+        // was rolled back with the turn; the limit's message says it stopped.
         if let Some(transaction) = self.tool_runtime.transaction()
             && let Err(error) = transaction.commit().await
         {
@@ -715,6 +716,15 @@ impl ConversationalAgent {
         let _ = events.send(ChatEvent::Done).await;
         Ok(())
     }
+}
+
+/// The answer of a chat turn stopped by its turn limit of `limit` model
+/// turns: what happened to its work, and how to go on.
+fn turn_limit_message(limit: u32) -> String {
+    format!(
+        "Stopped: this turn reached its limit of {limit} model turns. What it changed is \
+         kept; say \"go on\" to continue."
+    )
 }
 
 fn active_turn_start(messages: &[ChatMessage]) -> usize {

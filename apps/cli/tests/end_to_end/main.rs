@@ -12,6 +12,7 @@ mod delegation_guard;
 mod fixture_model;
 mod harness;
 mod live_model;
+mod loop_guards;
 mod project_checks;
 mod semantic_world;
 mod status_words;

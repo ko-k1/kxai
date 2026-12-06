@@ -799,3 +799,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-06 | review | approve change P71, applied by hand | used: - | helped: - | misled: - | changed: P71, live-check-delegation, live-check-real-model
 - 2026-12-06 | review | approve change P70, applied by hand | used: - | helped: - | misled: - | changed: P70, plan-change
 - 2026-12-07 | task | I-087 S5 added at the S4 checkpoint: a repeated tool call is stopped and a turn at the turn limit keeps its work (D9-D11 open) | used: plan-change, rules/docs, select-work | helped: plan-change | misled: - | changed: -
+- 2026-12-07 | task | I-087 S5 done: a repeated tool call is stopped and a turn at the turn limit keeps its work; live LM Studio one-file fix PASS 3 of 3 | used: improve-agents, live-check-real-model, rules/compatibility, rules/docs, rules/rust, verify-change | helped: live-check-real-model, verify-change | misled: - | changed: -

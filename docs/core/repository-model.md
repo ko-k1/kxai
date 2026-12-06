@@ -9,7 +9,7 @@ reading_order: 6
 
 # Repository Model
 
-Status: **Current** as of 2026-11-19. `kotelid` recovers a commit a crash
+Status: **Current** as of 2026-12-07. `kotelid` recovers a commit a crash
 interrupted at its next start ([design](#recovering-an-interrupted-commit-design),
 I-013 S2), including one by a chat turn rooted in a subdirectory, which
 stages at the project root ([design](#commits-staged-outside-the-project-root-design),
@@ -77,9 +77,10 @@ snapshots the policy-allowed project files; a read-only turn takes no snapshot
 and fails its commit closed if it somehow stages a change. Ignored files,
 `.git/`, and `.koteli/` are never read into the snapshot store. The transaction
 extracts deterministic create/modify/delete changes on normal completion and
-feeds them into the existing proposal/commit transaction. Provider failure,
-turn-limit failure, or interruption discards staged state. Optimistic conflicts
-are reported by logical path and leave the project unchanged.
+feeds them into the existing proposal/commit transaction, also when a turn stops
+at its turn limit or a loop guard (I-087 S5). Provider failure or interruption
+discards staged state. Optimistic conflicts are reported by logical path and
+leave the project unchanged.
 
 ### `InMemoryRepository`
 

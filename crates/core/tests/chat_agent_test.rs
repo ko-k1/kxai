@@ -373,7 +373,7 @@ async fn chat_completes_after_turn_limit_continuation() {
     let text: String = tokens.into_iter().collect();
     assert_eq!(backend.calls(), 2);
     assert!(text.contains("finished after continuation"));
-    assert!(!text.contains("Reached maximum turn limit."));
+    assert!(!text.contains("reached its limit"));
     assert!(done);
 }
 
@@ -1146,4 +1146,135 @@ async fn a_chat_turn_whose_calls_keep_failing_ends_with_the_last_error() {
         koteli_core::chat::MAX_FAILED_TOOL_ROUNDS as usize
     );
     assert!(text.contains("unknown tool: missing"), "{text}");
+}
+
+/// Calls `count` on every request: with arguments that differ each time,
+/// or always the same ones.
+struct EndlessCallsBackend {
+    requests: AtomicUsize,
+    same_arguments: bool,
+}
+
+impl EndlessCallsBackend {
+    fn new(same_arguments: bool) -> Self {
+        Self {
+            requests: AtomicUsize::new(0),
+            same_arguments,
+        }
+    }
+}
+
+#[async_trait]
+impl ChatBackend for EndlessCallsBackend {
+    async fn chat(
+        &self,
+        _messages: &[ChatMessage],
+        _system_prompt: Option<&str>,
+        _tools: &[ToolDef],
+    ) -> Result<ChatResponse, ChatFailure> {
+        let request = self.requests.fetch_add(1, Ordering::SeqCst);
+        let args = match self.same_arguments {
+            true => json!({}),
+            false => json!({"n": request}),
+        };
+        Ok(ChatResponse {
+            content: String::new(),
+            reasoning: String::new(),
+            reasoning_signature: None,
+            provider_state: None,
+            tool_calls: vec![ToolCall {
+                id: format!("call-{request}"),
+                name: "count".into(),
+                args,
+            }],
+            token_usage: 0,
+            telemetry: None,
+        })
+    }
+}
+
+/// How one turn of [`EndlessCallsBackend`] ended.
+struct EndlessTurn {
+    ended_ok: bool,
+    ran: usize,
+    transaction: Arc<RecordingTransaction>,
+    text: String,
+    done: bool,
+}
+
+/// Runs one turn of `backend` with a recording transaction.
+async fn endless_turn(backend: EndlessCallsBackend, config: ChatConfig) -> EndlessTurn {
+    let transaction = Arc::new(RecordingTransaction::default());
+    let executions = Arc::new(AtomicUsize::new(0));
+    let runtime = AgentToolRuntime::new(
+        vec![Arc::new(CountingTool(executions.clone()))],
+        Some(transaction.clone()),
+    );
+    let mut agent = ConversationalAgent::with_runtime(Arc::new(backend), runtime, config);
+    let (tx, mut rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+    // WHY a reader beside the turn: a long turn fills the bounded channel.
+    let reader = tokio::spawn(async move {
+        let (mut text, mut done) = (String::new(), false);
+        while let Some(event) = rx.recv().await {
+            match event {
+                ChatEvent::Token(token) => text.push_str(&token),
+                ChatEvent::Done => done = true,
+                _ => {}
+            }
+        }
+        (text, done)
+    });
+    let ended_ok = agent.process_turn("go".into(), tx).await.is_ok();
+    let (text, done) = reader.await.unwrap();
+    EndlessTurn {
+        ended_ok,
+        ran: executions.load(Ordering::SeqCst),
+        transaction,
+        text,
+        done,
+    }
+}
+
+/// I-087 S5 (F2, D10): live, a turn made and checked a fix, then reached
+/// the turn limit and was rolled back, so nothing was applied.
+#[tokio::test]
+async fn a_turn_at_the_turn_limit_keeps_its_work_and_ends_naming_the_limit() {
+    let config = ChatConfig {
+        allow_destructive: true,
+        max_turns: 2,
+        max_turn_continuations: 1,
+        ..ChatConfig::default()
+    };
+
+    let turn = endless_turn(EndlessCallsBackend::new(false), config).await;
+
+    assert!(turn.ended_ok, "{}", turn.text);
+    assert!(turn.done);
+    assert_eq!(turn.ran, 4);
+    assert_eq!(turn.transaction.commits.load(Ordering::SeqCst), 1);
+    assert_eq!(turn.transaction.rollbacks.load(Ordering::SeqCst), 0);
+    assert!(
+        turn.text.contains("limit of 4 model turns") && turn.text.contains("go on"),
+        "{}",
+        turn.text
+    );
+}
+
+/// I-087 S5 (F1, D9): a chat turn refuses a third identical call, and the
+/// failed-rounds guard stops a model that keeps repeating, keeping the work.
+#[tokio::test]
+async fn a_chat_turn_stops_a_repeated_call_and_keeps_its_work() {
+    let config = ChatConfig {
+        allow_destructive: true,
+        ..ChatConfig::default()
+    };
+
+    let turn = endless_turn(EndlessCallsBackend::new(true), config).await;
+
+    assert!(turn.ended_ok, "{}", turn.text);
+    assert!(turn.done);
+    assert_eq!(turn.ran, 2);
+    assert_eq!(turn.transaction.commits.load(Ordering::SeqCst), 1);
+    assert_eq!(turn.transaction.rollbacks.load(Ordering::SeqCst), 0);
+    assert!(turn.text.contains("the same `count` call"), "{}", turn.text);
 }

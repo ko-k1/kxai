@@ -10,7 +10,7 @@ reading_order: 8
 # Interaction Model
 
 Status: **Current — daemon, CLI, TUI, GUI chat and task, TCP, and HTTP
-boundaries** as of 2026-12-06. GUI session persistence is Future.
+boundaries** as of 2026-12-07. GUI session persistence is Future.
 
 ## Design Principle
 
@@ -352,7 +352,12 @@ which cancels the task the turn was waiting on (and its split children), as
 an interrupt in the TUI does. Exit status: 0 when the turn
 completed and none of its tasks failed, 2 for an empty prompt or bad root,
 3 when no daemon answers or the timeout passes, 5 when the turn failed or
-one of its tasks did. Only tasks whose parent is not in the session count,
+one of its tasks did. A turn the daemon stopped (its turn limit, a repeated
+call, calls that keep failing) completed: it exits 0, keeps what it wrote,
+and its answer, on stdout, says why it stopped
+([turn limits](conversational-agent.md#events-and-continuation-limits), I-087 S5);
+before I-087 S5 a turn that reached its turn limit failed with exit 1.
+Only tasks whose parent is not in the session count,
 since a coordinator folds its children's outcomes into its own; a task the
 agent re-delegated after a failure still counts as failed.
 

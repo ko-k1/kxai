@@ -63,6 +63,16 @@ const CHAT_FIX_PATH: &str = "src/util.rs";
 /// shell's risk check runs unasked (I-087 D1).
 pub const CHAT_COMMAND_PROMPT: &str = "list the project files";
 
+/// `REPEAT: <path>`: a chat turn writes [`CHAT_WRITE`] to `<path>`, then
+/// reads `<path>` with the same arguments on every later request, as a model
+/// stuck on one call does (I-087 S5, F1).
+pub const REPEAT_PROMPT: &str = "REPEAT:";
+
+/// `LIMIT: <path>`: a chat turn writes [`CHAT_WRITE`] to `<path>`, then
+/// reads `<path>` and `src/lib.rs` in turn on every later request, so no two
+/// calls in a row are equal and only the turn limit stops it (I-087 S5, F2).
+pub const LIMIT_PROMPT: &str = "LIMIT:";
+
 /// What the answer to [`CHAT_COMMAND_PROMPT`]'s command result starts with.
 pub const COMMAND_PREFIX: &str = "command result: ";
 
@@ -375,6 +385,9 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
         );
         return (text(answer), "command result".into());
     }
+    if let Some(answer) = endless_calls(messages, &role) {
+        return answer;
+    }
     if messages.iter().any(|m| role(m, "tool")) {
         return (text("done".into()), "tool result".into());
     }
@@ -504,6 +517,55 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
         );
     }
     (text("ok".into()), "other".into())
+}
+
+/// The calls of a chat turn asked [`REPEAT_PROMPT`] or [`LIMIT_PROMPT`]:
+/// the write first, then a read on every later request; `None` for any
+/// other turn.
+fn endless_calls(
+    messages: &[Value],
+    role: &dyn Fn(&Value, &str) -> bool,
+) -> Option<(Answer, String)> {
+    let asked = messages
+        .iter()
+        .rev()
+        .find(|m| role(m, "user"))
+        .map(text_of)
+        .unwrap_or_default();
+    let (path, repeat) = match (
+        asked.trim().strip_prefix(REPEAT_PROMPT),
+        asked.trim().strip_prefix(LIMIT_PROMPT),
+    ) {
+        (Some(rest), _) => (rest, true),
+        (_, Some(rest)) => (rest, false),
+        _ => return None,
+    };
+    // WHY the first word: the routing note may follow the prompt.
+    let path = path.split_whitespace().next()?.to_owned();
+    let results = messages.iter().filter(|m| role(m, "tool")).count();
+    if results == 0 {
+        let line = format!("chat writes {path:?}");
+        let call = ("write_file", json!({"path": path, "content": CHAT_WRITE}));
+        return Some((
+            Answer {
+                content: String::new(),
+                calls: vec![call],
+            },
+            line,
+        ));
+    }
+    let read = match repeat || results % 2 == 1 {
+        true => path,
+        false => "src/lib.rs".to_owned(),
+    };
+    let line = format!("chat reads {read:?}");
+    Some((
+        Answer {
+            content: String::new(),
+            calls: vec![("read_file", json!({"path": read}))],
+        },
+        line,
+    ))
 }
 
 fn text(content: String) -> Answer {

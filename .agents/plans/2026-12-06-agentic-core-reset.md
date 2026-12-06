@@ -1,6 +1,6 @@
 # Agentic core reset (I-087 onward)
 
-Status: in progress — 2026-12-06
+Status: in progress — 2026-12-07
 
 ## Goal
 
@@ -193,8 +193,8 @@ Rules for every Initiative in the program:
 
 Only D1–D3 are needed before I-087 starts; each other decision is asked when
 its Initiative is proposed. D1–D3 were decided by the user on 2026-12-06
-("D1-D3 as recommended, approve I-087 and start S1"); D4–D11 are open, D9–D11
-before I-087 S5 starts.
+("D1-D3 as recommended, approve I-087 and start S1"); D9–D11 were decided by the user on 2026-12-07 ("D9–D11 as
+recommended, next"); D4–D8 are open.
 
 | # | Decision | Recommended |
 |---|---|---|
@@ -471,3 +471,42 @@ guide; the security-boundary change (the auto turn writes and runs commands).
   `crates/core/src/tool_loop.rs` and `chat.rs`, the fixture model and a
   linked test, the conversational-agent and interaction-model docs,
   CHANGELOG. D9–D11 to be confirmed before S5 starts.
+- 2026-12-07 — S5 starts (T-377) at the user's "D9–D11 as recommended,
+  next". Plan: `ToolLoopConfig::with_max_identical_calls(n)`, off by
+  default so a worker's loop is unchanged: after `n` calls in a row of one
+  tool with equal JSON arguments, the next is not run (no confirmation is
+  asked) and its result names the repetition; refused calls count as
+  failed rounds, so `MAX_FAILED_TOOL_ROUNDS` stops a model that persists.
+  The chat turn sets `n = 2`. A turn that reaches the turn limit commits
+  its staged writes and ends with an answer naming the limit and how to go
+  on, as the failed-rounds stop does; `ask` then exits 0 (D11). No test
+  pins the old rollback, and no client reads the old error text. Linked:
+  fixture-model directives `REPEAT:` and `LIMIT:`, each writing a file
+  first. Workers' own turn limit (`crates/agents/src/worker/mod.rs`) is
+  out of scope.
+- 2026-12-07 — S5 done (T-377). `ToolLoopConfig::with_max_identical_calls`
+  refuses, unrun and unconfirmed, a call past `n` in a row of one tool with
+  equal JSON arguments (an unknown tool keeps its own error); the chat turn
+  sets `MAX_IDENTICAL_TOOL_CALLS = 2`, and the turn-limit branch that
+  rolled back and failed is gone, so a turn at the limit commits and
+  answers `Stopped: this turn reached its limit of 250 model turns. What it
+  changed is kept; say "go on" to continue.` Evidence, each seen failing
+  first: `koteli-core` tests (third identical call not run and named; 12
+  identical calls stop after 7 with 2 run; a different call resets; no
+  setting runs all; a transactional chat turn at a 4-turn limit commits
+  once, rolls back never, ends `Done` with the limit message; one
+  repeating forever runs 2 and commits); linked `loop_guards.rs` on the
+  fixture model (`REPEAT:` wrote `notes/loop.md`, then 7 identical
+  `read_file`s, 2 run; `LIMIT:` 250 model turns; both kept the write and
+  exited 0; on the old turn both exited 1 with the write gone, and with
+  only the repeat limit off the `REPEAT:` run failed on its model calls). Mutation
+  checks: no reset, and the limit applied with no setting, each failed
+  its test. Live, LM Studio `qwen4-35b-a3b`, the S4 one-file fix in three
+  new projects: PASS 3 of 3 (87, 46, 73 s, exit 0, no task, `src/area.rs`
+  fixed by the root, hidden 3/3, clippy clean); no run repeated a call,
+  so the guard was not seen firing on a real model. Found: S4's turn
+  exited 1, not the documented 5, because its failure reached `ask` as a
+  failed daemon request (`daemon chat error: Invalid response: …`) and
+  not as the turn's error event; whether other failed turns take that
+  path is UNVERIFIED and outside S5. Exit criteria: now met on both
+  models; closing I-087 is the user's call.

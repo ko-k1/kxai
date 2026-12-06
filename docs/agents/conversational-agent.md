@@ -8,7 +8,7 @@ reading_order: 4
 
 # Conversational Agent
 
-Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-12-06.
+Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-12-07.
 
 ## Current implementation
 
@@ -532,7 +532,19 @@ long command cannot grow the retained history without bound. `max_turns`
 limit. A turn whose tool calls all failed in 5 model turns in a row
 (`MAX_FAILED_TOOL_ROUNDS`; a round with one working call resets the count)
 stops there and answers with the last error, instead of calling on until its
-timeout. Context capacity tracks separately via the optional model window and
+timeout. A chat turn runs at most 2 calls in a row of one tool with the same
+arguments (`MAX_IDENTICAL_TOOL_CALLS`, I-087 S5): a third is not run, and no
+confirmation is asked for it; its result tells the model it repeated itself
+and to use the last result, change the call, or answer. A refused repeat
+counts as a failed call, so a model that keeps repeating is stopped by the
+failed rounds above, after 7 identical calls; an unknown tool keeps its own
+error. Every one of these stops ends the turn as completed, with its writes
+kept: a turn that reaches the final limit (250 model turns by default)
+answers `Stopped: this turn reached its limit of 250 model turns. What it
+changed is kept; say "go on" to continue.` Before I-087 S5 such a turn was
+rolled back and failed, and live a correct, checked fix was lost that way.
+A worker's tool loop has no repeat limit, and its turn limit still fails its
+attempt. Context capacity tracks separately via the optional model window and
 TUI compaction settings.
 
 ### Provider outages

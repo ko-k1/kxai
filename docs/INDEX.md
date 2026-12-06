@@ -66,7 +66,7 @@ Runtime components: tasks, scheduler, events, repository, security, consistency,
 | [Consistency model](core/consistency-model.md) | Current | 2026-11-20 | required | 5 | consistency, transactions, conflict |
 | [Event system](core/event-system.md) | Current | 2026-11-12 | required | 4 | events, communication, journal, subscriptions, errors |
 | [Execution Runtime](core/execution-runtime.md) | Partial | 2026-11-24 | required | 14 | runtime, lifecycle, persistence, recovery, snapshots |
-| [Repository Model](core/repository-model.md) | Current | 2026-11-19 | required | 6 | repository, snapshot, proposal, transaction, rollback |
+| [Repository Model](core/repository-model.md) | Current | 2026-12-07 | required | 6 | repository, snapshot, proposal, transaction, rollback |
 | [Scheduler](core/scheduler.md) | Current | 2026-11-24 | required | 6 | scheduling, orchestration, resource-management, dag |
 | [Security Model](core/security-model.md) | Current | 2026-11-13 | required | 5 | security, capabilities, filesystem, process, prompt-injection |
 | [Task system](core/task-system.md) | Current | 2026-11-12 | required | 4 | tasks, lifecycle, state-machine, dependencies, validation |
@@ -80,8 +80,8 @@ Agent model, memory hierarchy, interaction surfaces
 | Page | Status | As of | Priority | Order | Tags |
 |---|---|---|---|---|---|
 | [Agent Model](agents/agent-model.md) | Partial | 2026-11-29 | required | 1 | agent, lifecycle, hierarchy, capabilities, actor-model, concurrency |
-| [Conversational Agent](agents/conversational-agent.md) | Current | 2026-12-06 | required | 4 | architecture, agent, conversational, tool-use, interactive |
-| [Interaction Model](agents/interaction-model.md) | Current | 2026-12-06 | required | 8 | cli, tui, api, daemon, protocol |
+| [Conversational Agent](agents/conversational-agent.md) | Current | 2026-12-07 | required | 4 | architecture, agent, conversational, tool-use, interactive |
+| [Interaction Model](agents/interaction-model.md) | Current | 2026-12-07 | required | 8 | cli, tui, api, daemon, protocol |
 | [Memory Model](agents/memory-model.md) | Future | 2026-09-24 | required | 5 | memory, context, hierarchy, cache, compression |
 | [Worker Agent](agents/worker-agent.md) | Current | 2026-11-17 | required | 5 | agent, worker, coordinator, code-task, tool-loop |
 

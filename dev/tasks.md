@@ -1,6 +1,6 @@
 ---
 title: Project Tasks
-last_updated: 2026-12-06
+last_updated: 2026-12-07
 ---
 
 # Project Tasks
@@ -27,6 +27,10 @@ None.
 ## Completed
 
 ### I-087: the root does the work
+
+#### T-377: I-087 S5 — a repeated tool call is stopped, a turn at the turn limit keeps its work
+- **Status**: ✅ done | **Priority**: high | **Area**: core (tool loop, chat turn), cli (fixture model, linked tests), docs (conversational agent, interaction model)
+- **Desc**: F1 and F2 of the S4 live check, by D9–D11 of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#i-087-the-root-does-the-work): a chat turn's third tool call in a row with the same arguments is not run and its result names the repetition, so a model that persists is stopped by the failed-rounds guard; a turn that reaches the turn limit keeps its staged writes and ends with an answer naming the limit, and `ask` exits 0; live, LM Studio's one-file fix ends with the fix on disk. Done 2026-12-07: linked (`loop_guards.rs`) and in `koteli-core` tests, each seen failing on the old turn (exit 1, the write gone); live, LM Studio's one-file fix passed its hidden test in 3 of 3 runs (46–87 s, exit 0), with no repeated call to stop ([plan](../.agents/plans/2026-12-06-agentic-core-reset.md#progress-log)).
 
 #### T-376: I-087 S4 — live on LM Studio and Kilo: the root makes the change
 - **Status**: ✅ done | **Priority**: high | **Area**: live checks (no production code), dev records
