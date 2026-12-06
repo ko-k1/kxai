@@ -510,3 +510,8 @@ guide; the security-boundary change (the auto turn writes and runs commands).
   not as the turn's error event; whether other failed turns take that
   path is UNVERIFIED and outside S5. Exit criteria: now met on both
   models; closing I-087 is the user's call.
+- 2026-12-07 — I-087 closed by the user ("close I-087") on its exit
+  criteria. F3 (the shell's per-call `/tmp` path) and F4 (the menu after a
+  greenfield build) stay in `dev/gaps.md`'s Interaction routing row. The
+  program goes on with the next Initiative in its table, each approved in
+  turn.
