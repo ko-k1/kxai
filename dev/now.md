@@ -28,6 +28,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **Feedback checkpoint**: after S1, `koteli-cli ask --yes "create some useful cli for linux terminal qol"` in an empty directory, on the user's picked model.
 - **Exit criteria**: S1–S3 done; on both models the user's prompt in an empty directory is delegated instead of answered, and what it made builds and runs; or each blocker past routing is named and deferred by the user.
 - **Deferred**: see the plan's Out list.
+- **Exit status** (2026-12-06): S1–S3 done. LM Studio meets the exit criteria (its tool built and ran; the change merged). On Kilo the prompt is delegated but builds nothing (2 of 2 runs), for blockers B1–B3 named in the [plan](../.agents/plans/2026-12-05-i086-a-request-to-build-is-built.md#progress-log); waiting for the user to defer them or take a further slice.
 
 ## Queue
 
@@ -35,7 +36,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | Linked: `ask --yes "create some useful cli for linux terminal qol"` in an empty directory merges one task with target `.`, no chat model call, exit 0; in a project with files the request still reaches the model. | T-370 | done |
 | S2 | Linked: in a project with files, "add a --verbose flag that prints each step" reaches the model with a `Routing: new_task …` line telling it to choose targets, and its messages are not ephemeral. | T-371 | done |
-| S3 | Live, LM Studio `qwen4-35b-a3b` and Kilo nemotron: the user's prompt in an empty directory starts a task and its tool builds and runs by hand; S2's request is delegated; PASS / PARTIAL / FAIL per run. | T-372 | in_progress |
+| S3 | Live, LM Studio `qwen4-35b-a3b` and Kilo nemotron: the user's prompt in an empty directory starts a task and its tool builds and runs by hand; S2's request is delegated; PASS / PARTIAL / FAIL per run. | T-372 | done |
 
 ## Last closed
 
