@@ -881,7 +881,8 @@ the agent's `bash` tool only ([process execution](#process-execution)).
 
 - **Every cargo check is a host process.** `run_command` starts
   `Command::new(program)` in the build site's root with
-  `CARGO_TARGET_DIR` set and secret-named variables removed
+  `CARGO_TARGET_DIR` and `CARGO_TERM_COLOR=never` set and secret-named
+  variables removed
   (`crates/infrastructure/src/validation.rs:227`, `scrub_secrets` at
   `:564`). `TypeCheck`, `Lint`, and `Tests` go through it (`:408-443`),
   and so does `check_change` (`impl ChangeCheck`, `:475`, its
@@ -1263,8 +1264,9 @@ The rootfs is the user's and its init must:
 
 1. unpack the tar on `/dev/vdb` into a working directory;
 2. read `koteli.cmd=<hex of a JSON array>` (the command) and
-   `koteli.env=<hex of a JSON array of [name, value]>` (its environment, with
-   `KOTELI_GRANT`) from `/proc/cmdline`;
+   `koteli.env=<hex of a JSON array of [name, value]>` (its environment:
+   `CARGO_TERM_COLOR=never`, and `KOTELI_GRANT` when the task holds a grant)
+   from `/proc/cmdline`;
 3. run the command there, printing its output between lines
    `KOTELI_OUTPUT_BEGIN` and `KOTELI_OUTPUT_END` on the console;
 4. print `KOTELI_EXIT=<code>` and power off.

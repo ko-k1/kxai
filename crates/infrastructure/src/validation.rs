@@ -2400,9 +2400,15 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let binary = dir.path().join("firecracker");
+        let kept_config = dir.path().join("kept-config.json");
+        // WHY keep the config: it is the only way the guest gets its
+        // environment, so the test reads what the microVM would boot with.
         std::fs::write(
             &binary,
-            "#!/bin/sh\necho KOTELI_OUTPUT_BEGIN\necho 'test add_works failed in the guest'\necho KOTELI_OUTPUT_END\necho KOTELI_EXIT=101\n",
+            format!(
+                "#!/bin/sh\ncp \"$3\" '{}'\necho KOTELI_OUTPUT_BEGIN\necho 'test add_works failed in the guest'\necho KOTELI_OUTPUT_END\necho KOTELI_EXIT=101\n",
+                kept_config.display()
+            ),
         )
         .unwrap();
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -2451,6 +2457,23 @@ mod tests {
         assert_eq!(
             result.message.as_deref(),
             Some("test add_works failed in the guest")
+        );
+        // The guest's cargo writes plain output, as on the host.
+        let config: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&kept_config).unwrap()).unwrap();
+        let boot_args = config["boot-source"]["boot_args"].as_str().unwrap();
+        let hex = boot_args
+            .split_whitespace()
+            .find_map(|arg| arg.strip_prefix("koteli.env="))
+            .unwrap();
+        let bytes: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
+            .collect();
+        let env: Vec<(String, String)> = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            env,
+            vec![("CARGO_TERM_COLOR".to_owned(), "never".to_owned())]
         );
     }
 

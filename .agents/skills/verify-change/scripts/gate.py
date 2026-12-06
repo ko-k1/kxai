@@ -7,6 +7,7 @@ scripts/check_agent_files.py fails when this step list, the full gate in
 from __future__ import annotations
 
 import argparse
+import os
 import shlex
 import subprocess
 import sys
@@ -15,6 +16,34 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 LOOP_SCRIPT = ROOT / ".agents" / "skills" / "improve-agents" / "scripts" / "loop.py"
+CI_WORKFLOW = ROOT / ".github" / "workflows" / "rust.yml"
+
+
+def ci_env(workflow: Path = CI_WORKFLOW) -> dict[str, str]:
+    """The variables the CI workflow's top-level `env:` block sets for every job.
+
+    WHY: the gate runs its steps with them, so a step sees what it sees in CI.
+    A test that reads cargo's output passed this gate and failed only in CI,
+    where CARGO_TERM_COLOR=always colors that output.
+    """
+    try:
+        text = workflow.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    env: dict[str, str] = {}
+    in_block = False
+    for line in text.splitlines():
+        if line.rstrip() == "env:":
+            in_block = True
+            continue
+        if not in_block or not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line[0].isspace():
+            break
+        name, separator, value = line.strip().partition(":")
+        if separator:
+            env[name.strip()] = value.split(" #", 1)[0].strip().strip("\"'")
+    return env
 
 
 def gate_steps(exclude_gui: bool) -> list[list[str]]:
@@ -65,11 +94,15 @@ def main() -> int:
         print("\n".join(shlex.join(step) for step in steps))
         return 0
 
+    ci = ci_env()
+    if ci:
+        print("gate: with CI's variables " + " ".join(f"{name}={value}" for name, value in ci.items()), flush=True)
+    environment = {**os.environ, **ci}
     for index, step in enumerate(steps, start=1):
         command = shlex.join(step)
         print(f"==> [{index}/{len(steps)}] {command}", flush=True)
         try:
-            result = subprocess.run(executable(step), cwd=ROOT, check=False)
+            result = subprocess.run(executable(step), cwd=ROOT, env=environment, check=False)
         except FileNotFoundError:
             print(f"gate: {step[0]} is not on PATH", file=sys.stderr)
             return 1
