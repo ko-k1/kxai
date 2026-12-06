@@ -33,12 +33,14 @@ Highlights since 0.1.0:
 
 ### Added
 - **Agent tabs in the TUI chat**: an agent's work could be seen only in the node graph. Once a
-  chat's session has agents, tabs sit right-aligned on the composer's top row: `Chat`, then one per
-  agent, named by its task. An agent at work, and the chat while its turn runs, has an accent band
-  sweeping across its tab; one waiting for you says `!`, a finished one `✓`, a failed one `✗`, and
-  tabs that do not fit are counted as `+N`. Clicking an agent's tab shows its timeline (thinking,
-  tool calls, approvals, output) in the transcript's place, with its history loaded and the wheel
-  scrolling it; `Chat`, or sending a message, shows the transcript again. Steering stays in the
+  chat's session has agents, tabs sit right-aligned on the composer's top row as plain text: `main`
+  (the chat's own agent, as other harnesses name it), then one per agent, named by its task. An
+  agent at work, and `main` while its turn runs, is drawn in the accent with the thinking shimmer's
+  white band sweeping across it; one waiting for you says `!`, a finished one `✓`, a failed one
+  `✗`. The tab shown is underlined, a hovered tab brightens like a tool call's fold row, and tabs
+  that do not fit are counted as `+N`. Clicking an agent's tab shows its timeline (thinking, tool
+  calls, approvals, output) in the transcript's place, with its history loaded and the wheel
+  scrolling it; `main`, or sending a message, shows the transcript again. Steering stays in the
   graph (`Ctrl+G`).
 - **Asking to check the project runs its checks (I-085 S3)**: "verify the workspace builds" was
   delegated as a coding task that changed nothing, so it failed and the turn exited 5. A chat turn

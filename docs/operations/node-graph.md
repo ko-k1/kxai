@@ -247,17 +247,20 @@ chat's agent tabs):
   The pane says a control was sent until the worker's mode changes. A card
   whose worker waits for a human gets a heavy border and says `needs you`;
 - a chat whose session has agents shows tabs right-aligned on its composer's
-  top row: `Chat`, then one per agent of the session graph in spawn order,
-  named by its title cut from the middle. The tab of an agent at work, and the
-  chat's own while its turn runs, has a band of the accent sweeping across its
-  title; an agent that waits for a human says `!`, a finished one `✓`, a
-  failed one `✗`. Tabs that do not fit are counted as `+N`, keeping `Chat`,
-  the chosen tab, and the agents at work first. Clicking an agent's tab shows
-  its pane's timeline (head, conversation, thinking, tool calls, approvals,
-  output) in the transcript's place, loading its history as the pane does;
-  the wheel scrolls it, and `Ctrl+G` opens the graph to steer it. Clicking
-  `Chat`, or sending a message, shows the transcript again. A chat that has
-  delegated nothing shows no tabs;
+  top row, as text with no background of their own: `main` (the chat's own
+  agent, as other harnesses name it), then one per agent of the session graph
+  in spawn order, named by its title cut from the middle. The tab of an agent
+  at work, and `main` while its turn runs, is drawn in the accent with the
+  thinking shimmer's band, in the text colour, sweeping across its title; an
+  agent that waits for a human says `!`, a finished one `✓`, a failed one
+  `✗`. The tab shown is underlined, and a hovered tab brightens its text as a
+  tool call's fold row does. Tabs that do not fit are counted as `+N`,
+  keeping `main`, the tab shown, and the agents at work first. Clicking an
+  agent's tab shows its pane's timeline (head, conversation, thinking, tool
+  calls, approvals, output) in the transcript's place, loading its history as
+  the pane does; the wheel scrolls it, and `Ctrl+G` opens the graph to steer
+  it. Clicking `main`, or sending a message, shows the transcript again. A
+  chat that has delegated nothing shows no tabs;
 - a task-scoped canvas holds the task's nodes and their descendants;
 - updates arrive through the daemon TCP event subscription, and a task's
   end settles its nodes as done or failed; a step a worker reports after
