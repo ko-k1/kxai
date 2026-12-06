@@ -250,11 +250,12 @@ chat's agent tabs):
   top row, as text with no background of their own: `main` (the chat's own
   agent, as other harnesses name it), then one per agent of the session graph
   in spawn order, named by its title cut from the middle. The tab of an agent
-  at work, and `main` while its turn runs, is drawn in the accent with the
-  thinking shimmer's band, in the text colour, sweeping across its title; an
-  agent that waits for a human says `!`, a finished one `✓`, a failed one
-  `✗`. The tab shown is underlined, and a hovered tab brightens its text as a
-  tool call's fold row does. Tabs that do not fit are counted as `+N`,
+  at work, and `main` while its turn runs, runs the chat's thinking shimmer
+  across its title: over the accent on the tab shown, in the chat's own
+  thinking colours on the others. An agent that waits for a human says `!`, a
+  finished one `✓`, a failed one `✗`. The tab shown is underlined in the
+  accent, and a hovered tab brightens its text as a tool call's fold row
+  does. Tabs that do not fit are counted as `+N`,
   keeping `main`, the tab shown, and the agents at work first. Clicking an
   agent's tab shows its pane's timeline (head, conversation, thinking, tool
   calls, approvals, output) in the transcript's place, loading its history as

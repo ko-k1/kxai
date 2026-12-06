@@ -40,7 +40,7 @@ fn wave_color(phase: f64, column: usize, run_len: usize, colors: WaveColors) -> 
 }
 
 /// The busy shimmer's colours: muted text lit to full text colour.
-fn thinking_colors() -> WaveColors {
+pub(super) fn thinking_colors() -> WaveColors {
     WaveColors {
         dim: theme().muted,
         bright: theme().text,

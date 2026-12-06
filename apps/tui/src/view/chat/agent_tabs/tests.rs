@@ -128,12 +128,18 @@ fn colors(buffer: &Buffer, area: Rect) -> Vec<Color> {
         .collect()
 }
 
-/// Whether the title of the tab at `area` (after its leading space) is
-/// underlined.
+/// Whether every cell of the tab's title (after its leading space, `len`
+/// columns) is underlined in the accent.
+fn underlined_in_accent(buffer: &Buffer, area: Rect, len: u16) -> bool {
+    (area.x + 1..area.x + 1 + len).all(|x| {
+        let cell = &buffer[(x, area.y)];
+        cell.modifier.contains(Modifier::UNDERLINED) && cell.underline_color == theme().accent
+    })
+}
+
+/// Whether the tab at `area` is underlined at all, in any colour.
 fn underlined(buffer: &Buffer, area: Rect) -> bool {
-    buffer[(area.x + 1, area.y)]
-        .modifier
-        .contains(Modifier::UNDERLINED)
+    (area.x..area.right()).any(|x| buffer[(x, area.y)].modifier.contains(Modifier::UNDERLINED))
 }
 
 #[test]
@@ -185,21 +191,36 @@ fn a_chat_whose_session_has_no_agents_draws_no_tabs() {
 }
 
 #[test]
-fn a_working_agents_tab_runs_the_thinking_shimmer_over_the_accent() {
+fn a_working_tab_runs_the_thinking_shimmer_over_the_accent_only_while_shown() {
     let mut fixture = Fixture::new();
     // At phase 0 the band sits off the title's left end; at half a sweep
     // it lights the title's middle.
+    // `main` is shown: the working agent's tab looks like the chat's own
+    // thinking, muted lit to the text colour, with no accent.
     let before = fixture.draw(80, 24, 0.0);
     let after = fixture.draw(80, 24, std::f64::consts::PI);
     let working = fixture.tab(Some(fixture.working));
     let title = Rect::new(working.x + 1, working.y, "fix the parser".len() as u16, 1);
+    let rest = colors(&before, title);
+    assert!(rest.iter().all(|&color| color == theme().muted), "{rest:?}");
+    let lit = colors(&after, title);
+    assert_eq!(
+        lit[7],
+        theme().text,
+        "the text colour at the band's centre: {lit:?}"
+    );
+    assert!(!lit.contains(&theme().accent), "{lit:?}");
 
+    // Shown, it runs over the accent with the same white band.
+    fixture.chat.view_agent(Some(&fixture.working.to_string()));
+    let before = fixture.draw(80, 24, 0.0);
+    let after = fixture.draw(80, 24, std::f64::consts::PI);
+    let working = fixture.tab(Some(fixture.working));
+    let title = Rect::new(working.x + 1, working.y, "fix the parser".len() as u16, 1);
+    let rest = colors(&before, title);
     assert!(
-        colors(&before, title)
-            .iter()
-            .all(|&color| color == theme().accent),
-        "the accent where the band is not: {:?}",
-        colors(&before, title)
+        rest.iter().all(|&color| color == theme().accent),
+        "{rest:?}"
     );
     let lit = colors(&after, title);
     assert_eq!(lit[7], theme().text, "white at the band's centre: {lit:?}");
@@ -226,6 +247,12 @@ fn the_main_tab_shimmers_while_its_turn_runs() {
     let main = fixture.tab(None);
     assert_ne!(colors(&before, main), colors(&after, main));
     assert_eq!(before[(main.x + 1, main.y)].fg, theme().accent);
+
+    // With an agent shown, `main` thinks in the chat's own colours.
+    fixture.chat.view_agent(Some(&fixture.finished.to_string()));
+    let buffer = fixture.draw(80, 24, 0.0);
+    let main = fixture.tab(None);
+    assert_eq!(buffer[(main.x + 1, main.y)].fg, theme().muted);
 }
 
 #[test]
@@ -281,9 +308,23 @@ fn a_chosen_agent_takes_the_transcripts_place() {
     assert!(fixture.render.agent_view_area.is_some());
     // The transcript's clicks stop where the agent covers it.
     assert_eq!(fixture.render.transcript.area, Rect::default());
-    assert!(underlined(&buffer, fixture.tab(Some(fixture.working))));
+    assert!(underlined_in_accent(
+        &buffer,
+        fixture.tab(Some(fixture.working)),
+        "fix the parser".len() as u16
+    ));
     assert!(!underlined(&buffer, fixture.tab(None)));
     assert!(!underlined(&buffer, fixture.tab(Some(fixture.finished))));
+    // Where the band turns the working title to the text colour, the
+    // underline stays in the accent.
+    let buffer = fixture.draw(80, 24, std::f64::consts::PI);
+    let working = fixture.tab(Some(fixture.working));
+    assert_eq!(buffer[(working.x + 8, working.y)].fg, theme().text);
+    assert!(underlined_in_accent(
+        &buffer,
+        working,
+        "fix the parser".len() as u16
+    ));
 
     fixture.chat.view_agent(None);
     let buffer = fixture.draw(80, 24, 0.0);
@@ -291,7 +332,10 @@ fn a_chosen_agent_takes_the_transcripts_place() {
     assert!(text.contains("the chat's own reply"), "{text}");
     assert!(!text.contains("reading the parser"), "{text}");
     assert_eq!(fixture.render.agent_view_area, None);
-    assert!(underlined(&buffer, fixture.tab(None)), "`main` is shown");
+    assert!(
+        underlined_in_accent(&buffer, fixture.tab(None), "main".len() as u16),
+        "`main` is shown"
+    );
     assert!(!underlined(&buffer, fixture.tab(Some(fixture.working))));
 }
 
@@ -303,7 +347,7 @@ fn an_agent_no_longer_in_the_session_shows_the_chat() {
 
     assert!(screen(&buffer).contains("the chat's own reply"));
     assert_eq!(fixture.render.agent_view_area, None);
-    assert!(underlined(&buffer, fixture.tab(None)));
+    assert!(underlined_in_accent(&buffer, fixture.tab(None), 4));
 }
 
 #[test]
