@@ -316,3 +316,18 @@ guide; the security-boundary change (the auto turn writes and runs commands).
   `mode = "oci"` and no profile granting `bash`, a broken sandbox now fails
   an auto turn rather than the daemon's start. Next: the feedback checkpoint
   (a one-file change in auto mode on the user's picked model), then S2.
+- 2026-12-06 — S2 starts (T-374) at the user's "next"; the S1 feedback
+  checkpoint has no feedback yet. D2 removes delegation without a model
+  call, which leaves `daemon/chat/routed.rs` with no caller: the user chose
+  to delete it ("Delete it"), as file deletion is ask-first. A
+  `[router] mode = "decide"` setting is read as `advise` with a warning,
+  in the daemon's log and in `koteli-cli config validate`, until the next
+  release, as the compatibility rule keeps an old config value; the
+  protocol's `ROUTED_CALL_ID_PREFIX` stays, so a newer CLI still reads an
+  older daemon's routed calls. The acceptance's `src/a.rs` is the fixture
+  project's `src/util.rs`. Five linked tests asserted the removed
+  behavior: the auto-mode one becomes S2's two-turn check; the refused
+  delegation (I-082 F19, F20) moves to a model-made delegation; the new-file
+  (I-083 R3) and empty-project (I-086 S1) ones check the note the model
+  gets; the named-agent one runs on its model, and its `advise` twin checks
+  that a `decide` setting is read as `advise`.
