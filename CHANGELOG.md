@@ -35,10 +35,11 @@ Highlights since 0.1.0:
 - **Agent tabs in the TUI chat**: an agent's work could be seen only in the node graph. Once a
   chat's session has agents, tabs sit right-aligned on the composer's top row as plain text: `main`
   (the chat's own agent, as other harnesses name it), then one per agent, named by its task. An
-  agent at work, and `main` while its turn runs, is drawn in the accent with the thinking shimmer's
-  white band sweeping across it; one waiting for you says `!`, a finished one `✓`, a failed one
-  `✗`. The tab shown is underlined, a hovered tab brightens like a tool call's fold row, and tabs
-  that do not fit are counted as `+N`. Clicking an agent's tab shows its timeline (thinking, tool
+  agent at work, and `main` while its turn runs, has the chat's thinking shimmer sweeping across
+  it: a white band over the accent on the tab shown, the chat's own thinking colours on the
+  others. One waiting for you says `!`, a finished one `✓`, a failed one `✗`. The tab shown is
+  underlined in the accent, a hovered tab brightens like a tool call's fold row, and tabs that do
+  not fit are counted as `+N`. Clicking an agent's tab shows its timeline (thinking, tool
   calls, approvals, output) in the transcript's place, with its history loaded and the wheel
   scrolling it; `main`, or sending a message, shows the transcript again. Steering stays in the
   graph (`Ctrl+G`).

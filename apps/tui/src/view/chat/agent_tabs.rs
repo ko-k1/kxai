@@ -18,7 +18,7 @@ use crate::model::graph::{GraphNode, GraphNodeState, is_working};
 use crate::theme::*;
 use crate::view::tasks::{middle_fit, pane_lines, state_color};
 
-use super::shimmer::{WaveColors, wave_spans};
+use super::shimmer::{WaveColors, thinking_colors, wave_spans};
 
 /// Most columns an agent's title takes on its tab.
 const TAB_TITLE_WIDTH: usize = 16;
@@ -173,10 +173,16 @@ fn more_label(hidden: usize) -> String {
 
 /// A tab's spans: its title and its mark, with no background of their own:
 /// the tabs read as text on the composer. While it works its title runs the
-/// thinking shimmer over the accent; the tab shown is underlined.
+/// thinking shimmer, over the accent on the tab shown and in the chat's own
+/// thinking colours on the others; the tab shown is underlined in the
+/// accent, whatever colour its text takes.
 fn tab_spans(tab: &Tab<'_>, chosen: bool, phase: f64) -> Vec<Span<'static>> {
     let title = if chosen {
-        Style::default().add_modifier(Modifier::UNDERLINED)
+        // WHY its own colour: an underline otherwise follows the text, and
+        // a working tab's text sweeps from the accent to the text colour.
+        Style::default()
+            .add_modifier(Modifier::UNDERLINED)
+            .underline_color(theme().accent)
     } else {
         Style::default()
     };
@@ -189,9 +195,15 @@ fn tab_spans(tab: &Tab<'_>, chosen: bool, phase: f64) -> Vec<Span<'static>> {
             &tab.title,
             phase,
             (0, run_len),
-            WaveColors {
-                dim: theme().accent,
-                bright: theme().text,
+            // WHY the accent on the shown tab only: one accent marks where
+            // you are; the rest look like the chat's own thinking.
+            if chosen {
+                WaveColors {
+                    dim: theme().accent,
+                    bright: theme().text,
+                }
+            } else {
+                thinking_colors()
             },
             title,
         ));
