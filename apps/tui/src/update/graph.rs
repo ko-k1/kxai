@@ -102,7 +102,7 @@ fn steer_target(app: &App) -> Option<String> {
 
 /// Asks the daemon for what an agent did before this TUI took its graph
 /// snapshot, when the pane opens on such an agent.
-fn load_history(app: &App, id: &str) -> Vec<Effect> {
+pub(crate) fn load_history(app: &App, id: &str) -> Vec<Effect> {
     let partial = app
         .task
         .list

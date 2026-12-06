@@ -29,7 +29,7 @@ const PANE_MAX_WIDTH: u16 = 56;
 /// Rows the composer may grow to.
 const COMPOSER_MAX_ROWS: u16 = 4;
 
-fn state_color(node: &GraphNode) -> Color {
+pub(crate) fn state_color(node: &GraphNode) -> Color {
     if node.waits_for_human() {
         return theme().warn;
     }
@@ -62,7 +62,7 @@ fn text_width(text: &str) -> usize {
 
 /// Fits `text` into `width` cells by cutting from the middle, so sibling
 /// workers keep the ends that tell them apart.
-fn middle_fit(text: &str, width: usize) -> String {
+pub(crate) fn middle_fit(text: &str, width: usize) -> String {
     if text_width(text) <= width {
         return text.to_string();
     }
@@ -569,10 +569,18 @@ fn wrapped(text: &str, width: usize, style: Style, indent: &str) -> Vec<Line<'st
     lines
 }
 
+/// The graph pane's line under a tool call that waits for a decision.
+const APPROVAL_KEYS: &str = "  Alt+a approve · Alt+d deny (the draft is the reason)";
+
 /// The timeline as the pane shows it: the task prompt's parts merge into one
 /// line, and switching between working and waiting under control is left to
-/// the footer, as the web pane does.
-fn pane_lines(node: &GraphNode, width: usize) -> Vec<Line<'static>> {
+/// the footer, as the web pane does. `approval_hint` goes under a tool call
+/// that waits for a decision: how the view showing it answers one.
+pub(crate) fn pane_lines(
+    node: &GraphNode,
+    width: usize,
+    approval_hint: &str,
+) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     let label = |text: &str, color: Color| {
         Line::from(Span::styled(
@@ -680,7 +688,7 @@ fn pane_lines(node: &GraphNode, width: usize) -> Vec<Line<'static>> {
                 ]));
                 if *state == ApprovalState::Pending && !node.is_settled() {
                     lines.push(Line::from(Span::styled(
-                        "  Alt+a approve · Alt+d deny (the draft is the reason)",
+                        approval_hint.to_string(),
                         Style::default().fg(theme().warn),
                     )));
                 }
@@ -863,7 +871,7 @@ fn draw_pane(f: &mut Frame, area: Rect, app: &mut App) {
     f.render_widget(Paragraph::new(head), sections[0]);
 
     // Timeline, kept at its newest entry unless scrolled back.
-    let lines = pane_lines(node, width);
+    let lines = pane_lines(node, width, APPROVAL_KEYS);
     let visible = sections[1].height as usize;
     let bottom = lines.len().saturating_sub(visible);
     let top = bottom.saturating_sub(pane.scroll_back);

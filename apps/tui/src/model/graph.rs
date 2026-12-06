@@ -150,6 +150,27 @@ impl GraphData {
             self.pane = Some(PaneState::new(id));
         }
     }
+
+    /// The agents of the chat whose conversation is `conversation_id`, in
+    /// spawn order: those of its tasks and every agent they spawned. None
+    /// for a chat that has not started a conversation.
+    pub fn session_agents(&self, conversation_id: Option<&str>) -> Vec<&GraphNode> {
+        let Some(session) = conversation_id.and_then(|id| id.parse::<uuid::Uuid>().ok()) else {
+            return Vec::new();
+        };
+        // WHY no filter: the session's root card is not a node, so
+        // `node` skips it.
+        self.visible_ids(GraphScope::Session(session))
+            .iter()
+            .filter_map(|id| self.node(id))
+            .collect()
+    }
+}
+
+/// Whether an agent is at work: not finished, and waiting neither for a
+/// human nor for its sub-agents.
+pub fn is_working(node: &GraphNode) -> bool {
+    !node.is_settled() && !node.waits_for_human() && !node.waits_for_sub_agents()
 }
 
 fn canvas_key(scope: GraphScope) -> String {
@@ -184,6 +205,42 @@ mod tests {
             graph.selected_id(GraphScope::All).unwrap(),
             first.to_string()
         );
+    }
+
+    #[test]
+    fn a_chat_lists_the_agents_of_its_own_session_only() {
+        let mut graph = GraphData::new();
+        let session = uuid::Uuid::now_v7();
+        let (mine, theirs) = (TaskId::new(), TaskId::new());
+        let summary = |id: TaskId, session: Option<String>| koteli_protocol::TaskSummary {
+            id: id.to_string(),
+            session,
+            ..koteli_protocol::TaskSummary::default()
+        };
+        let tasks = [
+            summary(mine, Some(session.to_string())),
+            summary(theirs, Some(uuid::Uuid::now_v7().to_string())),
+        ];
+        graph.set_tasks(&tasks);
+        let (coordinator, worker, other) = (AgentId::new(), AgentId::new(), AgentId::new());
+        graph.add_node(coordinator, None, "coordinator", &mine.to_string());
+        graph.add_node(other, None, "code", &theirs.to_string());
+        // A coordinator's worker runs a task of its own, outside the session.
+        graph.add_node(
+            worker,
+            Some(coordinator),
+            "code",
+            &TaskId::new().to_string(),
+        );
+
+        let ids: Vec<&str> = graph
+            .session_agents(Some(&session.to_string()))
+            .iter()
+            .map(|node| node.id.as_str())
+            .collect();
+        assert_eq!(ids, [coordinator.to_string(), worker.to_string()]);
+        assert!(graph.session_agents(None).is_empty());
+        assert!(graph.session_agents(Some("not-a-session")).is_empty());
     }
 
     #[test]

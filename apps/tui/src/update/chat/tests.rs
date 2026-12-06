@@ -345,6 +345,34 @@ fn first_message_creates_session_immediately() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+#[test]
+fn sending_a_message_shows_the_chat_again_and_a_slash_command_does_not() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    let root = test_root("send-leaves-agent-view");
+    let mut app = test_app(&root);
+    app.connection.connected = true;
+    let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+    let type_and_view = |app: &mut App, text: &str| {
+        let chat = app.chat_model_mut().unwrap();
+        chat.view_agent(Some("agent-shown"));
+        chat.input = text.into();
+        chat.cursor = chat.input.len();
+        // WHY: an Enter 50 ms after another reads as part of a paste.
+        chat.last_key_time = None;
+    };
+
+    type_and_view(&mut app, "/details");
+    assert!(!on_key(&mut app, &enter));
+    assert!(app.chat_model().unwrap().viewed_agent.is_some());
+
+    type_and_view(&mut app, "a question");
+    assert!(!on_key(&mut app, &enter));
+    assert_eq!(app.chat_model().unwrap().viewed_agent, None);
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
 fn drive_to_idle(chat: &mut crate::model::chat::ChatModel) {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

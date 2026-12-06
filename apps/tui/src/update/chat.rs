@@ -305,6 +305,10 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
                     chat.clear_input();
                     if is_slash {
                         chat.reset_slash_selection();
+                    } else {
+                        // WHY: the message and its answer show in the
+                        // transcript, not in an agent's view.
+                        chat.view_agent(None);
                     }
                     (input, is_slash, mentions)
                 };

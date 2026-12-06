@@ -348,7 +348,7 @@ Pages: [Interaction model](../docs/agents/interaction-model.md)
 | Daemon connect + subscribe | 🟢 Done | Bounded owned command/result service; task/event/chat connections retain the active full endpoint. |
 | Task list view | 🟢 Done | Table with ID, session, description, kind, state, verification state, and created time; children sit under their parent. |
 | Task detail view | 🟢 Done | Info pane + 100-event log. |
-| Chat mode | 🟢 Done | Conversation pane + collapsible tool log. |
+| Chat mode | 🟢 Done | Conversation pane + collapsible tool log; once the session has agents, tabs above the composer show one agent's timeline in the transcript's place ([node graph](../docs/operations/node-graph.md#tui-koteli)). |
 | Node graph view (`Mode::Graph`) | 🟢 Done | Per-session, per-task, and overview graphs started from the daemon's graph snapshot, with an agent pane that loads the agent's history and steers workers. |
 | Session persistence | 🟢 Done | Versioned dual-read migration, multi-file transactions, Windows atomic replacement, and startup recovery fixtures. |
 | Shell ownership | 🟢 Done | Bounded input queue and retained/joined PTY workers. |

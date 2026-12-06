@@ -203,6 +203,19 @@ pub struct ChatModel {
     pub(crate) live_observation_stopped: bool,
     /// Completed daemon turns of this process, oldest first, bounded.
     pub(crate) undoable_turns: Vec<UndoableTurn>,
+    /// The agent of this chat's session the pane shows in the transcript's
+    /// place, chosen from the agent tabs above the composer; `None` shows
+    /// the chat. Never stored: a reopened chat starts on its transcript.
+    pub viewed_agent: Option<AgentView>,
+}
+
+/// An agent of the chat's session, shown in the transcript's place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentView {
+    /// The agent's graph node id (`agent-<uuid>`).
+    pub id: String,
+    /// Rows scrolled back from its newest entry; the view clamps it.
+    pub scroll_back: usize,
 }
 
 pub(crate) struct AgentTurnResult {
@@ -628,6 +641,7 @@ impl ChatModel {
             live_observation_suppressed_until: None,
             undoable_turns: Vec::new(),
             live_observation_stopped: false,
+            viewed_agent: None,
         };
         chat.notify_info("koteli chat - type a message and press Enter");
         chat
@@ -661,6 +675,21 @@ impl ChatModel {
 
     pub(crate) fn conversation_id(&self) -> Option<&str> {
         self.conversation_id.as_deref()
+    }
+
+    /// Shows agent `id` in the transcript's place, or the chat for `None`.
+    /// Choosing the agent already shown keeps where it was scrolled to.
+    pub fn view_agent(&mut self, id: Option<&str>) {
+        match id {
+            Some(id) if self.viewed_agent.as_ref().is_some_and(|view| view.id == id) => {}
+            Some(id) => {
+                self.viewed_agent = Some(AgentView {
+                    id: id.to_string(),
+                    scroll_back: 0,
+                })
+            }
+            None => self.viewed_agent = None,
+        }
     }
 
     pub fn toggle_details(&mut self, entry_idx: usize) -> bool {

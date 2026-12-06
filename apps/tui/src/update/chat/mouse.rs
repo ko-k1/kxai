@@ -10,7 +10,7 @@ use super::{regions, selection};
 /// Everything a resting pointer changes on the chat screen, read from the
 /// last frame's geometry: the hovered tab (and its close button), the
 /// hovered or held region separator, and per pane the hovered toggle row,
-/// pinned prompt, version label, and copy button.
+/// pinned prompt, version label, copy button, and agent tab.
 ///
 /// WHY: terminals report every pointer move once mouse capture is on, and
 /// each report drew a whole frame. A move that leaves these unchanged draws
@@ -30,6 +30,7 @@ struct PaneHover {
     sticky: bool,
     version: bool,
     copy: Option<(usize, u16)>,
+    agent_tab: Option<ratatui::layout::Rect>,
 }
 
 pub(crate) fn hover_targets(app: &App) -> HoverTargets {
@@ -56,6 +57,12 @@ pub(crate) fn hover_targets(app: &App) -> HoverTargets {
                 copy: pane
                     .hovered_position
                     .and_then(|position| crate::view::chat::copy_button_hit(pane, position)),
+                agent_tab: pane.hovered_position.and_then(|position| {
+                    pane.agent_tabs
+                        .iter()
+                        .find(|hit| hit.area.contains(position))
+                        .map(|hit| hit.area)
+                }),
             };
             (*tab_id, hover)
         })
@@ -184,6 +191,14 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
         return;
     }
 
+    if matches!(ev.kind, MouseEventKind::Down(MouseButton::Left))
+        && let Some((tab_id, agent)) = agent_tab_at(app, pos)
+    {
+        let effects = select_agent_tab(app, tab_id, agent.as_deref());
+        crate::update::reducer::run_effects(app, effects);
+        return;
+    }
+
     let on_version = focused_tab_id
         .and_then(|tab_id| app.render.chat_panes.get(&tab_id))
         .and_then(|render| render.version_area)
@@ -299,6 +314,12 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
         return;
     }
 
+    let over_agent = app
+        .render
+        .chat_panes
+        .get(&target_tab)
+        .and_then(|render| render.agent_view_area)
+        .is_some_and(|area| area.contains(pos));
     let Some(chat) = app
         .chat_workspace_mut()
         .and_then(|workspace| workspace.tab_mut(target_tab))
@@ -307,11 +328,57 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
         return;
     };
 
-    match ev.kind {
-        MouseEventKind::ScrollUp => chat.scroll_up(),
-        MouseEventKind::ScrollDown => chat.scroll_down(),
+    match (ev.kind, chat.viewed_agent.as_mut().filter(|_| over_agent)) {
+        // WHY the view clamps: only a frame knows how far back it goes.
+        (MouseEventKind::ScrollUp, Some(view)) => {
+            view.scroll_back = view.scroll_back.saturating_add(AGENT_VIEW_WHEEL_ROWS)
+        }
+        (MouseEventKind::ScrollDown, Some(view)) => {
+            view.scroll_back = view.scroll_back.saturating_sub(AGENT_VIEW_WHEEL_ROWS)
+        }
+        (MouseEventKind::ScrollUp, None) => chat.scroll_up(),
+        (MouseEventKind::ScrollDown, None) => chat.scroll_down(),
         _ => {}
     }
+}
+
+/// Rows one wheel notch scrolls an agent shown in the transcript's place.
+const AGENT_VIEW_WHEEL_ROWS: usize = 3;
+
+/// The pane and agent of the agent tab the last frame drew at `pos`; the
+/// agent is `None` for the chat's own tab.
+fn agent_tab_at(
+    app: &App,
+    pos: ratatui::layout::Position,
+) -> Option<(crate::model::chat::ChatTabId, Option<String>)> {
+    app.render.chat_panes.iter().find_map(|(tab_id, render)| {
+        render
+            .agent_tabs
+            .iter()
+            .find(|hit| hit.area.contains(pos))
+            .map(|hit| (*tab_id, hit.agent.clone()))
+    })
+}
+
+/// Shows `agent` in chat tab `tab`'s transcript place, or the chat for
+/// `None`; for an agent whose history predates this TUI's graph, returns
+/// the request for it, as opening its graph pane does.
+fn select_agent_tab(
+    app: &mut App,
+    tab: crate::model::chat::ChatTabId,
+    agent: Option<&str>,
+) -> Vec<crate::update::reducer::Effect> {
+    app.focus_chat_pane(tab);
+    if let Some(chat) = app
+        .chat_workspace_mut()
+        .and_then(|workspace| workspace.tab_mut(tab))
+        .map(|tab| &mut tab.chat)
+    {
+        chat.view_agent(agent);
+    }
+    agent.map_or_else(Vec::new, |agent| {
+        crate::update::graph::load_history(app, agent)
+    })
 }
 
 /// A press on `tab`'s scrollbar at screen `row`. On the thumb it holds the
@@ -387,8 +454,14 @@ mod tests {
 
     use super::super::test_support::{test_app, test_root};
     use super::on_mouse;
+    use koteli_protocol::TaskSummary;
+    use koteli_shared::event::AgentMessageRole;
+    use koteli_shared::id::{AgentId, TaskId};
+    use ratatui::layout::Rect;
+
     use crate::app::{App, ScrollbarThumb};
     use crate::model::chat::{ChatEntry, ChatEntryKind, ChatModel, ChatTabId};
+    use crate::update::reducer::Effect;
     use crate::view::chat::drawn_scrollbar_thumb;
 
     /// An 80x24 app whose pane holds one answer of `items` list rows, drawn
@@ -643,5 +716,133 @@ mod tests {
         let chat = chat(&app, tab);
         assert_eq!(chat.scroll, chat.max_scroll);
         assert!(chat.auto_scroll, "the bottom follows new output again");
+    }
+
+    /// An 80x24 app whose chat's session has one worker with `steps`
+    /// thinking steps, drawn once.
+    fn agent_app(name: &str, steps: usize) -> (App, ChatTabId, AgentId, Terminal<TestBackend>) {
+        let (mut app, tab, mut terminal, _) = scrolled_app(name, 3);
+        let session = uuid::Uuid::now_v7();
+        chat_mut(&mut app, tab).bind_conversation(Some(session));
+        let (task, worker) = (TaskId::new(), AgentId::new());
+        let graph = &mut app.task.list.graph;
+        graph.set_tasks(&[TaskSummary {
+            id: format!("task-{task}"),
+            description: "fix the parser".into(),
+            state: "Running".into(),
+            session: Some(session.to_string()),
+            ..TaskSummary::default()
+        }]);
+        graph.add_node(worker, None, "code", &task.to_string());
+        graph.add_message(worker, AgentMessageRole::Task, "task: fix the parser");
+        for step in 0..steps {
+            graph.add_thinking_step(worker, &format!("step {step}"));
+        }
+        draw(&mut terminal, &mut app);
+        (app, tab, worker, terminal)
+    }
+
+    /// Where the last frame drew `agent`'s tab, or the chat's for `None`.
+    fn tab_area(app: &App, tab: ChatTabId, agent: Option<AgentId>) -> Rect {
+        let agent = agent.map(|agent| agent.to_string());
+        app.render.chat_panes[&tab]
+            .agent_tabs
+            .iter()
+            .find(|hit| hit.agent == agent)
+            .expect("the tab is drawn")
+            .area
+    }
+
+    fn viewed(app: &App, tab: ChatTabId) -> Option<String> {
+        chat(app, tab)
+            .viewed_agent
+            .as_ref()
+            .map(|view| view.id.clone())
+    }
+
+    #[test]
+    fn clicking_an_agent_tab_shows_that_agent_and_the_chat_tab_returns() {
+        let (mut app, tab, worker, mut terminal) = agent_app("agent-tab-click", 1);
+        let agent_tab = tab_area(&app, tab, Some(worker));
+
+        // The draft's row, right under the tab, is not the tab.
+        mouse(
+            &mut app,
+            MouseEventKind::Down(MouseButton::Left),
+            agent_tab.x,
+            agent_tab.y + 1,
+        );
+        assert_eq!(viewed(&app, tab), None);
+
+        mouse(
+            &mut app,
+            MouseEventKind::Down(MouseButton::Left),
+            agent_tab.x,
+            agent_tab.y,
+        );
+        assert_eq!(viewed(&app, tab), Some(worker.to_string()));
+
+        draw(&mut terminal, &mut app);
+        let chat_tab = tab_area(&app, tab, None);
+        mouse(
+            &mut app,
+            MouseEventKind::Down(MouseButton::Left),
+            chat_tab.right() - 1,
+            chat_tab.y,
+        );
+        assert_eq!(viewed(&app, tab), None);
+    }
+
+    #[test]
+    fn choosing_an_agent_known_only_from_a_snapshot_asks_for_its_history() {
+        let (mut app, tab, worker, _) = agent_app("agent-tab-history", 1);
+        let id = worker.to_string();
+        // Its whole history arrived as live events: nothing to ask for.
+        assert_eq!(
+            super::select_agent_tab(&mut app, tab, Some(&id)),
+            Vec::new()
+        );
+
+        let snapshot = app.task.list.graph.snapshot(5, true);
+        app.task.list.graph = crate::model::graph::GraphData::from_snapshot(&snapshot);
+        assert_eq!(
+            super::select_agent_tab(&mut app, tab, Some(&id)),
+            vec![Effect::LoadAgentHistory(worker)]
+        );
+        assert_eq!(super::select_agent_tab(&mut app, tab, None), Vec::new());
+        assert_eq!(viewed(&app, tab), None);
+    }
+
+    #[test]
+    fn the_wheel_over_an_agent_scrolls_it_and_leaves_the_transcript_alone() {
+        let (mut app, tab, worker, mut terminal) = agent_app("agent-tab-wheel", 30);
+        chat_mut(&mut app, tab).view_agent(Some(&worker.to_string()));
+        draw(&mut terminal, &mut app);
+        let area = app.render.chat_panes[&tab]
+            .agent_view_area
+            .expect("the agent is drawn");
+        let scroll = chat(&app, tab).scroll;
+        let back = |app: &App| chat(app, tab).viewed_agent.as_ref().unwrap().scroll_back;
+
+        mouse(&mut app, MouseEventKind::ScrollUp, area.x + 1, area.y + 1);
+        assert_eq!(back(&app), super::AGENT_VIEW_WHEEL_ROWS);
+        assert_eq!(chat(&app, tab).scroll, scroll);
+        mouse(&mut app, MouseEventKind::ScrollDown, area.x + 1, area.y + 1);
+        assert_eq!(back(&app), 0);
+    }
+
+    #[test]
+    fn a_pointer_resting_on_an_agent_tab_is_a_hover_target() {
+        let (mut app, tab, worker, _) = agent_app("agent-tab-hover", 1);
+        let agent_tab = tab_area(&app, tab, Some(worker));
+        mouse(
+            &mut app,
+            MouseEventKind::Moved,
+            agent_tab.x,
+            agent_tab.y + 1,
+        );
+        let off = super::hover_targets(&app);
+        mouse(&mut app, MouseEventKind::Moved, agent_tab.x, agent_tab.y);
+        assert_ne!(super::hover_targets(&app), off);
     }
 }

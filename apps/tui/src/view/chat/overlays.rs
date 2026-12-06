@@ -11,7 +11,7 @@ use crate::model::chat::ChatModel;
 use crate::theme::*;
 
 pub(super) use self::composer::{
-    render_input_with_focus, render_search_bar, render_transcript_mode_bar,
+    COMPOSER_TEXT_INDENT, render_input_with_focus, render_search_bar, render_transcript_mode_bar,
 };
 use self::help::{render_about_overlay, render_help_overlay};
 use self::pickers::{
