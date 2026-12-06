@@ -15,30 +15,24 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-086
-- **Status**: approved (by the user 2026-12-05, "approve"; D1–D3 as the plan recommends them)
-- **Outcome**: **a request to build something new is built, not answered**: a change that names no file is delegated on every model. In an empty project the user's prompt ("create some useful cli for linux terminal qol") starts a task over the project with no chat model call. In a project with files the turn's model is told it is a change and picks the targets. What it makes is judged by building and running it. Plan and evidence: [I-086 plan](../.agents/plans/2026-12-05-i086-a-request-to-build-is-built.md).
-- **Why now**: [override](../docs/quality/agent-development-flow.md#overrides) 4, the user's feedback that working means their own greenfield prompt yields a runnable tool (I-083's outcome). On LM Studio that prompt answered with a menu and built nothing (I-084, 2026-12-05), because the router tells the model the request is an `answer`. I-084 and I-085 both left this as found. `gaps.md` has no Design or Not Yet Documented row; the plan lists the Partial candidates it skipped.
-- **Source gaps**: Interaction routing (Partial; its Missing list). Owning page: [interaction routing](../docs/semantic/interaction-routing.md).
-- **Scope**: S1, in an empty project a change naming nothing routes `new_task` over `.` and is delegated without a model call; S2, elsewhere it routes `new_task` with no targets and a note to choose them, scope `project`; S3, live on LM Studio and Kilo.
-- **Non-goals**: planning a greenfield product into steps before delegating; the conversation's earlier messages in a routed task; questions without a question word; the repeated-test-failure retries and `kotelid`'s GUI-build test failure (I-085's left-as-found).
-- **First Vertical Slice**: S1.
-- **Dependencies**: LM Studio at `192.168.0.200:1234`; the Kilo gateway.
-- **Verification**: linked `koteli-cli ask` scenarios on the fixture model, each seen failing first; the gate; live on both models with the result built and run by hand.
-- **Feedback checkpoint**: after S1, `koteli-cli ask --yes "create some useful cli for linux terminal qol"` in an empty directory, on the user's picked model.
-- **Exit criteria**: S1–S3 done; on both models the user's prompt in an empty directory is delegated instead of answered, and what it made builds and runs; or each blocker past routing is named and deferred by the user.
-- **Deferred**: see the plan's Out list.
-- **Exit status** (2026-12-06): S1–S3 done. LM Studio meets the exit criteria (its tool built and ran; the change merged). On Kilo the prompt is delegated but builds nothing (2 of 2 runs), for blockers B1–B3 named in the [plan](../.agents/plans/2026-12-05-i086-a-request-to-build-is-built.md#progress-log); waiting for the user to defer them or take a further slice.
-
-## Queue
-
-| Slice | Observable acceptance | Task | State |
-|---|---|---|---|
-| S1 | Linked: `ask --yes "create some useful cli for linux terminal qol"` in an empty directory merges one task with target `.`, no chat model call, exit 0; in a project with files the request still reaches the model. | T-370 | done |
-| S2 | Linked: in a project with files, "add a --verbose flag that prints each step" reaches the model with a `Routing: new_task …` line telling it to choose targets, and its messages are not ephemeral. | T-371 | done |
-| S3 | Live, LM Studio `qwen4-35b-a3b` and Kilo nemotron: the user's prompt in an empty directory starts a task and its tool builds and runs by hand; S2's request is delegated; PASS / PARTIAL / FAIL per run. | T-372 | done |
+None
 
 ## Last closed
+
+I-086 (a request to build something new is built, not answered) closed
+2026-12-06 by the user ("deferring") on its exit criteria: in an empty
+project a change naming nothing is delegated over `.` with no chat model
+call (S1, T-370); elsewhere it is a task whose targets the turn's model
+chooses (S2, T-371). Live (S3, T-372), the user's greenfield prompt was
+delegated on both models and no run answered with a menu; on LM Studio
+`qwen4-35b-a3b` it built `tq`, which built and ran by hand, and
+"add a `--verbose` flag that prints each step" merged and passed its hidden
+test on both. Deferred by the user: on Kilo nemotron-3-ultra the routed greenfield
+task built nothing in 2 of 2 runs (B1, the 200,000-token and 600 s remote
+task budget; B2, code that does not build; B3, refused stub writes), in
+`dev/gaps.md`. Left as found: a chat model's unmeetable `pub:` criterion on
+a binary's `main`, and the `Budget exceeded: duration limit …` wording when
+the token budget ran out first.
 
 I-085 (the whole workspace is checked, and asking for a check fails nothing)
 closed 2026-12-05 by the user ("close it") on its exit criteria: every
