@@ -39,10 +39,11 @@ Highlights since 0.1.0:
   it: a white band over the accent on the tab shown, the chat's own thinking colours on the
   others. One waiting for you says `!`, a finished one `✓`, a failed one `✗`. The tab shown is all
   accent, its title and its underline; a hovered tab brightens like a tool call's fold row, and
-  tabs that do not fit are counted as `+N`. Clicking an agent's tab shows its timeline (thinking, tool
-  calls, approvals, output) in the transcript's place, with its history loaded and the wheel
-  scrolling it; `main`, or sending a message, shows the transcript again. Steering stays in the
-  graph (`Ctrl+G`).
+  tabs that do not fit are counted as `+N`. Clicking an agent's tab shows the agent as the chat
+  shows itself: its task as a prompt, its replies in markdown, its reasoning as folded thought
+  rows, and its tool calls as tool rows with their output, which open, scroll, and copy as the
+  chat's do, under a head with its state and metrics. `main`, or sending a message, shows the
+  chat's transcript again. Steering stays in the graph (`Ctrl+G`).
 - **Asking to check the project runs its checks (I-085 S3)**: "verify the workspace builds" was
   delegated as a coding task that changed nothing, so it failed and the turn exited 5. A chat turn
   that may delegate, auto mode included, now gets `run_checks`: it runs the project's own build,

@@ -104,20 +104,16 @@ pub(super) fn on_drag_or_release(app: &mut App, tab: ChatTabId, ev: &MouseEvent)
                 .get(&tab)
                 .map(|pane| pane.transcript.area)
                 .unwrap_or_default();
-            let scroll = app
-                .chat_workspace_mut()
-                .and_then(|workspace| workspace.tab_mut(tab))
-                .map(|tab| {
-                    let chat = &mut tab.chat;
-                    if position.y <= area.y {
-                        chat.auto_scroll = false;
-                        chat.scroll = chat.scroll.saturating_sub(1);
-                    } else if position.y + 1 >= area.bottom() {
-                        chat.scroll = (chat.scroll + 1).min(chat.max_scroll);
-                        chat.auto_scroll = chat.scroll >= chat.max_scroll;
-                    }
-                    chat.scroll
-                });
+            let scroll = super::shown_transcript_mut(app, tab).map(|chat| {
+                if position.y <= area.y {
+                    chat.auto_scroll = false;
+                    chat.scroll = chat.scroll.saturating_sub(1);
+                } else if position.y + 1 >= area.bottom() {
+                    chat.scroll = (chat.scroll + 1).min(chat.max_scroll);
+                    chat.auto_scroll = chat.scroll >= chat.max_scroll;
+                }
+                chat.scroll
+            });
             let Some(pane) = app.render.chat_panes.get_mut(&tab) else {
                 return;
             };
@@ -191,6 +187,7 @@ pub(super) fn on_key(app: &mut App, key: &KeyEvent) -> Option<bool> {
 /// Copy `tab`'s selection; the pane's notices say how.
 pub(crate) fn copy_selection(app: &mut App, tab: ChatTabId) {
     let phase = app.render.thinking_wave_phase;
+    let agent_shown = super::agent_shown(app, tab);
     let text = match (
         app.chat
             .workspace
@@ -198,7 +195,9 @@ pub(crate) fn copy_selection(app: &mut App, tab: ChatTabId) {
             .and_then(|workspace| workspace.tab(tab)),
         app.render.chat_panes.get_mut(&tab),
     ) {
-        (Some(tab), Some(pane)) => crate::view::chat::selection_text(&tab.chat, pane, phase),
+        (Some(tab), Some(pane)) => {
+            crate::view::chat::selection_text(tab.chat.shown_transcript(agent_shown), pane, phase)
+        }
         _ => None,
     };
     if let Some(text) = text {
@@ -324,6 +323,82 @@ mod tests {
         let chat = &app.chat.workspace.as_ref().unwrap().tab(tab).unwrap().chat;
         let pane = app.render.chat_panes.get_mut(&tab).unwrap();
         crate::view::chat::selection_text(chat, pane, phase)
+    }
+
+    /// The answer app, its chat showing an agent of its session that
+    /// replied each of `replies`.
+    fn agent_app(name: &str, replies: &[&str]) -> (App, ChatTabId) {
+        use koteli_shared::event::AgentMessageRole;
+        use koteli_shared::id::{AgentId, TaskId};
+
+        let (mut app, tab) = answer_app(name);
+        let session = uuid::Uuid::now_v7();
+        let (task, worker) = (TaskId::new(), AgentId::new());
+        let graph = &mut app.task.list.graph;
+        graph.set_tasks(&[koteli_protocol::TaskSummary {
+            id: format!("task-{task}"),
+            description: "fix the parser".into(),
+            state: "Running".into(),
+            session: Some(session.to_string()),
+            ..koteli_protocol::TaskSummary::default()
+        }]);
+        graph.add_node(worker, None, "code", &task.to_string());
+        for reply in replies {
+            graph.add_message(worker, AgentMessageRole::Assistant, reply);
+        }
+        let chat = &mut app.chat_workspace_mut().unwrap().tab_mut(tab).unwrap().chat;
+        chat.bind_conversation(Some(session));
+        chat.view_agent(Some(&worker.to_string()));
+        // The startup notice would cover the agent's rows.
+        chat.notifications.clear();
+        (app, tab)
+    }
+
+    fn agent_scroll(app: &App, tab: ChatTabId) -> usize {
+        let chat = &app.chat_workspace().unwrap().tab(tab).unwrap().chat;
+        chat.viewed_agent.as_ref().unwrap().transcript.scroll
+    }
+
+    #[test]
+    fn dragging_past_the_top_edge_of_a_shown_agent_scrolls_the_agent() {
+        let replies: Vec<String> = (0..40).map(|index| format!("agent line {index}")).collect();
+        let replies: Vec<&str> = replies.iter().map(String::as_str).collect();
+        let (mut app, tab) = agent_app("selection-agent-edge", &replies);
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let buffer = draw(&mut terminal, &mut app);
+        let scroll = agent_scroll(&app, tab);
+        let chat_scroll = app.chat_workspace().unwrap().tab(tab).unwrap().chat.scroll;
+        assert!(scroll > 0);
+        let area = app.render.chat_panes[&tab].transcript.area;
+        mouse(
+            &mut app,
+            MouseEventKind::Down(MouseButton::Left),
+            cell_of(&buffer, "agent line 39"),
+        );
+        mouse(
+            &mut app,
+            MouseEventKind::Drag(MouseButton::Left),
+            (area.x, area.y),
+        );
+        assert_eq!(agent_scroll(&app, tab), scroll - 1);
+        let chat = &app.chat_workspace().unwrap().tab(tab).unwrap().chat;
+        assert_eq!(chat.scroll, chat_scroll, "the chat's stays");
+    }
+
+    #[test]
+    fn a_drag_over_a_shown_agent_copies_the_agents_text() {
+        let (mut app, _) = agent_app("selection-agent-copy", &["The agent says **hello** there."]);
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let buffer = draw(&mut terminal, &mut app);
+        let from = cell_of(&buffer, "agent says");
+        let (x, y) = cell_of(&buffer, "there");
+        drag(&mut app, from, (x + 4, y));
+
+        let expected = "agent says hello there";
+        assert_eq!(
+            app.render.terminal_writes,
+            vec![crate::clipboard::osc52(expected).unwrap()]
+        );
     }
 
     #[test]

@@ -499,9 +499,44 @@ pub struct ChatPaneRenderState {
     pub transcript_mode: Option<TranscriptMode>,
     /// The agent tabs the last frame drew on the composer's top row.
     pub agent_tabs: Vec<AgentTabHitArea>,
-    /// Where the last frame drew an agent in the transcript's place, which
-    /// the wheel scrolls; `None` while the transcript shows.
+    /// Where the last frame drew an agent's transcript in the chat's place;
+    /// `None` while the chat's own shows.
     pub agent_view_area: Option<Rect>,
+    /// Whose rows `entry_caches` holds: `None` for the chat's own
+    /// transcript, else the shown agent's id.
+    pub entry_caches_of: Option<String>,
+    /// The caches of the transcript last swapped out, and whose they are,
+    /// so switching back to it does not lay its rows out again.
+    pub stashed_entry_caches: (Option<String>, Vec<ChatEntryRenderCache>),
+}
+
+impl ChatPaneRenderState {
+    /// Points the render state kept per transcript at the transcript
+    /// `shown` (`None` for the chat's own, else an agent's id): its row
+    /// caches come back from the stash, and the other's marks and anchors
+    /// go, since they name rows of the transcript they were made on.
+    pub fn show_transcript_of(&mut self, shown: Option<&str>) {
+        if self.entry_caches_of.as_deref() == shown {
+            return;
+        }
+        let current = (
+            self.entry_caches_of.take(),
+            std::mem::take(&mut self.entry_caches),
+        );
+        let (owner, caches) = std::mem::replace(&mut self.stashed_entry_caches, current);
+        self.entry_caches = if owner.as_deref() == shown {
+            caches
+        } else {
+            Vec::new()
+        };
+        self.entry_caches_of = shown.map(str::to_string);
+        self.scroll_anchor = None;
+        self.selection = None;
+        self.search = None;
+        self.transcript_mode = None;
+        self.pending_detail_viewport_adjustment = None;
+        self.detail_toggle_areas.clear();
+    }
 }
 
 /// A transcript row: an entry and a row of its layout.
@@ -646,6 +681,8 @@ impl Default for ChatPaneRenderState {
             transcript_mode: None,
             agent_tabs: Vec::new(),
             agent_view_area: None,
+            entry_caches_of: None,
+            stashed_entry_caches: (None, Vec::new()),
         }
     }
 }

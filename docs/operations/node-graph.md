@@ -258,11 +258,15 @@ chat's agent tabs):
   are muted, or in the warning colour while they wait for a human. A hovered
   tab brightens its text as a tool call's fold row does. Tabs that do not fit are counted as `+N`,
   keeping `main`, the tab shown, and the agents at work first. Clicking an
-  agent's tab shows its pane's timeline (head, conversation, thinking, tool
-  calls, approvals, output) in the transcript's place, loading its history as
-  the pane does; the wheel scrolls it, and `Ctrl+G` opens the graph to steer
-  it. Clicking `main`, or sending a message, shows the transcript again. A
-  chat that has delegated nothing shows no tabs;
+  agent's tab shows the agent in the transcript's place as the chat shows
+  itself, under a head with its title, state, and metrics: its task as a
+  prompt, its replies in markdown, its reasoning as folded thought rows, and
+  its tool calls as tool rows with their output, which open and close, scroll,
+  and copy as the chat's do; approvals, steering, and its end read as grey
+  lines. Its history loads as the pane's does, a tool call shows once it
+  finished, and `Ctrl+G` opens the graph to steer it. Clicking `main`, or
+  sending a message, shows the chat's transcript again, each kept where it
+  was scrolled. A chat that has delegated nothing shows no tabs;
 - a task-scoped canvas holds the task's nodes and their descendants;
 - updates arrive through the daemon TCP event subscription, and a task's
   end settles its nodes as done or failed; a step a worker reports after

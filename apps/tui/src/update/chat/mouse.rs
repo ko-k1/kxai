@@ -250,10 +250,8 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
     if matches!(ev.kind, MouseEventKind::Down(MouseButton::Left))
         && let Some(entry_idx) = detail_entry
     {
-        let toggled = app
-            .chat_workspace_mut()
-            .and_then(|workspace| workspace.tab_mut(target_tab))
-            .is_some_and(|tab| tab.chat.toggle_details(entry_idx));
+        let toggled = super::shown_transcript_mut(app, target_tab)
+            .is_some_and(|chat| chat.toggle_details(entry_idx));
         if toggled {
             app.render
                 .chat_panes
@@ -274,11 +272,7 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
             }
         });
         if let Some(scroll_target) = sticky_target {
-            if let Some(chat) = app
-                .chat_workspace_mut()
-                .and_then(|workspace| workspace.tab_mut(target_tab))
-                .map(|tab| &mut tab.chat)
-            {
+            if let Some(chat) = super::shown_transcript_mut(app, target_tab) {
                 chat.scroll = scroll_target;
                 chat.auto_scroll = false;
             }
@@ -314,36 +308,15 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
         return;
     }
 
-    let over_agent = app
-        .render
-        .chat_panes
-        .get(&target_tab)
-        .and_then(|render| render.agent_view_area)
-        .is_some_and(|area| area.contains(pos));
-    let Some(chat) = app
-        .chat_workspace_mut()
-        .and_then(|workspace| workspace.tab_mut(target_tab))
-        .map(|tab| &mut tab.chat)
-    else {
+    let Some(chat) = super::shown_transcript_mut(app, target_tab) else {
         return;
     };
-
-    match (ev.kind, chat.viewed_agent.as_mut().filter(|_| over_agent)) {
-        // WHY the view clamps: only a frame knows how far back it goes.
-        (MouseEventKind::ScrollUp, Some(view)) => {
-            view.scroll_back = view.scroll_back.saturating_add(AGENT_VIEW_WHEEL_ROWS)
-        }
-        (MouseEventKind::ScrollDown, Some(view)) => {
-            view.scroll_back = view.scroll_back.saturating_sub(AGENT_VIEW_WHEEL_ROWS)
-        }
-        (MouseEventKind::ScrollUp, None) => chat.scroll_up(),
-        (MouseEventKind::ScrollDown, None) => chat.scroll_down(),
+    match ev.kind {
+        MouseEventKind::ScrollUp => chat.scroll_up(),
+        MouseEventKind::ScrollDown => chat.scroll_down(),
         _ => {}
     }
 }
-
-/// Rows one wheel notch scrolls an agent shown in the transcript's place.
-const AGENT_VIEW_WHEEL_ROWS: usize = 3;
 
 /// The pane and agent of the agent tab the last frame drew at `pos`; the
 /// agent is `None` for the chat's own tab.
@@ -389,10 +362,11 @@ fn select_agent_tab(
 fn press_scrollbar(app: &mut App, tab: crate::model::chat::ChatTabId, row: u16) -> Option<i64> {
     let render = app.render.chat_panes.get(&tab)?;
     let (track, thumb) = (render.scrollbar_area, render.scrollbar_thumb);
+    let agent_shown = super::agent_shown(app, tab);
     let scrollable = app
         .chat_workspace()
         .and_then(|workspace| workspace.tab(tab))
-        .is_some_and(|tab| tab.chat.max_scroll > 0);
+        .is_some_and(|tab| tab.chat.shown_transcript(agent_shown).max_scroll > 0);
     if !scrollable || track.height == 0 {
         return None;
     }
@@ -422,11 +396,7 @@ fn drag_scrollbar(app: &mut App, tab: crate::model::chat::ChatTabId, row: u16, g
         return false;
     };
     let (track, thumb) = (render.scrollbar_area, render.scrollbar_thumb);
-    let Some(chat) = app
-        .chat_workspace_mut()
-        .and_then(|workspace| workspace.tab_mut(tab))
-        .map(|tab| &mut tab.chat)
-    else {
+    let Some(chat) = super::shown_transcript_mut(app, tab) else {
         return false;
     };
     let travel = (2 * u32::from(track.height)).saturating_sub(thumb.len) as usize;
@@ -814,7 +784,7 @@ mod tests {
     }
 
     #[test]
-    fn the_wheel_over_an_agent_scrolls_it_and_leaves_the_transcript_alone() {
+    fn the_wheel_over_an_agent_scrolls_its_transcript_and_leaves_the_chats_alone() {
         let (mut app, tab, worker, mut terminal) = agent_app("agent-tab-wheel", 30);
         chat_mut(&mut app, tab).view_agent(Some(&worker.to_string()));
         draw(&mut terminal, &mut app);
@@ -822,13 +792,152 @@ mod tests {
             .agent_view_area
             .expect("the agent is drawn");
         let scroll = chat(&app, tab).scroll;
-        let back = |app: &App| chat(app, tab).viewed_agent.as_ref().unwrap().scroll_back;
+        let agent = |app: &App| {
+            let transcript = &chat(app, tab).viewed_agent.as_ref().unwrap().transcript;
+            (transcript.scroll, transcript.max_scroll)
+        };
+        let (bottom, max_scroll) = agent(&app);
+        assert!(
+            max_scroll > 0 && bottom == max_scroll,
+            "{bottom} of {max_scroll}"
+        );
 
         mouse(&mut app, MouseEventKind::ScrollUp, area.x + 1, area.y + 1);
-        assert_eq!(back(&app), super::AGENT_VIEW_WHEEL_ROWS);
-        assert_eq!(chat(&app, tab).scroll, scroll);
+        assert!(agent(&app).0 < bottom, "{:?}", agent(&app));
+        assert_eq!(chat(&app, tab).scroll, scroll, "the chat's stays");
         mouse(&mut app, MouseEventKind::ScrollDown, area.x + 1, area.y + 1);
-        assert_eq!(back(&app), 0);
+        assert_eq!(agent(&app).0, bottom);
+    }
+
+    #[test]
+    fn page_keys_scroll_a_shown_agent_and_leave_the_chats_alone() {
+        use crossterm::event::{KeyCode, KeyEvent};
+
+        let (mut app, tab, worker, mut terminal) = agent_app("agent-tab-pages", 60);
+        chat_mut(&mut app, tab).view_agent(Some(&worker.to_string()));
+        draw(&mut terminal, &mut app);
+        let scroll = chat(&app, tab).scroll;
+        let agent = |app: &App| {
+            chat(app, tab)
+                .viewed_agent
+                .as_ref()
+                .unwrap()
+                .transcript
+                .scroll
+        };
+        let bottom = agent(&app);
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+
+        crate::update::chat::on_key(&mut app, &key(KeyCode::PageUp));
+        assert!(agent(&app) < bottom, "{} of {bottom}", agent(&app));
+        assert_eq!(chat(&app, tab).scroll, scroll, "the chat's stays");
+        crate::update::chat::on_key(&mut app, &key(KeyCode::PageDown));
+        assert_eq!(agent(&app), bottom);
+    }
+
+    #[test]
+    fn the_sticky_prompt_and_the_scrollbar_of_an_agent_move_its_transcript() {
+        let (mut app, tab, worker, mut terminal) = agent_app("agent-tab-scrollbar", 60);
+        chat_mut(&mut app, tab).view_agent(Some(&worker.to_string()));
+        draw(&mut terminal, &mut app);
+        let scroll = chat(&app, tab).scroll;
+        let agent = |app: &App| {
+            chat(app, tab)
+                .viewed_agent
+                .as_ref()
+                .unwrap()
+                .transcript
+                .scroll
+        };
+
+        // Its task prompt, scrolled out of view, heads the transcript; a
+        // click on it goes back to it.
+        let render = &app.render.chat_panes[&tab];
+        let sticky = render
+            .sticky_user_msg_area
+            .expect("the task prompt is pinned");
+        let target = render.sticky_user_msg_scroll_target.unwrap();
+        mouse(
+            &mut app,
+            MouseEventKind::Down(MouseButton::Left),
+            sticky.x + 2,
+            sticky.y,
+        );
+        assert_eq!(agent(&app), target);
+        assert_eq!(chat(&app, tab).scroll, scroll, "the chat's stays");
+
+        // A press low on its scrollbar takes it back down.
+        draw(&mut terminal, &mut app);
+        let track = app.render.chat_panes[&tab].scrollbar_area;
+        assert!(!track.is_empty(), "the agent's rows overflow");
+        mouse(
+            &mut app,
+            MouseEventKind::Down(MouseButton::Left),
+            track.x,
+            track.bottom() - 1,
+        );
+        mouse(
+            &mut app,
+            MouseEventKind::Drag(MouseButton::Left),
+            track.x,
+            track.bottom() - 1,
+        );
+        assert!(agent(&app) > target, "{} after {target}", agent(&app));
+        assert_eq!(chat(&app, tab).scroll, scroll, "the chat's stays");
+    }
+
+    #[test]
+    fn clicking_a_fold_in_an_agent_opens_it_there_and_not_in_the_chat() {
+        let (mut app, tab, worker, mut terminal) = agent_app("agent-tab-fold", 1);
+        app.task.list.graph.add_tool_call(
+            worker,
+            "read_file",
+            r#"{"path":"src/parser.rs"}"#,
+            "fn parse() {}",
+        );
+        chat_mut(&mut app, tab).view_agent(Some(&worker.to_string()));
+        draw(&mut terminal, &mut app);
+        let open = |app: &App| {
+            chat(app, tab)
+                .viewed_agent
+                .as_ref()
+                .unwrap()
+                .transcript
+                .entries
+                .iter()
+                .any(|entry| {
+                    matches!(
+                        entry.action,
+                        Some(crate::model::chat::ToolActionState::Finished { expanded: true, .. })
+                    )
+                })
+        };
+        assert!(!open(&app));
+        let chat_entries = chat(&app, tab).entries.len();
+        let fold = app.render.chat_panes[&tab]
+            .detail_toggle_areas
+            .last()
+            .expect("the tool row folds")
+            .area;
+
+        mouse(
+            &mut app,
+            MouseEventKind::Down(MouseButton::Left),
+            fold.x + 2,
+            fold.y,
+        );
+        assert!(open(&app), "the agent's tool row opened");
+        assert_eq!(chat(&app, tab).entries.len(), chat_entries);
+        let buffer = draw(&mut terminal, &mut app);
+        let text = (0..buffer.area.height)
+            .map(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("fn parse() {}"), "{text}");
     }
 
     #[test]

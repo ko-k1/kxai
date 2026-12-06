@@ -1,4 +1,5 @@
 mod agent;
+mod agent_view;
 pub(crate) mod daemon_list;
 mod editing;
 mod entry;
@@ -17,6 +18,7 @@ mod turn_log;
 mod workspace;
 
 pub use self::agent::AgentType;
+pub use self::agent_view::AgentView;
 pub use self::editing::HistorySearch;
 pub use self::entry::{ChatEntry, ChatEntryKind};
 pub(crate) use self::entry::{
@@ -207,15 +209,6 @@ pub struct ChatModel {
     /// place, chosen from the agent tabs above the composer; `None` shows
     /// the chat. Never stored: a reopened chat starts on its transcript.
     pub viewed_agent: Option<AgentView>,
-}
-
-/// An agent of the chat's session, shown in the transcript's place.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AgentView {
-    /// The agent's graph node id (`agent-<uuid>`).
-    pub id: String,
-    /// Rows scrolled back from its newest entry; the view clamps it.
-    pub scroll_back: usize,
 }
 
 pub(crate) struct AgentTurnResult {
@@ -678,17 +671,41 @@ impl ChatModel {
     }
 
     /// Shows agent `id` in the transcript's place, or the chat for `None`.
-    /// Choosing the agent already shown keeps where it was scrolled to.
+    /// Choosing the agent already shown keeps where it was scrolled to and
+    /// the folds opened in it.
     pub fn view_agent(&mut self, id: Option<&str>) {
         match id {
             Some(id) if self.viewed_agent.as_ref().is_some_and(|view| view.id == id) => {}
             Some(id) => {
-                self.viewed_agent = Some(AgentView {
-                    id: id.to_string(),
-                    scroll_back: 0,
-                })
+                // WHY the chat's launcher: the agent's transcript only
+                // draws rows; nothing types into it, so it never launches.
+                let transcript =
+                    Self::with_launcher(self.launcher.clone(), Vec::new(), self.config.clone());
+                self.viewed_agent = Some(AgentView::new(id, transcript));
             }
             None => self.viewed_agent = None,
+        }
+    }
+
+    /// The transcript on screen: the shown agent's when `agent_shown` (the
+    /// last frame drew it), else the chat's own.
+    pub fn shown_transcript(&self, agent_shown: bool) -> &ChatModel {
+        match &self.viewed_agent {
+            Some(view) if agent_shown => &view.transcript,
+            _ => self,
+        }
+    }
+
+    /// [`Self::shown_transcript`], to change.
+    pub fn shown_transcript_mut(&mut self, agent_shown: bool) -> &mut ChatModel {
+        // WHY decided first: a borrow returned from one branch while the
+        // other falls back to `self` is beyond the borrow checker.
+        if !agent_shown || self.viewed_agent.is_none() {
+            return self;
+        }
+        match self.viewed_agent.as_mut() {
+            Some(view) => &mut view.transcript,
+            None => unreachable!("an agent is shown"),
         }
     }
 

@@ -368,7 +368,7 @@ fn sending_a_message_shows_the_chat_again_and_a_slash_command_does_not() {
 
     type_and_view(&mut app, "a question");
     assert!(!on_key(&mut app, &enter));
-    assert_eq!(app.chat_model().unwrap().viewed_agent, None);
+    assert!(app.chat_model().unwrap().viewed_agent.is_none());
 
     let _ = std::fs::remove_dir_all(root);
 }

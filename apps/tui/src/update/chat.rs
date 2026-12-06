@@ -66,6 +66,26 @@ pub fn tick(app: &mut App) -> bool {
     theme_changed || copied || notifications_before != notifications_after
 }
 
+/// Whether `tab`'s pane drew an agent's transcript in the chat's place in
+/// the last frame: the transcript's keys and mouse then act on the agent's.
+fn agent_shown(app: &App, tab: crate::model::chat::ChatTabId) -> bool {
+    app.render
+        .chat_panes
+        .get(&tab)
+        .is_some_and(|pane| pane.agent_view_area.is_some())
+}
+
+/// The transcript `tab`'s pane shows: the agent's, or the chat's own.
+fn shown_transcript_mut(
+    app: &mut App,
+    tab: crate::model::chat::ChatTabId,
+) -> Option<&mut crate::model::chat::ChatModel> {
+    let agent_shown = agent_shown(app, tab);
+    app.chat_workspace_mut()?
+        .tab_mut(tab)
+        .map(|tab| tab.chat.shown_transcript_mut(agent_shown))
+}
+
 pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     use crossterm::event::KeyCode;
 
@@ -172,6 +192,9 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         return handled;
     }
 
+    let agent_shown = app
+        .chat_workspace()
+        .is_some_and(|workspace| agent_shown(app, workspace.focused_tab_id()));
     let chat = match app.chat_model_mut() {
         Some(c) => c,
         None => return false,
@@ -378,11 +401,11 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             false
         }
         KeyCode::PageUp => {
-            chat.page_up();
+            chat.shown_transcript_mut(agent_shown).page_up();
             false
         }
         KeyCode::PageDown => {
-            chat.page_down();
+            chat.shown_transcript_mut(agent_shown).page_down();
             false
         }
         KeyCode::Tab if is_mention => {
