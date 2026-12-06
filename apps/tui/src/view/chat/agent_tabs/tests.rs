@@ -339,6 +339,67 @@ fn a_chosen_agent_takes_the_transcripts_place() {
     assert!(!underlined(&buffer, fixture.tab(Some(fixture.working))));
 }
 
+/// The `len` title cells of the tab at `area`, after its leading space.
+fn title_of(area: Rect, len: usize) -> Rect {
+    Rect::new(area.x + 1, area.y, len as u16, 1)
+}
+
+/// Whether every cell of `area` is drawn in the accent.
+fn all_accent(buffer: &Buffer, area: Rect) -> bool {
+    colors(buffer, area)
+        .iter()
+        .all(|&color| color == theme().accent)
+}
+
+#[test]
+fn the_tab_shown_is_all_accent_whatever_its_state() {
+    let mut fixture = Fixture::new();
+    // `main` between turns.
+    let buffer = fixture.draw(80, 24, 0.0);
+    let main = title_of(fixture.tab(None), "main".len());
+    assert!(all_accent(&buffer, main), "{:?}", colors(&buffer, main));
+
+    // A finished agent: its title in the accent, its mark still says done.
+    fixture.chat.view_agent(Some(&fixture.finished.to_string()));
+    let buffer = fixture.draw(80, 24, 0.0);
+    let finished = title_of(fixture.tab(Some(fixture.finished)), "add tests".len());
+    assert!(
+        all_accent(&buffer, finished),
+        "{:?}",
+        colors(&buffer, finished)
+    );
+    assert_eq!(
+        buffer[(finished.right() + 1, finished.y)].fg,
+        theme().success
+    );
+    let main = title_of(fixture.tab(None), "main".len());
+    assert_eq!(colors(&buffer, main), [theme().muted_light; 4], "not shown");
+
+    // `main` waiting for an answer: in the warning colour unless shown.
+    let (response_tx, _rx) = tokio::sync::oneshot::channel();
+    fixture.chat.pending_confirmation = Some(crate::model::chat::PendingConfirmation {
+        id: "call-1".into(),
+        details: String::new(),
+        name: "run_coding_task".into(),
+        response_tx,
+        selection: 0,
+        ask_text: String::new(),
+        ask_mode: false,
+    });
+    let buffer = fixture.draw(80, 24, 0.0);
+    let main = title_of(fixture.tab(None), "main".len());
+    assert_eq!(colors(&buffer, main), [theme().warn; 4]);
+    fixture.chat.view_agent(None);
+    let buffer = fixture.draw(80, 24, 0.0);
+    let main = title_of(fixture.tab(None), "main".len());
+    assert!(all_accent(&buffer, main), "{:?}", colors(&buffer, main));
+    assert_eq!(
+        buffer[(main.right() + 1, main.y)].fg,
+        theme().warn,
+        "its `!`"
+    );
+}
+
 #[test]
 fn an_agent_no_longer_in_the_session_shows_the_chat() {
     let mut fixture = Fixture::new();

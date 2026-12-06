@@ -253,9 +253,10 @@ chat's agent tabs):
   at work, and `main` while its turn runs, runs the chat's thinking shimmer
   across its title: over the accent on the tab shown, in the chat's own
   thinking colours on the others. An agent that waits for a human says `!`, a
-  finished one `✓`, a failed one `✗`. The tab shown is underlined in the
-  accent, and a hovered tab brightens its text as a tool call's fold row
-  does. Tabs that do not fit are counted as `+N`,
+  finished one `✓`, a failed one `✗`, in their own colours. The tab shown is
+  all accent, its title and its underline, whatever its state; the others
+  are muted, or in the warning colour while they wait for a human. A hovered
+  tab brightens its text as a tool call's fold row does. Tabs that do not fit are counted as `+N`,
   keeping `main`, the tab shown, and the agents at work first. Clicking an
   agent's tab shows its pane's timeline (head, conversation, thinking, tool
   calls, approvals, output) in the transcript's place, loading its history as
