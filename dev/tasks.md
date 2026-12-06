@@ -1,6 +1,6 @@
 ---
 title: Project Tasks
-last_updated: 2026-12-05
+last_updated: 2026-12-06
 ---
 
 # Project Tasks
@@ -18,7 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-086: a request to build something new is built, not answered
+
+#### T-372: I-086 S3 — live: the user's greenfield prompt and a targetless change are delegated on LM Studio and Kilo
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: live checks (LM Studio, Kilo), dev trackers
+- **Desc**: S3 of the [I-086 plan](../.agents/plans/2026-12-05-i086-a-request-to-build-is-built.md), by [live-check-real-model](../.agents/skills/live-check-real-model/SKILL.md).
 
 ## Backlog
 

@@ -1,7 +1,7 @@
 ---
 title: Now
 description: The single active development Initiative and its slice queue, or None.
-last_updated: 2026-12-05
+last_updated: 2026-12-06
 ---
 
 # Now
@@ -35,7 +35,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | Linked: `ask --yes "create some useful cli for linux terminal qol"` in an empty directory merges one task with target `.`, no chat model call, exit 0; in a project with files the request still reaches the model. | T-370 | done |
 | S2 | Linked: in a project with files, "add a --verbose flag that prints each step" reaches the model with a `Routing: new_task …` line telling it to choose targets, and its messages are not ephemeral. | T-371 | done |
-| S3 | Live, LM Studio `qwen4-35b-a3b` and Kilo nemotron: the user's prompt in an empty directory starts a task and its tool builds and runs by hand; S2's request is delegated; PASS / PARTIAL / FAIL per run. | to create | pending |
+| S3 | Live, LM Studio `qwen4-35b-a3b` and Kilo nemotron: the user's prompt in an empty directory starts a task and its tool builds and runs by hand; S2's request is delegated; PASS / PARTIAL / FAIL per run. | T-372 | in_progress |
 
 ## Last closed
 
