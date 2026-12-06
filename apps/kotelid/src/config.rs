@@ -58,7 +58,8 @@ struct RawCli {
     #[arg(long, value_enum)]
     repository_mode: Option<RepositoryModeArg>,
 
-    /// LLM provider (defaults to offline `mock`).
+    /// LLM provider; without it, the model picked last, else none until one is
+    /// set up (`mock` is the offline one).
     #[arg(long)]
     llm_provider: Option<String>,
 

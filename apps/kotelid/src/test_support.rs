@@ -56,10 +56,14 @@ pub async fn daemon() -> (TempDir, DaemonRuntime, Arc<DaemonApplication>) {
     daemon_with(DaemonConfigOverrides::default()).await
 }
 
-/// [`daemon`], configured with `overrides`.
+/// [`daemon`], configured with `overrides`; on the offline `mock` unless
+/// they name a provider, as a daemon has no model of its own (I-088 S1).
 pub async fn daemon_with(
-    overrides: DaemonConfigOverrides,
+    mut overrides: DaemonConfigOverrides,
 ) -> (TempDir, DaemonRuntime, Arc<DaemonApplication>) {
+    if overrides.llm_provider.is_none() {
+        overrides.llm_provider = Some("mock".into());
+    }
     let project_root = tempfile::tempdir().unwrap();
     let config = resolve_daemon_config(
         overrides,
@@ -78,7 +82,10 @@ pub async fn daemon_with_home() -> (TempDir, TempDir, DaemonRuntime, Arc<DaemonA
     let project_root = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
     let mut config = resolve_daemon_config(
-        DaemonConfigOverrides::default(),
+        DaemonConfigOverrides {
+            llm_provider: Some("mock".into()),
+            ..DaemonConfigOverrides::default()
+        },
         DaemonFileConfig::default(),
         project_root.path().to_path_buf(),
     )

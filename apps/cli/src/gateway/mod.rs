@@ -19,6 +19,26 @@ mod local;
 pub use daemon::{DaemonGateway, select_remote, selected_remote, turn_root};
 pub use local::LocalGateway;
 
+/// A chat failure that says the user must set something up before any model
+/// can answer: a provider `auth` error, as a turn with no model set up gets
+/// with the one setup line as its message (I-088 S1). `Unavailable` (exit
+/// 3) with that line alone; any other failure keeps its mapping.
+///
+/// WHY by kind and not by text: the category is data on the wire, and a
+/// script reads the exit status, never the line's wording.
+pub(crate) fn setup_refusal(
+    failure: &koteli_protocol::ChatFailure,
+) -> Option<crate::error::CliError> {
+    match &failure.error {
+        koteli_shared::error::LLMError::ProviderError(details)
+            if details.kind == koteli_shared::error::ProviderErrorKind::Auth =>
+        {
+            Some(crate::error::CliError::Unavailable(details.message.clone()))
+        }
+        _ => None,
+    }
+}
+
 #[async_trait]
 pub trait TaskGateway: Send {
     async fn list_tasks(&mut self) -> CliResult<Vec<TaskSummary>>;

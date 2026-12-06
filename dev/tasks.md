@@ -26,6 +26,12 @@ None.
 
 ## Completed
 
+### I-088: real models by default
+
+#### T-378: I-088 S1 — with no model set up, a turn says how to set one, and `mock` runs only when named
+- **Status**: ✅ done | **Priority**: high | **Area**: application (daemon config, bootstrap, backend registry, behavior factory, chat turn, model catalog), cli (`ask`'s exit status, linked tests), kotelid (flag help), infrastructure (seeded files), docs (configuration, interaction model, testing strategy, README, migration guide)
+- **Desc**: D4 and D12 of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#i-088-real-models-by-default): a daemon started with no `--llm-provider` and no remembered pick has no model; a turn on it fails before any model call with one line naming `koteli-cli login` (TUI `/login`) and `/models` or `ask --model`, or, when logged in, the logins and `/models`; `ask` exits 3; `--llm-provider mock` and `ask --model mock/mock` still answer offline; a migration guide states the change. Done 2026-12-07: linked (`a_first_run_says_how_to_set_up_a_model`, `a_named_model_answers_and_becomes_the_default`, `the_offline_model_answers_when_named`), the first two seen failing on the old code (exit 0, `mock` answered), the third failing against a catalog without `mock` and a daemon ignoring `--llm-provider mock`; seen on the real binaries in a scratch home ([plan](../.agents/plans/2026-12-06-agentic-core-reset.md#progress-log)).
+
 ### I-087: the root does the work
 
 #### T-377: I-087 S5 — a repeated tool call is stopped, a turn at the turn limit keeps its work

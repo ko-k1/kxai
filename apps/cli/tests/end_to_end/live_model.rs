@@ -53,7 +53,7 @@ fn util_rs(scenario: &Scenario) -> String {
     std::fs::read_to_string(scenario.project().join("src/util.rs")).expect("src/util.rs")
 }
 
-/// A question on a model picked while the daemon runs on `mock` is
+/// A question on a model picked while the daemon has none of its own is
 /// answered by that model.
 #[test]
 #[ignore = "calls the local LM Studio model"]
@@ -80,7 +80,7 @@ fn live_a_question_is_answered_by_the_picked_model() {
     assert_eq!(util_rs(&scenario), UTIL_RS, "a question changed a file");
 }
 
-/// A change asked on a picked model, the daemon on `mock` and never
+/// A change asked on a picked model, the daemon with no model of its own and never
 /// restarted, runs through the worker pipeline on that model (F13, F21);
 /// whatever the model makes of it, the exit code, the disk, and the world
 /// agree with the task's end state (F18).

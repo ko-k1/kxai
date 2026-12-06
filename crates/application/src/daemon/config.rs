@@ -17,7 +17,6 @@ pub const DEFAULT_PORT: u16 = 42137;
 pub const DEFAULT_WORKERS: usize = 5;
 pub const DEFAULT_HTTP_PORT: u16 = 42138;
 pub const DEFAULT_AUTO_COMPACT_THRESHOLD: u8 = 80;
-pub const DEFAULT_PROVIDER: &str = "mock";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -504,6 +503,9 @@ pub struct ResolvedDaemonConfig {
     pub workers: usize,
     pub repository_mode: RepositoryMode,
     pub repo_path: Option<PathBuf>,
+    /// The provider of the daemon's own model; empty when none is set up:
+    /// no `--llm-provider` and no model picked (I-088 S1). A turn then
+    /// runs only on a model it names.
     pub llm_provider: String,
     pub llm_api_key: Option<String>,
     pub llm_model: Option<String>,
@@ -704,7 +706,7 @@ pub fn load_daemon_config(
 /// provider's environment, then the login ([`apply_logged_in_provider`]).
 ///
 /// WHY a warning for an unreadable choice: it loses a preference, not the
-/// daemon, which then runs on `mock` and says so in its status.
+/// daemon, which then has no model and says so in its status and turns.
 pub fn apply_remembered_model(
     config: &mut ResolvedDaemonConfig,
     remembered: Result<Option<String>, String>,
@@ -713,12 +715,12 @@ pub fn apply_remembered_model(
         Ok(Some(model)) => model,
         Ok(None) => return,
         Err(error) => {
-            tracing::warn!(%error, "the last chosen model is unreadable; the daemon runs on mock");
+            tracing::warn!(%error, "the last chosen model is unreadable; the daemon has no model until one is picked");
             return;
         }
     };
     let Some((provider_name, model_id)) = koteli_protocol::split_model_id(&model) else {
-        tracing::warn!(%model, "the last chosen model is not provider/model; the daemon runs on mock");
+        tracing::warn!(%model, "the last chosen model is not provider/model; the daemon has no model until one is picked");
         return;
     };
     config.llm_provider = provider_name.to_owned();
@@ -873,12 +875,13 @@ pub fn resolve_daemon_config(
 
     // WHY flags only: since I-082 S10 the file names no model; the daemon's
     // own model is a flag, else the last one chosen (`load_daemon_config`).
-    let llm_provider = non_empty(
-        overrides
-            .llm_provider
-            .unwrap_or_else(|| DEFAULT_PROVIDER.into()),
-        "llm_provider",
-    )?;
+    // WHY none rather than `mock` when neither names one (I-088 S1, D4): a
+    // fresh install answered every message `[mock response to: …]` without
+    // saying no model was set up; the offline model now runs only named.
+    let llm_provider = match overrides.llm_provider {
+        Some(provider) => non_empty(provider, "llm_provider")?,
+        None => String::new(),
+    };
     let configured_api_key = overrides.llm_api_key;
     let llm_api_key = provider::resolve_api_key(&llm_provider, configured_api_key).or_else(|| {
         std::env::var("KOTELI_LLM_API_KEY")
@@ -1277,8 +1280,10 @@ mod tests {
 
     use super::*;
 
+    /// I-088 S1: with no `--llm-provider` the daemon has no model, not
+    /// `mock`.
     #[test]
-    fn defaults_to_offline_mock_provider() {
+    fn defaults_to_no_model() {
         let resolved = resolve_daemon_config(
             DaemonConfigOverrides::default(),
             DaemonFileConfig::default(),
@@ -1286,7 +1291,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(resolved.llm_provider, DEFAULT_PROVIDER);
+        assert_eq!(resolved.llm_provider, "");
         assert_eq!(resolved.workers, DEFAULT_WORKERS);
         assert_eq!(resolved.repository_mode, RepositoryMode::Project);
         assert_eq!(resolved.repo_path, Some(PathBuf::from("project").join(".")));
@@ -2134,7 +2139,7 @@ keep = true"
     }
 
     /// I-082 S10: with no `--llm-provider`, the daemon runs on the model
-    /// chosen last; an unreadable choice leaves it on mock.
+    /// chosen last; an unreadable choice leaves it with no model (I-088).
     #[test]
     fn the_daemon_runs_on_the_model_chosen_last() {
         let resolve = || {
@@ -2157,7 +2162,7 @@ keep = true"
         ] {
             let mut config = resolve();
             apply_remembered_model(&mut config, unusable);
-            assert_eq!(config.llm_provider, DEFAULT_PROVIDER);
+            assert_eq!(config.llm_provider, "");
         }
     }
 

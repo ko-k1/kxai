@@ -7,7 +7,7 @@
 [![Rust](https://img.shields.io/badge/rust-2024_edition-9c73d9?style=for-the-badge&labelColor=000000&logo=rust&logoColor=white)](rust-toolchain.toml)
 [![Version](https://img.shields.io/badge/version-0.1.0-9c73d9?style=for-the-badge&labelColor=000000)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/platform-linux_|_macOS_|_windows-9c73d9?style=for-the-badge&labelColor=000000)](docs/operations/self-contained.md)
-[![LLM](https://img.shields.io/badge/LLM-offline_mock_by_default-9c73d9?style=for-the-badge&labelColor=000000)](#self-contained)
+[![LLM](https://img.shields.io/badge/LLM-any_provider_or_offline_mock-9c73d9?style=for-the-badge&labelColor=000000)](#self-contained)
 [![Stars](https://img.shields.io/github/stars/ko-k1/kxai?style=for-the-badge&labelColor=000000&color=9c73d9)](https://github.com/ko-k1/kxai/stargazers)
 
 [Quick Start](#quick-start) · [Architecture](#architecture) · [Docs](docs/INDEX.md) · [Roadmap](docs/vision/roadmap.md) · [Contributing](CONTRIBUTING.md)
@@ -37,8 +37,9 @@ cargo build --workspace --exclude koteli-gui
 # Run the daemon (TCP :42137, loopback HTTP dashboard :42138; override with --port / --http-port)
 cargo run -p kotelid
 
-# Chat: the default entry point (mock provider, fully offline).
-# `chat --provider <name>` or ~/.koteli/koteli.toml selects a real LLM.
+# Chat: the default entry point. Set up a model first: `koteli-cli login <provider>`,
+# then /models or `koteli-cli ask --model <provider>/<model>`; without one a turn says
+# how. `kotelid --llm-provider mock` runs fully offline instead.
 cargo run -p koteli-cli
 
 # Terminal dashboard: task list, chat, and node graph
@@ -51,7 +52,7 @@ cargo run -p koteli
 ```bash
 cargo run -p koteli-cli -- chat                    # explicit chat subcommand
 cargo run -p koteli-cli -- task list               # tasks come from agents; watch and control them
-cargo run -p koteli-cli -- ask --yes "add input validation to src/parse.rs"  # one scripted turn (--yes allows delegation; its `build` profile runs on the daemon's model unless ~/.koteli/agents.toml gives it a provider: on the default `mock` it answers offline and changes nothing)
+cargo run -p koteli-cli -- ask --yes "add input validation to src/parse.rs"  # one scripted turn (--yes allows delegation; its `build` profile runs on the daemon's model unless ~/.koteli/agents.toml gives it a provider: with no model set up it exits 3 and says how to set one up)
 cargo run -p koteli-cli -- --output json status    # machine-readable (trace and log use NDJSON; chat/start are text-only)
 ```
 
@@ -95,7 +96,8 @@ flowchart LR
 
 ## Self-Contained
 
-koteli runs offline with no external service on the mock provider. The real project
+koteli runs offline with no external service on the mock provider when it is named
+(`kotelid --llm-provider mock`); a real model needs a login and a pick. The real project
 is the default repository; volatile in-memory mode is explicit. Remote providers need
 their endpoint and credentials. Shell-enabled profiles default to transactional host
 materialization; Docker/Podman is an optional hardened mode.
@@ -105,7 +107,7 @@ materialization; Docker/Podman is an optional hardened mode.
 | Environment variables | None: `cargo build --workspace --exclude koteli-gui` works as-is |
 | Native libraries | None to install: no system library is linked. Cargo builds the tree-sitter parser's bundled C, so a C compiler is needed |
 | External databases / queues | None: state is in memory or in local files under `~/.koteli/runtime/`; the event bus is in-process Tokio broadcast channels |
-| External LLM APIs | Optional in mock mode; real providers are pluggable |
+| External LLM APIs | Optional with the offline `mock` (named with `--llm-provider mock`); real providers are pluggable |
 | Runtime `cargo` | Required for enabled hard Cargo validation checks on a filesystem repository |
 | Config file | Optional offline; `~/.koteli/koteli.toml` and `~/.koteli/agents.toml` for provider/profile settings |
 | Platforms | Core/CLI/TUI are cross-platform; the GUI runs on Windows and Linux (Wayland or X11), where `nix develop` (or direnv) provides its system libraries |

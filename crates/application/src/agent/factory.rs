@@ -1629,10 +1629,17 @@ impl ApplicationBehaviorFactory {
     /// model that answers only in prose, every unknown coupling stayed
     /// unknown, and a new module was split from the file declaring it
     /// (I-084 R1). The task's own model is never worse than that.
+    ///
+    /// WHY not with no model either: on a daemon with none (I-088 S1) the
+    /// seeded planner has no provider, and asking it would fail every split
+    /// question that the task's own model can answer.
     fn gateway_profile(&self) -> Option<&'static str> {
         self.profiles()
             .get(PLANNER_PROFILE)
-            .is_some_and(|planner| planner.provider != OFFLINE_PROVIDER)
+            .is_some_and(|planner| {
+                let provider = planner.provider.trim();
+                !provider.is_empty() && provider != OFFLINE_PROVIDER
+            })
             .then_some(PLANNER_PROFILE)
     }
 
@@ -3971,6 +3978,8 @@ sys = { package = "demo-sys", path = "../sys" }
         assert_eq!(profile(planner_on("openai")), Some(PLANNER_PROFILE));
         assert_eq!(profile(planner_on("lm-studio")), Some(PLANNER_PROFILE));
         assert_eq!(profile(planner_on("mock")), None);
+        // I-088 S1: the seeded planner on a daemon with no model.
+        assert_eq!(profile(planner_on("")), None);
         assert_eq!(profile(HashMap::new()), None);
     }
 

@@ -194,7 +194,8 @@ Rules for every Initiative in the program:
 Only D1–D3 are needed before I-087 starts; each other decision is asked when
 its Initiative is proposed. D1–D3 were decided by the user on 2026-12-06
 ("D1-D3 as recommended, approve I-087 and start S1"); D9–D11 were decided by the user on 2026-12-07 ("D9–D11 as
-recommended, next"); D4–D8 are open.
+recommended, next"); D4 and D12 were decided by the user on 2026-12-07 ("D4 and D12 as
+recommended, approve I-088 and start S1"); D5–D8 are open.
 
 | # | Decision | Recommended |
 |---|---|---|
@@ -209,6 +210,7 @@ recommended, next"); D4–D8 are open.
 | D9 | I-087 S5 (F1): how a repeated tool call is stopped | The third call in a row of the same tool with the same arguments (equal as JSON) is not run; the model gets a tool error naming the repetition and saying to change the call, use what it has, or answer. Refused calls count as failed rounds, so the existing guard (`MAX_FAILED_TOOL_ROUNDS`, 5) stops a model that persists, after 7 identical calls instead of 250, keeping the turn's work. Kilo's fork of opencode (`DOOM_LOOP_THRESHOLD = 3`, `processor.ts` at `7c44bcc13d`) detects the same three calls but asks the human (`doom_loop`); koteli refuses instead, as the S4 loop ran under `ask --yes`, where a prompt is answered by policy and would not stop it. The alternative asks in an attended session and refuses only unattended. The root's turn only; a worker's loop is unchanged. |
 | D10 | I-087 S5 (F2): what a turn at the turn limit keeps | Its staged writes are committed, as the failed-rounds stop already does and as Kilo and opencode keep the edits made before their last step; the turn ends with an answer naming the limit and that the user can say to go on, and undo reverts it. Today it is rolled back and failed with a retry (since `23374b89`, no recorded reason). The alternative keeps the rollback and names what was discarded. |
 | D11 | I-087 S5: `ask`'s exit status at a guard stop | 0, as the failed-rounds stop exits today: the turn completed, its work is kept, and its answer says it stopped. The alternative is 5 for any guard stop, the failed-rounds stop included, so a script sees the request may be unfinished. Either way the docs are corrected: they say a failed turn exits 5, while S4's turn-limited turn exited 1. |
+| D12 | I-088: the model after a login when none was picked | None is picked for the user: the turn's hint names the providers logged in to and says to pick with `/models` or `ask --model`, as opencode (`/connect`, "Then run `/models` to select one of its models") and pi (`/login`, then `/model`) document; neither documents an automatic pick. The alternative uses a preset's default model (`provider_default_model`, for openai, anthropic, …) when none was picked; it cannot cover LM Studio, Ollama, or a gateway such as Kilo, which have none. |
 
 ## I-087: the root does the work
 
@@ -282,6 +284,83 @@ permissions, one commit each.
 
 D1–D3 above; the config default change (`[router] mode`) and its migration
 guide; the security-boundary change (the auto turn writes and runs commands).
+
+## I-088: real models by default
+
+### Scope
+
+- In: the daemon's model when none is named or remembered, the failure a turn
+  on no model gives and `ask`'s exit status for it, what the TUI, `koteli-cli
+  chat`, and the GUI show then, the seeded files' comments, their docs, a
+  migration guide, and live checks.
+- Out: removing `mock` or `OfflineBackend`; an automatic pick after a login
+  (D12); finding a running local server without a login (opencode discovers
+  Ollama, LM Studio, and vLLM unconnected); the README's demo GIF, recorded on
+  `mock`; every other Initiative in the program.
+
+### Slices
+
+| Slice | Observable acceptance |
+|---|---|
+| S1 | Linked, fresh scratch home, no flags: `ask "What does add do?"` exits 3 (unavailable), prints one line naming `koteli-cli login <provider>` (TUI `/login`) and `/models` or `ask --model <provider>/<model>`, and neither the fixture model nor `mock` is called; logged in with no model picked, the line names the login and `/models`; `kotelid --llm-provider mock` and `ask --model mock/mock` still answer `[mock response to: …]`; the daemon still starts with no model, so a client can connect, log in, and pick; a migration guide states the new default. |
+| S2 | Linked: with no model set up, `koteli-cli chat`'s banner (drive-cli-chat, in a pty), the TUI's first screen, and the GUI's status show that no model is set up and the hint, where they showed `provider mock · model mock-backend`; after a pick they show its name. |
+| S3 | Live from a fresh scratch home on LM Studio `qwen4-35b-a3b` and Kilo nemotron, PASS, PARTIAL, or FAIL per run: `ask` with nothing set up exits 3 with the hint and no model call; `koteli-cli login`, a pick, and the user's greenfield prompt built and run by hand; a client detached mid-turn re-attaches and follows the turn to its end. |
+
+### Changes
+
+| File | Change and why |
+|---|---|
+| `crates/application/src/daemon/config.rs` | No `DEFAULT_PROVIDER` of `mock`: with no flag and no remembered model the daemon has no model; an unreadable remembered model warns that none is set up (F10). |
+| `crates/application/src/daemon/bootstrap.rs` | With no model, the daemon starts on an unavailable backend whose error is the setup hint, and its status says no model is set up, in an existing readiness state: `ProviderReadinessState` has no unknown-variant fallback, so a new variant would break older clients. Profiles with no provider inherit no model. |
+| `crates/application/src/daemon/models.rs` | `mock` is no longer the catalog's default entry; it stays listed for a pick by name. |
+| `apps/cli/src/commands/` (`ask`) | A turn refused for no model exits 3, as the CLI's other "unavailable" failures do. |
+| `crates/infrastructure/src/agent_profiles.rs`, `apps/kotelid/src/config.rs` | The seeded `koteli.toml` and `agents.toml` comments and `--llm-provider`'s help stop promising `mock`. |
+| `apps/cli/src/commands/chat/banner.rs`, `apps/tui/`, `apps/gui/src/model.rs` | S2: no model shown as such, with the hint. |
+| `apps/cli/tests/end_to_end/` | `a_first_run_answers_its_first_question_offline` (I-082 S2) becomes the S1 check; the `*OnMock` wirings, whose daemon ran on `mock`, run on no model, and their turns name the fixture's model as before. |
+| `docs/architecture/configuration.md`, `docs/agents/interaction-model.md`, `docs/quality/testing-strategy.md`, `README.md` | What changed: no model until one is set up; `ask`'s exit 3; `mock` only when named. |
+| `docs/migrations/2026-12-no-mock-by-default.md` (new), `CHANGELOG.md`, `dev/gaps.md` | The default change and its rows (Config loading; `koteli-cli` default chat). |
+
+### Behavior and compatibility
+
+A daemon started with no `--llm-provider` and no remembered model runs no
+model: every turn fails before a model call with the setup hint, where it was
+answered by `mock`. This reverses I-082 S2 ("a fresh install answers
+offline"). The daemon's default model is a config default, so the change
+ships with a migration guide ([compatibility](../rules/compatibility.md)):
+`--llm-provider mock` keeps the old behavior for scripts that relied on it.
+Wire and persisted formats are unchanged; the status reuses an existing
+readiness state.
+
+### Tests
+
+| Behavior | Boundary | Success / failure check |
+|---|---|---|
+| A turn with no model says how to set one | `koteli-cli ask` end to end, scratch home | exit 3, the hint, no model called / the old code answers `[mock response to: …]` and exits 0 |
+| `mock` when named | end to end | `--llm-provider mock` and `ask --model mock/mock` answer offline / an unnamed daemon does not |
+| Logged in, nothing picked | end to end | the hint names the login and `/models` / no model called |
+| The clients say no model is set up | CLI chat in a pty, TUI render, GUI model unit | the hint shown / `mock` shown before |
+| Resilience unchanged | existing outage, resume, and re-attach tests | green before and after |
+
+### Verification
+
+Focused `cargo check` and `cargo test -p koteli-application -p koteli-cli`,
+then the full gate; drive-cli-chat for the banner. Then the live S3 runs from
+a fresh scratch home (rustup's toolchains reachable, P71), judged by building
+and running what the greenfield prompt made.
+
+### Risks and rollback
+
+Something that runs without a turn may call the daemon's model and now fail:
+before S1 builds, its plan lists each caller of the daemon's default backend
+(compaction, titles, the policy gateway, the reviewer) and what it does with
+no model. A script or CI job that relied on the offline default breaks: the
+migration guide names `--llm-provider mock`. Rollback: restore the default
+provider, one commit.
+
+### Approvals needed
+
+D4 and D12 above; the config default change (the daemon's model) and its
+migration guide; the reversal of I-082 S2.
 
 ## Progress log
 
@@ -515,3 +594,74 @@ guide; the security-boundary change (the auto turn writes and runs commands).
   greenfield build) stay in `dev/gaps.md`'s Interaction routing row. The
   program goes on with the next Initiative in its table, each approved in
   turn.
+- 2026-12-07 — I-088 proposed in `dev/now.md` at the user's "next". From
+  the code at `origin/dev` 55ec4b4c: the daemon's model falls back to
+  `DEFAULT_PROVIDER = "mock"` when no flag or remembered pick names one, and
+  the seeded `agents.toml` already names no model (I-082 F1), so profiles
+  inherit `mock` from the daemon; a fresh install's first answer is
+  `[mock response to: …]`, pinned by the linked
+  `a_first_run_answers_its_first_question_offline`. The daemon already has
+  an unavailable backend and readiness states for a missing key, which S1
+  can reuse with no wire change. Reference first runs, from their docs:
+  opencode, `/connect` then `/models`, and "choose a model in `/models`"
+  for a session with none; Claude Code and Codex ask for a sign-in on first
+  use; pi, `/login` or a key, then `/model`; none documents picking a model
+  automatically (D12). Next: the user decides D4 and D12 and approves,
+  changes, or drops I-088.
+- 2026-12-07 — The user approved I-088 with D4 and D12 as recommended;
+  S1 starts (T-378). Plan: with no `--llm-provider` and no remembered pick
+  the daemon's provider is empty, as a profile's empty provider already
+  means "names none" (`DEFAULT_PROVIDER`, used only inside
+  `koteli-application`, goes); the daemon starts without building a
+  backend, its readiness `invalid_config` with the setup line as its
+  message, and its default backend an unavailable one answering that line
+  (a terminal `auth` error, never retried). `BackendRegistry` refuses, as
+  a typed `NoModel`, the daemon's default and any profile whose provider is
+  still empty after inheriting the daemon's; the chat turn maps it to a
+  `ChatFailure` carrying a provider `auth` error whose message is the line:
+  with no login, `koteli-cli login <provider>` (TUI `/login`) then
+  `/models` or `ask --model <provider>/<model>`; with logins (read from the
+  model catalog at the turn, so a login after start counts), their names
+  and `/models`. `koteli-cli` maps a chat failure carrying a provider
+  `auth` error to `Unavailable` (exit 3) with only its message; no turn
+  start carries one today (backend failures are `invalid_response`, exit
+  1). Callers outside a turn: only the behavior factory holds the default
+  backend; the policy gateway passes over a `planner` profile with no
+  model as it does one on `mock` (I-084 R1), and tasks, the reviewer, and
+  tier or risk profiles reach a model only through a turn that had one.
+  `mock` stays in the catalog for a pick by name. In-crate tests that got
+  `mock` from the default name it. Linked: the first-run scenario becomes
+  the refusal (exit 3, the line, no model called); a login with no pick
+  names the login; `ask --model mock/mock` on a daemon with no model and
+  `kotelid --llm-provider mock` answer offline.
+- 2026-12-07 — S1 done (T-378). Built as planned; the status also reports
+  no model (`llm_model` was `Some("")` until the bootstrap test caught it),
+  and the CLI's in-process gateway maps the refusal as the daemon gateway
+  does. Linked on the fixture model: a first run's `ask "What does add do?"`
+  exits 3 with the setup line and calls no model; logged in with nothing
+  picked, the line names `stub` and `--model stub/<model>`; `ask --model
+  mock/mock` on a daemon with no model and every turn of `kotelid
+  --llm-provider mock` answer `[mock response to: …]`. On the old code the
+  first two exited 0 with `mock`'s answer; the third failed against a
+  catalog without `mock` (exit 1) and a daemon ignoring `--llm-provider
+  mock` (exit 3). Mutation checks, each failing its unit test: the
+  registry's default-provider refusal, the planner skip, the CLI's exit-3
+  arm, `mock` left out of the usable providers, and the status's empty
+  provider. The linked delegations on a daemon with no model of its own
+  (the split question on the picked model, a change on the picked model or
+  profile) pass unchanged. Real binaries, scratch home, `kotelid` on spare
+  ports: `ask` printed `error: No model is set up: log in to a provider with
+  `koteli-cli login <provider>` (TUI: /login), then pick a model with
+  /models or `koteli-cli ask --model <provider>/<model>`.`, exit 3; after
+  `koteli-cli login lm-studio` against the running daemon, `error: No model
+  is picked: logged in to lm-studio; pick one with /models or `koteli-cli
+  ask --model lm-studio/<model>` (`koteli-cli models` lists them).`, exit 3;
+  `ask --model mock/mock` answered offline, exit 0. Gate: 12 steps with the
+  GUI, 3,546 tests passed, 0 failed, 20 ignored. For S2: `koteli-cli status`
+  shows an empty `LLM Provider` row and, as `LLM Error`, the line set at
+  start, which does not name a later login; how the TUI and GUI show a
+  refused turn is UNVERIFIED (not looked at; the failure's own text reads
+  `Provider error:  - None - auth - …`). Found while building: the disk filled; with the
+  user's go-ahead the build caches of the closed I-085, I-086, and I-087
+  proposal worktrees were cleared (133 GB). Next: the feedback checkpoint
+  (the user's own fresh-install path), then S2.

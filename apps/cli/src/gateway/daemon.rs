@@ -571,6 +571,13 @@ impl From<ClientError> for CliError {
                     ),
                 message,
             } => CliError::OperationFailed(message),
+            ClientError::Chat(failure) => match super::setup_refusal(&failure) {
+                Some(refusal) => refusal,
+                None => CliError::internal(anyhow::anyhow!(
+                    "daemon request failed: {}",
+                    ClientError::Chat(failure)
+                )),
+            },
             error => CliError::internal(anyhow::anyhow!("daemon request failed: {error}")),
         }
     }
@@ -675,6 +682,25 @@ mod tests {
                 message: "conflict".into(),
             }),
             CliError::OperationFailed(_)
+        ));
+        // I-088 S1: a turn refused for no model is unavailable, with only
+        // its setup line; any other chat failure keeps its category.
+        let no_model = CliError::from(ClientError::Chat(Box::new(
+            koteli_protocol::ChatFailure::from(koteli_shared::error::LLMError::provider_error(
+                "",
+                koteli_shared::error::ProviderErrorKind::Auth,
+                None,
+                None,
+                "No model is set up: log in.",
+            )),
+        )));
+        assert_eq!(no_model.exit_status(), 3);
+        assert_eq!(no_model.to_string(), "No model is set up: log in.");
+        assert!(matches!(
+            CliError::from(ClientError::Chat(Box::new(
+                koteli_protocol::ChatFailure::invalid("broken backend")
+            ))),
+            CliError::Internal(_)
         ));
     }
 

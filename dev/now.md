@@ -15,7 +15,27 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-088
+- **Status**: approved (2026-12-07, the user: "D4 and D12 as recommended, approve I-088 and start S1")
+- **Outcome**: **real models by default**: with no model set up, a turn runs nothing and says in one line how to set one (`koteli-cli login <provider>` or TUI `/login`, then `/models` or `ask --model <provider>/<model>`), the clients show that no model is set up, and the offline `mock` provider runs only when named. The second Initiative of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#i-088-real-models-by-default).
+- **Why now**: [override](../docs/quality/agent-development-flow.md#overrides) 4 (below): next in the reset program, which the user's addendum asks for ("no `mock` by default"). A fresh install answers every message `[mock response to: …]` without saying no model is set up (plan, F10), so a new user's first impression is a fake answer; the same happens after `koteli-cli login` until a model is picked. opencode answers a session with no model "choose a model in `/models`"; Claude Code and Codex ask for a sign-in on first use; pi starts from `/login` and `/model`.
+- **Source gaps**: Config loading and `koteli-cli` (default — chat), both Done rows that promise the mock default. Owning pages: [configuration](../docs/architecture/configuration.md), [interaction model](../docs/agents/interaction-model.md).
+- **Scope**: S1, the daemon starts with no model when none is named or remembered, and a turn on it fails before any model call with the one-line setup hint, `ask` exiting 3; S2, the TUI, `koteli-cli chat`, and the GUI show that no model is set up instead of `mock`; S3, live from a fresh install on LM Studio and Kilo.
+- **Non-goals**: removing `mock` or `OfflineBackend` (hermetic tests keep naming them); picking a model automatically after a login (D12); discovering a running local server without a login; re-recording the README's demo GIF; tasks, memory, and the other reset Initiatives.
+- **First Vertical Slice**: S1.
+- **Dependencies**: decisions D4 and D12 in the plan; the ask-first items there (the default change and its migration guide); LM Studio at `192.168.0.200:1234`; the Kilo gateway.
+- **Verification**: linked `koteli-cli ask` scenarios, each seen failing first; the CLI chat in a pty (drive-cli-chat) and the TUI's first screen; the gate; live from a fresh scratch home on both models, the user's greenfield prompt built and run by hand, and a client detached mid-turn re-attaching.
+- **Feedback checkpoint**: after S1, the user's own fresh-install path: `ask` with nothing set up, then login and a pick.
+- **Exit criteria**: S1–S3 done: with nothing set up no turn reaches any model and each says how to set one; `mock` answers only when named; after login and a pick, the greenfield prompt is built on both models; or each blocker is named and deferred by the user.
+- **Deferred**: see the plan's I-088 Out list.
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | Linked, fresh scratch home, no flags: `ask "What does add do?"` exits 3, prints the one-line setup hint, and no model (fixture or `mock`) is called; logged in with no model picked, the hint names the login and `/models`; `kotelid --llm-provider mock` and `ask --model mock/mock` still answer offline; a migration guide states the new default. | T-378 | done |
+| S2 | Linked: with no model set up, `koteli-cli chat`'s banner (in a pty), the TUI's first screen, and the GUI's status show that no model is set up and the hint, not `mock`; after a pick, the model's name. | to create | pending |
+| S3 | Live from a fresh scratch home, LM Studio `qwen4-35b-a3b` and Kilo nemotron, PASS / PARTIAL / FAIL: `ask` with nothing set up exits 3 with the hint; `koteli-cli login`, a pick, then the user's greenfield prompt built and run by hand; a client detached mid-turn re-attaches and follows the turn. | to create | pending |
 
 ## Last closed
 
