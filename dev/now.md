@@ -20,13 +20,13 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **Outcome**: **the root does the work**: in auto mode a one-file or coupled change is made by the chat agent itself, every message reaches the model with its conversation, and a delegation of one file or one coupled group is refused with the reason. The first Initiative of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md), which holds the diagnosis, the comparison with opencode, Claude Code, Codex, pi, and Kilo, and the program.
 - **Why now**: [override](../docs/quality/agent-development-flow.md#overrides) 4, the user's instruction of 2026-12-06 (below). Orchestration is unusable: the router delegates a change by its verbs before any model reads it, the auto-mode root cannot edit, the design's Single mode (the root alone) runs as a delegated worker, and the user's local runtimes merged 2 of 44 delegated tasks (plan, F1–F6).
 - **Source gaps**: Interaction routing and the Adaptive Orchestration rows (Partial). Owning pages: [interaction routing](../docs/semantic/interaction-routing.md), [adaptive orchestration](../docs/core/adaptive-orchestration.md).
-- **Scope**: S1, the auto-mode root edits and runs commands itself, each confirmed, and its prompt and `run_coding_task`'s description agree; S2, `[router] mode` defaults to `advise` and no message is delegated without the model; S3, `run_coding_task` refuses one file or one coupled group; S4, live on LM Studio and Kilo.
+- **Scope**: S1, the auto-mode root edits and runs commands itself, each confirmed, and its prompt and `run_coding_task`'s description agree; S2, `[router] mode` defaults to `advise` and no message is delegated without the model; S3, `run_coding_task` refuses one file or one coupled group; S4, live on LM Studio and Kilo; S5 (added at the S4 checkpoint), a repeated tool call is stopped and a turn at the turn limit keeps its work.
 - **Non-goals**: the session task list (I-090), the computed split and peer agents (I-091), memory (I-093), `/btw` and `/fork` (I-094), the `mock` default (I-088), deleting pipeline code.
 - **First Vertical Slice**: S1.
 - **Dependencies**: decisions D1–D3 in the plan; LM Studio at `192.168.0.200:1234`; the Kilo gateway.
 - **Verification**: linked `koteli-cli ask` scenarios on the fixture model, each seen failing first; the gate; live on both models, the result built and run by hand; a client detached mid-turn re-attaches and follows the turn.
 - **Feedback checkpoint**: after S1, a one-file change in auto mode on the user's picked model.
-- **Exit criteria**: S1–S4 done; on both models a one-file fix and a coupled two-file change are made by the root and build, a question is answered with no edit, and the user's greenfield prompt is built; or each blocker is named and deferred by the user.
+- **Exit criteria**: S1–S5 done; on both models a one-file fix and a coupled two-file change are made by the root and build, a question is answered with no edit, and the user's greenfield prompt is built; or each blocker is named and deferred by the user.
 - **Deferred**: see the plan's I-087 Out list.
 
 ## Queue
@@ -36,7 +36,8 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S1 | Linked: `ask --yes "fix the off-by-one bug"` (a change naming no file, which reaches the model) in auto mode is the model's own edit, with no `run_coding_task`, exit 0; without the change the turn has no writing tool and nothing changes; without `--yes` the write is denied, nothing changes, and `ask` exits 5. | T-373 | done |
 | S2 | Linked: in auto mode with no `[router]` setting, "now fix that in src/a.rs" after a first turn reaches the model with that turn, and nothing is delegated without a model call; a migration guide states the new default. | T-374 | done |
 | S3 | Linked: `run_coding_task` with one target file or one coupled group is refused, naming the files and the coupling; two independent groups are accepted. | T-375 | done |
-| S4 | Live, LM Studio `qwen4-35b-a3b` and Kilo nemotron, PASS / PARTIAL / FAIL per run: a one-file fix and a coupled two-file change by the root that build, a question answered with no edit, the greenfield prompt built and run, a re-attached client following the turn; compared with 2 merges in 44 delegations. | to create | pending |
+| S4 | Live, LM Studio `qwen4-35b-a3b` and Kilo nemotron, PASS / PARTIAL / FAIL per run: a one-file fix and a coupled two-file change by the root that build, a question answered with no edit, the greenfield prompt built and run, a re-attached client following the turn; compared with 2 merges in 44 delegations. | T-376 | done |
+| S5 | Linked: a model repeating one tool call with the same arguments has the third call in a row refused with a result naming the repetition and stops within 7, the file it wrote first kept; a turn that reaches the turn limit keeps what it wrote and ends with an answer naming the limit; live, LM Studio's one-file fix ends with the fix on disk. Decisions D9–D11 in the plan. | to create | pending |
 
 ## Last closed
 

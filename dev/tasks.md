@@ -28,6 +28,10 @@ None.
 
 ### I-087: the root does the work
 
+#### T-376: I-087 S4 — live on LM Studio and Kilo: the root makes the change
+- **Status**: ✅ done | **Priority**: high | **Area**: live checks (no production code), dev records
+- **Desc**: S4 of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#i-087-the-root-does-the-work), by [live-check-real-model](../.agents/skills/live-check-real-model/SKILL.md): on LM Studio `qwen4-35b-a3b` and Kilo `nvidia/nemotron-3.5-super-vl:free` (the user's pick), in auto mode with `ask --yes`, PASS / PARTIAL / FAIL per run judged by the result: a one-file fix and a coupled two-file change (a new variant and its `match`) made by the root that build and pass hidden tests; a question answered with no edit; the user's greenfield prompt built and run by hand; a client detached mid-turn that re-attaches with `chat --resume` and follows the turn to its end. Compared with the local baseline of 2 merges in 44 delegations.
+
 #### T-375: I-087 S3 — a delegation of one file or one coupled group is refused
 - **Status**: ✅ done | **Priority**: high | **Area**: core (task policy), application (behavior factory, `run_coding_task`, daemon bootstrap), cli (linked tests), docs (adaptive orchestration, conversational agent, interaction routing)
 - **Desc**: D3 of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#i-087-the-root-does-the-work): a chat turn's `run_coding_task` whose targets are one file, or one group the task policy joins (calls and references between them, a build manifest with its package, a new module with its declaring file), is refused before any task starts, naming the files and what joins them; two or more independent groups are accepted. The guard reads the same coupling the behavior factory plans from.

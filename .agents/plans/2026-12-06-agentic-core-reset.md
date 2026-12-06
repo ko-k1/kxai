@@ -193,7 +193,8 @@ Rules for every Initiative in the program:
 
 Only D1–D3 are needed before I-087 starts; each other decision is asked when
 its Initiative is proposed. D1–D3 were decided by the user on 2026-12-06
-("D1-D3 as recommended, approve I-087 and start S1"); D4–D8 are open.
+("D1-D3 as recommended, approve I-087 and start S1"); D4–D11 are open, D9–D11
+before I-087 S5 starts.
 
 | # | Decision | Recommended |
 |---|---|---|
@@ -205,6 +206,9 @@ its Initiative is proposed. D1–D3 were decided by the user on 2026-12-06
 | D6 | The delegated-change pipeline | Agents edit the working tree under leases, one integration check, and review, falsifier, and gate opt-in for high risk; a session spend cap replaces per-task budgets. |
 | D7 | Pre-release condition | Replace "every `dev/gaps.md` row in scope is Done" with this program's exit criteria plus the parity bar. |
 | D8 | How work is chosen meanwhile | From this program's sequence rather than by gap class, recorded as an override in `dev/now.md`. |
+| D9 | I-087 S5 (F1): how a repeated tool call is stopped | The third call in a row of the same tool with the same arguments (equal as JSON) is not run; the model gets a tool error naming the repetition and saying to change the call, use what it has, or answer. Refused calls count as failed rounds, so the existing guard (`MAX_FAILED_TOOL_ROUNDS`, 5) stops a model that persists, after 7 identical calls instead of 250, keeping the turn's work. Kilo's fork of opencode (`DOOM_LOOP_THRESHOLD = 3`, `processor.ts` at `7c44bcc13d`) detects the same three calls but asks the human (`doom_loop`); koteli refuses instead, as the S4 loop ran under `ask --yes`, where a prompt is answered by policy and would not stop it. The alternative asks in an attended session and refuses only unattended. The root's turn only; a worker's loop is unchanged. |
+| D10 | I-087 S5 (F2): what a turn at the turn limit keeps | Its staged writes are committed, as the failed-rounds stop already does and as Kilo and opencode keep the edits made before their last step; the turn ends with an answer naming the limit and that the user can say to go on, and undo reverts it. Today it is rolled back and failed with a retry (since `23374b89`, no recorded reason). The alternative keeps the rollback and names what was discarded. |
+| D11 | I-087 S5: `ask`'s exit status at a guard stop | 0, as the failed-rounds stop exits today: the turn completed, its work is kept, and its answer says it stopped. The alternative is 5 for any guard stop, the failed-rounds stop included, so a script sees the request may be unfinished. Either way the docs are corrected: they say a failed turn exits 5, while S4's turn-limited turn exited 1. |
 
 ## I-087: the root does the work
 
@@ -212,7 +216,9 @@ its Initiative is proposed. D1–D3 were decided by the user on 2026-12-06
 
 - In: the auto-mode turn's tools and prompt, the router's default mode and its
   delegation without a model call, `run_coding_task`'s description and a guard
-  on what it accepts, their docs, a migration guide, and live checks.
+  on what it accepts, their docs, a migration guide, and live checks;
+  since S4, a guard on a repeated tool call and what a turn at the turn limit
+  keeps (S5).
 - Out: the task list (I-090), the split computation and peer agents (I-091),
   memory (I-093), `/btw` and `/fork` (I-094), the `mock` default (I-088), and
   removing any pipeline code.
@@ -225,6 +231,7 @@ its Initiative is proposed. D1–D3 were decided by the user on 2026-12-06
 | S2 | Linked: in auto mode and with no `[router]` setting, a two-turn conversation whose second message is "now fix that in src/a.rs" reaches the model with turn one, and no turn delegates without a model call; a migration guide states the new default. |
 | S3 | Linked: `run_coding_task` with one target file, or targets the code graph couples into one group, is refused with the files and the coupling named; two independent groups are accepted. |
 | S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron, PASS, PARTIAL, or FAIL per run: a one-file fix and a coupled two-file change (a new variant and its `match`) made by the root and building; a question answered with no edit; the user's greenfield prompt built and run by hand; a client detached mid-turn re-attaches and follows the turn to its end. Compared with the local baseline of 2 merges in 44 delegations. |
+| S5 | Added by the user at the S4 checkpoint for F1 and F2 (D9–D11). Linked, on the fixture model: a turn whose model repeats one tool call with the same arguments has the third such call in a row refused, not run, with a result naming the repetition; a model that keeps repeating stops within 7 such calls, its answer naming the repetition, and the file it wrote first is on disk; a different call in between resets the count. A turn that reaches the turn limit (250 model turns) keeps the file it wrote and ends with an answer naming the limit, where today nothing is kept and `ask` exits 1; `ask`'s exit status follows D11. Live: LM Studio `qwen4-35b-a3b`'s one-file fix ends with the fix on disk and its hidden test passing. |
 
 ### Changes
 
@@ -392,3 +399,75 @@ guide; the security-boundary change (the auto turn writes and runs commands).
   now meets the root's own edit or the guard; UNVERIFIED on real models.
   Open for the user at the checkpoint: a lone directory target and a
   peer's delegation stay unguarded. S4 next.
+- 2026-12-06 — S4 starts (T-376) at the user's "next", after S3 merged.
+  Models: LM Studio `qwen4-35b-a3b` at 65536, and on Kilo the user's
+  current pick `nvidia/nemotron-3.5-super-vl:free` (I-086 ran
+  `nemotron-3-ultra`); both made a `write_file` call when probed. Debug
+  `kotelid` and `koteli-cli` from `origin/dev` at `ebca2a7a`, one scratch
+  home per provider, a fresh project per run, auto mode, `ask --yes
+  --timeout 3600`. The change scenarios use `shapes`, a small Rust CLI in
+  git (`src/shape.rs` has the `Shape` enum and its parser, `src/area.rs`
+  the `match` that measures it): the one-file fix plants `w + h` for a
+  rectangle; the coupled change adds a triangle, which needs a variant and
+  its arm. Hidden tests run the built binary: each fails 1 of 3 on the
+  fixture and passes 3 of 3 on a reference change. The re-attach run kills
+  `ask` with SIGKILL after the turn's first tool starts (no cancel is
+  sent) and follows the turn with `chat --resume` in a pty, answering each
+  confirmation.
+- 2026-12-06 — S4 done (T-376), live, judged by the result. Every change
+  run was made by the root itself: no task and no `run_coding_task` in any
+  of the 10 runs, against the local baseline of 2 merges in 44
+  delegations.
+
+  | Scenario | Kilo `nemotron-3.5-super-vl:free` | LM Studio `qwen4-35b-a3b` |
+  |---|---|---|
+  | One-file fix (`rect` area `w + h`) | PASS, 15 s: read, edited `src/area.rs`, `run_checks`; hidden 3/3, clippy clean | FAIL, 2,305 s, exit 1: made the same fix and a test, `run_checks` passed, then ran one identical `cargo run --quiet -- shapes rect 2 3; echo …` (passing `shapes` as an argument) about 240 times until `tool loop exhausted maximum turn guard after 250 model turns`; nothing applied, `src/area.rs` unchanged |
+  | Coupled change (a `Triangle` variant, its parse arm, and its `match` arms) | PASS, 72 s: `src/shape.rs` and `src/area.rs`; hidden 3/3, clippy clean | PASS, 208 s: the same two files and the README; hidden 3/3, clippy clean |
+  | Question (`shapes circle 2`) | PASS, 10 s: `circle area 12.57`, decided by `describe`; nothing changed | PASS, 40 s: the same answer; nothing changed |
+  | Re-attach (the coupled change; `ask` SIGKILLed after its first tool line, then `chat --resume` in a pty) | PASS: killed at 2 s while `running`; the resumed client replayed the turn from its start and followed it to `completed` at 52 s, `● done · 2 files changed`; hidden 3/3 | PASS: killed at 9 s; followed to `completed` at 144 s, `● done · 3 files changed`; hidden 3/3 |
+  | Greenfield ("create some useful cli for linux terminal qol", empty directory) | PASS with flaws, 85 s: `tq` (clap, serde, sha2, walkdir) with notes, todos, and a duplicate finder; builds, 5 tests pass; every subcommand did what its help says under a throwaway `HOME`; flaws: `done`/`rm` of a missing id exit 0, empty files never count as duplicates, clippy `-D warnings` fails on one `useless_vec` in a test | PASS with flaws, 2,590 s: `qol`, std-only, `port` (what listens on a TCP port, `--kill`), `recent`, `big`; builds, clippy clean, 13 tests pass; each subcommand did what its help says, `port --kill` stopped a listener; flaw: `recent` of a missing path exits 0 |
+
+  Compared with I-086 S3, where Kilo's routed greenfield task built nothing
+  in 2 of 2 runs (on `nemotron-3-ultra`), Kilo's root built a working tool
+  in 85 s. The re-attach needed no answer from the resumed client: the
+  `ask --yes` session keeps its allowance after its client is gone.
+  Findings, each left for the user:
+  - **F1, a repeated identical tool call is never stopped.** qwen repeated
+    one `bash` call for most of the 250 model turns; the only guard counts
+    rounds whose every call failed, and this command ended in `echo`, so
+    it succeeded. Reference harnesses: unverified (opencode's processor
+    source returned 404, and its permissions page says `doom_loop` is not
+    a current V2 Core permission action).
+  - **F2, a turn that hits the turn limit drops its staged work.** The
+    fix and its test were correct and had passed `run_checks` at step
+    ~10; the failed turn applied none of it.
+  - **F3, the shell runs each call in a fresh materialized copy at a new
+    `/tmp/.tmp…` path** (`transactional_host`). qwen `cd`'d to a path an
+    earlier call printed, which no longer existed, then to the user's home directory,
+    and concluded it "couldn't run the binary"; Claude Code's shell keeps
+    the working directory between calls. Kilo, which stayed where each
+    call started, ran the binary.
+  - **F4, both greenfield answers end with a menu of more features**
+    after building, which I-084 E1 counted only when nothing was built.
+  Harness notes: the first two runs were restarted because the scratch
+  `HOME` hid rustup's toolchains ("no installed toolchains"; proposal
+  P71); the reruns reused those project paths, so their runtime folders
+  also hold the aborted sessions (no memory or history reached the new
+  turns). Exit criteria: met on Kilo; on LM Studio the one-file fix
+  failed (F1, F2). Open for the user: defer F1–F3 out of I-087 and close
+  it, or add a slice for F1 and F2.
+- 2026-12-07 — S5 added by the user at the S4 checkpoint ("add a slice
+  for F1 and F2"); F3, the shell's per-call path, and F4 stay out of
+  I-087 and in `dev/gaps.md`. Found while defining it: a turn-limited
+  transactional turn is rolled back and failed on purpose
+  (`crates/core/src/chat.rs`, from `23374b89`, "fixed some issue"), while
+  the failed-rounds stop returns normally and keeps the turn's work; the
+  docs promise exit 5 for a failed turn, and S4's turn-limited turn exited
+  1. Reference: Kilo's fork of opencode asks the human (`doom_loop`) at
+  three identical calls in a row, and opencode-style step limits add a
+  last-step prompt while edits already sit on disk. Neither `max_turns`
+  nor the continuation count is a daemon setting, so the linked turn-limit
+  check runs the real 250 model turns on the fixture. Likely files:
+  `crates/core/src/tool_loop.rs` and `chat.rs`, the fixture model and a
+  linked test, the conversational-agent and interaction-model docs,
+  CHANGELOG. D9–D11 to be confirmed before S5 starts.
