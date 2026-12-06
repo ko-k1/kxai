@@ -19,6 +19,7 @@ Produces, per scenario and model, PASS / PARTIAL / FAIL judged by the produced r
 
 ## Gotchas
 
+- Export `RUSTUP_HOME` and `CARGO_HOME` set to your real ones in the launcher, before it sets `HOME`: the scratch `HOME` hides rustup's toolchains, so the turn's `run_checks` and every `cargo` command it runs fail with "no installed toolchains", and the model reports it could not verify.
 - Never edit the launcher script while a run executes it: bash reads a script as it runs, so the run lost its place after `ask` and skipped its collection and the daemon stop.
 - Give each rerun a new project directory name: the daemon keeps state per project path under the scratch home, so a reused path lists the earlier run's tasks.
 - Everything after `ask --yes` is answered by policy: a worker's `ask_human` gets "decide yourself", so read the event log (`.koteli/runtime/<hash>/events/`) for what it asked.
