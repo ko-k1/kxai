@@ -572,7 +572,8 @@ fn generate_template_in(koteli_dir: &std::path::Path) -> std::io::Result<()> {
         let contents = r#"# The model is not chosen here. Log in to a provider with
 # `koteli-cli login <provider>` (or /login in the TUI), then pick a model with
 # /models or `koteli-cli ask --model <provider>/<model>`; the daemon runs on the
-# last one picked, and on the offline mock provider until one is.
+# last one picked, and has no model until one is (`mock` is the offline one,
+# run only when named).
 
 # Optional temperature (omitted unless configured)
 # llm_temperature = 0.7
@@ -656,9 +657,9 @@ auto_compact_threshold = 80
 # [default].
 #
 # A profile that names no provider, here or in [default], runs on the
-# daemon's own model: llm_provider in koteli.toml or --llm-provider, the
-# offline mock provider when neither is set. So this file works as written,
-# with no API key.
+# daemon's own model: --llm-provider, else the model picked last (/models or
+# `koteli-cli ask --model`). So this file works as written, with no API key,
+# once a model is picked.
 #
 # To run a profile on another model, give it (or [default]) a provider:
 #
@@ -1028,7 +1029,7 @@ prompt = { file = "../../../secret.txt" }
     }
 
     /// The seeded roles name no provider, so each runs on the daemon's own
-    /// model (`mock` offline) until the user chooses one (I-082 F1).
+    /// model until the user chooses one (I-082 F1), none before (I-088 S1).
     #[test]
     fn the_seeded_agents_file_declares_roles_without_choosing_a_model() {
         let root = tempfile::tempdir().unwrap();

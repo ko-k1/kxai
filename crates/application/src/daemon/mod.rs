@@ -27,8 +27,8 @@ pub use chat::{
 };
 pub use config::{
     AgentSandboxConfig, AgentShellConfig, DEFAULT_AUTO_COMPACT_THRESHOLD, DEFAULT_HTTP_PORT,
-    DEFAULT_PORT, DEFAULT_PROVIDER, DEFAULT_WORKERS, DaemonConfigError, DaemonConfigOverrides,
-    DaemonFileConfig, OTLP_ENDPOINT_ENV, RemoteFileConfig, RemoteListenerSettings, RepositoryMode,
+    DEFAULT_PORT, DEFAULT_WORKERS, DaemonConfigError, DaemonConfigOverrides, DaemonFileConfig,
+    OTLP_ENDPOINT_ENV, RemoteFileConfig, RemoteListenerSettings, RepositoryMode,
     ResolvedDaemonConfig, TelemetryFileConfig, ValidationSandbox, initialize_project_config,
     load_daemon_config, load_daemon_file, load_user_daemon_file, resolve_daemon_config,
     router_mode, session_table, write_project_gitignore,

@@ -1580,6 +1580,15 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **No `mock` by default: a turn with no model says how to set one up (I-088 S1)**: a daemon
+  started with no `--llm-provider` and no model picked has no model, where it ran on `mock` and
+  answered every message `[mock response to: …]`. A turn that names no model reaches no model and
+  fails with one line: `koteli-cli login <provider>` (TUI `/login`), then `/models` or
+  `koteli-cli ask --model <provider>/<model>`; when providers are logged in to, it names them and
+  says to pick one of their models, as nothing is picked for you. `koteli-cli ask` exits 3
+  (unavailable) with that line. `mock` runs only when named: `kotelid --llm-provider mock` or
+  `ask --model mock/mock`. Migration:
+  [no mock by default](docs/migrations/2026-12-no-mock-by-default.md).
 - **A repeated tool call is stopped, and a turn at its turn limit keeps its work (I-087 S5)**: a
   chat turn runs at most two calls in a row of one tool with the same arguments; a third is not
   run, its result tells the model it repeated itself, and a model that keeps repeating is stopped

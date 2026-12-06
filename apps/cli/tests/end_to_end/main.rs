@@ -101,23 +101,38 @@ fn task_status(scenario: &Scenario, id: &str) -> serde_json::Value {
     run.json()
 }
 
-/// A fresh install, no flags, no key: the first question is answered by
-/// the offline `mock` provider through the seeded `agents.toml` (I-082 F1).
+/// A fresh install, no flags, no key: the first question reaches no model,
+/// not even `mock`, and `ask` exits 3 (unavailable) with one line saying
+/// how to set one up (I-088 S1, D4; before, `mock` answered it).
 #[test]
-fn a_first_run_answers_its_first_question_offline() {
+fn a_first_run_says_how_to_set_up_a_model() {
     let scenario = Scenario::first_run();
 
     let run = ask(&scenario, "What does add do?");
 
     assert_eq!(
         run.code,
-        Some(0),
+        Some(3),
         "{run}\ndaemon log:\n{}",
         scenario.daemon_log()
     );
     assert!(
-        run.stdout.contains("[mock response to: What does add do?]"),
-        "the mock provider did not answer\n{run}"
+        !run.stdout.contains("[mock response to:"),
+        "the mock provider answered\n{run}"
+    );
+    // WHY one line: `ask` prints the session's id lines first, and the
+    // hint must read whole on the line that names the problem.
+    let hint = run
+        .stderr
+        .lines()
+        .find(|line| line.contains("No model is set up"))
+        .unwrap_or_else(|| panic!("no line says no model is set up\n{run}"));
+    assert!(
+        hint.contains("koteli-cli login <provider>")
+            && hint.contains("/login")
+            && hint.contains("/models")
+            && hint.contains("--model <provider>/<model>"),
+        "the line does not say how to set a model up: {hint:?}\n{run}"
     );
     assert!(
         scenario.home().join(".koteli/agents.toml").is_file(),
@@ -133,6 +148,52 @@ fn a_first_run_answers_its_first_question_offline() {
         !log.contains("API key"),
         "a first run warns about API keys\n{log}"
     );
+}
+
+/// `mock` still answers when it is named: a turn on `mock/mock` on a daemon
+/// with no model, and every turn of a daemon started with
+/// `--llm-provider mock` (I-088 S1, D4).
+#[test]
+fn the_offline_model_answers_when_named() {
+    let first_run = Scenario::first_run();
+    let named_turn = first_run.cli(
+        &[
+            "ask",
+            "--yes",
+            "--timeout",
+            ASK_TIMEOUT_SECS,
+            "--model",
+            "mock/mock",
+            "What does add do?",
+        ],
+        ASK_DEADLINE,
+    );
+    assert_eq!(
+        named_turn.code,
+        Some(0),
+        "{named_turn}\ndaemon log:\n{}",
+        first_run.daemon_log()
+    );
+    assert!(
+        named_turn
+            .stdout
+            .contains("[mock response to: What does add do?]"),
+        "the named offline model did not answer\n{named_turn}"
+    );
+
+    let named_daemon = Scenario::on_mock();
+    let run = ask(&named_daemon, "What does add do?");
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\ndaemon log:\n{}",
+        named_daemon.daemon_log()
+    );
+    assert!(
+        run.stdout.contains("[mock response to: What does add do?]"),
+        "the daemon's named offline model did not answer\n{run}"
+    );
+    assert!(first_run.model.seen().is_empty() && named_daemon.model.seen().is_empty());
 }
 
 /// Before `/init` the home `koteli.toml` is the only file read, so
@@ -309,18 +370,35 @@ fn the_daemon_starts_on_the_model_chosen_last_and_refuses_old_model_keys() {
     );
 }
 
-/// A turn names any model a logged-in provider serves, and the next turn
-/// that names none runs on it too (I-082 S9).
+/// Logged in with no model picked, a turn reaches no model and its line
+/// names the login and `/models` (I-088 S1, D12: nothing is picked for the
+/// user); a turn names any model a logged-in provider serves, and the next
+/// turn that names none runs on it too (I-082 S9).
 #[test]
 fn a_named_model_answers_and_becomes_the_default() {
-    let scenario = Scenario::logged_in_on_mock(append_marker);
+    let scenario = Scenario::logged_in_with_no_model(append_marker);
 
-    let mock = ask(&scenario, "What does add do?");
-    assert_eq!(mock.code, Some(0), "{mock}");
+    let unpicked = ask(&scenario, "What does add do?");
+    assert_eq!(
+        unpicked.code,
+        Some(3),
+        "{unpicked}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    let hint = unpicked
+        .stderr
+        .lines()
+        .find(|line| line.contains("No model is picked"))
+        .unwrap_or_else(|| panic!("no line says no model is picked\n{unpicked}"));
     assert!(
-        mock.stdout
-            .contains("[mock response to: What does add do?]"),
-        "the daemon's own model did not answer\n{mock}"
+        hint.contains("logged in to stub")
+            && hint.contains("/models")
+            && hint.contains("--model stub/<model>"),
+        "the line does not name the login and how to pick: {hint:?}"
+    );
+    assert!(
+        !unpicked.stdout.contains("[mock response to:"),
+        "the mock provider answered\n{unpicked}"
     );
     assert!(scenario.model.models_asked().is_empty());
 
@@ -384,11 +462,11 @@ fn a_named_model_answers_and_becomes_the_default() {
     assert_eq!(malformed.code, Some(2), "{malformed}");
 }
 
-/// A change asked on a model picked while the daemon runs on `mock` is
-/// made by that model's workers, not the daemon's (I-082 F21).
+/// A change asked on a model picked while the daemon has none of its own
+/// is made by that model's workers (I-082 F21, when the daemon ran `mock`).
 #[test]
 fn a_delegated_change_runs_on_the_model_its_turn_chose() {
-    let scenario = Scenario::logged_in_on_mock(append_marker);
+    let scenario = Scenario::logged_in_with_no_model(append_marker);
 
     let run = scenario.cli(
         &[
@@ -430,12 +508,12 @@ fn a_delegated_change_runs_on_the_model_its_turn_chose() {
 }
 
 /// The split question of a change asked on a picked model goes to that
-/// model, though the seeded `[agent.planner]` took the daemon's `mock`
-/// (I-084 R1: live, both runs' gateway answered in prose and a new module
+/// model, though the seeded `[agent.planner]` takes the daemon's model,
+/// here none (I-084 R1, when it was `mock`: live, both runs' gateway answered in prose and a new module
 /// was split from the file declaring it).
 #[test]
 fn the_split_question_reaches_the_model_its_turn_chose() {
-    let scenario = Scenario::logged_in_on_mock(append_marker);
+    let scenario = Scenario::logged_in_with_no_model(append_marker);
     let seeded = std::fs::read_to_string(scenario.home().join(".koteli/agents.toml"))
         .expect("the daemon seeds agents.toml");
     assert!(seeded.contains("[agent.planner]"), "{seeded}");
@@ -474,11 +552,11 @@ fn the_split_question_reaches_the_model_its_turn_chose() {
 
 /// A turn on an `agents.toml` profile picked as the model, as the TUI sends
 /// it, delegates a change whose worker runs on that profile's model, not on
-/// the daemon's `mock` (I-083 R1: the user's run wrote nothing, both
+/// the daemon's (I-083 R1, when it was `mock`: the user's run wrote nothing, both
 /// workers on `mock-backend`).
 #[test]
 fn a_delegated_change_runs_on_the_profile_its_turn_answered_on() {
-    let scenario = Scenario::profile_on_mock(append_marker);
+    let scenario = Scenario::profile_with_no_model(append_marker);
 
     scenario.start_turn(koteli_protocol::ChatAgentStartParams {
         conversation_id: "01a23100-0000-7000-8000-000000000083".into(),

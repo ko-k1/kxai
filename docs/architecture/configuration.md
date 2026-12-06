@@ -9,7 +9,7 @@ reading_order: 7
 
 # Configuration
 
-Status: **Current** as of 2026-12-06.
+Status: **Current** as of 2026-12-07.
 
 ## Resolution and ownership
 
@@ -130,7 +130,7 @@ home directory: `~/.koteli` is the user level, so it is never a project root.
 | `port` | `42137` |
 | `http_port` | `42138` |
 | `workers` | `5` |
-| the daemon's model | `--llm-provider`/`--llm-model`, else the model chosen last, else `mock` (deterministic offline backend) |
+| the daemon's model | `--llm-provider`/`--llm-model`, else the model chosen last, else none: a turn that names no model fails with how to set one up, and `koteli-cli ask` exits 3 (I-088 S1). `mock`, the deterministic offline backend, runs only when named (`--llm-provider mock`, `ask --model mock/mock`) |
 | `repository_mode` | `project` |
 | `repo_path` | `.` (resolved against the daemon project root) |
 | `auto_compact` | `true` |
@@ -476,9 +476,13 @@ on the daemon's own model: `--llm-provider`, else the model chosen last
 (I-082 S10), with its key, and that model, base URL, and temperature for
 whichever of them the profile leaves unset. The seeded `agents.toml` declares
 its roles (`build`, `planner`, `architect`, `code-reviewer`: prompts and
-tools) that way, with providers only as commented examples, so a fresh install
-answers its first question on the offline `mock` provider with no key and no
-warning (I-082 S2). Profile resolution and backend health are application-owned.
+tools) that way, with providers only as commented examples, so they run on
+whatever model the user picks. On a daemon with no model a profile that
+names no provider has none either, and its turn fails with the setup line;
+the policy gateway then asks the task's own model, as it does when the
+`planner` profile is on `mock` (I-088 S1). Before I-088 a fresh install
+answered on `mock` (I-082 S2). Profile resolution and backend health are
+application-owned.
 Private profile credentials and prompt text are not returned by daemon status
 or profile RPCs.
 

@@ -332,8 +332,12 @@ task summaries — and `error` when the turn failed). The turn runs with
 answers, edits files, and runs commands itself, each write and command
 confirmed, or delegates a change (I-087 S1); every message reaches its
 model (I-087 S2); a named profile must grant write and bash for the turn to
-delegate. The seeded `build` profile names no provider, so a fresh
-install answers on the daemon's model (`mock` until you pick one, I-082 S2). Without `--yes` every
+delegate. The seeded `build` profile names no provider, so it answers on
+the daemon's model; with none set up (no `--llm-provider`, nothing picked) a
+turn that names no model reaches no model and exits 3 with one line on how
+to set one up, or, when providers are logged in to, naming them and how to
+pick (I-088 S1; before, `mock` answered). `mock` answers only when named
+(`--model mock/mock`). Without `--yes` every
 confirmation, delegation included, is denied and listed; a denied delegation or file write
 (`write_file`, `edit_file`; since I-087 S1) fails the command
 (exit 5, naming `--yes`), since the change asked for was not made, and its reply says so rather
@@ -351,7 +355,7 @@ every prompt by policy, so none reaches `ask`. `--timeout` and Ctrl+C cancel the
 which cancels the task the turn was waiting on (and its split children), as
 an interrupt in the TUI does. Exit status: 0 when the turn
 completed and none of its tasks failed, 2 for an empty prompt or bad root,
-3 when no daemon answers or the timeout passes, 5 when the turn failed or
+3 when no daemon answers, the timeout passes, or no model is set up, 5 when the turn failed or
 one of its tasks did. A turn the daemon stopped (its turn limit, a repeated
 call, calls that keep failing) completed: it exits 0, keeps what it wrote,
 and its answer, on stdout, says why it stopped

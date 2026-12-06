@@ -98,6 +98,23 @@ impl ModelCatalogService {
             })
     }
 
+    /// The providers a turn could pick a model of, the offline `mock` left
+    /// out, by name: logins, presets keyed in the environment, and the
+    /// daemon's own. Read at each call, so a login made after the daemon
+    /// started counts; an unreadable login store counts as none.
+    pub(crate) fn usable_providers(&self) -> Vec<String> {
+        match self.candidates() {
+            Ok(candidates) => candidates
+                .into_keys()
+                .filter(|name| name != "mock")
+                .collect(),
+            Err(error) => {
+                tracing::warn!(%error, "logged-in providers are unreadable; the setup line names none");
+                Vec::new()
+            }
+        }
+    }
+
     pub async fn list(
         &self,
         params: ModelListParams,
@@ -272,6 +289,31 @@ impl ModelCatalogService {
     }
 }
 
+/// The one line a turn gets when it has no model (I-088 S1): with nothing
+/// to pick from, how to log in and pick; with `usable` providers, their
+/// names and how to pick one of their models.
+///
+/// WHY nothing is picked for the user (D12): opencode (`/connect`, then
+/// `/models`) and pi (`/login`, then `/model`) ask for the pick, and LM
+/// Studio, Ollama, and gateways such as Kilo have no default model to take.
+pub fn no_model_line(usable: &[String]) -> String {
+    match usable {
+        [] => "No model is set up: log in to a provider with `koteli-cli login <provider>` \
+               (TUI: /login), then pick a model with /models or \
+               `koteli-cli ask --model <provider>/<model>`."
+            .to_owned(),
+        [provider] => format!(
+            "No model is picked: logged in to {provider}; pick one with /models or \
+             `koteli-cli ask --model {provider}/<model>` (`koteli-cli models` lists them)."
+        ),
+        several => format!(
+            "No model is picked: logged in to {}; pick one with /models or \
+             `koteli-cli ask --model <provider>/<model>` (`koteli-cli models` lists them).",
+            several.join(", ")
+        ),
+    }
+}
+
 /// What a cached list was read with; a different one asks again.
 fn endpoint_of(request: &ModelListRequest) -> (Option<String>, Option<String>) {
     (request.base_url.clone(), request.api_key.clone())
@@ -403,6 +445,77 @@ mod tests {
             model: Some("configured".into()),
             api_key: Some("k".into()),
             base_url: Some(url.into()),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_daemon_with_no_model_lists_only_mock_and_no_default() {
+        let catalog = ModelCatalogService::new(DaemonProvider::default(), None)
+            .with_environment_key(no_environment);
+
+        let result = catalog.list(ModelListParams::default()).await.unwrap();
+
+        let summary: Vec<_> = result
+            .providers
+            .iter()
+            .map(|p| (p.provider.as_str(), p.default))
+            .collect();
+        assert_eq!(summary, vec![("mock", false)]);
+        assert!(catalog.usable_providers().is_empty());
+    }
+
+    /// I-088 S1: a login made after the catalog was built counts at once,
+    /// and `mock` is never named as something to pick from.
+    #[test]
+    fn usable_providers_read_the_logins_at_each_call() {
+        let home = tempfile::tempdir().unwrap();
+        let catalog = ModelCatalogService::new(DaemonProvider::default(), Some(home.path().into()))
+            .with_environment_key(no_environment);
+        assert!(catalog.usable_providers().is_empty());
+
+        let mut store = CredentialStore::default();
+        store.login("kilo", None, Some("http://127.0.0.1:9/v1"));
+        store.login("lm-studio", None, Some("http://127.0.0.1:9/v1"));
+        store.save_in(home.path()).unwrap();
+
+        assert_eq!(catalog.usable_providers(), ["kilo", "lm-studio"]);
+    }
+
+    /// I-088 S1, D12: one line, saying how to set a model up, or naming the
+    /// logins and how to pick; never a model picked for the user.
+    #[test]
+    fn the_no_model_line_says_how_to_set_one_up_or_pick() {
+        let none = no_model_line(&[]);
+        assert!(none.starts_with("No model is set up:"), "{none}");
+        for part in [
+            "`koteli-cli login <provider>`",
+            "/login",
+            "/models",
+            "`koteli-cli ask --model <provider>/<model>`",
+        ] {
+            assert!(none.contains(part), "{none} lacks {part}");
+        }
+
+        let one = no_model_line(&["kilo".to_owned()]);
+        assert!(
+            one.starts_with("No model is picked: logged in to kilo;"),
+            "{one}"
+        );
+        assert!(
+            one.contains("`koteli-cli ask --model kilo/<model>`"),
+            "{one}"
+        );
+
+        let several = no_model_line(&["kilo".to_owned(), "lm-studio".to_owned()]);
+        assert!(
+            several.contains("logged in to kilo, lm-studio;"),
+            "{several}"
+        );
+        assert!(several.contains("--model <provider>/<model>"), "{several}");
+
+        for line in [none, one, several] {
+            assert_eq!(line.lines().count(), 1, "{line}");
+            assert!(!line.contains("  "), "a continuation left spaces: {line}");
         }
     }
 

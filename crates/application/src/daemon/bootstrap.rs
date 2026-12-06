@@ -291,35 +291,67 @@ pub async fn bootstrap_daemon_runtime(
         .llm_model
         .clone()
         .or_else(|| provider::provider_default_model(&config.llm_provider).map(str::to_owned));
-    let missing_api_key = provider::provider_needs_api_key(&config.llm_provider)
+    // WHY the daemon starts with no model (I-088 S1): a client must still
+    // connect to log in and pick one, and a turn that names a model runs.
+    let no_model = config.llm_provider.trim().is_empty();
+    let missing_api_key = !no_model
+        && provider::provider_needs_api_key(&config.llm_provider)
         && provider::resolve_api_key(&config.llm_provider, config.llm_api_key.clone()).is_none()
         && std::env::var("KOTELI_LLM_API_KEY")
             .ok()
             .filter(|key| !key.trim().is_empty())
             .is_none();
-    let provider_health = Arc::new(ProviderHealth::new(initial_status(
-        config.llm_provider.clone(),
-        configured_model.clone(),
-        if missing_api_key {
-            ProviderReadinessState::MissingApiKey
-        } else {
-            ProviderReadinessState::Configured
-        },
-        missing_api_key.then_some(ProviderErrorKind::Auth),
-        missing_api_key.then(|| {
-            format!(
-                "API key required for '{}'. Provide --llm-api-key or set KOTELI_LLM_API_KEY",
-                config.llm_provider
-            )
-        }),
-    )));
+    let provider_health = Arc::new(ProviderHealth::new(if no_model {
+        // WHY `invalid_config`: an existing state, so an older client reads
+        // the status; its message is the setup line.
+        initial_status(
+            String::new(),
+            None,
+            ProviderReadinessState::InvalidConfig,
+            Some(ProviderErrorKind::Auth),
+            Some(super::models::no_model_line(&[])),
+        )
+    } else {
+        initial_status(
+            config.llm_provider.clone(),
+            configured_model.clone(),
+            if missing_api_key {
+                ProviderReadinessState::MissingApiKey
+            } else {
+                ProviderReadinessState::Configured
+            },
+            missing_api_key.then_some(ProviderErrorKind::Auth),
+            missing_api_key.then(|| {
+                format!(
+                    "API key required for '{}'. Provide --llm-api-key or set KOTELI_LLM_API_KEY",
+                    config.llm_provider
+                )
+            }),
+        )
+    }));
 
-    let (backend, model_name) =
-        create_default_backend(config, configured_model, missing_api_key, &provider_health).await;
-    info!(
-        "using LLM provider '{}' with model '{}'",
-        config.llm_provider, model_name
-    );
+    let (backend, model_name) = if no_model {
+        info!("no model is set up; a turn runs only on a model it names");
+        // INVARIANT: never called by a turn, which the backend registry
+        // refuses first (`NoModel`); it answers anything else with the
+        // setup line as a terminal error, unwrapped so no call marks the
+        // status as a failed provider.
+        let unavailable: Arc<dyn SamplingBackend> = Arc::new(UnavailableBackend::new(
+            String::new(),
+            ProviderErrorKind::Auth,
+            super::models::no_model_line(&[]),
+        ));
+        (unavailable, String::new())
+    } else {
+        let created =
+            create_default_backend(config, configured_model, missing_api_key, &provider_health)
+                .await;
+        info!(
+            "using LLM provider '{}' with model '{}'",
+            config.llm_provider, created.1
+        );
+        created
+    };
 
     let state = match &config.execution_home {
         Some(home) => super::StateRoot::home(home),
@@ -808,7 +840,9 @@ pub async fn bootstrap_daemon_runtime(
             prices: Arc::new(config.prices.clone()),
             project_root: config.project_root.clone(),
             llm_provider: config.llm_provider.clone(),
-            llm_model: Some(model_name),
+            // WHY none when empty: a daemon with no model (I-088 S1) has
+            // none for a client to show.
+            llm_model: Some(model_name).filter(|model| !model.is_empty()),
             context_window: config.context_window,
             auto_compact: config.auto_compact,
             auto_compact_threshold: config.auto_compact_threshold,
@@ -903,8 +937,9 @@ fn refuse_reserved_profile_names(
 ///
 /// WHY a provider-less profile runs on the daemon's: a role in
 /// `agents.toml` (its prompt and tools) need not choose a model, and then
-/// answers with what `koteli.toml` or the command line chose, `mock` by
-/// default, so a fresh install answers offline (I-082 F1). Its key comes
+/// answers with the daemon's model: `--llm-provider`, else the one picked
+/// last, else none, which the backend registry refuses as `NoModel` (I-088
+/// S1; before, `mock`, so a fresh install answered offline). Its key comes
 /// from the daemon's too: the registry gives a profile on the daemon's
 /// provider the daemon's key when the profile has none.
 fn inherit_daemon_model(
@@ -1324,6 +1359,35 @@ mod tests {
         assert_eq!(chosen.context_window, Some(65_536));
     }
 
+    /// I-088 S1: with no provider named or picked the daemon starts with no
+    /// model, says so in its status with the setup line, and builds none.
+    #[tokio::test]
+    async fn a_daemon_with_no_model_starts_and_says_how_to_set_one_up() {
+        let project_root = tempfile::tempdir().unwrap();
+        let config = resolve_daemon_config(
+            DaemonConfigOverrides::default(),
+            DaemonFileConfig::default(),
+            project_root.path().to_path_buf(),
+        )
+        .unwrap();
+        let runtime = bootstrap_daemon_runtime(&config).await.unwrap();
+
+        let status = runtime.application().status().await.unwrap();
+        assert_eq!(status.llm_provider, None);
+        assert_eq!(status.llm_model, None);
+        let provider = status.provider_status.expect("a provider status");
+        assert_eq!(provider.state, ProviderReadinessState::InvalidConfig);
+        assert!(
+            provider
+                .last_error_message
+                .as_deref()
+                .is_some_and(|message| message.starts_with("No model is set up:")),
+            "{provider:?}"
+        );
+
+        runtime.shutdown().await.unwrap();
+    }
+
     #[tokio::test]
     async fn default_mock_runtime_bootstraps_and_shuts_down_cleanly() {
         // WHY: the resolved repository path is `<project root>/.`, and creating
@@ -1333,6 +1397,7 @@ mod tests {
         let project_root = tempfile::tempdir().unwrap();
         let config = resolve_daemon_config(
             DaemonConfigOverrides {
+                llm_provider: Some("mock".into()),
                 llm_api_key: Some("status-must-not-leak-this-secret".into()),
                 ..DaemonConfigOverrides::default()
             },
@@ -1370,7 +1435,10 @@ mod tests {
 
         let (project_root, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let mut config = resolve_daemon_config(
-            DaemonConfigOverrides::default(),
+            DaemonConfigOverrides {
+                llm_provider: Some("mock".into()),
+                ..DaemonConfigOverrides::default()
+            },
             DaemonFileConfig::default(),
             project_root.path().to_path_buf(),
         )
@@ -1468,7 +1536,10 @@ mod tests {
 
         let (project_root, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let mut config = resolve_daemon_config(
-            DaemonConfigOverrides::default(),
+            DaemonConfigOverrides {
+                llm_provider: Some("mock".into()),
+                ..DaemonConfigOverrides::default()
+            },
             DaemonFileConfig::default(),
             project_root.path().to_path_buf(),
         )
@@ -1538,7 +1609,10 @@ mod tests {
         )
         .unwrap();
         let mut config = resolve_daemon_config(
-            DaemonConfigOverrides::default(),
+            DaemonConfigOverrides {
+                llm_provider: Some("mock".into()),
+                ..DaemonConfigOverrides::default()
+            },
             DaemonFileConfig::default(),
             project_root.path().to_path_buf(),
         )
@@ -1683,7 +1757,10 @@ mod tests {
         let project_root = tempfile::tempdir().unwrap();
         let config = |image: &str| {
             resolve_daemon_config(
-                DaemonConfigOverrides::default(),
+                DaemonConfigOverrides {
+                    llm_provider: Some("mock".into()),
+                    ..DaemonConfigOverrides::default()
+                },
                 toml::from_str(&format!("[image]\n{image}")).unwrap(),
                 project_root.path().to_path_buf(),
             )
@@ -1716,7 +1793,10 @@ mod tests {
         // leaves alone: the project is not a Rust workspace.
         let project_root = tempfile::tempdir().unwrap();
         let config = resolve_daemon_config(
-            DaemonConfigOverrides::default(),
+            DaemonConfigOverrides {
+                llm_provider: Some("mock".into()),
+                ..DaemonConfigOverrides::default()
+            },
             DaemonFileConfig::default(),
             project_root.path().to_path_buf(),
         )
@@ -1777,7 +1857,10 @@ mod tests {
         std::fs::create_dir(project_root.path().join("notes")).unwrap();
         std::fs::write(project_root.path().join("notes/existing.txt"), b"before\n").unwrap();
         let mut config = resolve_daemon_config(
-            DaemonConfigOverrides::default(),
+            DaemonConfigOverrides {
+                llm_provider: Some("mock".into()),
+                ..DaemonConfigOverrides::default()
+            },
             DaemonFileConfig::default(),
             project_root.path().to_path_buf(),
         )
@@ -1832,7 +1915,10 @@ mod tests {
         std::fs::create_dir_all(project_root.path().join("src")).unwrap();
         std::fs::write(project_root.path().join("src/lib.rs"), "pub fn run() {}\n").unwrap();
         let config = resolve_daemon_config(
-            DaemonConfigOverrides::default(),
+            DaemonConfigOverrides {
+                llm_provider: Some("mock".into()),
+                ..DaemonConfigOverrides::default()
+            },
             DaemonFileConfig::default(),
             project_root.path().to_path_buf(),
         )
@@ -1865,7 +1951,10 @@ mod tests {
         std::fs::create_dir_all(project_root.path().join("src")).unwrap();
         std::fs::write(project_root.path().join("src/lib.rs"), "pub fn run() {}\n").unwrap();
         let mut config = resolve_daemon_config(
-            DaemonConfigOverrides::default(),
+            DaemonConfigOverrides {
+                llm_provider: Some("mock".into()),
+                ..DaemonConfigOverrides::default()
+            },
             DaemonFileConfig::default(),
             project_root.path().to_path_buf(),
         )

@@ -429,7 +429,10 @@ mod tests {
     /// daemon finds it again.
     async fn daemon(project: &Path, home: &Path) -> crate::daemon::DaemonRuntime {
         let mut config = crate::daemon::resolve_daemon_config(
-            crate::daemon::DaemonConfigOverrides::default(),
+            crate::daemon::DaemonConfigOverrides {
+                llm_provider: Some("mock".into()),
+                ..crate::daemon::DaemonConfigOverrides::default()
+            },
             crate::daemon::DaemonFileConfig::default(),
             project.to_path_buf(),
         )

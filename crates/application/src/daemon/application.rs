@@ -503,7 +503,10 @@ impl DaemonApplication {
             uptime_secs: self.started_at.elapsed().as_secs(),
             subscriber_count: self.events.active_subscriber_count(),
             project_root: Some(self.status.project_root.to_string_lossy().to_string()),
-            llm_provider: Some(self.status.llm_provider.clone()),
+            // WHY none rather than empty: a daemon with no model (I-088 S1)
+            // has no provider for a client to show.
+            llm_provider: Some(self.status.llm_provider.clone())
+                .filter(|provider| !provider.is_empty()),
             llm_model: self.status.llm_model.clone(),
             provider_status: Some(self.provider_health.snapshot().await),
             provider_statuses: self.behaviors.profile_statuses().await,

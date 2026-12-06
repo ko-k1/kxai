@@ -483,6 +483,39 @@ impl ChatService {
         }
     }
 
+    /// What a turn's backend refusal reaches its client as. With no model
+    /// set up it is a provider `auth` error whose message is the one setup
+    /// line (I-088 S1), naming the providers usable now; any other refusal
+    /// stays an invalid response, as before.
+    ///
+    /// WHY `auth`: as with a missing key, nothing can answer until the user
+    /// sets something up, and the error is terminal, never retried or
+    /// waited out as an outage; `koteli-cli` exits 3 (unavailable) on it.
+    fn backend_refusal(&self, error: &crate::agent::ChatBackendResolutionError) -> LLMError {
+        if matches!(
+            error,
+            crate::agent::ChatBackendResolutionError::Backend(
+                crate::agent::BackendResolutionError::NoModel
+            )
+        ) {
+            let usable = self
+                .models
+                .as_ref()
+                .map(|catalog| catalog.usable_providers())
+                .unwrap_or_default();
+            return LLMError::provider_error(
+                "",
+                koteli_shared::error::ProviderErrorKind::Auth,
+                None,
+                None,
+                super::models::no_model_line(&usable),
+            );
+        }
+        LLMError::InvalidResponse {
+            reason: error.to_string(),
+        }
+    }
+
     /// The backend `model` (`provider/model`) answers with, prompt and
     /// tools staying `role`'s.
     async fn resolve_named_model(
@@ -885,11 +918,7 @@ impl ChatService {
             .behaviors
             .resolve_chat_backend(profile_name)
             .await
-            .map_err(|error| {
-                ChatFailure::from(LLMError::InvalidResponse {
-                    reason: error.to_string(),
-                })
-            })?;
+            .map_err(|error| ChatFailure::from(self.backend_refusal(&error)))?;
         Ok(Arc::new(SamplingChatBackend(resolved.backend)))
     }
 
@@ -1067,8 +1096,8 @@ impl ChatService {
                 )
                 .await
                 .map_err(|error| {
-                    ChatSessionError::Provider(koteli_protocol::ChatFailure::invalid(
-                        error.to_string(),
+                    ChatSessionError::Provider(koteli_protocol::ChatFailure::from(
+                        self.backend_refusal(&error),
                     ))
                 })?,
         };
@@ -1674,11 +1703,7 @@ impl ChatService {
             .behaviors
             .resolve_chat_backend(params.profile_name.as_deref())
             .await
-            .map_err(|error| {
-                ChatFailure::from(LLMError::InvalidResponse {
-                    reason: error.to_string(),
-                })
-            })?;
+            .map_err(|error| ChatFailure::from(self.backend_refusal(&error)))?;
         let system_prompt =
             effective_system_prompt(resolved.prompt.as_deref(), params.system_prompt.as_deref());
         params.request_context.context_window = resolved.context_window;
@@ -2003,7 +2028,10 @@ mod tests {
     async fn the_stream_names_who_asked_and_who_answered() {
         let project = tempfile::tempdir().unwrap();
         let config = crate::daemon::resolve_daemon_config(
-            crate::daemon::DaemonConfigOverrides::default(),
+            crate::daemon::DaemonConfigOverrides {
+                llm_provider: Some("mock".into()),
+                ..crate::daemon::DaemonConfigOverrides::default()
+            },
             crate::daemon::DaemonFileConfig::default(),
             project.path().to_path_buf(),
         )
@@ -2118,7 +2146,10 @@ mod tests {
     async fn a_conversation_takes_one_agent_turn_at_a_time() {
         let project = tempfile::tempdir().unwrap();
         let config = crate::daemon::resolve_daemon_config(
-            crate::daemon::DaemonConfigOverrides::default(),
+            crate::daemon::DaemonConfigOverrides {
+                llm_provider: Some("mock".into()),
+                ..crate::daemon::DaemonConfigOverrides::default()
+            },
             crate::daemon::DaemonFileConfig::default(),
             project.path().to_path_buf(),
         )
@@ -2180,7 +2211,10 @@ mod tests {
     async fn a_turn_that_allows_destructive_tools_records_it_once() {
         let project = tempfile::tempdir().unwrap();
         let config = crate::daemon::resolve_daemon_config(
-            crate::daemon::DaemonConfigOverrides::default(),
+            crate::daemon::DaemonConfigOverrides {
+                llm_provider: Some("mock".into()),
+                ..crate::daemon::DaemonConfigOverrides::default()
+            },
             crate::daemon::DaemonFileConfig::default(),
             project.path().to_path_buf(),
         )
@@ -2229,7 +2263,10 @@ mod tests {
     async fn an_agent_turn_announces_its_start_and_end() {
         let project = tempfile::tempdir().unwrap();
         let config = crate::daemon::resolve_daemon_config(
-            crate::daemon::DaemonConfigOverrides::default(),
+            crate::daemon::DaemonConfigOverrides {
+                llm_provider: Some("mock".into()),
+                ..crate::daemon::DaemonConfigOverrides::default()
+            },
             crate::daemon::DaemonFileConfig::default(),
             project.path().to_path_buf(),
         )
@@ -2299,7 +2336,10 @@ mod tests {
     async fn undo_waits_for_the_conversation_turn_to_finish() {
         let project = tempfile::tempdir().unwrap();
         let config = crate::daemon::resolve_daemon_config(
-            crate::daemon::DaemonConfigOverrides::default(),
+            crate::daemon::DaemonConfigOverrides {
+                llm_provider: Some("mock".into()),
+                ..crate::daemon::DaemonConfigOverrides::default()
+            },
             crate::daemon::DaemonFileConfig::default(),
             project.path().to_path_buf(),
         )
@@ -2400,6 +2440,7 @@ mod tests {
             let config = crate::daemon::resolve_daemon_config(
                 crate::daemon::DaemonConfigOverrides {
                     repository_mode: Some(mode),
+                    llm_provider: Some("mock".into()),
                     ..crate::daemon::DaemonConfigOverrides::default()
                 },
                 crate::daemon::DaemonFileConfig::default(),
@@ -2427,7 +2468,10 @@ mod tests {
         let sub = project.path().join("sub");
         std::fs::create_dir_all(&sub).unwrap();
         let config = crate::daemon::resolve_daemon_config(
-            crate::daemon::DaemonConfigOverrides::default(),
+            crate::daemon::DaemonConfigOverrides {
+                llm_provider: Some("mock".into()),
+                ..crate::daemon::DaemonConfigOverrides::default()
+            },
             crate::daemon::DaemonFileConfig::default(),
             project.path().to_path_buf(),
         )
@@ -2492,6 +2536,7 @@ mod tests {
             let config = crate::daemon::resolve_daemon_config(
                 crate::daemon::DaemonConfigOverrides {
                     repository_mode: Some(mode),
+                    llm_provider: Some("mock".into()),
                     ..crate::daemon::DaemonConfigOverrides::default()
                 },
                 crate::daemon::DaemonFileConfig::default(),

@@ -304,7 +304,7 @@ Pages: [Interaction model](../docs/agents/interaction-model.md)
 | Event subscriptions | 🟢 Done | Connection-owned streams; no global SubscriberRegistry. |
 | Event filtering | 🟢 Done | Application-owned all/task/agent filters. |
 | Real LLM agent execution | 🟢 Done | Uses the configured `SamplingBackend`; `OfflineBackend` completes locally when the `mock` provider is selected. |
-| Config loading | 🟢 Done | Strict application resolver, offline mock default, CLI/file/env precedence. |
+| Config loading | 🟢 Done | Strict application resolver, CLI/file/env precedence; no model until one is set up, `mock` only when named (I-088 S1). |
 | Endpoint discovery | 🟢 Done | Each daemon writes its record atomically to `~/.koteli/runtime/<project-hash>/daemon.json` and the user-wide `~/.koteli/daemon.json`, nothing into the project (I-016 S3); clients take the records whose project root holds their directory, nearest first, then an older daemon's `.koteli/daemon.json`, the user record, and the default; legacy reads and instance-safe cleanup ([endpoint discovery](../docs/agents/interaction-model.md#endpoint-discovery)). |
 | Typed client strictness | 🟢 Done | Complete endpoints are retained for every socket; mismatched IDs/types/versions/results and disconnects are explicit errors. An event variant the client does not know is skipped and counted, not an error (S2b). |
 | Chat turns | 🟢 Done | CLI, TUI, and GUI turns run in the daemon with its tools; one turn per conversation at a time (ADR-0005). |
@@ -320,7 +320,7 @@ Pages: [Interaction model](../docs/agents/interaction-model.md)
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| `koteli-cli` (default — chat) | 🟢 Done | Opens interactive chat with mock provider. |
+| `koteli-cli` (default — chat) | 🟢 Done | Opens interactive chat on the picked model; with none, a turn says how to set one up (I-088 S1). |
 | `koteli-cli chat` (explicit) | 🟢 Done | Interactive session that reads prompts line by line from stdin, on a runtime in the CLI's own process. |
 | `koteli-cli task list/status/cancel/retry` | 🟢 Done | Typed gateway operations with validated IDs and text/JSON output. |
 | `koteli-cli config/trace` | 🟢 Done | Strict config plus text/JSON or NDJSON contracts. |

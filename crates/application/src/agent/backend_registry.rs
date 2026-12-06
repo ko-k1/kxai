@@ -27,6 +27,11 @@ pub(crate) struct ResolvedBackend {
 pub enum BackendResolutionError {
     #[error("profile {profile:?} backend creation failed: {message}")]
     Creation { profile: String, message: String },
+    /// Neither the profile nor the daemon names a model (I-088 S1): no
+    /// `--llm-provider` and none picked. A turn answers it with the setup
+    /// line rather than a backend error.
+    #[error("no model is set up")]
+    NoModel,
 }
 
 /// Application-owned cache and health tracker for configured model backends.
@@ -83,6 +88,12 @@ impl BackendRegistry {
         profile: Option<&AgentProfile>,
     ) -> Result<ResolvedBackend, BackendResolutionError> {
         let (Some(profile_name), Some(profile)) = (profile_name, profile) else {
+            // WHY refused here and not by the default backend's first call:
+            // a turn with no model must reach no model, and its client must
+            // be told how to set one up before the turn starts (I-088 S1).
+            if self.default_provider.trim().is_empty() {
+                return Err(BackendResolutionError::NoModel);
+            }
             return Ok(ResolvedBackend {
                 backend: self.default_backend.clone(),
                 model: self.default_model.clone(),
@@ -153,6 +164,12 @@ impl BackendRegistry {
         profile: &AgentProfile,
         retries: RetryPolicy,
     ) -> Result<ResolvedBackend, BackendResolutionError> {
+        // INVARIANT: a profile's provider is empty only when neither it nor
+        // the daemon names one, as bootstrap fills an empty provider with the
+        // daemon's (I-088 S1).
+        if profile.provider.trim().is_empty() {
+            return Err(BackendResolutionError::NoModel);
+        }
         let key = (profile_name.to_owned(), retries);
         if let Some(cached) = self.cache.lock().await.get(&key).cloned() {
             return Ok(ResolvedBackend {
@@ -607,6 +624,45 @@ mod tests {
             links,
             cooldowns: Cooldowns::new(cooldown),
         }
+    }
+
+    /// I-088 S1: with no daemon model, the default and a profile that names
+    /// no provider are refused as `NoModel`, never built or called; a
+    /// profile naming its own provider, `mock` included, still resolves, and
+    /// a fallback with no model is left out of its chain.
+    #[tokio::test]
+    async fn with_no_model_only_a_profile_naming_one_resolves() {
+        let mut named = profile("mock", "offline");
+        named.fallback = vec!["unset".into()];
+        let profiles: HashMap<String, AgentProfile> =
+            HashMap::from([("named".into(), named), ("unset".into(), profile("", ""))]);
+        let registry = BackendRegistry::new(
+            Arc::new(OfflineBackend),
+            String::new(),
+            String::new(),
+            None,
+            &profiles,
+        );
+
+        assert!(matches!(
+            registry.resolve(None, None).await,
+            Err(BackendResolutionError::NoModel)
+        ));
+        assert!(matches!(
+            registry.resolve(Some("unset"), profiles.get("unset")).await,
+            Err(BackendResolutionError::NoModel)
+        ));
+        let resolved = registry
+            .resolve(Some("named"), profiles.get("named"))
+            .await
+            .unwrap();
+        let answer = resolved.backend.think(conversation()).await.unwrap();
+        assert!(
+            answer.content.starts_with("[mock response to:"),
+            "{}",
+            answer.content
+        );
+        assert_eq!(answer.usage.fallback_model, None);
     }
 
     #[tokio::test]

@@ -94,27 +94,29 @@ enum Wiring {
     /// `koteli-cli login` stored the key and base URL; the daemon is told
     /// only the provider and model.
     Login,
-    /// `koteli-cli login` stored the key and base URL; the daemon runs on
-    /// `mock`, so only a turn that names the fixture's model reaches it.
-    LoginOnMock,
+    /// `koteli-cli login` stored the key and base URL; the daemon has no
+    /// model of its own, so only a turn that names the fixture's reaches it.
+    LoginNoModel,
     /// `koteli-cli login`, and `stub/stub-large` kept as the last model
     /// chosen; the daemon starts with no model flags (I-082 S10).
     Remembered,
-    /// `koteli-cli login lm-studio` at [`live_base_url`]; the daemon runs on
-    /// `mock`, so only a turn that names the live model reaches it.
+    /// `koteli-cli login lm-studio` at [`live_base_url`]; the daemon has no
+    /// model of its own, so only a turn that names the live model reaches it.
     Live,
     /// `agents.toml` declares [`PICKED_PROFILE`] on the fixture model; the
-    /// daemon runs on `mock` (I-083 R1).
-    ProfileOnMock,
+    /// daemon has no model of its own (I-083 R1).
+    ProfileNoModel,
     /// `koteli-cli login` of [`KEYLESS_PROVIDER`] with no key; the daemon
-    /// runs on `mock` (I-083 R6).
-    KeylessOnMock,
+    /// has no model of its own (I-083 R6).
+    KeylessNoModel,
+    /// `--llm-provider mock`: the daemon runs on the offline model, named.
+    Mock,
 }
 
 /// The provider [`Scenario::keyless_login`] logs in to: one with no preset.
 pub const KEYLESS_PROVIDER: &str = "kilo";
 
-/// The `agents.toml` profile [`Scenario::profile_on_mock`] declares.
+/// The `agents.toml` profile [`Scenario::profile_with_no_model`] declares.
 pub const PICKED_PROFILE: &str = "architect";
 
 /// The OpenAI-compatible server a live scenario calls:
@@ -161,26 +163,35 @@ impl Scenario {
         Self::launch(edit, Wiring::Remembered, None)
     }
 
-    /// As [`Self::logged_in`], with the daemon left on `mock`.
-    pub fn logged_in_on_mock(edit: WorkerEdit) -> Self {
-        Self::launch(edit, Wiring::LoginOnMock, None)
+    /// As [`Self::logged_in`], with no model picked, so the daemon has none
+    /// of its own.
+    pub fn logged_in_with_no_model(edit: WorkerEdit) -> Self {
+        Self::launch(edit, Wiring::LoginNoModel, None)
     }
 
-    /// A daemon on `mock` whose `agents.toml` declares a read-only
+    /// A daemon started with `--llm-provider mock`, the offline model named.
+    pub fn on_mock() -> Self {
+        fn unchanged(_path: &str, content: &str) -> String {
+            content.to_owned()
+        }
+        Self::launch(unchanged, Wiring::Mock, None)
+    }
+
+    /// A daemon with no model of its own whose `agents.toml` declares a read-only
     /// [`PICKED_PROFILE`] on the fixture's `stub-large`, as a user's daemon
     /// is when they pick an `agents.toml` profile as the model in the TUI.
-    pub fn profile_on_mock(edit: WorkerEdit) -> Self {
-        Self::launch(edit, Wiring::ProfileOnMock, None)
+    pub fn profile_with_no_model(edit: WorkerEdit) -> Self {
+        Self::launch(edit, Wiring::ProfileNoModel, None)
     }
 
-    /// A daemon on `mock` in a home logged in, with no key, to a provider
+    /// A daemon with no model of its own in a home logged in, with no key, to a provider
     /// koteli has no preset for ([`KEYLESS_PROVIDER`]) at the fixture model,
     /// as `koteli-cli login kilo --base-url …` leaves it (I-083 R6).
     pub fn keyless_login(edit: WorkerEdit) -> Self {
-        Self::launch(edit, Wiring::KeylessOnMock, None)
+        Self::launch(edit, Wiring::KeylessNoModel, None)
     }
 
-    /// A daemon on `mock` in a home logged in to the live model's server
+    /// A daemon with no model of its own in a home logged in to the live model's server
     /// ([`live_base_url`]), as a user's daemon is before they pick a model.
     /// The fixture model runs but nothing points at it.
     pub fn live() -> Self {
@@ -245,7 +256,7 @@ impl Scenario {
         )
         .expect("agents.toml");
         }
-        if wiring == Wiring::ProfileOnMock {
+        if wiring == Wiring::ProfileNoModel {
             std::fs::write(
                 home.join(".koteli/agents.toml"),
                 format!(
@@ -261,14 +272,14 @@ impl Scenario {
 
         if matches!(
             wiring,
-            Wiring::Login | Wiring::LoginOnMock | Wiring::Remembered
+            Wiring::Login | Wiring::LoginNoModel | Wiring::Remembered
         ) {
             login(&home, &model.base_url());
         }
         if wiring == Wiring::Live {
             login_to(&home, "lm-studio", &live_base_url(), None);
         }
-        if wiring == Wiring::KeylessOnMock {
+        if wiring == Wiring::KeylessNoModel {
             login_to(&home, KEYLESS_PROVIDER, &model.base_url(), None);
         }
         if wiring == Wiring::Remembered {
@@ -518,12 +529,13 @@ fn daemon_model_args(wiring: Wiring, model: &FixtureModel) -> Vec<String> {
         Wiring::Login => ["--llm-provider", "stub", "--llm-model", "stub"]
             .map(String::from)
             .to_vec(),
+        Wiring::Mock => ["--llm-provider", "mock"].map(String::from).to_vec(),
         Wiring::None
-        | Wiring::LoginOnMock
+        | Wiring::LoginNoModel
         | Wiring::Remembered
         | Wiring::Live
-        | Wiring::ProfileOnMock
-        | Wiring::KeylessOnMock => Vec::new(),
+        | Wiring::ProfileNoModel
+        | Wiring::KeylessNoModel => Vec::new(),
     }
 }
 
