@@ -36,6 +36,10 @@ pub struct ToolLoopConfig {
     /// Model turns in a row whose tool calls all failed after which the loop
     /// stops with an answer naming the last error; `None` never stops.
     pub max_failed_rounds: Option<u32>,
+    /// Calls in a row of one tool with equal arguments that run; a further
+    /// one is refused, unrun, with a result naming the repetition. `None`
+    /// runs every call.
+    pub max_identical_calls: Option<u32>,
 }
 
 /// Default for [`ToolLoopConfig::context_warning_percent`].
@@ -55,6 +59,7 @@ impl ToolLoopConfig {
             meter: None,
             resumed: false,
             max_failed_rounds: None,
+            max_identical_calls: None,
         }
     }
 
@@ -86,6 +91,18 @@ impl ToolLoopConfig {
     /// tool call failed.
     pub fn with_max_failed_rounds(mut self, rounds: u32) -> Self {
         self.max_failed_rounds = Some(rounds);
+        self
+    }
+
+    /// Run at most `calls` calls in a row of one tool with equal arguments;
+    /// refuse a further one, unrun, with a result naming the repetition.
+    ///
+    /// WHY (I-087 S5): live, a model re-ran one `bash` call ~240 times until
+    /// the turn limit; each call succeeded, so the failed-rounds guard never
+    /// fired. A refused call counts as failed, so that guard then stops a
+    /// model that keeps repeating.
+    pub fn with_max_identical_calls(mut self, calls: u32) -> Self {
+        self.max_identical_calls = Some(calls);
         self
     }
 
@@ -290,6 +307,7 @@ pub async fn run_tool_loop(
     let tool_defs: Vec<ToolDef> = tools.iter().map(|t| t.def()).collect();
     let mut accumulated_tokens = 0u64;
     let mut failed_rounds = 0u32;
+    let mut repeats = RepeatTally::default();
     let total_turn_limit = config
         .max_turns
         .saturating_mul(config.max_continuations.saturating_add(1));
@@ -439,12 +457,28 @@ pub async fn run_tool_loop(
             if !shared || batch.len() >= MAX_CONCURRENT_TOOL_CALLS {
                 run_batch(&mut batch, conversation, observer, &mut round).await;
             }
+            let repeated = repeats.note(call);
             observer.on_tool_call(call).await;
             let execution = match tool {
                 None => ToolExecution::refused(ToolResult::Error(format!(
                     "unknown tool: {}",
                     call.name
                 ))),
+                // WHY before the call is decided: a repeat is refused
+                // without a confirmation, as an unknown tool is; an unknown
+                // tool keeps its own error, which says more.
+                Some(_)
+                    if config
+                        .max_identical_calls
+                        .is_some_and(|limit| repeated > limit) =>
+                {
+                    ToolExecution::refused(ToolResult::Error(format!(
+                        "not run: the same `{}` call, with the same arguments, already ran {} \
+                         times in a row. Use its last result, change the call, or answer.",
+                        call.name,
+                        config.max_identical_calls.unwrap_or_default()
+                    )))
+                }
                 Some(tool) => match decide_tool_call(tool.as_ref(), call, observer).await {
                     None if shared => {
                         batch.push((call, tool.clone()));
@@ -710,6 +744,34 @@ async fn run_batch(
         conversation
             .messages
             .push(ChatMessage::tool(&call.id, tool_result_message(&result)));
+    }
+}
+
+/// The last tool call the model made and how many calls in a row, refused
+/// ones included, were that same call.
+#[derive(Default)]
+struct RepeatTally {
+    last: Option<(String, serde_json::Value)>,
+    count: u32,
+}
+
+impl RepeatTally {
+    /// Counts `call` and returns how many calls in a row, `call` included,
+    /// were one tool with equal arguments.
+    fn note(&mut self, call: &ToolCall) -> u32 {
+        let same = self
+            .last
+            .as_ref()
+            .is_some_and(|(name, args)| *name == call.name && *args == call.args);
+        self.count = if same {
+            self.count.saturating_add(1)
+        } else {
+            1
+        };
+        if !same {
+            self.last = Some((call.name.clone(), call.args.clone()));
+        }
+        self.count
     }
 }
 
@@ -1124,6 +1186,138 @@ mod tests {
 
         assert_eq!(outcome.final_content, "done");
         assert_eq!(outcome.turns, 6);
+    }
+
+    /// A `search` tool that counts the calls it ran.
+    struct CountingTool(Arc<std::sync::atomic::AtomicUsize>);
+
+    #[async_trait]
+    impl Tool for CountingTool {
+        fn def(&self) -> ToolDef {
+            SearchTool.def()
+        }
+
+        async fn call(&self, _args: serde_json::Value) -> ToolResult {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            ToolResult::Text("search result".into())
+        }
+    }
+
+    fn search(id: &str, query: &str) -> ToolCall {
+        ToolCall {
+            id: id.into(),
+            name: "search".into(),
+            args: json!({"query": query}),
+        }
+    }
+
+    /// Runs `script`, one call per model turn, then an answer, and returns
+    /// the outcome, how many calls ran, and the conversation.
+    async fn run_counted(
+        script: Vec<ToolCall>,
+        config: ToolLoopConfig,
+    ) -> (ToolLoopOutcome, usize, Conversation) {
+        let mut responses: Vec<ChatResponse> = script
+            .into_iter()
+            .map(|call| response("calling", vec![call]))
+            .collect();
+        responses.push(response("done", vec![]));
+        let backend = ScriptedBackend::new(responses);
+        let ran = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(CountingTool(ran.clone()))];
+        let mut conversation = Conversation::new(None);
+        conversation.messages.push(ChatMessage::user("go"));
+        let outcome = run_tool_loop(
+            &backend,
+            &tools,
+            &mut conversation,
+            config,
+            &mut NoopToolLoopObserver,
+        )
+        .await
+        .unwrap();
+        (
+            outcome,
+            ran.load(std::sync::atomic::Ordering::SeqCst),
+            conversation,
+        )
+    }
+
+    /// I-087 S5 (F1): live, a model ran one identical `bash` call ~240
+    /// times until the turn limit.
+    #[tokio::test]
+    async fn a_third_identical_call_in_a_row_is_not_run_and_says_why() {
+        let (outcome, ran, conversation) = run_counted(
+            vec![search("c1", "x"), search("c2", "x"), search("c3", "x")],
+            ToolLoopConfig::new(50).with_max_identical_calls(2),
+        )
+        .await;
+
+        assert_eq!(ran, 2);
+        assert_eq!(outcome.final_content, "done");
+        let third = conversation
+            .messages
+            .iter()
+            .find(|m| m.tool_call_id.as_deref() == Some("c3"))
+            .map(|m| m.content.clone())
+            .unwrap_or_default();
+        assert!(
+            third.contains("not run") && third.contains("the same `search` call"),
+            "{third}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_model_that_keeps_repeating_a_call_is_stopped_by_the_failed_rounds() {
+        let script = (1..=12).map(|n| search(&format!("c{n}"), "x")).collect();
+        let (outcome, ran, _) = run_counted(
+            script,
+            ToolLoopConfig::new(250)
+                .with_max_identical_calls(2)
+                .with_max_failed_rounds(5),
+        )
+        .await;
+
+        assert_eq!(ran, 2);
+        assert_eq!(outcome.turns, 7);
+        assert!(!outcome.hit_turn_limit);
+        assert!(
+            outcome.final_content.contains("5 rounds")
+                && outcome.final_content.contains("the same `search` call"),
+            "{}",
+            outcome.final_content
+        );
+    }
+
+    #[tokio::test]
+    async fn a_different_call_in_between_resets_the_count() {
+        let (outcome, ran, _) = run_counted(
+            vec![
+                search("c1", "x"),
+                search("c2", "x"),
+                search("c3", "y"),
+                search("c4", "x"),
+                search("c5", "x"),
+            ],
+            ToolLoopConfig::new(50).with_max_identical_calls(2),
+        )
+        .await;
+
+        assert_eq!(ran, 5);
+        assert_eq!(outcome.final_content, "done");
+    }
+
+    /// WHY: a worker's loop does not set the limit, and S5 leaves it as it
+    /// was.
+    #[tokio::test]
+    async fn without_the_setting_every_repeated_call_runs() {
+        let (_, ran, _) = run_counted(
+            vec![search("c1", "x"), search("c2", "x"), search("c3", "x")],
+            ToolLoopConfig::new(50),
+        )
+        .await;
+
+        assert_eq!(ran, 3);
     }
 
     #[tokio::test]

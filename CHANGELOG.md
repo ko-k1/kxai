@@ -1580,6 +1580,15 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **A repeated tool call is stopped, and a turn at its turn limit keeps its work (I-087 S5)**: a
+  chat turn runs at most two calls in a row of one tool with the same arguments; a third is not
+  run, its result tells the model it repeated itself, and a model that keeps repeating is stopped
+  after seven by the failed-rounds guard. A turn that reaches its turn limit (250 model turns) now
+  completes with its writes kept and answers `Stopped: this turn reached its limit of 250 model
+  turns. What it changed is kept; say "go on" to continue.`; it used to be rolled back and failed,
+  and `koteli-cli ask` exited 1, where it now exits 0. Live, a model made and checked a fix, then
+  ran one `bash` call about 240 times until the limit discarded the fix. A worker's tool loop is
+  unchanged.
 - **A delegation of one file or one coupled group is refused (I-087 S3)**: a chat turn's
   `run_coding_task` of one file, or of files that use each other, ran on one worker that saw only
   the description, and coupled work split across workers broke builds. Now such a call is refused

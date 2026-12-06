@@ -69,7 +69,7 @@ profile, falls back to a structured local summary, retains the current and
 queued turn, and transactionally writes a versioned archive, message log, and
 session index.
 
-**ChatConfig** — Configuration for the conversational agent (`crates/core/src/chat.rs`): `allow_destructive`, `max_turns`, `max_turn_continuations`, `context_window`, `auto_compact`, `auto_compact_threshold`, and `system_prompt`. `max_turns` is the per-chunk model-turn limit; `max_turn_continuations` controls how many automatic chunks may follow. The final `Reached maximum turn limit.` message is emitted only after the total guard is exhausted. See ConversationalAgent.
+**ChatConfig** — Configuration for the conversational agent (`crates/core/src/chat.rs`): `allow_destructive`, `max_turns`, `max_turn_continuations`, `context_window`, `auto_compact`, `auto_compact_threshold`, and `system_prompt`. `max_turns` is the per-chunk model-turn limit; `max_turn_continuations` controls how many automatic chunks may follow. Only after the total guard is exhausted does a chat turn stop, keeping its work, with `Stopped: this turn reached its limit of <n> model turns. What it changed is kept; say "go on" to continue.`; a bare tool loop says `Reached maximum turn limit.` See ConversationalAgent.
 
 **ChatEvent** — A typed event emitted by the conversational agent during a conversation turn (`crates/core/src/chat.rs`): `Retry`, `Token`, `ThoughtDelta`, `ThoughtCompleted`, `ToolCallMade`, `ToolSuccess`, `ToolOutput`, `ToolError`, `ToolProgress`, `ConfirmRequest`, `TokenUsage`, `LlmCallCompleted`, `ContextWarning`, `Done`, `Error`. Each UI layer renders these according to its visibility settings.
 
