@@ -1,6 +1,6 @@
 # I-086: a request to build something new is built, not answered
 
-Status: in progress — 2026-12-06
+Status: complete — 2026-12-06
 
 ## Goal
 
@@ -334,3 +334,5 @@ live.
     left and `actual` the shortest attempt.
   - Next: the user decides between deferring B1–B3 (closing on the exit
     criteria's "named and deferred") and a further slice.
+- 2026-12-06 — closed by the user ("deferring"): B1–B3 deferred, kept in
+  the Interaction routing row's Missing list.
