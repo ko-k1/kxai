@@ -23,8 +23,10 @@ const LOGO_END: (u8, u8, u8) = (0x9c, 0x73, 0xd9);
 const GAP: usize = 3;
 /// Narrower than the mark, the gap, and this, the mark is left out.
 const MIN_STATUS_WIDTH: usize = 30;
-/// Said for a provider or model the runtime does not report.
+/// Said for a model the runtime does not report beside its provider.
 const UNKNOWN: &str = "unknown";
+/// Said, in place of the provider and model, by a runtime with none.
+const NO_MODEL: &str = "no model set up";
 
 const BOLD: &str = "\x1b[1m";
 const DIM: &str = "\x1b[2m";
@@ -33,8 +35,8 @@ const RESET: &str = "\x1b[0m";
 /// What the banner says about the chat.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct BannerInfo {
-    provider: String,
-    model: String,
+    /// The provider and model; `None` when no model is set up.
+    model: Option<(String, String)>,
     /// `agent` and the agent new turns start with, or `session` and the
     /// session a resumed chat joins.
     subject: (&'static str, String),
@@ -62,14 +64,16 @@ impl BannerInfo {
         root: &str,
     ) -> Self {
         Self {
-            provider: status
-                .llm_provider
-                .clone()
-                .unwrap_or_else(|| UNKNOWN.to_owned()),
-            model: status
-                .llm_model
-                .clone()
-                .unwrap_or_else(|| UNKNOWN.to_owned()),
+            // WHY no provider means no model: a runtime with a model always
+            // reports its provider; one with none set up reports none
+            // (I-088 S1).
+            model: status.llm_provider.clone().map(|provider| {
+                let model = status
+                    .llm_model
+                    .clone()
+                    .unwrap_or_else(|| UNKNOWN.to_owned());
+                (provider, model)
+            }),
             subject,
             root: root.to_owned(),
         }
@@ -133,12 +137,15 @@ fn status_rows(info: &BannerInfo, home: Option<&Path>) -> [Vec<(String, Style)>;
             ("koteli cli".to_owned(), Style::Title),
             (format!(" v{}", env!("CARGO_PKG_VERSION")), Style::Label),
         ],
-        vec![
-            ("provider ".to_owned(), Style::Label),
-            (info.provider.clone(), Style::Value),
-            (" · model ".to_owned(), Style::Label),
-            (info.model.clone(), Style::Value),
-        ],
+        match &info.model {
+            Some((provider, model)) => vec![
+                ("provider ".to_owned(), Style::Label),
+                (provider.clone(), Style::Value),
+                (" · model ".to_owned(), Style::Label),
+                (model.clone(), Style::Value),
+            ],
+            None => vec![(NO_MODEL.to_owned(), Style::Value)],
+        },
         vec![
             (format!("{subject} "), Style::Label),
             (name.clone(), Style::Value),
@@ -300,14 +307,28 @@ mod tests {
         }
     }
 
+    /// I-088 S2: a runtime with no model set up reports no provider; the
+    /// banner says so, where it showed `mock`.
     #[test]
-    fn missing_fields_say_unknown_and_auto() {
+    fn no_provider_says_no_model_is_set_up_and_no_agent_says_auto() {
         let info = BannerInfo::new_chat(&bare_status(), "/srv/project");
 
         let lines = banner_lines(&info, None, false, None);
 
-        assert_eq!(lines[1], "provider unknown · model unknown");
+        assert_eq!(lines[1], "no model set up");
         assert_eq!(lines[2], "agent auto · /srv/project");
+    }
+
+    #[test]
+    fn a_provider_without_its_model_says_the_model_is_unknown() {
+        let status = DaemonStatusResult {
+            llm_provider: Some("lm-studio".into()),
+            ..bare_status()
+        };
+
+        let lines = banner_lines(&BannerInfo::new_chat(&status, "/srv"), None, false, None);
+
+        assert_eq!(lines[1], "provider lm-studio · model unknown");
     }
 
     #[test]

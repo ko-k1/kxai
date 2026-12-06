@@ -266,6 +266,8 @@ fn new_session_input_height(input: &str, input_width: u16, max_height: u16) -> u
 
 pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     let sessions = app.session_catalog();
+    // WHY owned: the panes below borrow the app mutably.
+    let setup_hint = app.connection.daemon.model_setup_hint().map(str::to_owned);
     let Some(workspace) = app.chat.workspace.as_mut() else {
         app.render.chat_workspace.clear();
         return;
@@ -350,6 +352,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
                 agents: &agents,
                 is_focused,
                 composer_focused: is_focused && focus == ChatRegion::Panes,
+                setup_hint: setup_hint.as_deref(),
             },
         );
     }
@@ -443,6 +446,8 @@ struct ChatPaneRenderInput<'a> {
     /// Keys reach this pane's composer: it is focused and the chat region,
     /// not the terminal pane or sidebar, has focus.
     composer_focused: bool,
+    /// The daemon's setup line while it has no model set up (I-088 S2).
+    setup_hint: Option<&'a str>,
 }
 
 fn draw_chat_pane(
@@ -458,6 +463,7 @@ fn draw_chat_pane(
         agents,
         is_focused,
         composer_focused,
+        setup_hint,
     } = input;
     pane_render.detail_toggle_areas.clear();
     pane_render.version_area = None;
@@ -474,6 +480,7 @@ fn draw_chat_pane(
             pane_render,
             thinking_wave_phase,
             composer_focused,
+            setup_hint,
         );
         if is_focused && show_slash && input_area.width > 0 && input_area.height > 0 {
             render_slash_pane(f, chat, thinking_wave_phase, input_area);
@@ -1007,6 +1014,7 @@ fn render_new_session_page(
     pane_render: &mut ChatPaneRenderState,
     thinking_wave_phase: f64,
     focused: bool,
+    setup_hint: Option<&str>,
 ) -> Rect {
     use ratatui::widgets::Wrap;
 
@@ -1030,19 +1038,32 @@ fn render_new_session_page(
         render_input_with_focus(f, chat, thinking_wave_phase, layout.input_area, focused);
     }
 
+    // WHY in place of the tips: until a model is set up no tip can be
+    // followed, and the line says what to do first (I-088 S2); a model
+    // picked in this chat answers its turns, so the line goes.
+    let setup_hint = setup_hint.filter(|_| chat.model_choice.model.is_none());
     if let Some(tips_area) = layout.tips_area {
-        let mut lines = vec![Line::from(Span::styled(
-            "Tips",
-            Style::default()
-                .fg(theme().muted_light)
-                .add_modifier(Modifier::BOLD),
-        ))];
-        lines.extend(new_session::TIPS.iter().map(|tip| {
-            Line::from(vec![
-                Span::styled("- ", Style::default().fg(theme().muted)),
-                Span::styled((*tip).to_string(), Style::default().fg(theme().muted)),
-            ])
-        }));
+        let lines = match setup_hint {
+            Some(hint) => vec![Line::from(Span::styled(
+                hint.to_string(),
+                Style::default().fg(theme().warn),
+            ))],
+            None => {
+                let mut lines = vec![Line::from(Span::styled(
+                    "Tips",
+                    Style::default()
+                        .fg(theme().muted_light)
+                        .add_modifier(Modifier::BOLD),
+                ))];
+                lines.extend(new_session::TIPS.iter().map(|tip| {
+                    Line::from(vec![
+                        Span::styled("- ", Style::default().fg(theme().muted)),
+                        Span::styled((*tip).to_string(), Style::default().fg(theme().muted)),
+                    ])
+                }));
+                lines
+            }
+        };
         f.render_widget(
             Paragraph::new(Text::from(lines))
                 .centered()

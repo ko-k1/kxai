@@ -1580,6 +1580,13 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **With no model set up, `chat`, the TUI, and the GUI say so (I-088 S2)**: `koteli-cli chat`'s
+  banner says `no model set up` where it named `mock`, and `chat` then exits 3 with the setup
+  line before its first prompt. The TUI's new-session page shows the line in place of its tips
+  until a model is picked, and its input title names no model; the GUI names the model under its
+  connection status, or shows the line. `koteli-cli status` says `none set up` for the provider.
+  The daemon's status reports the line as it stands at each read, so a login made since the
+  daemon started is named, and the model picked since, as `configured`.
 - **No `mock` by default: a turn with no model says how to set one up (I-088 S1)**: a daemon
   started with no `--llm-provider` and no model picked has no model, where it ran on `mock` and
   answered every message `[mock response to: …]`. A turn that names no model reaches no model and

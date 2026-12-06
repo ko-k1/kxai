@@ -337,6 +337,23 @@ pub(super) fn provider_status_message(
     Some(format!("LLM {}: {}", status.state, status.provider))
 }
 
+/// The model `agent_type`'s turns report: its profile's, else the
+/// daemon's, else `daemon`; none while the daemon has no model set up.
+///
+/// WHY none then: "daemon" would read as a model, while the landing page
+/// says none is set up (I-088 S2).
+pub(super) fn agent_model_name(agent_type: AgentType, daemon: &DaemonHandle) -> String {
+    daemon
+        .get_agent_profiles()
+        .get(agent_type.profile_name())
+        .map(|profile| profile.model.clone())
+        .or_else(|| daemon.get_llm_model().map(str::to_owned))
+        .unwrap_or_else(|| match daemon.model_setup_hint() {
+            Some(_) => String::new(),
+            None => "daemon".into(),
+        })
+}
+
 /// Where `agent_type`'s turns run, plus the model, prompt, and context window
 /// they report.
 ///
@@ -350,10 +367,7 @@ pub(super) fn load_agent_launcher(
 ) -> (Arc<dyn TurnLauncher>, String, String, Option<u64>) {
     let profile_name = agent_type.profile_name();
     let profile = daemon.get_agent_profiles().get(profile_name);
-    let model = profile
-        .map(|profile| profile.model.clone())
-        .or_else(|| daemon.get_llm_model().map(str::to_owned))
-        .unwrap_or_else(|| "daemon".into());
+    let model = agent_model_name(agent_type, daemon);
     let context_window = profile
         .and_then(|profile| profile.context_window)
         .or_else(|| daemon.get_context_window());

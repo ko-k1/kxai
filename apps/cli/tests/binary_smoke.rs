@@ -182,6 +182,45 @@ fn self_contained_chat_bootstraps_and_exits_cleanly_on_eof() {
     );
 }
 
+/// I-088 S2: with no model set up, `chat` shows its banner saying so, then
+/// exits 3 (unavailable) with the setup line before the first prompt, where
+/// it ran on `mock`; the provider error's raw form never reaches the user.
+#[test]
+fn chat_with_no_model_says_so_and_how_to_set_one_up() {
+    let directory = tempfile::tempdir().unwrap();
+    let output = binary()
+        .envs(isolated_home(directory.path()))
+        .current_dir(workspace_dir(directory.path()))
+        .args(["chat", "--root", "."])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+
+    let (stdout, stderr) = (normalized(&output.stdout), normalized(&output.stderr));
+    assert_eq!(output.status.code(), Some(3), "{stdout:?} {stderr:?}");
+    let lines: Vec<&str> = stdout.lines().collect();
+    let banner = lines
+        .iter()
+        .position(|line| line.starts_with("koteli cli v"))
+        .unwrap_or_else(|| panic!("no banner row in {stdout:?}"));
+    assert_eq!(
+        lines.get(banner + 1),
+        Some(&"no model set up"),
+        "{stdout:?}"
+    );
+    assert!(!stdout.contains("> "), "a prompt opened: {stdout:?}");
+    // WHY "No model is": a provider key in the environment makes it "picked".
+    let line = stderr
+        .lines()
+        .find(|line| line.contains("No model is"))
+        .unwrap_or_else(|| panic!("no setup line in {stderr:?}"));
+    assert!(line.starts_with("error: No model is"), "{line:?}");
+    for part in ["/models", "--model <provider>/<model>"] {
+        assert!(line.contains(part), "{line:?} lacks {part}");
+    }
+    assert!(!stderr.contains("Provider error"), "{stderr:?}");
+}
+
 #[test]
 fn self_contained_config_validation_uses_invalid_input_exit() {
     let directory = tempfile::tempdir().unwrap();

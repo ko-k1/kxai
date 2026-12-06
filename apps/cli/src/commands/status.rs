@@ -9,6 +9,9 @@ use crate::output::format::{self, OutputFormat};
 pub(crate) const METRICS_NOTICE: &str = "koteli-cli metrics is now koteli-cli status; the old \
      name works until the next release";
 
+/// The provider row of a daemon with no model set up (I-088 S2).
+const NO_MODEL: &str = "none set up";
+
 pub async fn handle_status(output: OutputFormat) -> CliResult<()> {
     let mut gateway = DaemonGateway::connect_current_dir().await?;
     let status = gateway.status().await?;
@@ -38,7 +41,13 @@ pub(crate) fn render_status(status: DaemonStatusResult) -> String {
     }
 
     if let Some(provider) = status.provider_status {
-        rows.push(vec!["LLM Provider".into(), provider.provider]);
+        // WHY by the status's own provider: a daemon with no model set up
+        // reports none (I-088 S1), and its readiness names no provider.
+        let name = match &status.llm_provider {
+            None if provider.provider.is_empty() => NO_MODEL.to_owned(),
+            _ => provider.provider,
+        };
+        rows.push(vec!["LLM Provider".into(), name]);
         rows.push(vec!["LLM Readiness".into(), provider.state.to_string()]);
         if let Some(model) = provider.model {
             rows.push(vec!["LLM Model".into(), model]);
@@ -121,6 +130,47 @@ mod tests {
 
         assert_eq!(value["running_tasks"], 2);
         assert_eq!(value["uptime_secs"], 3661);
+    }
+
+    /// I-088 S2: with no model set up the provider row says so, where it
+    /// was blank, and the error row carries the setup line.
+    #[test]
+    fn a_daemon_with_no_model_says_none_is_set_up() {
+        let mut no_model: DaemonStatusResult = serde_json::from_value(serde_json::json!({
+            "running_tasks": 0,
+            "queued_tasks": 0,
+            "total_events": 0,
+            "uptime_secs": 0,
+            "provider_status": {
+                "provider": "",
+                "state": "invalid_config",
+                "last_error_kind": "auth",
+                "last_error_message": "No model is set up: log in first.",
+                "updated_at": "2026-12-07T00:00:00Z"
+            }
+        }))
+        .unwrap();
+
+        let output = render_status(no_model.clone());
+        let row = |name: &str| {
+            output
+                .lines()
+                .find(|line| line.contains(name))
+                .unwrap_or_default()
+                .to_owned()
+        };
+        assert!(row("LLM Provider").contains(NO_MODEL), "{output}");
+        assert!(
+            row("LLM Error").contains("No model is set up: log in first."),
+            "{output}"
+        );
+
+        no_model.llm_provider = Some("lm-studio".into());
+        if let Some(provider) = no_model.provider_status.as_mut() {
+            provider.provider = "lm-studio".into();
+        }
+        let output = render_status(no_model);
+        assert!(!output.contains(NO_MODEL), "{output}");
     }
 
     #[test]

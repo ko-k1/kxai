@@ -355,6 +355,7 @@ fn busy_chat_scrollbar_stops_above_status_row() {
                     agents: &[],
                     composer_focused: true,
                     is_focused: true,
+                    setup_hint: None,
                 },
             );
         })
@@ -402,6 +403,7 @@ fn full_width_lines_leave_a_blank_column_before_the_scrollbar() {
                     agents: &[],
                     composer_focused: true,
                     is_focused: true,
+                    setup_hint: None,
                 },
             );
         })
@@ -450,6 +452,7 @@ fn chat_transcript_draws_blank_gutter_instead_of_border() {
                     agents: &[],
                     composer_focused: true,
                     is_focused: true,
+                    setup_hint: None,
                 },
             );
         })
@@ -515,6 +518,7 @@ fn chat_without_overflow_has_no_scrollbar_hit_area() {
                     agents: &[],
                     composer_focused: true,
                     is_focused: true,
+                    setup_hint: None,
                 },
             );
         })
@@ -566,6 +570,7 @@ fn draw_pane(
                     agents: &[],
                     composer_focused: true,
                     is_focused: true,
+                    setup_hint: None,
                 },
             );
         })
@@ -937,6 +942,7 @@ fn a_long_transcript_renders_only_entries_near_the_viewport() {
                         agents: &[],
                         composer_focused: true,
                         is_focused: true,
+                        setup_hint: None,
                     },
                 );
             })
@@ -1037,6 +1043,7 @@ fn restored_transcript_with_footers_shows_head_intact_at_the_top() {
                         agents: &[],
                         composer_focused: true,
                         is_focused: true,
+                        setup_hint: None,
                     },
                 );
             })
@@ -1136,6 +1143,7 @@ fn adjacent_tool_calls_sit_flush_set_apart_by_blank_rows() {
                     agents: &[],
                     composer_focused: true,
                     is_focused: true,
+                    setup_hint: None,
                 },
             );
         })
@@ -1288,6 +1296,7 @@ fn transcript_refreshes_animated_generic_and_write_file_actions() {
                     agents: &[],
                     composer_focused: true,
                     is_focused: true,
+                    setup_hint: None,
                 },
             );
         })
@@ -1335,6 +1344,7 @@ fn transcript_refreshes_animated_generic_and_write_file_actions() {
                     agents: &[],
                     composer_focused: true,
                     is_focused: true,
+                    setup_hint: None,
                 },
             );
         })
@@ -1375,6 +1385,7 @@ fn transcript_refreshes_animated_generic_and_write_file_actions() {
                     agents: &[],
                     composer_focused: true,
                     is_focused: true,
+                    setup_hint: None,
                 },
             );
         })
@@ -1428,6 +1439,7 @@ fn tool_detail_hit_area_tracks_scroll_and_preserves_its_viewport_row() {
                         agents: &[],
                         composer_focused: true,
                         is_focused: true,
+                        setup_hint: None,
                     },
                 );
             })
@@ -1491,6 +1503,7 @@ fn hovering_a_toggle_row_highlights_it() {
                         agents: &[],
                         composer_focused: true,
                         is_focused: true,
+                        setup_hint: None,
                     },
                 );
             })
@@ -1582,6 +1595,7 @@ fn thought_renders_collapsed_and_expands_in_place() {
                         agents: &[],
                         composer_focused: true,
                         is_focused: true,
+                        setup_hint: None,
                     },
                 );
             })
@@ -1660,6 +1674,7 @@ fn streaming_thought_reads_thinking_on_a_moving_wave_until_it_completes() {
                         agents: &[],
                         composer_focused: true,
                         is_focused: true,
+                        setup_hint: None,
                     },
                 );
             })
@@ -2226,6 +2241,7 @@ fn sticky_user_message_row_supports_multiple_prompts() {
                         agents: &[],
                         composer_focused: true,
                         is_focused: true,
+                        setup_hint: None,
                     },
                 );
             })
@@ -2399,6 +2415,7 @@ fn sticky_user_message_row_never_starves_the_transcript_on_short_panes() {
                         agents: &[],
                         composer_focused: true,
                         is_focused: true,
+                        setup_hint: None,
                     },
                 );
             })
@@ -2615,4 +2632,65 @@ fn the_scrollbar_thumb_moves_half_a_row_at_a_time() {
         thumbs.iter().any(|thumb| thumb.top % 2 == 1) && half_blocks > 0,
         "it stops halfway through a row, drawn there with a half block: {thumbs:?}"
     );
+}
+
+/// I-088 S2: with no model set up, the landing page shows the daemon's
+/// setup line where its tips stand, at 80x24 and wide; a model picked in
+/// the chat answers its turns, so the tips come back.
+#[test]
+fn the_landing_page_shows_the_setup_line_until_a_model_is_picked() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    let hint = "No model is set up: log in to a provider with `koteli-cli login <provider>` \
+                (TUI: /login), then pick a model with /models or `koteli-cli ask --model \
+                <provider>/<model>`.";
+    let catalog = SessionCatalogView {
+        sessions: Vec::new(),
+        current_id: None,
+    };
+    for (width, height) in [(80, 24), (160, 40)] {
+        let mut chat = chat();
+        chat.notifications.clear();
+        let mut pane_render = ChatPaneRenderState::default();
+        let mut render = |chat: &mut ChatModel, setup_hint: Option<&str>| {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal
+                .draw(|frame| {
+                    draw_chat_pane(
+                        frame,
+                        chat,
+                        &mut pane_render,
+                        ChatPaneRenderInput {
+                            area: Rect::new(0, 0, width, height),
+                            thinking_wave_phase: 0.0,
+                            sessions: &catalog,
+                            agents: &[],
+                            is_focused: true,
+                            composer_focused: true,
+                            setup_hint,
+                        },
+                    );
+                })
+                .unwrap();
+            terminal_text(&terminal, width, height)
+        };
+        // WHY words: the line wraps, centred, over the tips' rows.
+        let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+
+        let text = render(&mut chat, Some(hint));
+        assert!(
+            words(&text).contains(&words(hint)),
+            "{width}x{height}:\n{text}"
+        );
+        assert!(!text.contains("Tips"), "{width}x{height}:\n{text}");
+
+        let text = render(&mut chat, None);
+        assert!(text.contains("Tips"), "{width}x{height}:\n{text}");
+
+        chat.model_choice.model = Some("lm-studio/qwen".into());
+        let text = render(&mut chat, Some(hint));
+        assert!(text.contains("Tips"), "{width}x{height}:\n{text}");
+        assert!(!text.contains("No model"), "{width}x{height}:\n{text}");
+    }
 }

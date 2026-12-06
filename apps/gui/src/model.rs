@@ -774,9 +774,40 @@ impl Thread {
     }
 }
 
+/// The model new turns run on, as the daemon or this window says (I-088 S2).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum DaemonModel {
+    /// Not reported: not connected yet, or a daemon without a status.
+    #[default]
+    Unknown,
+    /// `provider/model`, or the provider alone when it names no model.
+    Named(String),
+    /// None is set up: the daemon's line saying how to set one up.
+    NotSetUp(String),
+}
+
+impl DaemonModel {
+    /// What `status` says: its provider and model, or, with no provider
+    /// (a daemon with no model set up, I-088 S1), its setup line.
+    pub fn from_status(status: &koteli_protocol::DaemonStatusResult) -> Self {
+        match (&status.llm_provider, &status.llm_model) {
+            (Some(provider), Some(model)) => Self::Named(format!("{provider}/{model}")),
+            (Some(provider), None) => Self::Named(provider.clone()),
+            (None, _) => status
+                .provider_status
+                .as_ref()
+                .and_then(|provider| provider.last_error_message.clone())
+                .filter(|line| !line.is_empty())
+                .map_or(Self::Unknown, Self::NotSetUp),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum Action {
     RequestConnect(ConnectionTarget),
+    /// What the daemon's status says about its model, read at connect.
+    DaemonModelLoaded(DaemonModel),
     /// The daemon's `default_agent`: a new conversation starts with it unless
     /// `/agent` already chose (I-049 G2).
     DefaultAgentLoaded(Option<String>),
@@ -999,6 +1030,8 @@ pub struct GuiModel {
     pub draft_profile: Option<String>,
     /// The model `/model` chose before the first message (I-082 S8c).
     pub draft_model: Option<String>,
+    /// The daemon's model, or its setup line, as read at connect.
+    pub daemon_model: DaemonModel,
     /// Every `provider/model` the daemon's providers serve, in its order.
     pub models: Vec<String>,
     /// The unattended mode a new thread's first turn sets.
@@ -1040,6 +1073,7 @@ impl GuiModel {
             agent_profiles: Vec::new(),
             draft_profile: None,
             draft_model: None,
+            daemon_model: DaemonModel::Unknown,
             models: Vec::new(),
             draft_unattended: None,
             composer_notice: None,
@@ -1179,6 +1213,16 @@ impl GuiModel {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// The model the sidebar names: the one `/model` chose for the open
+    /// session (or the next), else the daemon's, else the daemon's line
+    /// saying how to set one up (I-088 S2).
+    pub fn shown_model(&self) -> DaemonModel {
+        let chosen = self
+            .current_thread()
+            .map_or(self.draft_model.clone(), |thread| thread.model.clone());
+        chosen.map_or_else(|| self.daemon_model.clone(), DaemonModel::Named)
     }
 
     pub fn current_thread(&self) -> Option<&Thread> {
@@ -1540,6 +1584,10 @@ fn reduce_action(model: &mut GuiModel, action: Action) -> Vec<Effect> {
             };
             model.operation_error = None;
             vec![Effect::Connect(target)]
+        }
+        Action::DaemonModelLoaded(daemon_model) => {
+            model.daemon_model = daemon_model;
+            Vec::new()
         }
         Action::DefaultAgentLoaded(name) => {
             if model.draft_profile.is_none() {
@@ -3165,6 +3213,69 @@ mod tests {
         }
         assert_eq!(fresh.draft_model, None);
         assert!(fresh.composer_notice.as_deref().unwrap().contains("reset"));
+    }
+
+    /// I-088 S2: with no model set up the sidebar shows the daemon's setup
+    /// line; a model `/model` picks is named instead, and `/model default`
+    /// brings the line back.
+    #[test]
+    fn the_sidebar_shows_the_setup_line_until_a_model_is_picked() {
+        let line = "No model is set up: log in to a provider first.";
+        let no_model: koteli_protocol::DaemonStatusResult =
+            serde_json::from_value(serde_json::json!({
+                "running_tasks": 0,
+                "queued_tasks": 0,
+                "total_events": 0,
+                "uptime_secs": 0,
+                "provider_status": {
+                    "provider": "",
+                    "state": "invalid_config",
+                    "last_error_kind": "auth",
+                    "last_error_message": line,
+                    "updated_at": "2026-12-07T00:00:00Z"
+                }
+            }))
+            .unwrap();
+        assert_eq!(
+            DaemonModel::from_status(&no_model),
+            DaemonModel::NotSetUp(line.into())
+        );
+        let named = koteli_protocol::DaemonStatusResult {
+            llm_provider: Some("lm-studio".into()),
+            llm_model: Some("qwen".into()),
+            ..no_model.clone()
+        };
+        assert_eq!(
+            DaemonModel::from_status(&named),
+            DaemonModel::Named("lm-studio/qwen".into())
+        );
+
+        let mut model = connected();
+        assert_eq!(model.shown_model(), DaemonModel::Unknown);
+        reduce(
+            &mut model,
+            Action::DaemonModelLoaded(DaemonModel::from_status(&no_model)),
+        );
+        assert_eq!(model.shown_model(), DaemonModel::NotSetUp(line.into()));
+
+        reduce(
+            &mut model,
+            Action::RunCommand {
+                input: "/model lm-studio/qwen".into(),
+            },
+        );
+        assert_eq!(
+            model.shown_model(),
+            DaemonModel::Named("lm-studio/qwen".into())
+        );
+
+        reduce(
+            &mut model,
+            Action::RunCommand {
+                input: "/model default".into(),
+            },
+        );
+        assert_eq!(model.shown_model(), DaemonModel::NotSetUp(line.into()));
     }
 
     #[test]

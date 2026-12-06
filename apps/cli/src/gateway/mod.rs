@@ -27,9 +27,9 @@ pub use local::LocalGateway;
 /// WHY by kind and not by text: the category is data on the wire, and a
 /// script reads the exit status, never the line's wording.
 pub(crate) fn setup_refusal(
-    failure: &koteli_protocol::ChatFailure,
+    error: &koteli_shared::error::LLMError,
 ) -> Option<crate::error::CliError> {
-    match &failure.error {
+    match error {
         koteli_shared::error::LLMError::ProviderError(details)
             if details.kind == koteli_shared::error::ProviderErrorKind::Auth =>
         {

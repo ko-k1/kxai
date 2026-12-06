@@ -306,7 +306,6 @@ impl App {
         let root = self.session.current_dir.clone();
         let project_root = resolve_project_root(Path::new(&root));
         let profiles = self.connection.daemon.get_agent_profiles().clone();
-        let default_model = self.connection.daemon.get_llm_model().map(str::to_owned);
         let default_window = self.connection.daemon.get_context_window();
         let auto_compact = self.connection.daemon.get_auto_compact();
         let auto_compact_threshold = self.connection.daemon.get_auto_compact_threshold();
@@ -329,11 +328,7 @@ impl App {
             let Ok(tool_defs) = tool_defs else {
                 continue;
             };
-            let model = profiles
-                .get(agent.profile_name())
-                .map(|profile| profile.model.clone())
-                .or_else(|| default_model.clone())
-                .unwrap_or_else(|| "daemon".into());
+            let model = agent_model_name(agent, &self.connection.daemon);
             let launcher = std::sync::Arc::new(crate::daemon::DaemonTurnLauncher::new(
                 endpoint.clone(),
                 agent.profile_name(),

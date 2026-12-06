@@ -6,8 +6,8 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use koteli_graph::GraphScope;
 use koteli_gui::model::{
-    ConfirmState, Nav, NoticeTone, TextBlock, Thread, ThreadStatus, ToolState, TranscriptItem,
-    TurnPhase, centered_window_start, session_scope, split_text_blocks,
+    ConfirmState, DaemonModel, Nav, NoticeTone, TextBlock, Thread, ThreadStatus, ToolState,
+    TranscriptItem, TurnPhase, centered_window_start, session_scope, split_text_blocks,
 };
 use koteli_protocol::{ChatConfirmationAction, TaskStateCategory, TaskSummary};
 use koteli_shared::event::{EventLineTone, event_line_tone};
@@ -361,6 +361,30 @@ impl App {
                                     // endpoint it tried; the advice ends it.
                                     .line_clamp(4)
                                     .child(reason),
+                            )
+                        },
+                    )
+                    // I-088 S2: what new turns run on, or, with no model set
+                    // up, the daemon's line saying how to set one up.
+                    .when_some(
+                        connected
+                            .then(|| self.model.shown_model())
+                            .and_then(|shown| match shown {
+                                DaemonModel::Named(name) => {
+                                    Some((format!("Model · {name}"), theme::TEXT_MUTED))
+                                }
+                                DaemonModel::NotSetUp(line) => Some((line, theme::ACCENT_ORANGE)),
+                                DaemonModel::Unknown => None,
+                            }),
+                        |column, (text, color)| {
+                            column.child(
+                                div()
+                                    .id("model-status")
+                                    .px(px(10.))
+                                    .pb(px(6.))
+                                    .text_size(px(11.))
+                                    .text_color(color)
+                                    .child(text),
                             )
                         },
                     ),

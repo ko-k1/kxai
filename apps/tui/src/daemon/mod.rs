@@ -34,6 +34,8 @@ pub struct DaemonHandle {
     pending_error: Option<String>,
     project_root: Option<String>,
     agent_profiles: HashMap<String, AgentProfileEntry>,
+    /// The daemon's provider; `None` when it has no model set up (I-088).
+    llm_provider: Option<String>,
     llm_model: Option<String>,
     /// The agent profile a new conversation starts with, as the daemon
     /// reports it (`default_agent`); `None` from an older daemon.
@@ -66,6 +68,20 @@ impl DaemonHandle {
 
     pub fn get_llm_model(&self) -> Option<&str> {
         self.llm_model.as_deref()
+    }
+
+    /// What to tell the user while the daemon has no model set up: its
+    /// setup line, which says how to log in and pick, or names the logins
+    /// and how to pick (I-088 S2); `None` once it has a model.
+    pub fn model_setup_hint(&self) -> Option<&str> {
+        if self.llm_provider.is_some() {
+            return None;
+        }
+        self.provider_status
+            .as_ref()?
+            .last_error_message
+            .as_deref()
+            .filter(|message| !message.is_empty())
     }
 
     pub fn get_provider_status(&self) -> Option<&ProviderStatus> {

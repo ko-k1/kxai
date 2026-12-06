@@ -320,7 +320,7 @@ Pages: [Interaction model](../docs/agents/interaction-model.md)
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| `koteli-cli` (default — chat) | 🟢 Done | Opens interactive chat on the picked model; with none, a turn says how to set one up (I-088 S1). |
+| `koteli-cli` (default — chat) | 🟢 Done | Opens interactive chat on the picked model; with none, its banner says so and it exits 3 with how to set one up (I-088 S1, S2). |
 | `koteli-cli chat` (explicit) | 🟢 Done | Interactive session that reads prompts line by line from stdin, on a runtime in the CLI's own process. |
 | `koteli-cli task list/status/cancel/retry` | 🟢 Done | Typed gateway operations with validated IDs and text/JSON output. |
 | `koteli-cli config/trace` | 🟢 Done | Strict config plus text/JSON or NDJSON contracts. |

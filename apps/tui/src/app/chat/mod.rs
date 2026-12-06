@@ -19,7 +19,9 @@ use crate::supervisor::OwnedTask;
 
 use super::App;
 use super::chat_runtime::{ChatRuntime, build_chat_runtime};
-use super::config::{load_agent_tool_defs, resolve_project_root, resolve_session_koteli_dir};
+use super::config::{
+    agent_model_name, load_agent_tool_defs, resolve_project_root, resolve_session_koteli_dir,
+};
 use super::project_context::ProjectContext;
 
 mod compaction;

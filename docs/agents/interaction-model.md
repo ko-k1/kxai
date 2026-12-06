@@ -385,7 +385,10 @@ failed, interrupted, and `task retry` runs it again
 
 Chat runs a tool-capable REPL (`koteli-cli chat [--provider <name>]
 [--allow-destructive]`); see
-[`conversational-agent.md`](conversational-agent.md). It shows a turn one
+[`conversational-agent.md`](conversational-agent.md). Its banner names the
+provider and model, or says `no model set up`; with no model, `chat` then
+exits 3 with the setup line before its first prompt (I-088 S2), as `ask`
+does. It shows a turn one
 row per step: a thought folded to its first line (`◆ thinking …`), each
 tool call with what it works on and its result in the TUI's words
 (`✓ grep_code "fn send" src/**/*.rs   3 matches`, `✗` when it failed), a
@@ -690,7 +693,10 @@ prompt stay the role's
 ([choosing the model and thinking level](conversational-agent.md#choosing-the-model-and-thinking-level)).
 A reopened session whose profile the daemon no longer declares falls back to
 the agent's model with a notice. A daemon from before I-082 S7 lists no
-providers' models, and the pane says so.
+providers' models, and the pane says so. On a daemon with no model set up
+(I-088 S2) the new-session page shows its setup line in place of the tips,
+naming the logins once there are some, until this chat picks a model, and
+the input title names no model.
 `/export` hands the whole transcript to `$PAGER` (run through the shell, so
 `PAGER="less -R"` works; `less` when unset, `more` on Windows): the TUI
 releases the terminal, waits for the pager, and takes the terminal back.
@@ -769,7 +775,10 @@ the discovered daemon, or to the [remote daemon](#remote-daemons)
 The status names a remote (`Connected · home (<host>:<port>)`). Without a
 connection it reads `Not connected · click to retry`, with the reason under it
 in the shared wording (``daemon not reachable: …; start `kotelid` and retry``,
-or the remote's advice), never as an error banner.
+or the remote's advice), never as an error banner. Connected, the row under
+it names the model new turns run on (`Model · provider/model`): the
+session's `/model` choice, else the daemon's; with neither, the daemon's
+setup line, as read at connect (I-088 S2).
 
 - **Sessions.** Each sidebar entry is one daemon session (`session_id`). A
   prompt starts a daemon-run agent turn (`session.import`, root `.`, the

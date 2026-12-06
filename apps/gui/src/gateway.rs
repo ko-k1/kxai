@@ -66,9 +66,11 @@ pub trait DaemonGateway: Send + Sync {
         Ok(Vec::new())
     }
 
-    /// The agent profile a new conversation starts with, as the daemon
-    /// reports it (`default_agent`); `None` from an older daemon.
-    async fn default_agent(&self) -> Result<Option<String>, ClientError> {
+    /// The daemon's status: the agent profile a new conversation starts
+    /// with (`default_agent`) and the model it runs on, or the line saying
+    /// how to set one up (I-088 S2). WHY defaulted: a gateway without it
+    /// leaves both to the daemon, and chat still runs.
+    async fn status(&self) -> Result<Option<koteli_protocol::DaemonStatusResult>, ClientError> {
         Ok(None)
     }
 
@@ -202,9 +204,8 @@ impl DaemonGateway for ClientDaemonGateway {
         self.client.lock().await.list_tasks().await
     }
 
-    async fn default_agent(&self) -> Result<Option<String>, ClientError> {
-        let status = self.client.lock().await.daemon_status().await?;
-        Ok(status.default_agent)
+    async fn status(&self) -> Result<Option<koteli_protocol::DaemonStatusResult>, ClientError> {
+        Ok(Some(self.client.lock().await.daemon_status().await?))
     }
 
     async fn agent_profiles(&self) -> Result<Vec<AgentProfileEntry>, ClientError> {

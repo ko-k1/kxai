@@ -97,6 +97,7 @@ impl DaemonHandle {
                 pending_error: None,
                 project_root: status.project_root,
                 agent_profiles,
+                llm_provider: status.llm_provider,
                 llm_model: status.llm_model,
                 default_agent: status.default_agent,
                 provider_status: status.provider_status,
@@ -120,6 +121,7 @@ impl DaemonHandle {
             pending_error: None,
             project_root: None,
             agent_profiles: HashMap::new(),
+            llm_provider: None,
             llm_model: None,
             default_agent: None,
             provider_status: None,
@@ -176,6 +178,14 @@ impl DaemonHandle {
         handle
     }
 
+    /// A disconnected handle reporting `status`, as a connection would.
+    #[cfg(test)]
+    pub(crate) fn with_test_status(status: DaemonStatusResult) -> Self {
+        let mut handle = Self::disconnected();
+        handle.apply_status(status);
+        handle
+    }
+
     /// A disconnected handle reporting `default_agent`, as a connection would.
     #[cfg(test)]
     pub(crate) fn with_test_default_agent(default_agent: &str) -> Self {
@@ -186,6 +196,7 @@ impl DaemonHandle {
 
     pub(super) fn apply_status(&mut self, status: DaemonStatusResult) {
         self.project_root = status.project_root;
+        self.llm_provider = status.llm_provider;
         self.llm_model = status.llm_model;
         self.provider_status = status.provider_status;
         self.provider_statuses = status.provider_statuses;
@@ -211,6 +222,40 @@ mod tests {
         assert_eq!(handle.turn_root("/home/me/project"), "/home/me/project");
         handle.remote = true;
         assert_eq!(handle.turn_root("/home/me/project"), ".");
+    }
+
+    /// I-088 S2: the setup line is offered only while the daemon reports no
+    /// provider; a refreshed status with a model (a pick) takes it away.
+    #[test]
+    fn the_setup_hint_lasts_while_the_daemon_reports_no_model() {
+        let status = |provider: Option<&str>| -> DaemonStatusResult {
+            serde_json::from_value(serde_json::json!({
+                "running_tasks": 0,
+                "queued_tasks": 0,
+                "total_events": 0,
+                "uptime_secs": 0,
+                "llm_provider": provider,
+                "provider_status": {
+                    "provider": "",
+                    "state": "invalid_config",
+                    "last_error_kind": "auth",
+                    "last_error_message": "No model is set up: log in first.",
+                    "updated_at": "2026-12-07T00:00:00Z"
+                }
+            }))
+            .unwrap()
+        };
+        let mut handle = DaemonHandle::disconnected();
+        assert_eq!(handle.model_setup_hint(), None);
+
+        handle.apply_status(status(None));
+        assert_eq!(
+            handle.model_setup_hint(),
+            Some("No model is set up: log in first.")
+        );
+
+        handle.apply_status(status(Some("lm-studio")));
+        assert_eq!(handle.model_setup_hint(), None);
     }
 
     /// The cursors each subscription asked for (`None` for the live tail).

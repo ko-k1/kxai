@@ -492,6 +492,7 @@ impl DaemonApplication {
             .map_err(|error| map_runtime_error("read daemon status", error))?;
         let total_tasks = runtime.tasks().len();
         let total_events = self.events.next_cursor().await;
+        let (llm_provider, llm_model, provider_status) = self.model_status().await;
         Ok(DaemonStatusResult {
             node_id: self.node.as_ref().map(|node| node.node_id.clone()),
             node_rank: self.node.as_ref().map(|node| node.rank),
@@ -503,12 +504,9 @@ impl DaemonApplication {
             uptime_secs: self.started_at.elapsed().as_secs(),
             subscriber_count: self.events.active_subscriber_count(),
             project_root: Some(self.status.project_root.to_string_lossy().to_string()),
-            // WHY none rather than empty: a daemon with no model (I-088 S1)
-            // has no provider for a client to show.
-            llm_provider: Some(self.status.llm_provider.clone())
-                .filter(|provider| !provider.is_empty()),
-            llm_model: self.status.llm_model.clone(),
-            provider_status: Some(self.provider_health.snapshot().await),
+            llm_provider,
+            llm_model,
+            provider_status: Some(provider_status),
             provider_statuses: self.behaviors.profile_statuses().await,
             context_window: self.status.context_window,
             auto_compact: self.status.auto_compact,
@@ -516,6 +514,54 @@ impl DaemonApplication {
             default_agent: Some(self.status.default_agent.clone()),
             features: vec![koteli_protocol::SESSION_METHODS.to_owned()],
         })
+    }
+
+    /// The provider, model, and readiness a new turn naming no model meets.
+    ///
+    /// With a model of its own, the daemon's. With none (I-088): the model
+    /// last picked, when auto-mode turns run on it, as `configured`, since
+    /// it was not called through the daemon's health; else no provider or
+    /// model, and the setup line as it stands now, so a login made since the
+    /// daemon started is named (I-088 S2).
+    ///
+    /// WHY none rather than empty: a client shows a missing provider as "no
+    /// model set up", and an empty one as a blank name.
+    async fn model_status(
+        &self,
+    ) -> (
+        Option<String>,
+        Option<String>,
+        koteli_protocol::ProviderStatus,
+    ) {
+        let mut health = self.provider_health.snapshot().await;
+        if !self.status.llm_provider.trim().is_empty() {
+            return (
+                Some(self.status.llm_provider.clone()),
+                self.status.llm_model.clone(),
+                health,
+            );
+        }
+        let picked = (self.status.default_agent == koteli_protocol::AUTO_AGENT)
+            .then(|| self.chat.remembered_model())
+            .flatten();
+        if let Some((provider, model)) = picked.as_deref().and_then(|picked| picked.split_once('/'))
+        {
+            return (
+                Some(provider.to_owned()),
+                Some(model.to_owned()),
+                super::provider_health::initial_status(
+                    provider.to_owned(),
+                    Some(model.to_owned()),
+                    koteli_protocol::ProviderReadinessState::Configured,
+                    None,
+                    None,
+                ),
+            );
+        }
+        health.last_error_message = Some(super::models::no_model_line(
+            &self.models.usable_providers(),
+        ));
+        (None, None, health)
     }
 
     pub async fn shutdown(&self) -> Result<(), DaemonApplicationError> {

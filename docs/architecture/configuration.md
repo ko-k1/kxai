@@ -130,7 +130,7 @@ home directory: `~/.koteli` is the user level, so it is never a project root.
 | `port` | `42137` |
 | `http_port` | `42138` |
 | `workers` | `5` |
-| the daemon's model | `--llm-provider`/`--llm-model`, else the model chosen last, else none: a turn that names no model fails with how to set one up, and `koteli-cli ask` exits 3 (I-088 S1). `mock`, the deterministic offline backend, runs only when named (`--llm-provider mock`, `ask --model mock/mock`) |
+| the daemon's model | `--llm-provider`/`--llm-model`, else the model chosen last, else none: a turn that names no model fails with how to set one up, and `koteli-cli ask` exits 3 (I-088 S1). Its status then names no provider and gives that line as it stands at each read, or, once a model is picked, names it (I-088 S2). `mock`, the deterministic offline backend, runs only when named (`--llm-provider mock`, `ask --model mock/mock`) |
 | `repository_mode` | `project` |
 | `repo_path` | `.` (resolved against the daemon project root) |
 | `auto_compact` | `true` |
