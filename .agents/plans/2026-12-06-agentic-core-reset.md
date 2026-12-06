@@ -1,0 +1,283 @@
+# Agentic core reset (I-087 onward)
+
+Status: draft — 2026-12-06
+
+## Goal
+
+koteli works the way opencode, Claude Code, Codex, and pi work: one chat
+agent that understands the request in conversation and does the work
+itself. It goes further only where the system adds something that can be
+measured: it computes how big the work is and whether it splits, compiles
+the context each agent receives, keeps a task list that a person and a model
+both manage, and keeps a memory that changes the next session. The alpha line
+waits for this: about 3,000 commits, and comparable to those harnesses in the
+user's judgement ([release milestones](../../docs/operations/release.md#release-milestones)).
+
+## The user's direction (2026-12-06)
+
+The user postponed the alpha line, judging that features had been added
+without justification and that the design forced the model into strange
+behavior. Their points, in their order:
+
+1. **Orchestration** is unusable: a one-file change spawns an agent, the root
+   and the agent it spawns act on contradicting instructions, coupled work is
+   handed to as many agents as there are files, and the system that weighed
+   the work by its files is gone. The root cannot modify files (Kilo's
+   agents can), there is little agent-to-agent context, and spawned agents
+   usually fail. Learn from other harnesses' subagent systems first. Agents
+   should divide the work and do their part independently, not play roles.
+2. **Semantic World** does not work, which is why orchestration shares no
+   information.
+3. **Task** should be what other harnesses call a goal, done better: the work
+   broken down into a simple list that humans and models both manage, several
+   per session, better than todos and goals.
+4. **Conversation first**: chatting in natural language splits the work and
+   lets the model understand the intent.
+5. **Memory** has no effect.
+
+Addendum: plugins and extensions, skills management, `/fork <prompt>` and
+`/btw <prompt>`; provider and network interruptions handled completely, a
+remote session through the daemon stable across client reconnects; no `mock`
+by default (tests up to the point of passing to the model stay acceptable).
+The user left the other unexplained processes for later.
+
+## Diagnosis
+
+Evidence from the code at `origin/dev` 2a10ba82 and from the user's own
+runtime records under `~/.koteli/runtime/` (three projects; counts only, no
+content).
+
+| # | Finding | Evidence |
+|---|---|---|
+| F1 | Delegation is decided by verbs before any model reads the message. A message with a change verb and a named file is `new_task`, and under the default `[router] mode = "decide"` it is delegated with no model call. A one-file fix is a worker task by construction. | `crates/application/src/router.rs:20` (default), `:120` (`CHANGE_WORDS`), `:218`; `crates/application/src/daemon/chat.rs:1283-1300` |
+| F2 | The root cannot edit. Auto mode, the default since 2026-11-29, gives a turn reading and delegation only, and its prompt says to hand every change to `run_coding_task`. A named `build` turn loses writing on every `new_task` turn too. This is the shape Kilo deprecated: its Code agent now edits and delegates. | `crates/application/src/daemon/config.rs:277`; `crates/application/src/daemon/chat.rs:115`, `:186`, `:195` |
+| F3 | The parts contradict each other. The design says Single mode is "the root reasons, executes, and verifies alone"; the code runs Single as one delegated `CodeWorkerAgent`. The `run_coding_task` description tells the model to "make small edits yourself with the file tools" in the very turns those tools were removed from. | `docs/core/adaptive-orchestration.md:41`; `crates/core/src/task_policy.rs:38`; `crates/application/src/chat_tools/coding_task.rs:53` |
+| F4 | A worker never sees the conversation. The tool says so; a routed turn hands the worker the last user message verbatim, so "fix the bug we discussed in src/a.rs" arrives without the discussion. | `crates/application/src/chat_tools/coding_task.rs:64`; `crates/application/src/daemon/chat.rs:1289` |
+| F5 | Coupled work is split, and the halves cannot see each other. The project memory's failures are E0004 (a variant added, a `match` in another file not updated) and E0063 (fields added, an initializer elsewhere not updated): one change cut across workers. A running step is not told when a sibling stages a change. The file-count rule the user remembers was replaced on 2026-10-28 by `task_policy` (41aa8595), which decides how to split after delegation is already decided; the complexity score (06d3bad6) only picks a model tier. Nothing weighs whether to delegate at all. | local `memory.jsonl`; [Root Coordinator row](../../dev/gaps.md#agent-hierarchy); `git show 41aa8595` |
+| F6 | Delegated work mostly fails. Across the three local projects: 44 delegated tasks, 2 merged. Attempts ended on their token or time budget (10), failed checks (9), agent errors (8), internal errors (7), and a deadline (1); about 6.1 M tokens in all. In one project 5 user messages made 19 `run_coding_task` calls (10 of them from a single message), 29 tasks, and 1 merge. The real-model benchmark saw the provider fail 51 of 64, then 34 of 71 attempts. | `crates/application/src/daemon/chat/coding_task.rs:72`, `:78`; local `tasks/` and `sessions/`; [Evaluation (AO8)](../../dev/gaps.md#adaptive-orchestration) |
+| F7 | The Semantic World records bookkeeping, not shared understanding. The busiest project holds 1 world version, 70 check results, and 60 causal edges (mostly `triggered_by` and `supersedes`). Nothing an agent decided or learned is there for a sibling or the root; decision deltas, deltas to a coordinator, and agent-to-agent messages are not built. | local `world.jsonl`, `evidence.jsonl`, `causal.jsonl`; [AO4, AO5](../../dev/gaps.md#adaptive-orchestration) |
+| F8 | Memory is a log of compiler errors. 33 of 34 items in the busiest project are `failure` items holding raw compiler output: 11 distinct errors, one repeated 14 times, others kept once each as a TypeCheck, a Lint, and a Tests failure. They are written only when a delegated task ends and read only for files a turn names. Nothing the user says becomes memory (decided against in I-081 S1). | `crates/application/src/memory.rs:22`; local `memory.jsonl`; [Memory](../../dev/gaps.md#memory) |
+| F9 | A "task" is a delegated worker job, and only agents create one (ADR-0012). A session has no list that the root and the user keep together: no plan the user reads, nothing like a todo list or a goal. | [Sessions and Task Ownership](../../dev/gaps.md#sessions-and-task-ownership) |
+| F10 | `mock` is the default provider, and the seeded `agents.toml` falls back to it, so a fresh install answers offline without saying no model is configured. | `crates/application/src/daemon/config.rs:20`; `crates/infrastructure/src/agent_profiles.rs` |
+| F11 | Of the addendum: `/btw`, `/plugins`, and `/mcp` print "koteli has no …" hints, `/fork` does not exist, and skills are not loaded. Resilience is in place but unproven under a cut link: provider retries and cooldown resumes, worker suspension, re-attaching from the last event, remote daemons over TLS with client tokens (ADR-0016). | `apps/tui/src/model/chat/input.rs:235`; [provider outages](../../docs/agents/conversational-agent.md#provider-outages) |
+
+The root cause behind F1–F9: the system makes the judgement it cannot make
+(what the user means, from verbs), and leaves to the model the calculation
+it should not have to make (which files, whether they split, what context
+another agent needs). The reset swaps them back.
+
+## What the reference harnesses do
+
+From their current docs (2026-12; sources below). koteli's daemon already
+matches opencode's client/server shape.
+
+| Harness | Who edits | Subagents | Context a subagent starts with | Session operations |
+|---|---|---|---|---|
+| opencode | Build, the default primary agent, has every tool; Plan is restricted | General and Explore, called through the `task` tool or `@name`; each in a child session; they cannot launch more | Fresh context with the parent's prompt | `serve` and `attach --session` to resume |
+| Claude Code | The main agent has every tool | Explore, Plan, general-purpose, and custom ones, each with its own context window, prompt, and tools; it returns only its result; no nesting | The prompt its parent writes | `/btw`: a side question with the session's context, no tools, not added to the conversation |
+| Codex | The main agent | Only when the user asks; Codex spawns, routes follow-ups, waits, and closes them | Can fork turns of the conversation into the subagent | Thread fork copies the history; remote resume and fork |
+| pi | The one agent, with a minimal tool set | None built in; an example extension | — | Sessions are trees: `/tree` and `/fork` from an earlier point; TypeScript extensions |
+| Kilo | Code, Plan, and Debug have full tools; Orchestrator mode is deprecated | Native delegation from those agents, in the foreground or background; `permission.task` limits which | — | — |
+
+What koteli takes from them:
+
+1. The root does the work. A subagent is an option for separable work or for
+   isolating context, never the path a small change takes.
+2. A subagent starts from a brief plus inherited context, not from the user's
+   raw words, and returns a summary.
+3. The most used subagent reads and searches; it isolates context.
+4. The plan or todo list belongs to the root and is shown to the user.
+5. No harness puts a mandatory staged validate, review, and gate pipeline
+   between an agent and the file it edits. Checks are something the agent runs
+   and the user sees.
+6. A side question and a fork are cheap session operations that leave the main
+   conversation alone.
+
+Where koteli goes further, as the system's part of the work:
+
+- **G1** The shape of the work is computed (files, coupling, size) and decides
+  whether to split and into how many agents. It is deterministic and
+  explained, never left to a prompt.
+- **G2** The system compiles each agent's context (a fork of the conversation,
+  the task list, world changes since it started); no model hand-writes it.
+- **G3** Tasks are the session's shared, persistent work list.
+- **G4** The system integrates: edits from several agents meet under file
+  leases, conflicts are detected, checks run once and their result goes back
+  to the root.
+- **G5** Memory changes what the next session does.
+
+Sources: [opencode agents](https://opencode.ai/docs/agents/),
+[opencode server](https://opencode.ai/docs/server/),
+[Claude Code subagents](https://code.claude.com/docs/en/sub-agents),
+[Claude Code commands](https://code.claude.com/docs/en/commands),
+[Codex subagents](https://developers.openai.com/codex/subagents),
+[Codex changelog](https://developers.openai.com/codex/changelog),
+[pi coding agent README](https://unpkg.com/@mariozechner/pi-coding-agent@0.73.1/README.md),
+[Kilo Orchestrator mode (deprecated)](https://kilo.ai/docs/code-with-ai/agents/orchestrator-mode),
+[Kilo custom subagents](https://kilo.ai/docs/customize/custom-subagents).
+
+## Target design
+
+- **Orchestration.** The root is a full agent: it reads, edits, and runs
+  commands, each write and command confirmed as a `build` turn's are. Every
+  message reaches it with its conversation. When its task list names files,
+  the system weighs them (file count, coupling groups from the code graph,
+  size, risk) and either leaves the work to the root or splits off the
+  independent groups, one peer agent each, up to a cap. A delegation of one
+  file or of one coupled group is refused with the reason. Explore agents
+  (read-only) isolate context.
+- **Peer agents and A2A context.** A spawned agent runs the root's loop, writes
+  only its group's files, starts from a compiled brief (the conversation
+  fork, its task, the world facts for its files), and returns a summary and a
+  diff. When one agent changes a definition another agent reads, the other
+  agent is told at its next tool boundary. This extends the existing staleness
+  notices to sibling edits.
+- **Semantic World** is the session's shared record of what changed and why:
+  definitions changed, by whom, and the decisions behind them. The context
+  compiler hands each agent what changed since it started. Check bookkeeping
+  stays evidence.
+- **Task.** A session keeps a list of tasks the root writes and updates (title,
+  steps, files, state, owner: the root or a named agent). The user reads it,
+  and edits it by talking. Several tasks run per session, the list persists
+  with the session, and a spawned agent works one task. A delegated job is
+  then one way a task is carried out.
+- **Conversation first.** The root restates and splits a request into tasks in
+  the conversation, and asks when the intent is unclear. The deterministic
+  stop, wait, and redirect handling of a running task stays.
+- **Memory.** It holds what the user teaches and what the project decides:
+  `AGENTS.md`, plus a `remember` tool the root uses when the user states a
+  preference, a correction, or a decision, at user or project scope, shown
+  and edited with `/memory`. Its index loads into every turn. Check failures
+  stay evidence and are never memory items again.
+- **Integration.** Edits land in the working tree under leases, through the
+  transactions and undo journal koteli has. One check runs when the agents
+  are done and its result goes back to the root. Independent review, the
+  falsifier, and the completion gate become opt-in for high-risk changes. A
+  session spend cap replaces per-task kill budgets.
+
+## Program
+
+One Initiative at a time, each proposed and approved in
+[`dev/now.md`](../../dev/now.md). Each has the user's approval before it
+starts; the order below is proposed.
+
+| ID | Outcome | Depends on | Decisions |
+|---|---|---|---|
+| I-087 | **The root does the work**: a one-file or coupled change is made by the chat agent itself, every message reaches the model with its conversation, and a delegation of one file or one coupled group is refused. | — | D1, D2, D3 |
+| I-088 | **Real models by default**: with no provider configured a turn says how to set one, and `mock` runs only when named. | — | D4 |
+| I-089 | **A parity baseline**: the same 10–15 scenarios, judged by outcome, on koteli and the reference harnesses on the same local model. | I-087 | D5 |
+| I-090 | **Tasks are the session's work list**: the root writes and updates them, the user reads and steers them by talking, and they persist with the session. | I-087 | — |
+| I-091 | **The system weighs the work and splits it across peer agents**: independent groups only, each agent with a compiled brief, sibling changes delivered as they happen, one integration check. | I-090 | D6 |
+| I-092 | **Interruptions do not lose a session**: a provider stream cut mid-answer and a local or remote client link cut mid-turn are injected in tests and seen live; the turn and its agents continue. | I-091 | — |
+| I-093 | **Memory changes the next session**: a preference stated in one session changes what the next does, on a real model. | I-087 | — |
+| I-094 | **`/btw` and `/fork`**: a side question with the session's context that never enters it; a fork into a new session that starts from the prompt. | I-087 | — |
+| I-095 | **Skills**: `SKILL.md` packages discovered, listed by name and description, loaded on use, managed with `/skills`. | I-087 | — |
+| I-096 | **Extensions and plugins**: designed first (what an extension may add, packaging, trust), then an MCP client as the first piece. | I-095 | — |
+
+Rules for every Initiative in the program:
+
+- Judge the result on real models (LM Studio `qwen4-35b-a3b` and Kilo
+  nemotron), including a greenfield run of the user's own prompt; a green
+  suite is not the outcome.
+- Resilience must not regress: the outage, resume, and re-attach tests stay
+  green, and a change to the turn path gets one live check that a client
+  detached mid-turn and re-attached follows the turn to its end.
+- No new system goes on the model's path without saying how the reference
+  harnesses meet that need and what measured need makes koteli differ.
+- A system leaves the default path before anyone deletes it; deletion is asked
+  first.
+- An audit of the other processes the user called unexplained follows I-091,
+  when the user asks for it.
+
+## Decisions for the user
+
+Only D1–D3 are needed before I-087 starts; each other decision is asked when
+its Initiative is proposed.
+
+| # | Decision | Recommended |
+|---|---|---|
+| D1 | What the auto-mode root may do itself | Edit and write files, each write confirmed as a `build` turn's is; run commands, each confirmed; the session's permission choices (`/permissions`) apply. |
+| D2 | Delegation without a model call (`[router] mode = "decide"`, I-066, I-086 S1) | Remove it, so every message reaches the model; `advise` becomes the default. This reverses I-086 S1, so the greenfield prompt is then built by the root itself. The alternative keeps it as an opt-in mode. |
+| D3 | The guard on delegation in I-087 | Refuse a delegation whose targets are one file or one coupled group, naming why. The alternative only advises. |
+| D4 | No `mock` by default | A turn with no provider fails with how to set one (`koteli-cli login`, TUI `/models`); `mock` only when named; hermetic tests keep naming it. |
+| D5 | The parity bar | Which of opencode, Claude Code, Codex, and pi can run here, and on which models; recommended: the same scenarios on LM Studio wherever a harness can reach it. |
+| D6 | The delegated-change pipeline | Agents edit the working tree under leases, one integration check, and review, falsifier, and gate opt-in for high risk; a session spend cap replaces per-task budgets. |
+| D7 | Pre-release condition | Replace "every `dev/gaps.md` row in scope is Done" with this program's exit criteria plus the parity bar. |
+| D8 | How work is chosen meanwhile | From this program's sequence rather than by gap class, recorded as an override in `dev/now.md`. |
+
+## I-087: the root does the work
+
+### Scope
+
+- In: the auto-mode turn's tools and prompt, the router's default mode and its
+  delegation without a model call, `run_coding_task`'s description and a guard
+  on what it accepts, their docs, a migration guide, and live checks.
+- Out: the task list (I-090), the split computation and peer agents (I-091),
+  memory (I-093), `/btw` and `/fork` (I-094), the `mock` default (I-088), and
+  removing any pipeline code.
+
+### Slices
+
+| Slice | Observable acceptance |
+|---|---|
+| S1 | Linked, on the fixture model: `koteli-cli ask --yes "fix the off-by-one in src/a.rs"` in auto mode makes the model's own edit to `src/a.rs`, with no `run_coding_task`, exit 0; the same message delegates without the change. The auto prompt and the `run_coding_task` description agree that small and coupled changes are the root's. |
+| S2 | Linked: in auto mode and with no `[router]` setting, a two-turn conversation whose second message is "now fix that in src/a.rs" reaches the model with turn one, and no turn delegates without a model call; a migration guide states the new default. |
+| S3 | Linked: `run_coding_task` with one target file, or targets the code graph couples into one group, is refused with the files and the coupling named; two independent groups are accepted. |
+| S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron, PASS, PARTIAL, or FAIL per run: a one-file fix and a coupled two-file change (a new variant and its `match`) made by the root and building; a question answered with no edit; the user's greenfield prompt built and run by hand; a client detached mid-turn re-attaches and follows the turn to its end. Compared with the local baseline of 2 merges in 44 delegations. |
+
+### Changes
+
+| File | Change and why |
+|---|---|
+| `crates/application/src/daemon/chat.rs` | The auto turn gets write and shell, confirmed per call, and follows `[router] mode` instead of always routing as `decide`; the routed backend leaves the default path; `routed_permissions` stops removing writes; the auto prompt is rewritten (F2, F3). |
+| `crates/application/src/router.rs`, `crates/application/src/daemon/config.rs` | `advise` is the default mode; `decide` is removed or opt-in, as D2 decides (F1). |
+| `crates/application/src/daemon/chat/routed.rs` | Off the default path, per D2. |
+| `crates/application/src/chat_tools/coding_task.rs` | A description that matches what the turn can do; the guard refuses one file or one coupled group (F3, F5). |
+| `apps/cli/tests/end_to_end/` | The linked `ask` scenarios for S1–S3. |
+| `docs/semantic/interaction-routing.md`, `docs/agents/conversational-agent.md`, `docs/core/adaptive-orchestration.md`, `docs/architecture/configuration.md` | What changed; Single mode is the root. |
+| `docs/migrations/2026-12-the-root-edits.md` (new), `CHANGELOG.md`, `dev/gaps.md` | The default changes and their rows. |
+
+### Behavior and compatibility
+
+The auto-mode root edits files and runs commands itself. A message naming a
+file and a change verb is no longer delegated without the model. The
+`[router] mode` default changes from `decide` to `advise`, a config default
+change that needs a migration guide ([compatibility](../rules/compatibility.md)).
+`run_coding_task` refuses targets it accepted before. Wire and persisted
+formats are unchanged.
+
+### Tests
+
+| Behavior | Boundary | Success / failure check |
+|---|---|---|
+| The auto root edits a file itself | `koteli-cli ask` end to end, fixture model | edit made, no delegation / the old code delegates |
+| Every message reaches the model with its history | end to end | turn two's request carries turn one / no routed call id appears |
+| The delegation guard | `chat_tools` unit and end to end | two independent groups accepted / one file and one coupled group refused |
+| Resilience unchanged | existing outage, resume, and re-attach tests | green before and after |
+
+### Verification
+
+Focused `cargo check` and `cargo test -p koteli-application -p koteli-cli`,
+then the full gate. Then the live S4 runs, judged by building and running
+what was made.
+
+### Risks and rollback
+
+A root with write access edits more than the user wanted: writes and commands
+stay confirmed, and the undo journal covers the turn. A weak model may
+answer instead of build once the routed delegation is gone (I-084's menu):
+S4's greenfield run checks it, and D2's opt-in keeps the old path available
+if needed. Rollback: restore the router default and the auto turn's
+permissions, one commit each.
+
+### Approvals needed
+
+D1–D3 above; the config default change (`[router] mode`) and its migration
+guide; the security-boundary change (the auto turn writes and runs commands).
+
+## Progress log
+
+- 2026-12-06 — Diagnosis and research done; the plan is drafted; I-087 is
+  proposed in `dev/now.md`; the alpha line is postponed in
+  `docs/operations/release.md`. Nothing is built. Next: the user decides
+  D1–D3 and approves, changes, or drops I-087.
