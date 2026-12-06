@@ -1,3 +1,4 @@
+mod agent_tabs;
 mod confirmation;
 mod entry_cache;
 mod messages;
@@ -30,6 +31,7 @@ use crate::app::{
 };
 use crate::markdown;
 use crate::model::chat::{ChatEntryKind, ChatModel, ChatRegion, PaneLayout, RegionSeparator};
+use crate::model::graph::GraphNode;
 use crate::theme::*;
 
 use confirmation::{confirmation_pane_height, render_confirmation_pane};
@@ -325,6 +327,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         .retain(|tab_id, _| workspace.tab(*tab_id).is_some());
     let pane_render_states = &mut app.render.chat_panes;
     let shell_sessions = &mut app.shell.sessions;
+    let graph = &app.task.list.graph;
 
     for (tab_id, pane_rect) in panes {
         if pane_rect.width == 0 || pane_rect.height == 0 {
@@ -335,6 +338,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
             continue;
         };
         let pane_render = pane_render_states.entry(tab_id).or_default();
+        let agents = graph.session_agents(tab.chat.conversation_id());
         draw_chat_pane(
             f,
             &mut tab.chat,
@@ -343,6 +347,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
                 area: pane_rect,
                 thinking_wave_phase,
                 sessions: &sessions,
+                agents: &agents,
                 is_focused,
                 composer_focused: is_focused && focus == ChatRegion::Panes,
             },
@@ -431,6 +436,8 @@ struct ChatPaneRenderInput<'a> {
     area: Rect,
     thinking_wave_phase: f64,
     sessions: &'a SessionCatalogView,
+    /// The agents of the chat's session, which get tabs above the composer.
+    agents: &'a [&'a GraphNode],
     /// The pane is the workspace's focused pane (overlays, confirmations).
     is_focused: bool,
     /// Keys reach this pane's composer: it is focused and the chat region,
@@ -448,11 +455,14 @@ fn draw_chat_pane(
         area,
         thinking_wave_phase,
         sessions,
+        agents,
         is_focused,
         composer_focused,
     } = input;
     pane_render.detail_toggle_areas.clear();
     pane_render.version_area = None;
+    pane_render.agent_tabs.clear();
+    pane_render.agent_view_area = None;
 
     if should_show_new_session_page(chat) {
         let show_slash = composer_focused && should_show_slash_pane(chat);
@@ -512,6 +522,105 @@ fn draw_chat_pane(
     } else {
         (transcript_outer_area, None)
     };
+    let notice_area = match agent_tabs::viewed_agent(chat, agents) {
+        Some(node) => {
+            // WHY: the transcript's hit areas would answer clicks on rows
+            // the agent now covers.
+            pane_render.scrollbar_area = Rect::default();
+            pane_render.scrollbar_thumb = ScrollbarThumb::default();
+            pane_render.sticky_user_msg_area = None;
+            pane_render.sticky_user_msg_scroll_target = None;
+            pane_render.transcript.area = Rect::default();
+            pane_render.agent_view_area = Some(transcript_track_area);
+            agent_tabs::render_agent_view(f, transcript_track_area, chat, node);
+            transcript_track_area
+        }
+        None => draw_transcript(
+            f,
+            chat,
+            pane_render,
+            TranscriptArea {
+                track: transcript_track_area,
+                thinking_wave_phase,
+                avail,
+                width,
+            },
+        ),
+    };
+
+    if let Some(status_rect) = status_area {
+        render_busy_status(f, chat, status_rect);
+    }
+
+    render_notification_pane(f, &chat.notifications, notice_area);
+
+    if let Some(confirmation_area) = confirmation_area {
+        render_confirmation_pane(f, chat, confirmation_area);
+    }
+
+    if let Some(search) = pane_render.search.as_ref().filter(|search| !search.parked) {
+        render_search_bar(f, search, input_area, composer_focused);
+    } else if let Some(mode) = pane_render.transcript_mode {
+        render_transcript_mode_bar(
+            f,
+            mode,
+            pane_render.search.as_ref(),
+            input_area,
+            composer_focused,
+        );
+    } else {
+        render_input_with_focus(f, chat, thinking_wave_phase, input_area, composer_focused);
+        agent_tabs::render_agent_tabs(
+            f,
+            chat,
+            agents,
+            pane_render,
+            input_area,
+            thinking_wave_phase,
+        );
+        if show_slash {
+            render_slash_pane(f, chat, thinking_wave_phase, input_area);
+        }
+        if show_mention {
+            render_mention_pane(f, chat, thinking_wave_phase, input_area);
+        }
+        if is_focused && composer_focused {
+            render_history_search_pane(f, chat, input_area);
+        }
+    }
+
+    if is_focused {
+        render_chat_overlays(f, chat, pane_render, sessions, area);
+    }
+}
+
+/// Where a chat pane's transcript goes, and how wide its entries are laid
+/// out.
+struct TranscriptArea {
+    /// The rows the transcript and its scrollbar share.
+    track: Rect,
+    thinking_wave_phase: f64,
+    /// Columns entries wrap at.
+    avail: usize,
+    /// The pane's width, which keys the entries' layout.
+    width: u16,
+}
+
+/// Lays out and draws the transcript with its sticky prompt header and
+/// scrollbar, records where they landed, and returns the rows its entries
+/// took.
+fn draw_transcript(
+    f: &mut Frame,
+    chat: &mut ChatModel,
+    pane_render: &mut ChatPaneRenderState,
+    input: TranscriptArea,
+) -> Rect {
+    let TranscriptArea {
+        track: transcript_track_area,
+        thinking_wave_phase,
+        avail,
+        width,
+    } = input;
     let track_lines = transcript_track_area.height as usize;
 
     let TranscriptLayout {
@@ -645,10 +754,6 @@ fn draw_chat_pane(
         width,
     };
 
-    if let Some(status_rect) = status_area {
-        render_busy_status(f, chat, status_rect);
-    }
-
     if has_scrollbar {
         pane_render.scrollbar_thumb = render_scrollbar(
             f,
@@ -658,39 +763,7 @@ fn draw_chat_pane(
             scroll_pos,
         );
     }
-
-    render_notification_pane(f, &chat.notifications, transcript_content_area);
-
-    if let Some(confirmation_area) = confirmation_area {
-        render_confirmation_pane(f, chat, confirmation_area);
-    }
-
-    if let Some(search) = pane_render.search.as_ref().filter(|search| !search.parked) {
-        render_search_bar(f, search, input_area, composer_focused);
-    } else if let Some(mode) = pane_render.transcript_mode {
-        render_transcript_mode_bar(
-            f,
-            mode,
-            pane_render.search.as_ref(),
-            input_area,
-            composer_focused,
-        );
-    } else {
-        render_input_with_focus(f, chat, thinking_wave_phase, input_area, composer_focused);
-        if show_slash {
-            render_slash_pane(f, chat, thinking_wave_phase, input_area);
-        }
-        if show_mention {
-            render_mention_pane(f, chat, thinking_wave_phase, input_area);
-        }
-        if is_focused && composer_focused {
-            render_history_search_pane(f, chat, input_area);
-        }
-    }
-
-    if is_focused {
-        render_chat_overlays(f, chat, pane_render, sessions, area);
-    }
+    transcript_content_area
 }
 
 /// Where a chat pane's transcript, confirmation, and composer go, and which

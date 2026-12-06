@@ -19,7 +19,7 @@ use crate::view::chat::wrap_line_raw;
 use super::panel_style;
 
 /// Columns of padding before the composer's text.
-pub(super) const COMPOSER_TEXT_INDENT: u16 = 2;
+pub(in crate::view::chat) const COMPOSER_TEXT_INDENT: u16 = 2;
 
 pub(super) fn styled_input_line(chat: &ChatModel) -> Line<'static> {
     let mut spans = Vec::new();

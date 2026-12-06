@@ -10,9 +10,9 @@ reading_order: 4
 # Node graph — live agent orchestration visualization
 
 Status: **Current — bounded TUI, web dashboard, and GUI graphs with steering,
-per session ([ADR-0012](../adr/0012-sessions-own-orchestration.md)), and a
-daemon-owned graph served as snapshots that every client starts from** as of
-2026-10-27.
+per session ([ADR-0012](../adr/0012-sessions-own-orchestration.md)), a
+daemon-owned graph served as snapshots that every client starts from, and the
+TUI chat's agent tabs** as of 2026-12-06.
 
 ## Concept
 
@@ -209,7 +209,8 @@ session stand alone as roots.
 
 Current behavior (the shared model in `crates/graph`; `apps/tui/src/model/graph.rs`
 for selection and panes, `graph/canvas.rs` for geometry in cells,
-`view/tasks/graph.rs`, `update/graph.rs`):
+`view/tasks/graph.rs`, `update/graph.rs`; `view/chat/agent_tabs.rs` for the
+chat's agent tabs):
 
 - `/graph` or Ctrl+G in a chat opens that chat's session graph (a chat that
   has not started a conversation opens the overview); in a session graph `g`
@@ -245,6 +246,18 @@ for selection and panes, `graph/canvas.rs` for geometry in cells,
   and Alt+d approve or deny the call that waits (the draft is the reason).
   The pane says a control was sent until the worker's mode changes. A card
   whose worker waits for a human gets a heavy border and says `needs you`;
+- a chat whose session has agents shows tabs right-aligned on its composer's
+  top row: `Chat`, then one per agent of the session graph in spawn order,
+  named by its title cut from the middle. The tab of an agent at work, and the
+  chat's own while its turn runs, has a band of the accent sweeping across its
+  title; an agent that waits for a human says `!`, a finished one `✓`, a
+  failed one `✗`. Tabs that do not fit are counted as `+N`, keeping `Chat`,
+  the chosen tab, and the agents at work first. Clicking an agent's tab shows
+  its pane's timeline (head, conversation, thinking, tool calls, approvals,
+  output) in the transcript's place, loading its history as the pane does;
+  the wheel scrolls it, and `Ctrl+G` opens the graph to steer it. Clicking
+  `Chat`, or sending a message, shows the transcript again. A chat that has
+  delegated nothing shows no tabs;
 - a task-scoped canvas holds the task's nodes and their descendants;
 - updates arrive through the daemon TCP event subscription, and a task's
   end settles its nodes as done or failed; a step a worker reports after

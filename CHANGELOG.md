@@ -32,6 +32,14 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **Agent tabs in the TUI chat**: an agent's work could be seen only in the node graph. Once a
+  chat's session has agents, tabs sit right-aligned on the composer's top row: `Chat`, then one per
+  agent, named by its task. An agent at work, and the chat while its turn runs, has an accent band
+  sweeping across its tab; one waiting for you says `!`, a finished one `✓`, a failed one `✗`, and
+  tabs that do not fit are counted as `+N`. Clicking an agent's tab shows its timeline (thinking,
+  tool calls, approvals, output) in the transcript's place, with its history loaded and the wheel
+  scrolling it; `Chat`, or sending a message, shows the transcript again. Steering stays in the
+  graph (`Ctrl+G`).
 - **Asking to check the project runs its checks (I-085 S3)**: "verify the workspace builds" was
   delegated as a coding task that changed nothing, so it failed and the turn exited 5. A chat turn
   that may delegate, auto mode included, now gets `run_checks`: it runs the project's own build,

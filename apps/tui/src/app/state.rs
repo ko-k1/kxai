@@ -497,6 +497,11 @@ pub struct ChatPaneRenderState {
     pub search: Option<TranscriptSearch>,
     /// The keyboard transcript mode (`Ctrl+O`), if open.
     pub transcript_mode: Option<TranscriptMode>,
+    /// The agent tabs the last frame drew on the composer's top row.
+    pub agent_tabs: Vec<AgentTabHitArea>,
+    /// Where the last frame drew an agent in the transcript's place, which
+    /// the wheel scrolls; `None` while the transcript shows.
+    pub agent_view_area: Option<Rect>,
 }
 
 /// A transcript row: an entry and a row of its layout.
@@ -639,6 +644,8 @@ impl Default for ChatPaneRenderState {
             last_press: None,
             search: None,
             transcript_mode: None,
+            agent_tabs: Vec::new(),
+            agent_view_area: None,
         }
     }
 }
@@ -646,6 +653,14 @@ impl Default for ChatPaneRenderState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DetailToggleHitArea {
     pub entry_idx: usize,
+    pub area: Rect,
+}
+
+/// An agent tab where the last frame drew it: the agent's node id, or
+/// `None` for the chat's own tab.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentTabHitArea {
+    pub agent: Option<String>,
     pub area: Rect,
 }
 
