@@ -1,6 +1,7 @@
-//! Agent tabs: once a chat's session has agents, its own tab and one per
-//! agent sit right-aligned on the composer's top row, and the agent a tab
-//! picks shows in the transcript's place.
+//! Agent tabs: once a chat's session has agents, its own tab (`main`, as
+//! other harnesses name the agent the user talks to) and one per agent sit
+//! right-aligned on the composer's top row, and the agent a tab picks shows
+//! in the transcript's place.
 
 use ratatui::{
     Frame,
@@ -22,16 +23,14 @@ use super::shimmer::{WaveColors, wave_spans};
 /// Most columns an agent's title takes on its tab.
 const TAB_TITLE_WIDTH: usize = 16;
 
-/// How far the chosen tab's background leans from the composer toward the
-/// accent, as a chosen suggestion's does. WHY so little: the client rules
-/// ask for a soft tint, never a solid accent fill.
-const CHOSEN_TINT_PERCENT: u32 = 15;
+/// The chat's own tab.
+const MAIN_TAB: &str = "main";
 
 /// What the agent view says under a tool call that waits for a decision:
 /// the chat's keys do not answer it, the graph's pane does.
 const APPROVAL_HINT: &str = "  Approve or deny it in the graph (Ctrl+G)";
 
-/// One tab: the chat's own (`node` is `None`), or an agent's.
+/// One tab: the chat's own, `main` (`node` is `None`), or an agent's.
 struct Tab<'a> {
     node: Option<&'a GraphNode>,
     title: String,
@@ -104,7 +103,7 @@ fn agent_tab(node: &GraphNode) -> Tab<'_> {
     }
 }
 
-fn chat_tab(chat: &ChatModel) -> Tab<'static> {
+fn main_tab(chat: &ChatModel) -> Tab<'static> {
     let state = if chat.pending_confirmation.is_some() {
         TabState::NeedsYou
     } else if chat.agent_busy {
@@ -114,7 +113,7 @@ fn chat_tab(chat: &ChatModel) -> Tab<'static> {
     };
     Tab {
         node: None,
-        title: "Chat".to_string(),
+        title: MAIN_TAB.to_string(),
         state,
     }
 }
@@ -130,7 +129,7 @@ pub(super) fn viewed_agent<'a>(
 }
 
 /// The tabs that fit in `width` columns, as indexes in display order, and
-/// how many were left out. The chat's tab and the shown agent's come first,
+/// how many were left out. `main` and the shown agent's tab come first,
 /// then agents at work or waiting for a human, then finished ones, newest
 /// first within each.
 fn fit(tabs: &[Tab<'_>], viewed: Option<&str>, width: usize) -> (Vec<usize>, usize) {
@@ -172,36 +171,16 @@ fn more_label(hidden: usize) -> String {
     format!(" +{hidden} ")
 }
 
-/// The composer's background, which the tabs sit on.
-fn panel_bg() -> Color {
-    theme().user_bg
-}
-
-fn chosen_bg() -> Color {
-    match (panel_bg(), theme().accent) {
-        (panel @ Color::Rgb(..), accent @ Color::Rgb(..)) => {
-            mix_colors(panel, accent, CHOSEN_TINT_PERCENT)
-        }
-        // WHY: a palette theme cannot mix; its selection colour is the
-        // softest fill it has.
-        _ => theme().selected,
-    }
-}
-
-/// A tab's spans: its title (shimmering while it works) and its mark.
-fn tab_spans(tab: &Tab<'_>, chosen: bool, hovered: bool, phase: f64) -> Vec<Span<'static>> {
-    let bg = if chosen {
-        chosen_bg()
-    } else if hovered {
-        hover_bg(panel_bg())
+/// A tab's spans: its title and its mark, with no background of their own:
+/// the tabs read as text on the composer. While it works its title runs the
+/// thinking shimmer over the accent; the tab shown is underlined.
+fn tab_spans(tab: &Tab<'_>, chosen: bool, phase: f64) -> Vec<Span<'static>> {
+    let title = if chosen {
+        Style::default().add_modifier(Modifier::UNDERLINED)
     } else {
-        panel_bg()
+        Style::default()
     };
-    let mut base = Style::default().bg(bg);
-    if chosen {
-        base = base.add_modifier(Modifier::BOLD);
-    }
-    let mut spans = vec![Span::styled(" ", base)];
+    let mut spans = vec![Span::raw(" ")];
     if tab.state == TabState::Working {
         // WHY per tab: each working tab runs its own sweep, so every one of
         // them shows that it works, however many tabs sit between them.
@@ -211,25 +190,24 @@ fn tab_spans(tab: &Tab<'_>, chosen: bool, hovered: bool, phase: f64) -> Vec<Span
             phase,
             (0, run_len),
             WaveColors {
-                dim: theme().muted_light,
-                bright: theme().accent,
+                dim: theme().accent,
+                bright: theme().text,
             },
-            base,
+            title,
         ));
     } else {
         let fg = match tab.state {
             TabState::NeedsYou => theme().warn,
-            _ if chosen => theme().accent,
-            _ if tab.node.is_none() => theme().text,
+            _ if chosen => theme().text,
             _ => theme().muted_light,
         };
-        spans.push(Span::styled(tab.title.clone(), base.fg(fg)));
+        spans.push(Span::styled(tab.title.clone(), title.fg(fg)));
     }
     if let Some((mark, color)) = tab.state.mark() {
-        spans.push(Span::styled(" ", base));
-        spans.push(Span::styled(mark, base.fg(color)));
+        spans.push(Span::raw(" "));
+        spans.push(Span::styled(mark, Style::default().fg(color)));
     }
-    spans.push(Span::styled(" ", base));
+    spans.push(Span::raw(" "));
     spans
 }
 
@@ -257,7 +235,7 @@ pub(super) fn render_agent_tabs(
     let width = right.saturating_sub(left) as usize;
 
     let viewed = viewed_agent(chat, agents).map(|node| node.id.as_str());
-    let mut tabs = vec![chat_tab(chat)];
+    let mut tabs = vec![main_tab(chat)];
     tabs.extend(agents.iter().map(|node| agent_tab(node)));
     let (shown, hidden) = fit(&tabs, viewed, width);
     if shown.is_empty() {
@@ -272,7 +250,7 @@ pub(super) fn render_agent_tabs(
     if let Some(label) = more {
         let line = Line::from(Span::styled(
             label.clone(),
-            Style::default().fg(theme().muted).bg(panel_bg()),
+            Style::default().fg(theme().muted),
         ));
         f.buffer_mut()
             .set_line(x, row, &line, label.chars().count() as u16);
@@ -284,9 +262,12 @@ pub(super) fn render_agent_tabs(
         let tab_width = tab.width() as u16;
         let area = Rect::new(x, row, tab_width, 1);
         let chosen = tab.agent_id() == viewed;
-        let hovered = hovered_at.is_some_and(|position: Position| area.contains(position));
-        let line = Line::from(tab_spans(tab, chosen, hovered, phase));
+        let line = Line::from(tab_spans(tab, chosen, phase));
         f.buffer_mut().set_line(x, row, &line, tab_width);
+        // A hovered tab brightens its text, as a tool call's fold row does.
+        if hovered_at.is_some_and(|position: Position| area.contains(position)) {
+            super::transcript::brighten_text(f.buffer_mut(), x, row, tab_width);
+        }
         pane_render.agent_tabs.push(AgentTabHitArea {
             agent: tab.agent_id().map(str::to_string),
             area,

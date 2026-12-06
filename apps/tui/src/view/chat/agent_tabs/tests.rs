@@ -128,6 +128,14 @@ fn colors(buffer: &Buffer, area: Rect) -> Vec<Color> {
         .collect()
 }
 
+/// Whether the title of the tab at `area` (after its leading space) is
+/// underlined.
+fn underlined(buffer: &Buffer, area: Rect) -> bool {
+    buffer[(area.x + 1, area.y)]
+        .modifier
+        .contains(Modifier::UNDERLINED)
+}
+
 #[test]
 fn tabs_sit_right_aligned_on_the_composers_top_row() {
     for (width, height) in [(80, 24), (140, 40)] {
@@ -148,7 +156,7 @@ fn tabs_sit_right_aligned_on_the_composers_top_row() {
         let y = tabs[0].area.y;
         let text = row(&buffer, y);
         assert!(
-            text.ends_with(" Chat  fix the parser  add tests ✓  "),
+            text.ends_with(" main  fix the parser  add tests ✓  "),
             "{width}x{height}: {text:?}"
         );
         assert_eq!(tabs[2].area.right(), width - 1, "one column of margin");
@@ -177,37 +185,87 @@ fn a_chat_whose_session_has_no_agents_draws_no_tabs() {
 }
 
 #[test]
-fn a_working_agents_tab_shimmers_and_a_finished_ones_does_not() {
+fn a_working_agents_tab_runs_the_thinking_shimmer_over_the_accent() {
     let mut fixture = Fixture::new();
     // At phase 0 the band sits off the title's left end; at half a sweep
     // it lights the title's middle.
     let before = fixture.draw(80, 24, 0.0);
     let after = fixture.draw(80, 24, std::f64::consts::PI);
     let working = fixture.tab(Some(fixture.working));
-    let finished = fixture.tab(Some(fixture.finished));
+    let title = Rect::new(working.x + 1, working.y, "fix the parser".len() as u16, 1);
 
-    assert_ne!(colors(&before, working), colors(&after, working));
-    let lit = colors(&after, working);
-    assert!(lit.contains(&theme().accent), "{lit:?}");
+    assert!(
+        colors(&before, title)
+            .iter()
+            .all(|&color| color == theme().accent),
+        "the accent where the band is not: {:?}",
+        colors(&before, title)
+    );
+    let lit = colors(&after, title);
+    assert_eq!(lit[7], theme().text, "white at the band's centre: {lit:?}");
+    assert_eq!(lit[0], theme().accent, "{lit:?}");
+
+    let finished = fixture.tab(Some(fixture.finished));
     assert_eq!(colors(&before, finished), colors(&after, finished));
     assert!(!colors(&after, finished).contains(&theme().accent));
 }
 
 #[test]
-fn the_chats_own_tab_shimmers_while_its_turn_runs() {
+fn the_main_tab_shimmers_while_its_turn_runs() {
     let mut fixture = Fixture::new();
     let idle = (
         fixture.draw(80, 24, 0.0),
         fixture.draw(80, 24, std::f64::consts::PI),
     );
-    let chat_tab = fixture.tab(None);
-    assert_eq!(colors(&idle.0, chat_tab), colors(&idle.1, chat_tab));
+    let main = fixture.tab(None);
+    assert_eq!(colors(&idle.0, main), colors(&idle.1, main));
 
     fixture.chat.agent_busy = true;
     let before = fixture.draw(80, 24, 0.0);
     let after = fixture.draw(80, 24, std::f64::consts::PI);
-    let chat_tab = fixture.tab(None);
-    assert_ne!(colors(&before, chat_tab), colors(&after, chat_tab));
+    let main = fixture.tab(None);
+    assert_ne!(colors(&before, main), colors(&after, main));
+    assert_eq!(before[(main.x + 1, main.y)].fg, theme().accent);
+}
+
+#[test]
+fn tabs_have_no_background_of_their_own() {
+    let mut fixture = Fixture::new();
+    fixture.chat.view_agent(Some(&fixture.finished.to_string()));
+    fixture.draw(80, 24, 0.0);
+    let finished = fixture.tab(Some(fixture.finished));
+    fixture.render.hovered_position = Some(Position::new(finished.x + 1, finished.y));
+    let buffer = fixture.draw(80, 24, std::f64::consts::PI);
+
+    for hit in &fixture.render.agent_tabs {
+        for x in hit.area.x..hit.area.right() {
+            assert_eq!(
+                buffer[(x, hit.area.y)].bg,
+                theme().user_bg,
+                "the composer's colour at ({x}, {}) of {:?}",
+                hit.area.y,
+                hit.agent
+            );
+        }
+    }
+}
+
+#[test]
+fn a_hovered_tab_brightens_its_text() {
+    let mut fixture = Fixture::new();
+    let rest = fixture.draw(80, 24, 0.0);
+    let finished = fixture.tab(Some(fixture.finished));
+    let main = fixture.tab(None);
+    assert_eq!(rest[(finished.x + 1, finished.y)].fg, theme().muted_light);
+
+    fixture.render.hovered_position = Some(Position::new(finished.x + 2, finished.y));
+    let hovered = fixture.draw(80, 24, 0.0);
+    assert_eq!(
+        hovered[(finished.x + 1, finished.y)].fg,
+        mix_colors(theme().muted_light, theme().text, 50),
+        "halfway to the text colour, as a hovered fold row"
+    );
+    assert_eq!(colors(&rest, main), colors(&hovered, main), "others stay");
 }
 
 #[test]
@@ -223,10 +281,9 @@ fn a_chosen_agent_takes_the_transcripts_place() {
     assert!(fixture.render.agent_view_area.is_some());
     // The transcript's clicks stop where the agent covers it.
     assert_eq!(fixture.render.transcript.area, Rect::default());
-    let tab = fixture.tab(Some(fixture.working));
-    assert_eq!(buffer[(tab.x, tab.y)].bg, chosen_bg());
-    let chat_tab = fixture.tab(None);
-    assert_ne!(buffer[(chat_tab.x, chat_tab.y)].bg, chosen_bg());
+    assert!(underlined(&buffer, fixture.tab(Some(fixture.working))));
+    assert!(!underlined(&buffer, fixture.tab(None)));
+    assert!(!underlined(&buffer, fixture.tab(Some(fixture.finished))));
 
     fixture.chat.view_agent(None);
     let buffer = fixture.draw(80, 24, 0.0);
@@ -234,8 +291,8 @@ fn a_chosen_agent_takes_the_transcripts_place() {
     assert!(text.contains("the chat's own reply"), "{text}");
     assert!(!text.contains("reading the parser"), "{text}");
     assert_eq!(fixture.render.agent_view_area, None);
-    let chat_tab = fixture.tab(None);
-    assert_eq!(buffer[(chat_tab.x, chat_tab.y)].bg, chosen_bg());
+    assert!(underlined(&buffer, fixture.tab(None)), "`main` is shown");
+    assert!(!underlined(&buffer, fixture.tab(Some(fixture.working))));
 }
 
 #[test]
@@ -246,8 +303,7 @@ fn an_agent_no_longer_in_the_session_shows_the_chat() {
 
     assert!(screen(&buffer).contains("the chat's own reply"));
     assert_eq!(fixture.render.agent_view_area, None);
-    let chat_tab = fixture.tab(None);
-    assert_eq!(buffer[(chat_tab.x, chat_tab.y)].bg, chosen_bg());
+    assert!(underlined(&buffer, fixture.tab(None)));
 }
 
 #[test]
@@ -286,10 +342,10 @@ fn tabs_that_do_not_fit_are_counted_and_the_chosen_one_stays() {
     let buffer = fixture.draw(80, 24, 0.0);
     let text = row(&buffer, fixture.tab(None).y);
 
-    // 77 columns: `Chat`, the chosen worker, and the two newest fit.
+    // 77 columns: `main`, the chosen worker, and the two newest fit.
     assert!(text.contains(" +5 "), "{text:?}");
     for shown in [
-        "Chat",
+        "main",
         "worker number 0",
         "worker number 6",
         "worker number 7",

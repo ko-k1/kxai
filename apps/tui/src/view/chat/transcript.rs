@@ -281,7 +281,7 @@ pub(super) fn render_transcript(
 /// character moves halfway toward the theme's text color, so dim parts (a
 /// duration, a status) brighten most and every color keeps its hue. A named
 /// terminal color has no channels to mix, so it turns bold instead.
-fn brighten_text(buffer: &mut ratatui::buffer::Buffer, x: u16, y: u16, width: u16) {
+pub(super) fn brighten_text(buffer: &mut ratatui::buffer::Buffer, x: u16, y: u16, width: u16) {
     let text = theme().text;
     let area = Rect::new(x, y, width, 1).intersection(buffer.area);
     for column in area.left()..area.right() {
