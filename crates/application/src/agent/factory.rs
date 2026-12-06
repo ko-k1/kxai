@@ -187,6 +187,26 @@ const CHAT_CONTEXT_BYTES: usize = koteli_core::context::MIN_BUDGET_BYTES;
 /// The most files the non-Rust dependents scan reads (I-053 S5).
 const NON_RUST_SCAN_MAX_FILES: usize = 2_000;
 
+/// How a task's targets depend on one another, as its execution plan reads
+/// them.
+///
+/// WHY a trait: the delegation guard (I-087 S3) reads the plan's coupling
+/// before any task exists, and a test of the guard scripts it.
+#[async_trait]
+pub(crate) trait TargetCoupling: Send + Sync {
+    /// The coupling of `targets`: distinct, `/`-separated, and relative to
+    /// the task repository root. Never fails: what cannot be analyzed is
+    /// left out, and the coupling is then not complete.
+    async fn coupling(&self, targets: &[String]) -> Coupling;
+}
+
+#[async_trait]
+impl TargetCoupling for ApplicationBehaviorFactory {
+    async fn coupling(&self, targets: &[String]) -> Coupling {
+        self.coupling_and_references(targets).await.0
+    }
+}
+
 /// Application-owned composition of profiles, providers, repositories, and
 /// agent-owned behavior factories.
 pub struct ApplicationBehaviorFactory {
@@ -1425,19 +1445,7 @@ impl ApplicationBehaviorFactory {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        // WHY only for several targets: one target runs on one worker
-        // whatever its structure, so the graph is not consulted for it.
-        let mut coupling = match &self.code_graph {
-            Some(graph) if targets.len() > 1 => graph.target_coupling(&targets).await,
-            _ => Coupling::unknown(),
-        };
-        // WHY added, never completing: a reference proves two targets change
-        // together, but finding none proves nothing (ADR-0013, AO2d).
-        let references = match targets.len() > 1 {
-            true => self.references(&targets).await,
-            false => Vec::new(),
-        };
-        coupling.edges.extend(references.iter().cloned());
+        let (coupling, references) = self.coupling_and_references(&targets).await;
         let pairs = coupled_pairs(&coupling.edges);
         // WHY never the gateway: a Domain Lead plans its area from the
         // analysis alone, so it cannot split what its parent kept together
@@ -1481,6 +1489,30 @@ impl ApplicationBehaviorFactory {
             references,
             pairs,
         )
+    }
+
+    /// How `targets` (distinct, `/`-separated, repository-relative) depend
+    /// on one another: the code graph's calls between them when one is
+    /// configured, with their references added; also those references alone.
+    ///
+    /// WHY one function: the execution plan and the delegation guard
+    /// (I-087 S3) read the same coupling, so a delegation the guard accepts
+    /// as separate groups is the one the plan splits.
+    async fn coupling_and_references(&self, targets: &[String]) -> (Coupling, Vec<CallEdge>) {
+        // WHY only for several targets: one target runs on one worker
+        // whatever its structure, so the graph is not consulted for it.
+        let mut coupling = match &self.code_graph {
+            Some(graph) if targets.len() > 1 => graph.target_coupling(targets).await,
+            _ => Coupling::unknown(),
+        };
+        // WHY added, never completing: a reference proves two targets change
+        // together, but finding none proves nothing (ADR-0013, AO2d).
+        let references = match targets.len() > 1 {
+            true => self.references(targets).await,
+            false => Vec::new(),
+        };
+        coupling.edges.extend(references.iter().cloned());
+        (coupling, references)
     }
 
     /// The links and path mentions between `targets` in their own text.

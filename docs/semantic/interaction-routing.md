@@ -9,7 +9,7 @@ reading_order: 8
 
 # Interaction Routing
 
-Status: **Partial — design, proposed; a deterministic router that classes each chat turn and advises its model is built ([what exists today](#what-exists-today), I-056 S5), and every message reaches the model (I-087 S2; from I-066 `decide` delegated a new task without one); [task injection](#task-injection-design-i-063) built (I-063 S2), interruption from chat (I-074 S2), scopes that keep ephemeral turns out of later context (I-074 S3), and auto mode, the default when no agent is named, and its project checks (`run_checks`, I-085 S3) are built; a change naming nothing is a new task over the whole project in an empty one (I-086 S1) and one with no targets elsewhere (I-086 S2), which the turn's model makes itself or delegates (I-087 S1); an auto turn edits and runs commands itself (I-087 S1)** as of 2026-12-06.
+Status: **Partial — design, proposed; a deterministic router that classes each chat turn and advises its model is built ([what exists today](#what-exists-today), I-056 S5), and every message reaches the model (I-087 S2; from I-066 `decide` delegated a new task without one); [task injection](#task-injection-design-i-063) built (I-063 S2), interruption from chat (I-074 S2), scopes that keep ephemeral turns out of later context (I-074 S3), and auto mode, the default when no agent is named, and its project checks (`run_checks`, I-085 S3) are built; a change naming nothing is a new task over the whole project in an empty one (I-086 S1) and one with no targets elsewhere (I-086 S2), which the turn's model makes itself or delegates (I-087 S1); an auto turn edits and runs commands itself (I-087 S1), and its delegation of one file or one coupled group is refused (I-087 S3)** as of 2026-12-06.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -362,7 +362,11 @@ confirmed unless the session allowed them: unlike a `build` turn's, even a
 command the shell's risk check runs unasked (`ls`, `git status`,
 `cargo test`) asks (I-087 D1). Before, it could only read and delegate. On a
 daemon whose `[agent_shell].mode` is `"disabled"` it has no shell. It may delegate with `run_coding_task` (its worker, checks,
-review, and the user's approval of the delegation govern the task), and
+review, and the user's approval of the delegation govern the task), but
+a delegation whose targets are one file, or files that use each other, is
+refused before any task starts, naming the files and what joins them, so
+the turn makes that change itself (I-087 S3,
+[the guard](../agents/conversational-agent.md#delegating-coding-tasks)), and
 check the project with `run_checks`, which runs validation's build, lint,
 and test checks on the files as they are, with no task, confirmed like a
 delegation (I-085 S3). It runs on the daemon's model with a short prompt of

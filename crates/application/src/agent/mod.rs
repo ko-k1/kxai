@@ -20,7 +20,7 @@ pub use factory::{
     ApplicationBehaviorCreationError, ApplicationBehaviorFactory, ChatBackendResolutionError,
     ResolvedChatBackend, RuntimeInstallError,
 };
-pub(crate) use factory::{lib_name, package_name, renamed_dependencies};
+pub(crate) use factory::{TargetCoupling, lib_name, package_name, renamed_dependencies};
 pub use plan_log::{PLAN_LOG_CAPACITY, PlanKeepingStore, PlanLog, PlanRecord};
 pub use profile_resolver::ProfileResolutionError;
 pub use public_items::RustPublicItems;

@@ -15,7 +15,7 @@ rule-based risk), AO2's rule-based policy and its LLM gateway, AO3's
 execution plans on today's worker and coordinator, AO4's typed grants
 for files, tools, and spawning and its `approve:unverified-merge` grant,
 AO5's first state deltas to a delegating chat and check evidence, and AO6's
-verification states, completion gate, plan re-evaluation, re-assessment of risk from changed files, and a worker asking its delegating human mid-task, AO7's independent review of high-risk changes and the implementer's disputes of its findings, a claim per acceptance criterion and a falsifier of what only a model found met (I-070), and ordered plan steps are built** as of 2026-11-28. [What exists today](#what-exists-today)
+verification states, completion gate, plan re-evaluation, re-assessment of risk from changed files, and a worker asking its delegating human mid-task, AO7's independent review of high-risk changes and the implementer's disputes of its findings, a claim per acceptance criterion and a falsifier of what only a model found met (I-070), and ordered plan steps are built** as of 2026-11-28; since 2026-12-06 a chat turn's delegation of one file or one coupled group is refused, as Single mode is the root (I-087 S3). [What exists today](#what-exists-today)
 lists the substrate it builds on, and [`dev/gaps.md`](../../dev/gaps.md#adaptive-orchestration)
 tracks each slice.
 
@@ -774,6 +774,17 @@ What a run works on:
   detected rather than guessed. Workers see the criteria, and the policy
   reads the risk. Not covered: reversibility and external effects, and
   ambiguity in a description.
+- **Delegation guard (I-087 S3)** — before a chat turn's delegation becomes
+  a task, `koteli_core::task_policy::delegation_refusal` refuses targets
+  that are one file, or that the joins below (the factory's coupling,
+  computed once for the guard and the plan, and the build structure) make
+  one group, naming the files and the joins that connect them. Single mode
+  is the root itself, so such a change stays with the turn
+  ([delegating](../agents/conversational-agent.md#delegating-coding-tasks)).
+  Refusing needs evidence: targets the analysis did not join are separate
+  groups, and the plan may still join them through the gateway. A lone
+  directory target and a paired peer's delegation are not refused; a
+  task's own steps, retries, and the rules below are unchanged.
 - **Policy (AO2)** — `koteli_core::task_policy::decide` picks the mode from
   the task's distinct writable targets, how they are coupled, and its risk.
   Targets joined by a chain of call edges form a **group**. The first

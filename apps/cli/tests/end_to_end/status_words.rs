@@ -5,19 +5,19 @@
 //!
 //! [testing strategy]: ../../../../docs/quality/testing-strategy.md#linked-tests
 
-use super::{READ_DEADLINE, append_marker, ask, only_task};
+use super::{READ_DEADLINE, TWO_GROUPS, append_marker, ask, root_task};
 use crate::harness::Scenario;
 
 /// A merged task's id, after a delegation the fixture model merges.
 fn merged_task(scenario: &Scenario) -> String {
-    let run = ask(scenario, "TARGETS: src/util.rs");
+    let run = ask(scenario, TWO_GROUPS);
     assert_eq!(
         run.code,
         Some(0),
         "{run}\ndaemon log:\n{}",
         scenario.daemon_log()
     );
-    let task = only_task(scenario);
+    let task = root_task(scenario);
     task["id"].as_str().expect("task id").to_owned()
 }
 
@@ -59,7 +59,7 @@ fn a_merged_task_says_applied_to_the_working_tree_and_its_claims_recorded() {
 fn a_delegations_ask_stream_shows_each_step_not_only_the_first() {
     let scenario = Scenario::start(append_marker);
 
-    let run = ask(&scenario, "TARGETS: src/util.rs");
+    let run = ask(&scenario, TWO_GROUPS);
 
     assert_eq!(run.code, Some(0), "{run}");
     let steps: Vec<&str> = run

@@ -338,7 +338,7 @@ The shell itself follows the daemon's configured `[agent_shell].mode`.
 | `create_image` | `{ prompt, path, size? }` | Daemon turns with an `[image]` endpoint only; destructive, so each call is confirmed (each costs money); prompt at most 4,000 characters; `path` must end in `.png` and lies under the turn root; `size` is `WIDTHxHEIGHT` or `auto`; written through the turn's overlay, so `/undo` takes it back; overwrites |
 | `[[command_tool]]` entries | the declared parameters, all strings | Daemon turns with `bash` only; run like `bash` (on the host or in the OCI sandbox, in the turn's materialized workspace, changes staged into the overlay) but as the declared program with argv, never a shell; a value starting with `-` or `@`, naming an absolute or parent path, holding NUL, or over 4,096 characters is refused; confirmed unless the entry sets `destructive = false`; output like `bash` |
 | `run_checks` | `{ directory? }` | Destructive, offered wherever `run_coding_task` is; runs validation's enabled Cargo checks (`TypeCheck`, `Lint`, `Tests`, the [current checks](../core/workflow.md#current-checks)' command lines) on the project's files with the turn's uncommitted ones, in validation's warm slot or sandbox, with no task, no worker, and no commit; `directory`, inside the turn root, names the crate to build when the project root has no `Cargo.toml` (a turn rooted below the repository defaults to its own root), and with none found the crates below the root are named; returns each check's outcome, time, command, and up to 40 lines of its output; a failed check is the result, not an error (I-085 S3) |
-| `run_coding_task` | `{ description, targets, kind?, acceptance_criteria?, constraints? }` | Destructive; 1–8 targets relative to the turn root, never a path the turn already changed; up to 8 criteria and 8 constraints of at most 512 bytes each, listed in the worker's instruction; a high-risk task ([risk](../core/task-system.md#task-contract)) without acceptance criteria is refused before it starts; submits one task and waits for its outcome, which names an elevated or high risk and its factors |
+| `run_coding_task` | `{ description, targets, kind?, acceptance_criteria?, constraints? }` | Destructive; 1–8 targets relative to the turn root, never a path the turn already changed, and from a chat turn never one file or one coupled group ([delegating](#delegating-coding-tasks), I-087 S3); up to 8 criteria and 8 constraints of at most 512 bytes each, listed in the worker's instruction; a high-risk task ([risk](../core/task-system.md#task-contract)) without acceptance criteria is refused before it starts; submits one task and waits for its outcome, which names an elevated or high risk and its factors |
 
 `describe_image` never puts the image in the conversation: history, the
 wire, and stored sessions stay text, so a long chat does not resend it.
@@ -406,7 +406,27 @@ targets ([execution plans](../core/adaptive-orchestration.md#what-exists-today))
 when the turn already changed that path or anything under it. A `Cargo.toml`
 target whose crate has no `src/main.rs` or `src/lib.rs`, on disk or among the
 targets, brings `src/main.rs` (`src/lib.rs` when the description names it) as
-a target too, so the crate can build (I-083 F34, the user's choice). The call waits —
+a target too, so the crate can build (I-083 F34, the user's choice).
+
+A chat turn's delegation whose targets, so resolved, are one file, or files
+the plan would keep in one group, is refused before any task starts
+(I-087 S3, D3 of the [agentic core reset](../../.agents/plans/2026-12-06-agentic-core-reset.md)):
+one worker would make the whole change from the description alone, while
+the turn, which may write, can make it with the conversation in hand. The
+guard reads the coupling the behavior factory plans from (calls between the
+targets in the code graph, and the paths their text names) with the build
+structure (a manifest builds the files under it; a file may declare a new
+Rust module), so what it accepts as separate groups is what the plan
+splits. The refusal is the tool's error, naming the files as the turn names
+them and the joins that tie them (``its targets `src/lib.rs`, `src/util.rs`
+must change together (`src/lib.rs` uses `src/util.rs`)``), then to make the
+change in the turn and delegate only files that form two or more groups;
+the turn goes on, so `ask` still exits 0. Targets the analysis did not join
+(non-Rust, new, or unindexed files) are separate groups, so refusing needs
+evidence; a lone directory target (`src/`, `.`) is accepted, as is a
+paired peer's delegation, whose agent cannot edit this daemon's files.
+
+The call waits —
 streaming the task's thinking steps, tool calls, and outputs into the
 conversation as display-only progress lines (check results come with the
 outcome: no build or test event is published yet; sampled at 1 Hz

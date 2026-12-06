@@ -8,6 +8,7 @@
 //!
 //! [testing strategy]: ../../../../docs/quality/testing-strategy.md#linked-tests
 
+mod delegation_guard;
 mod fixture_model;
 mod harness;
 mod live_model;
@@ -30,6 +31,11 @@ const ASK_DEADLINE: Duration = Duration::from_secs(180);
 const READ_DEADLINE: Duration = Duration::from_secs(30);
 
 const MARKER: &str = "// edited by the fixture worker\n";
+
+/// A delegation the guard accepts (I-087 S3): `src/util.rs` and a new
+/// note, two groups that use nothing of each other, so the plan splits
+/// them into one step each. One file alone is the turn's own change.
+const TWO_GROUPS: &str = "TARGETS: src/util.rs notes/a.md";
 
 fn append_marker(_path: &str, content: &str) -> String {
     format!("{content}{MARKER}")
@@ -69,6 +75,22 @@ fn root_task(scenario: &Scenario) -> serde_json::Value {
     list.as_array()
         .and_then(|tasks| tasks.iter().find(|task| task["parent_id"].is_null()))
         .unwrap_or_else(|| panic!("no delegated task: {list:#}"))
+        .clone()
+}
+
+/// The step of the split task `root` that changes `target`, named so in its
+/// description (`… — <target>`).
+fn step_changing(scenario: &Scenario, root: &serde_json::Value, target: &str) -> serde_json::Value {
+    let tasks = all_tasks(scenario);
+    tasks
+        .iter()
+        .find(|task| {
+            task["parent_id"] == root["id"]
+                && task["description"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(&format!("— {target}\n")))
+        })
+        .unwrap_or_else(|| panic!("no step of {} changes {target}: {tasks:#?}", root["id"]))
         .clone()
 }
 
@@ -375,7 +397,7 @@ fn a_delegated_change_runs_on_the_model_its_turn_chose() {
             ASK_TIMEOUT_SECS,
             "--model",
             "stub/stub-large",
-            "TARGETS: src/util.rs",
+            TWO_GROUPS,
         ],
         ASK_DEADLINE,
     );
@@ -390,7 +412,7 @@ fn a_delegated_change_runs_on_the_model_its_turn_chose() {
         !run.stdout.contains("[mock response to:"),
         "the daemon's own model made the change\n{run}"
     );
-    assert_eq!(only_task(&scenario)["state"], "Merged", "{run}");
+    assert_eq!(root_task(&scenario)["state"], "Merged", "{run}");
     assert!(
         scenario
             .model
@@ -461,7 +483,7 @@ fn a_delegated_change_runs_on_the_profile_its_turn_answered_on() {
         conversation_id: "01a23100-0000-7000-8000-000000000083".into(),
         root: String::new(),
         history: Vec::new(),
-        messages: vec![koteli_protocol::ChatMessage::user("TARGETS: src/util.rs")],
+        messages: vec![koteli_protocol::ChatMessage::user(TWO_GROUPS)],
         retry: None,
         previous_manifest: None,
         profile: None,
@@ -475,71 +497,32 @@ fn a_delegated_change_runs_on_the_profile_its_turn_answered_on() {
     });
     let task = settled_task(&scenario);
 
-    let id = task["id"].as_str().expect("task id");
-    let status = task_status(&scenario, id);
     assert_eq!(
         task["state"],
         "Merged",
-        "{status:#}\ndaemon log:\n{}",
+        "{task:#}\ndaemon log:\n{}",
         scenario.daemon_log()
     );
-    for attempt in status["timing"]["attempts"].as_array().expect("attempts") {
-        assert_eq!(
-            attempt["usage"]["model"], "stub-large",
-            "an attempt ran off the picked profile: {attempt:#}"
-        );
+    // WHY the steps: the coordinator plans and calls no model; each step's
+    // worker does.
+    let steps: Vec<serde_json::Value> = all_tasks(&scenario)
+        .into_iter()
+        .filter(|task| !task["parent_id"].is_null())
+        .collect();
+    assert_eq!(steps.len(), 2, "two groups, two steps: {steps:#?}");
+    for step in steps {
+        let status = task_status(&scenario, step["id"].as_str().expect("task id"));
+        for attempt in status["timing"]["attempts"].as_array().expect("attempts") {
+            assert_eq!(
+                attempt["usage"]["model"], "stub-large",
+                "an attempt ran off the picked profile: {attempt:#}"
+            );
+        }
     }
     assert_eq!(
         std::fs::read_to_string(scenario.project().join("src/util.rs")).unwrap(),
         format!("{UTIL_RS}{MARKER}"),
         "the picked profile's edit is not on disk"
-    );
-}
-
-/// The fixture worker's edit for a new binary: a `[[bin]]` in the manifest
-/// and the file it names, each useless without the other.
-fn add_binary(path: &str, content: &str) -> String {
-    match path {
-        "Cargo.toml" => format!("{content}\n[[bin]]\nname = \"qol\"\npath = \"src/bin/qol.rs\"\n"),
-        "src/bin/qol.rs" => "fn main() {\n    println!(\"qol\");\n}\n".into(),
-        _ => content.to_owned(),
-    }
-}
-
-/// A manifest and the new source it builds are delegated together and run
-/// on one worker, so the change builds and merges; split per file, the
-/// manifest's step alone failed "can't find bin" in every live run (I-083
-/// R2).
-#[test]
-fn a_new_binary_and_its_manifest_change_merge_together() {
-    let scenario = Scenario::start(add_binary);
-
-    let run = ask(&scenario, "TARGETS: Cargo.toml src/bin/qol.rs");
-
-    let task = root_task(&scenario);
-    assert_eq!(
-        task["state"],
-        "Merged",
-        "{run}\ndaemon log:\n{}",
-        scenario.daemon_log()
-    );
-    assert_eq!(
-        task["plan"]["steps"][0],
-        serde_json::json!(["Cargo.toml", "src/bin/qol.rs"]),
-        "the manifest and its source are not one step: {:#}",
-        task["plan"]
-    );
-    assert_eq!(run.code, Some(0), "{run}");
-    let built = std::process::Command::new("cargo")
-        .args(["run", "-q", "--bin", "qol"])
-        .current_dir(scenario.project())
-        .output()
-        .expect("cargo run");
-    assert_eq!(
-        String::from_utf8_lossy(&built.stdout),
-        "qol\n",
-        "the merged binary does not run: {}",
-        String::from_utf8_lossy(&built.stderr)
     );
 }
 
@@ -559,12 +542,13 @@ fn add_tested_module(path: &str, content: &str) -> String {
 /// A new module and the crate root that declares it run on one worker, so
 /// the module is compiled and its test runs; split, the root's step failed
 /// `E0583` and the module's step passed without being compiled (I-084 R2,
-/// seen live).
+/// seen live). The note beside them is a group of its own: the two alone
+/// are one group, which the guard leaves to the turn (I-087 S3).
 #[test]
 fn a_new_module_and_its_declaration_merge_together() {
     let scenario = Scenario::start(add_tested_module);
 
-    let run = ask(&scenario, "TARGETS: src/stats.rs src/lib.rs");
+    let run = ask(&scenario, "TARGETS: src/stats.rs src/lib.rs notes/a.md");
 
     let task = root_task(&scenario);
     assert_eq!(
@@ -573,9 +557,12 @@ fn a_new_module_and_its_declaration_merge_together() {
         "{run}\ndaemon log:\n{}",
         scenario.daemon_log()
     );
-    assert_eq!(
-        task["plan"]["steps"],
-        serde_json::json!([["src/lib.rs", "src/stats.rs"]]),
+    let steps = task["plan"]["steps"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        steps.contains(&serde_json::json!(["src/lib.rs", "src/stats.rs"])),
         "the module and its declaration are not one step: {:#}",
         task["plan"]
     );
@@ -593,13 +580,15 @@ fn a_new_module_and_its_declaration_merge_together() {
     );
 }
 
-/// The one task, once it has left the running states.
+/// The task the turn delegated, once it has left the running states.
 fn settled_task(scenario: &Scenario) -> serde_json::Value {
     let started = std::time::Instant::now();
     loop {
         let run = scenario.cli(&["--output", "json", "task", "list"], READ_DEADLINE);
         let list = run.json();
-        if let Some(task) = list.as_array().and_then(|tasks| tasks.first())
+        if let Some(task) = list
+            .as_array()
+            .and_then(|tasks| tasks.iter().find(|task| task["parent_id"].is_null()))
             && !matches!(
                 task["state"].as_str(),
                 Some("Pending" | "Queued" | "Ready" | "Running" | "Waiting" | "Retrying")
@@ -726,7 +715,7 @@ fn a_question_is_answered_by_the_configured_model() {
 fn a_delegated_change_merges_and_every_record_agrees() {
     let scenario = Scenario::start(append_marker);
 
-    let run = ask(&scenario, "TARGETS: src/util.rs");
+    let run = ask(&scenario, TWO_GROUPS);
 
     assert_eq!(
         run.code,
@@ -734,7 +723,7 @@ fn a_delegated_change_merges_and_every_record_agrees() {
         "{run}\ndaemon log:\n{}",
         scenario.daemon_log()
     );
-    let task = only_task(&scenario);
+    let task = root_task(&scenario);
     let id = task["id"].as_str().expect("task id").to_owned();
     // Progress and the task's outcome go to stderr; stdout keeps the answer.
     assert!(run.stderr.contains(&format!("task {id} Merged")), "{run}");
@@ -766,13 +755,21 @@ fn a_delegated_change_merges_and_every_record_agrees() {
 fn a_change_that_breaks_a_test_is_rejected_and_left_off_disk() {
     let scenario = Scenario::start(break_helper);
 
-    let run = ask(&scenario, "TARGETS: src/util.rs");
+    let run = ask(&scenario, TWO_GROUPS);
 
     // 5: the operation failed (the CLI exit contract).
     assert_eq!(run.code, Some(5), "{run}");
-    assert!(run.stderr.contains("Nothing was applied."), "{run}");
-    let task = only_task(&scenario);
-    let id = task["id"].as_str().expect("task id").to_owned();
+    assert!(
+        run.stderr
+            .contains("discarded with it, so nothing was applied."),
+        "{run}"
+    );
+    let task = root_task(&scenario);
+    assert_eq!(task["state"], "Failed", "{task:#}");
+    // WHY the step: it changed `src/util.rs` and ran the check that refused
+    // it; the split task failed with it.
+    let step = step_changing(&scenario, &task, "src/util.rs");
+    let id = step["id"].as_str().expect("task id").to_owned();
     let status = task_status(&scenario, &id);
     assert_eq!(status["verification"], "FAILED", "{status:#}");
     let attempts = status["timing"]["attempts"]

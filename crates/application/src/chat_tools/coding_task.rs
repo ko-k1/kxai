@@ -52,8 +52,9 @@ pub fn definition() -> ToolDef {
             independently of this turn. The call waits for the task to finish and returns its \
             outcome and the agent's report. Make a small change, or one whose files depend on \
             each other, yourself with the file tools: hand off only a change whose parts can be \
-            made independently of each other, and describe it completely. Do not target files \
-            you already changed in this turn. \
+            made independently of each other, and describe it completely. A call whose targets \
+            are one file, or files that use each other, is refused. Do not target files you \
+            already changed in this turn. \
             Several calls in one response run at the same time; tasks whose targets overlap \
             wait for each other. It is for changes: to only build, lint, or test the project, \
             call run_checks."
@@ -313,6 +314,11 @@ mod tests {
         );
         assert!(
             description.contains("hand off only a change whose parts can be made independently"),
+            "{description}"
+        );
+        // I-087 S3: the model hears of the guard before it is refused.
+        assert!(
+            description.contains("targets are one file, or files that use each other, is refused"),
             "{description}"
         );
     }

@@ -200,6 +200,9 @@ fn harness_with(
         // WHY none by default: a scripted failure must not wait out real
         // cooldowns; the resuming tests set their own.
         provider_cooldowns: Vec::new(),
+        // WHY off: this checks what runs once a delegation is accepted;
+        // the guard that refuses one (I-087 S3) has tests of its own.
+        guard: false,
         ..CodingTaskPipeline::with_runtime(runtime.clone(), events, repository.path().to_path_buf())
     };
     let (delegating, delegated) = turn(repository.path(), delegating_grant());
@@ -239,6 +242,9 @@ async fn harness_with_sink(
     let pipeline = CodingTaskPipeline {
         limits: fast(),
         provider_cooldowns: Vec::new(),
+        // WHY off: this checks what runs once a delegation is accepted;
+        // the guard that refuses one (I-087 S3) has tests of its own.
+        guard: false,
         ..CodingTaskPipeline::with_runtime(runtime.clone(), events, repository.path().to_path_buf())
     };
     let (delegating, delegated) = turn(repository.path(), delegating_grant());
@@ -639,6 +645,9 @@ fn resuming_harness(
     let pipeline = CodingTaskPipeline {
         limits: fast(),
         provider_cooldowns: vec![Duration::ZERO; cooldowns],
+        // WHY off: this checks what runs once a delegation is accepted;
+        // the guard that refuses one (I-087 S3) has tests of its own.
+        guard: false,
         ..CodingTaskPipeline::with_runtime(runtime.clone(), events, repository.path().to_path_buf())
     };
     let (delegating, delegated) = turn(repository.path(), delegating_grant());
@@ -1775,6 +1784,9 @@ async fn the_task_names_repository_targets_and_runs_the_turn_profile_on_its_budg
     let pipeline = CodingTaskPipeline {
         limits: fast(),
         provider_cooldowns: Vec::new(),
+        // WHY off: this checks what runs once a delegation is accepted;
+        // the guard that refuses one (I-087 S3) has tests of its own.
+        guard: false,
         ..CodingTaskPipeline::with_runtime(runtime.clone(), events, repository.path().to_path_buf())
     };
     let (delegating, _) = turn(&turn_root, delegating_grant());
@@ -1811,6 +1823,9 @@ async fn a_turn_on_a_local_provider_delegates_with_the_longer_budget() {
     let pipeline = CodingTaskPipeline {
         limits: fast(),
         provider_cooldowns: Vec::new(),
+        // WHY off: this checks what runs once a delegation is accepted;
+        // the guard that refuses one (I-087 S3) has tests of its own.
+        guard: false,
         ..CodingTaskPipeline::with_runtime(runtime.clone(), events, repository.path().to_path_buf())
     };
     let (mut delegating, _) = turn(repository.path(), delegating_grant());
@@ -1897,6 +1912,9 @@ async fn delegate_through_the_runtime(
             deadline: Duration::from_secs(30),
             poll: Duration::from_millis(5),
         },
+        // WHY off: this checks what runs once a delegation is accepted;
+        // the guard that refuses one (I-087 S3) has tests of its own.
+        guard: false,
         ..CodingTaskPipeline::new(
             handle.clone(),
             EventService::new(bus),
@@ -2054,6 +2072,9 @@ async fn delegate_staged_through_the_runtime(
             poll: Duration::from_millis(5),
         },
         provider_cooldowns: vec![Duration::ZERO],
+        // WHY off: this checks what runs once a delegation is accepted;
+        // the guard that refuses one (I-087 S3) has tests of its own.
+        guard: false,
         ..CodingTaskPipeline::new(
             handle.clone(),
             EventService::new(bus.clone()),
@@ -2266,6 +2287,9 @@ async fn delegate_high_risk_answering(allow: bool) -> (ToolResult, Vec<String>) 
             deadline: Duration::from_secs(30),
             poll: Duration::from_millis(5),
         },
+        // WHY off: this checks what runs once a delegation is accepted;
+        // the guard that refuses one (I-087 S3) has tests of its own.
+        guard: false,
         ..CodingTaskPipeline::new(
             handle.clone(),
             EventService::new(bus),
@@ -3107,6 +3131,9 @@ async fn delegate_asking(
             deadline: Duration::from_secs(30),
             poll: Duration::from_millis(5),
         },
+        // WHY off: this checks what runs once a delegation is accepted;
+        // the guard that refuses one (I-087 S3) has tests of its own.
+        guard: false,
         ..CodingTaskPipeline::new(
             handle.clone(),
             EventService::new(bus),
@@ -3267,6 +3294,9 @@ async fn delegate_traced(
             deadline: Duration::from_secs(30),
             poll: Duration::from_millis(5),
         },
+        // WHY off: this checks what runs once a delegation is accepted;
+        // the guard that refuses one (I-087 S3) has tests of its own.
+        guard: false,
         ..CodingTaskPipeline::new(
             handle.clone(),
             EventService::new(bus.clone()),
@@ -3611,6 +3641,9 @@ async fn a_delegation_to_a_spent_domain_is_refused_before_it_is_submitted() {
         let pipeline = CodingTaskPipeline {
             limits: fast(),
             provider_cooldowns: Vec::new(),
+            // WHY off: this checks what runs once a delegation is accepted;
+            // the guard that refuses one (I-087 S3) has tests of its own.
+            guard: false,
             ..CodingTaskPipeline::with_runtime(
                 runtime.clone(),
                 events,
@@ -3743,4 +3776,219 @@ async fn a_chat_control_pauses_resumes_or_redirects_a_worker_and_keeps_the_pause
         ["The human redirects this task: use seconds"],
         "the redirect is kept like an injected ask"
     );
+}
+
+/// The coupling a guard test scripts as the behavior factory's, and the
+/// targets each question named.
+struct ScriptedCoupling {
+    coupling: Coupling,
+    asked: Mutex<Vec<Vec<String>>>,
+}
+
+#[async_trait]
+impl TargetCoupling for ScriptedCoupling {
+    async fn coupling(&self, targets: &[String]) -> Coupling {
+        self.asked.lock().unwrap().push(targets.to_vec());
+        self.coupling.clone()
+    }
+}
+
+/// A complete coupling with `edges` (caller, callee) and nothing else.
+fn scripted(edges: &[(&str, &str)]) -> Arc<ScriptedCoupling> {
+    Arc::new(ScriptedCoupling {
+        coupling: Coupling {
+            edges: edges
+                .iter()
+                .map(|(caller, callee)| koteli_core::task_policy::CallEdge {
+                    caller: (*caller).into(),
+                    callee: (*callee).into(),
+                })
+                .collect(),
+            complete: true,
+            indexed: Default::default(),
+        },
+        asked: Mutex::default(),
+    })
+}
+
+/// A pipeline that guards its turns' delegations, as the daemon's does,
+/// over a repository holding `src/lib.rs`, whose tasks merge.
+fn guarded_pipeline(
+    coupling: Option<Arc<ScriptedCoupling>>,
+) -> (tempfile::TempDir, Arc<FakeRuntime>, CodingTaskPipeline) {
+    let repository = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(repository.path().join("src")).unwrap();
+    std::fs::write(repository.path().join("src/lib.rs"), "pub fn f() {}\n").unwrap();
+    let (runtime, events) = fake_runtime(vec![reading(TaskState::Merged)], |task_id| {
+        vec![(Event::TaskCompleted(task_id, Ok(())), None)]
+    });
+    let pipeline = CodingTaskPipeline {
+        limits: fast(),
+        provider_cooldowns: Vec::new(),
+        ..CodingTaskPipeline::with_runtime(runtime.clone(), events, repository.path().to_path_buf())
+    };
+    let pipeline = match coupling {
+        Some(coupling) => pipeline.with_coupling(coupling),
+        None => pipeline,
+    };
+    (repository, runtime, pipeline)
+}
+
+/// A guarded turn rooted at `root` below the repository (`""` for the
+/// repository root).
+fn guarded_harness(coupling: Option<Arc<ScriptedCoupling>>, root: &str) -> Harness {
+    let (repository, runtime, pipeline) = guarded_pipeline(coupling);
+    let turn_root = match root {
+        "" => repository.path().to_path_buf(),
+        sub => repository.path().join(sub),
+    };
+    std::fs::create_dir_all(&turn_root).unwrap();
+    let (delegating, delegated) = turn(&turn_root, delegating_grant());
+    let overlay = delegating.overlay.clone();
+    let tool = pipeline
+        .tool_for_turn(delegating)
+        .expect("a writing, executing turn inside the repository delegates");
+    Harness {
+        _repository: repository,
+        runtime,
+        overlay,
+        delegated,
+        tool,
+    }
+}
+
+fn refusal_of(result: ToolResult) -> String {
+    match result {
+        ToolResult::Error(text) => text,
+        other => panic!("the delegation was not refused: {other:?}"),
+    }
+}
+
+/// I-087 S3: one file is one agent's change, and the turn is that agent.
+#[tokio::test]
+async fn a_delegation_of_one_file_is_refused_before_any_task_starts() {
+    let harness = guarded_harness(None, "");
+
+    let refused = refusal_of(harness.tool.call(call_args(json!(["src/lib.rs"]))).await);
+
+    assert!(
+        refused.contains("refused: its only target, `src/lib.rs`, is one file"),
+        "{refused}"
+    );
+    assert!(
+        refused.contains("Make it yourself in this turn with the file tools"),
+        "{refused}"
+    );
+    assert!(submitted_ids(&harness.runtime).is_empty());
+}
+
+/// I-087 S3: files the plan's coupling joins are one group, and the
+/// refusal names what joins them.
+#[tokio::test]
+async fn a_delegation_of_files_that_use_each_other_is_refused_naming_the_use() {
+    let coupling = scripted(&[("src/a.rs", "src/b.rs")]);
+    let harness = guarded_harness(Some(coupling.clone()), "");
+
+    let refused = refusal_of(
+        harness
+            .tool
+            .call(call_args(json!(["src/b.rs", "src/a.rs"])))
+            .await,
+    );
+
+    assert!(
+        refused.contains(
+            "its targets `src/a.rs`, `src/b.rs` must change together (`src/a.rs` uses `src/b.rs`)"
+        ),
+        "{refused}"
+    );
+    assert!(submitted_ids(&harness.runtime).is_empty());
+    assert_eq!(
+        *coupling.asked.lock().unwrap(),
+        [vec!["src/b.rs".to_owned(), "src/a.rs".to_owned()]]
+    );
+}
+
+/// I-087 S3: a build manifest and the source it builds are one group
+/// whatever the code graph found.
+#[tokio::test]
+async fn a_manifest_and_the_source_it_builds_are_refused_as_one_group() {
+    let harness = guarded_harness(Some(scripted(&[])), "");
+
+    let refused = refusal_of(
+        harness
+            .tool
+            .call(call_args(json!(["Cargo.toml", "src/bin/qol.rs"])))
+            .await,
+    );
+
+    assert!(
+        refused.contains("(`Cargo.toml` builds `src/bin/qol.rs`)"),
+        "{refused}"
+    );
+    assert!(submitted_ids(&harness.runtime).is_empty());
+}
+
+/// I-087 S3: groups that do not use each other are delegated.
+#[tokio::test]
+async fn independent_groups_are_delegated() {
+    let harness = guarded_harness(Some(scripted(&[("src/a.rs", "src/b.rs")])), "");
+
+    let result = harness
+        .tool
+        .call(call_args(json!(["src/a.rs", "src/b.rs", "notes/c.md"])))
+        .await;
+
+    assert!(matches!(result, ToolResult::Text(_)), "{result:?}");
+    assert_eq!(submitted_ids(&harness.runtime).len(), 1);
+}
+
+/// I-087 S3: a lone directory grants files no analysis read, so nothing
+/// shows it is one group (decided for the S3 checkpoint).
+#[tokio::test]
+async fn a_lone_directory_is_delegated() {
+    let harness = guarded_harness(None, "");
+
+    let result = harness.tool.call(call_args(json!(["src/"]))).await;
+
+    assert!(matches!(result, ToolResult::Text(_)), "{result:?}");
+    assert_eq!(submitted_ids(&harness.runtime).len(), 1);
+}
+
+/// I-087 S3: a turn rooted below the repository hears its files named as
+/// it names them, while the coupling is asked in the repository's names.
+#[tokio::test]
+async fn a_refusal_names_files_as_the_turn_does() {
+    let coupling = scripted(&[("sub/a.rs", "sub/b.rs")]);
+    let harness = guarded_harness(Some(coupling.clone()), "sub");
+
+    let refused = refusal_of(harness.tool.call(call_args(json!(["a.rs", "b.rs"]))).await);
+
+    assert!(
+        refused.contains("its targets `a.rs`, `b.rs` must change together (`a.rs` uses `b.rs`)"),
+        "{refused}"
+    );
+    assert_eq!(
+        *coupling.asked.lock().unwrap(),
+        [vec!["sub/a.rs".to_owned(), "sub/b.rs".to_owned()]]
+    );
+}
+
+/// I-087 S3: a paired peer's delegation is not guarded, as its agent
+/// cannot edit this daemon's files.
+#[tokio::test]
+async fn a_peers_delegation_of_one_file_runs() {
+    let (repository, runtime, pipeline) = guarded_pipeline(None);
+    let (delegating, _) = turn(repository.path(), delegating_grant());
+
+    let report = pipeline
+        .run_for_peer(
+            delegating.overlay,
+            "peer:node".into(),
+            &call_args(json!(["src/lib.rs"])),
+        )
+        .await;
+
+    assert!(report.is_ok(), "{report:?}");
+    assert_eq!(submitted_ids(&runtime).len(), 1);
 }

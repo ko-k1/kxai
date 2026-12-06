@@ -1333,6 +1333,10 @@ async fn delegate(workspace: Workspace, delegation: &Delegation, models: &Models
             deadline: models.deadline,
             poll: Duration::from_millis(5),
         },
+        // WHY off: the benchmark measures what runs once a delegation is
+        // accepted, and its one-target scenarios stand for a step a split
+        // hands one worker; the guard (I-087 S3) has tests of its own.
+        guard: false,
         ..CodingTaskPipeline::new(
             handle.clone(),
             EventService::new(bus),
