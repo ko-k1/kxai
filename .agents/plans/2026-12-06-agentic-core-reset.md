@@ -331,3 +331,17 @@ guide; the security-boundary change (the auto turn writes and runs commands).
   (I-083 R3) and empty-project (I-086 S1) ones check the note the model
   gets; the named-agent one runs on its model, and its `advise` twin checks
   that a `decide` setting is read as `advise`.
+- 2026-12-06 — S2 built (T-374): `[router] mode` defaults to `advise`, an
+  auto turn follows it, `decide` is read as `advise` with a warning (the
+  daemon's log, `config validate`), and the routed backend is deleted;
+  `Route::delegates` became `Route::is_targeted_task`, as it now only picks
+  the routes the user is shown. Six linked tests were seen failing on the
+  old code (the two-turn check: a worker ran and the second message never
+  reached the model) and pass; the refused delegation (I-082 F19, F20) and
+  the `build` turn's own write pass on both. Removing the daemon's warning,
+  the CLI's warning, or turn two's history fails its linked test at its
+  assertion. The two-turn wait first required a fixed message count, which
+  a turn sent without history never reached, so it timed out instead of
+  failing at the assertion; it now waits for the count to grow. Full gate
+  passed: 12 steps, 3,519 tests, 0 failed, 20 ignored. UNVERIFIED: real
+  models (S4), and the TUI and GUI on screen. S3 next.
