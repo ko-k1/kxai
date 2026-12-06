@@ -119,7 +119,7 @@ Sources: [opencode agents](https://opencode.ai/docs/agents/),
 ## Target design
 
 - **Orchestration.** The root is a full agent: it reads, edits, and runs
-  commands, each write and command confirmed as a `build` turn's are. Every
+  commands, each write and each command confirmed (D1). Every
   message reaches it with its conversation. When its task list names files,
   the system weighs them (file count, coupling groups from the code graph,
   size, risk) and either leaves the work to the root or splits off the
@@ -293,3 +293,26 @@ guide; the security-boundary change (the auto turn writes and runs commands).
   having changed nothing, which I-082 F20 refused). Commands are confirmed as
   a `build` turn's are: the shell's risk check runs common read and build
   commands unasked and asks for every other.
+- 2026-12-06 — S1 done (T-373). The auto turn reads, writes, runs commands,
+  and reads the web; `decide` no longer removes writing tools; the auto
+  prompt, the targetless `Routing:` note, and `run_coding_task`'s
+  description agree. Correction to the entry above: D1 says each command is
+  confirmed, but the first build followed the `build` profile's risk check,
+  which runs `ls` or `cargo test` unasked; an auto turn's `bash` now asks
+  before every command (`confirm_each_command`), and the Target design says
+  so. Found in diff review: with `[agent_shell].mode = "disabled"` a
+  workspace granted `bash` refuses to open, so an auto turn there opens
+  without it. That path is unit-tested only: startup refuses that mode
+  while any profile grants `bash`, so a linked check needs a scenario with
+  no such profile. Linked checks on the fixture model, each seen failing
+  without its part: `ask --yes "fix the off-by-one bug"` wrote `src/util.rs`
+  itself with no task (before: the model answered in text); without `--yes`
+  the write was denied, nothing changed, and `ask` exited 5 (before: 0);
+  without `--yes` an auto turn's `ls` was denied where a `build` turn's ran
+  (with per-command confirmation off it ran unasked); a `build` turn under
+  `decide` wrote the file itself (before: it had no writing tool). Gate: 12
+  steps with the GUI, 3,521 tests passed, none failed. Left for the user:
+  `ask --agent build` now exits 5 on a denied write (before: 0); with
+  `mode = "oci"` and no profile granting `bash`, a broken sandbox now fails
+  an auto turn rather than the daemon's start. Next: the feedback checkpoint
+  (a one-file change in auto mode on the user's picked model), then S2.

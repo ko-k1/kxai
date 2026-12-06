@@ -18,17 +18,19 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-### I-087: the root does the work
-
-#### T-373: I-087 S1 — the auto-mode root edits files and runs commands itself
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: application (chat turn, router note, `run_coding_task`), cli (`ask`, linked tests), tui and gui (agent description), docs (routing, conversational agent, interaction model, configuration)
-- **Desc**: D1 of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#i-087-the-root-does-the-work): the auto turn gets writing and the shell, confirmed as a `build` turn's are; `decide` no longer removes a turn's writing tools; the auto prompt, the targetless `Routing:` note, and `run_coding_task`'s description agree that the root makes small and coupled changes itself; `ask` fails on a denied write as on a denied delegation.
+None.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-087: the root does the work
+
+#### T-373: I-087 S1 — the auto-mode root edits files and runs commands itself
+- **Status**: ✅ done | **Priority**: high | **Area**: application (chat turn, turn tools, router note, `run_coding_task`), cli (`ask`, linked tests), tui and gui (agent description), docs (routing, conversational agent, interaction model, configuration, security model)
+- **Desc**: D1 of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#i-087-the-root-does-the-work): the auto turn gets writing and the shell, each write and each command confirmed; `decide` no longer removes a turn's writing tools; the auto prompt, the targetless `Routing:` note, and `run_coding_task`'s description agree that the root makes small and coupled changes itself; `ask` fails on a denied write as on a denied delegation.
 
 ### I-086: a request to build something new is built, not answered
 
