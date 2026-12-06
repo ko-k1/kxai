@@ -285,7 +285,8 @@ fails `TypeCheck` hard and skips `Lint` and `Tests`. Each check then runs as
 slot's owner (`--user <uid>:<gid>`, with `--userns=keep-id` for Podman), the
 slot's checkout at `/workspace`, its target directory at `/target`, its
 `cargo-home` read-only at `/cargo-home`, and only `CARGO_HOME`,
-`CARGO_TARGET_DIR`, `CARGO_NET_OFFLINE=true`, and `TMPDIR=/target/tmp` set.
+`CARGO_TARGET_DIR`, `CARGO_NET_OFFLINE=true`, `CARGO_TERM_COLOR=never`, and
+`TMPDIR=/target/tmp` set.
 A runtime failure fails the check hard, whatever its usual hardness, and no
 host cargo starts. The daemon refuses to start without `[agent_sandbox]`,
 with `[validation] cache = false`, with an unusable runtime or image, or
@@ -977,7 +978,8 @@ How dependencies reach the container:
    the sandbox's restrictions plus: the checkout at `/workspace` (writable),
    the slot's target directory at `/target` (writable), `<slot>/cargo-home`
    at `/cargo-home` (read-only), `CARGO_HOME=/cargo-home`,
-   `CARGO_TARGET_DIR=/target`, `CARGO_NET_OFFLINE=true`, and
+   `CARGO_TARGET_DIR=/target`, `CARGO_NET_OFFLINE=true`,
+   `CARGO_TERM_COLOR=never`, since validation reads cargo's output, and
    `TMPDIR=/target/tmp`, since doctests compile into the temporary directory
    and run from it, which a `noexec` `/tmp` forbids. The container runs as
    the daemon's user so the slot stays the user's to mirror and evict. No

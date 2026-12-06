@@ -2210,6 +2210,12 @@ Highlights since 0.1.0:
   quotes that (and Lint's note on warnings the project already had), and a `test:` criterion naming
   one of them is unmet. Failed tests are told apart by their crate and target. `Tests` runs
   `cargo test --workspace --quiet --no-fail-fast`, so one failing crate no longer hides the rest.
+- **Tests failing before a change are told apart from its own when cargo output is colored**: with
+  `CARGO_TERM_COLOR=always` in the daemon's environment or `[term] color = "always"` in a cargo
+  configuration, cargo colored the lines that name each failed test's target, so validation never
+  compared the run with one without the change, and the model read escape codes in failure
+  messages. Every check now runs cargo with `CARGO_TERM_COLOR=never`, on the host, in a container,
+  and in a microVM.
 - **Validation checks every member of a workspace, not only its root package (I-085 S1)**: at the
   root of a workspace that is itself a package, `cargo check`, `clippy`, and `test` select only that
   package, so a change that broke a member the root does not depend on, or a member's test, passed

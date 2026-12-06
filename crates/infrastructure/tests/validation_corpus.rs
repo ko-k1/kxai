@@ -526,6 +526,53 @@ async fn a_test_failing_without_the_change_does_not_fail_it() {
     }
 }
 
+/// A project whose cargo configuration colors cargo's output still has its
+/// already failing tests told from the change's. Cold and through one warm
+/// slot.
+///
+/// WHY: the checks read cargo's `to rerun pass` lines, and colored ones
+/// matched nothing, so a run with the change was never compared with one
+/// without it; `CARGO_TERM_COLOR=always`, as CI sets it, did the same.
+#[tokio::test]
+async fn colored_cargo_output_still_tells_old_failures_from_new_ones() {
+    for warm in [false, true] {
+        let root = failing_workspace();
+        std::fs::create_dir_all(root.path().join(".cargo")).unwrap();
+        std::fs::write(
+            root.path().join(".cargo/config.toml"),
+            "[term]\ncolor = \"always\"\n",
+        )
+        .unwrap();
+        let slot = tempfile::tempdir().unwrap();
+        let mut pipeline = CommandValidationPipeline::new(root.path().to_path_buf(), config());
+        if warm {
+            pipeline = pipeline.with_warm_slot(slot.path());
+        }
+        let unchanged_failures = WorkspaceView::try_new(vec![modify(
+            "crates/member/src/lib.rs",
+            TESTED_MEMBER_RS,
+            &TESTED_MEMBER_RS.replace("    3\n}", "    1 + 2\n}"),
+        )])
+        .unwrap();
+        let report = pipeline
+            .validate(&unchanged_failures, &task(), &WaitClock::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            status_of(&report, "Tests"),
+            ValidationStatus::Passed,
+            "warm={warm}: {report:?}"
+        );
+        let tests = message_of(&report, "Tests");
+        assert!(
+            tests.contains("already failing without this change")
+                && tests.contains("-p corpus-legacy --lib")
+                && !tests.contains('\u{1b}'),
+            "warm={warm}: {tests}"
+        );
+    }
+}
+
 const BROKEN_MEMBER_RS: &str = "pub fn three() -> u8 {\n    \"three\"\n}\n";
 
 /// Each check's name, status, and command line, in the order they ran.
