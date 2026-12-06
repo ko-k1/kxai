@@ -193,8 +193,38 @@ fn spend_limits(
 #[derive(Debug, Clone, Copy, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct RouterFileConfig {
-    /// `advise` (default), `decide`, or `off`.
-    pub mode: Option<crate::router::RouterMode>,
+    /// `advise` (default) or `off`; `decide` is read as `advise`.
+    pub mode: Option<RouterModeSetting>,
+}
+
+/// `[router] mode` as `koteli.toml` writes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RouterModeSetting {
+    Advise,
+    /// Delegated a `new_task` turn with no model call until I-087 S2; read
+    /// as `advise` with a warning ([`router_mode`]).
+    Decide,
+    Off,
+}
+
+/// The warning for a `[router] mode = "decide"` setting.
+const DECIDE_READ_AS_ADVISE: &str = "koteli.toml's [router] mode = \"decide\" is read as \"advise\": \
+     the daemon no longer delegates a message without a model call; the old value is \
+     read until the next release";
+
+/// The mode `[router]` sets, and a warning for each value read as another.
+///
+/// WHY `decide` still loads (I-087 S2): a configuration written for it must
+/// not stop the daemon, and `advise` is what remains of it, the route told
+/// to the turn's model and shown to the user.
+pub fn router_mode(router: Option<RouterFileConfig>) -> (crate::router::RouterMode, Vec<String>) {
+    use crate::router::RouterMode;
+    match router.and_then(|router| router.mode) {
+        None | Some(RouterModeSetting::Advise) => (RouterMode::Advise, Vec::new()),
+        Some(RouterModeSetting::Off) => (RouterMode::Off, Vec::new()),
+        Some(RouterModeSetting::Decide) => (RouterMode::Advise, vec![DECIDE_READ_AS_ADVISE.into()]),
+    }
 }
 
 /// `[tester]`: the Tester step of delegated tasks (I-052 S2).
@@ -505,7 +535,7 @@ pub struct ResolvedDaemonConfig {
     /// (`[consistency] level`, default `causal`, I-056 S4).
     pub consistency: koteli_core::workflow::ConsistencyLevel,
     /// How chat turns are routed (`[router] mode`, default `advise`, I-056
-    /// S5).
+    /// S5, I-087 S2).
     pub router: crate::router::RouterMode,
     /// How many tasks of one domain run at once (`[scheduler]`, I-057 S2).
     pub domain_limits: koteli_core::scheduler::DomainLimits,
@@ -927,7 +957,9 @@ pub fn resolve_daemon_config(
     }
     let prices = price_table(file.prices.unwrap_or_default())?;
     let events = event_settings(file.events.unwrap_or_default())?;
-    let (table, warnings) = session_table(file.sessions, file.conversations);
+    let (table, mut warnings) = session_table(file.sessions, file.conversations);
+    let (router, router_warnings) = router_mode(file.router);
+    warnings.extend(router_warnings);
     for warning in &warnings {
         tracing::warn!("{warning}");
     }
@@ -992,10 +1024,7 @@ pub fn resolve_daemon_config(
             .consistency
             .and_then(|consistency| consistency.level)
             .unwrap_or_default(),
-        router: file
-            .router
-            .and_then(|router| router.mode)
-            .unwrap_or_default(),
+        router,
         node_rank: file.node.and_then(|node| node.rank).unwrap_or(0),
         firecracker: file.firecracker.clone().map(|firecracker| {
             koteli_infrastructure::process::firecracker::FirecrackerSettings {
@@ -1589,24 +1618,57 @@ mod tests {
         assert!(resolve_with("[consistency]\nlvl = \"strong\"").is_err());
     }
 
+    /// I-087 S2: the router advises unless set off, `decide` included.
     #[test]
-    fn the_router_decides_unless_set_and_a_bad_mode_is_refused() {
+    fn the_router_advises_unless_set_off_and_a_bad_mode_is_refused() {
         use crate::router::RouterMode;
         let resolve_with = |section: &str| {
             let file: DaemonFileConfig = toml::from_str(section).map_err(|_| ())?;
             resolve_daemon_config(DaemonConfigOverrides::default(), file, PathBuf::from("/p"))
                 .map_err(|_| ())
         };
-        assert_eq!(resolve_with("").unwrap().router, RouterMode::Decide);
-        assert_eq!(
-            resolve_with("[router]\nmode = \"advise\"").unwrap().router,
-            RouterMode::Advise
-        );
+        assert_eq!(resolve_with("").unwrap().router, RouterMode::Advise);
+        for mode in ["advise", "decide"] {
+            assert_eq!(
+                resolve_with(&format!("[router]\nmode = \"{mode}\""))
+                    .unwrap()
+                    .router,
+                RouterMode::Advise,
+                "{mode}"
+            );
+        }
         assert_eq!(
             resolve_with("[router]\nmode = \"off\"").unwrap().router,
             RouterMode::Off
         );
         assert!(resolve_with("[router]\nmode = \"maybe\"").is_err());
+    }
+
+    /// Only `decide` warns, and the warning says what it is read as.
+    #[test]
+    fn a_decide_setting_warns_that_it_is_read_as_advise() {
+        let warnings = |section: &str| {
+            let file: DaemonFileConfig = toml::from_str(section).expect("a valid section");
+            router_mode(file.router).1
+        };
+        for quiet in [
+            "",
+            "[router]",
+            "[router]\nmode = \"advise\"",
+            "[router]\nmode = \"off\"",
+        ] {
+            assert!(
+                warnings(quiet).is_empty(),
+                "{quiet:?}: {:?}",
+                warnings(quiet)
+            );
+        }
+        let decide = warnings("[router]\nmode = \"decide\"");
+        assert_eq!(decide.len(), 1, "{decide:?}");
+        assert!(
+            decide[0].contains("[router] mode = \"decide\" is read as \"advise\""),
+            "{decide:?}"
+        );
     }
 
     #[test]

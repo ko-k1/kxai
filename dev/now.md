@@ -34,7 +34,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | Linked: `ask --yes "fix the off-by-one bug"` (a change naming no file, which reaches the model) in auto mode is the model's own edit, with no `run_coding_task`, exit 0; without the change the turn has no writing tool and nothing changes; without `--yes` the write is denied, nothing changes, and `ask` exits 5. | T-373 | done |
-| S2 | Linked: in auto mode with no `[router]` setting, "now fix that in src/a.rs" after a first turn reaches the model with that turn, and nothing is delegated without a model call; a migration guide states the new default. | to create | pending |
+| S2 | Linked: in auto mode with no `[router]` setting, "now fix that in src/a.rs" after a first turn reaches the model with that turn, and nothing is delegated without a model call; a migration guide states the new default. | T-374 | done |
 | S3 | Linked: `run_coding_task` with one target file or one coupled group is refused, naming the files and the coupling; two independent groups are accepted. | to create | pending |
 | S4 | Live, LM Studio `qwen4-35b-a3b` and Kilo nemotron, PASS / PARTIAL / FAIL per run: a one-file fix and a coupled two-file change by the root that build, a question answered with no edit, the greenfield prompt built and run, a re-attached client following the turn; compared with 2 merges in 44 delegations. | to create | pending |
 

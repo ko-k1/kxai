@@ -9,7 +9,7 @@ reading_order: 8
 
 # Interaction Routing
 
-Status: **Partial — design, proposed; a deterministic router that classes each chat turn and advises or constrains it is built ([what exists today](#what-exists-today), I-056 S5), and in `decide` mode delegates a new task without a model call (I-066); [task injection](#task-injection-design-i-063) built (I-063 S2), interruption from chat (I-074 S2), scopes that keep ephemeral turns out of later context (I-074 S3), and auto mode, the default when no agent is named, and its project checks (`run_checks`, I-085 S3) are built; a change naming nothing in an empty project is delegated over the whole project (I-086 S1), and elsewhere is a new task the turn's model makes itself or delegates (I-086 S2, I-087 S1); an auto turn edits and runs commands itself (I-087 S1)** as of 2026-12-06.
+Status: **Partial — design, proposed; a deterministic router that classes each chat turn and advises its model is built ([what exists today](#what-exists-today), I-056 S5), and every message reaches the model (I-087 S2; from I-066 `decide` delegated a new task without one); [task injection](#task-injection-design-i-063) built (I-063 S2), interruption from chat (I-074 S2), scopes that keep ephemeral turns out of later context (I-074 S3), and auto mode, the default when no agent is named, and its project checks (`run_checks`, I-085 S3) are built; a change naming nothing is a new task over the whole project in an empty one (I-086 S1) and one with no targets elsewhere (I-086 S2), which the turn's model makes itself or delegates (I-087 S1); an auto turn edits and runs commands itself (I-087 S1)** as of 2026-12-06.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -188,7 +188,7 @@ The Interaction Layer provides the human-to-runtime boundary, while the Semantic
 
 ## Deterministic router design (I-056)
 
-**Accepted by the user 2026-11-27 (I-056 S1), with every decision below; built (S5), and `decide` delegating without a model call since I-066 (S5 first built it as withholding the turn's writing tools instead of delegating without a model call, agreed 2026-11-27).**
+**Accepted by the user 2026-11-27 (I-056 S1), with every decision below; built (S5), and `decide` delegating without a model call since I-066 (S5 first built it as withholding the turn's writing tools instead of delegating without a model call, agreed 2026-11-27); removed by I-087 S2, which reads `decide` as `advise`.**
 
 ### Evidence
 
@@ -251,6 +251,11 @@ Amended 2026-12-05 by the user (I-086 D1–D3), replacing decision 1's
   (built, I-086 S2).
 - D3: a project is empty when its root holds nothing but entries whose
   names start with `.`.
+
+Amended 2026-12-06 by the user (I-087 D2), replacing decision 2 and the
+`decide` of item 3: every message reaches the turn's model, which makes the
+change itself or delegates it; `advise` is the default, and `decide` is
+read as `advise` with a warning (built, I-087 S2).
 
 ## Task injection (design, I-063)
 
@@ -318,41 +323,40 @@ project, whose root holds nothing but dot-entries (`.git`, `.koteli`; a root
 that cannot be listed counts as not empty), a change naming nothing is
 `new_task` over `.`, the whole project, with the reason `asks to <verb> in
 an empty project` and scope `project` (I-086 S1): "create some useful cli
-for linux terminal qol" in a new directory is delegated, where it was an
-`answer` the model could build or not. A question, a message with no change
+for linux terminal qol" in a new directory reaches the turn's model as
+project work over `.`, where it was an `answer` the model could build or
+not. A question, a message with no change
 word, and a change naming new files route as before. In a project with
 files, a change naming nothing is `new_task` with no targets (I-086 S2),
-with the reason `asks to <verb> but names no project file or definition:
-choose its targets and delegate it` and scope `project`, where it was an
-ephemeral `answer`: the turn's model chooses the targets and delegates, and
-the router does not (`Route::delegates` holds only for a `new_task` with
-targets). Under
-`[router] mode = "advise"` (the default until I-082 S5, when a real model
-told a change was a new task edited the file itself; `decide` is the
-default since) a `Routing: …` note goes ahead of the
+with the reason `asks to <verb> but names no project file or definition`
+and scope `project`, where it was an ephemeral `answer`: the turn's model
+finds the files (`Route::is_targeted_task` holds only for a `new_task`
+with targets). Under `[router] mode = "advise"`, the default, a
+`Routing: …` note goes ahead of the
 conversation on the turn's model calls (untrusted data, source `router`,
 after the project instructions, never stored), and once a `new_task` turn
 with targets ends the conversation gets a notice with the same line (one
 with no targets, an `answer`, or a `control` turn gets none, so turns do not
-crowd it and advice meant for the model is not shown as the user's); under
-`"decide"` a fresh `new_task` turn with targets runs without a chat model
-call (I-066, as item 3 above
-designed it): a routed backend answers its first call with one
-`run_coding_task` (the message as the description, the routed files as
-targets, no criteria) and its second with the task's report, so the turn
-streams, asks approvals, and is stored as a model-made delegation is, at no
-chat tokens; a delegation the pipeline refuses (a high-risk target without
-acceptance criteria) is the reply, said to the user (`The routed task did not
-run: …`). Since I-087 S1 `decide` no longer takes a turn's writing and
-shell tools away: a `new_task` turn that reaches its model keeps what its
-profile grants (before, it could only read and delegate). `"off"`
+crowd it and advice meant for the model is not shown as the user's). Every
+message reaches the turn's model, which keeps what its profile grants and
+makes a change itself or delegates it (I-087 S2). From I-082 S5 until then
+the default was `"decide"`, under which a fresh `new_task` turn with
+targets ran without a chat model call (I-066): a routed backend called
+`run_coding_task` with the message and the routed files, so a follow-up
+such as "now fix that in src/util.rs" reached a worker that saw none of
+the turns before it, and a one-file change became a task. A `"decide"`
+setting is now read as `"advise"`, and the daemon's log and
+`koteli-cli config validate` warn of it (`[router] mode = "decide" is read
+as "advise"`) until the next release
+([migration](../migrations/2026-12-the-root-edits.md)). `"off"`
 routes nothing. A retry is not routed.
 
 Auto mode (the default since 2026-11-29, [migration](../migrations/2026-11-auto-mode-default.md)):
 a turn whose profile is `auto` (`koteli_protocol::AUTO_AGENT`), or that names
 none while `default_agent` is unset or `auto`, runs with no role profile and
-is routed as under `"decide"`, whatever `[router] mode` says. Since
-I-087 S1 its own tools read, write, and edit files, run commands, and read
+is routed by `[router] mode`, as a named agent's turn is (I-087 S2;
+until then as under `"decide"`, whatever the setting said). Since I-087 S1
+its own tools read, write, and edit files, run commands, and read
 the web, as a `build` turn's do, and each write and each command is
 confirmed unless the session allowed them: unlike a `build` turn's, even a
 command the shell's risk check runs unasked (`ls`, `git status`,
@@ -366,14 +370,17 @@ its own: make a change itself, small or with files that depend on each
 other, and delegate only a change whose parts can be made independently;
 check, build, or test the project with `run_checks` or a command; and
 decide from the conversation which earlier messages belong to the new
-request. A change naming project files is still delegated by the router
-without a model call. A
+request. Since I-087 S2 a change naming project files reaches it too,
+with the turns before it. A
 request to verify or check routes `answer` (no change word), so it reaches
-the chat model, which picks the tool. A named agent keeps its profile and
-`[router] mode`. Seen in linked tests on the real binaries
-(`apps/cli/tests/end_to_end`): with no agent named, `change src/util.rs …`
-merged without a chat model call; with `--agent build` the model answered
-it and no task started; `verify the workspace builds` on a project that
+the chat model, which picks the tool. A named agent runs on its profile.
+Seen in linked tests on the real binaries
+(`apps/cli/tests/end_to_end`): with no agent named, `now fix that in
+src/util.rs` after `what does helper do` reached the model with the first
+turn and its routing note, and no task started (I-087 S2; such a change
+had merged without a chat model call); with `--agent build`, and with
+`mode = "decide"` set, the model answered `change src/util.rs …` and no
+task started; `verify the workspace builds` on a project that
 did not compile ran `run_checks`, answered naming the failed `TypeCheck`,
 started no task, and `ask` exited 0 (I-085 S3).
 

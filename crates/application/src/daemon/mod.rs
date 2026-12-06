@@ -31,7 +31,7 @@ pub use config::{
     DaemonFileConfig, OTLP_ENDPOINT_ENV, RemoteFileConfig, RemoteListenerSettings, RepositoryMode,
     ResolvedDaemonConfig, TelemetryFileConfig, ValidationSandbox, initialize_project_config,
     load_daemon_config, load_daemon_file, load_user_daemon_file, resolve_daemon_config,
-    session_table, write_project_gitignore,
+    router_mode, session_table, write_project_gitignore,
 };
 pub use config_sources::{
     ConfigFile, ConfigLevel, IgnoredReason, IgnoredSetting, LayeredDaemonFile,

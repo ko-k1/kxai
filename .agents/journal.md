@@ -793,3 +793,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-06 | curate | curation: the one suggestion, a revision of live-check-real-model for its misled mark, is already pending as P63; no lessons in Learned; nothing else suggested | used: - | helped: - | misled: - | changed: -
 - 2026-12-06 | review | approve change P68, applied by hand | used: - | helped: - | misled: - | changed: P68, plan-change
 - 2026-12-06 | review | approve change P69, applied by hand | used: - | helped: - | misled: - | changed: P69, plan-change
+- 2026-12-06 | task | I-087 S2: every message reaches the model; [router] mode defaults to advise, decide read as advise with a warning | used: plan-change, rules/docs, rules/git, select-work, update-docs, verify-change | helped: verify-change | misled: - | changed: -

@@ -219,13 +219,13 @@ auto_compact_threshold = 80
 # [consistency]
 # level = "causal"            # default; or "strong", "eventual"
 
-# How chat turns are routed (I-056 S5): under "decide" a new_task turn
-# delegates the message to a coding task with the routed targets itself,
-# without a chat model call (I-066), whatever agent the turn names; "advise"
-# only tells the turn's model the route (new_task with targets, answer,
-# control) and why, so the model may edit files itself; "off" routes nothing.
+# How chat turns are routed (I-056 S5): "advise" tells the turn's model the
+# route (new_task with targets, answer, control) and why, and every message
+# reaches the model, which makes a change itself or delegates it (I-087 S2);
+# "off" routes nothing. "decide", which delegated a new_task turn without a
+# chat model call (I-066), is read as "advise" with a warning.
 # [router]
-# mode = "decide"             # default since I-082 S5 (was "advise"); or "advise", "off"
+# mode = "advise"             # default (was "decide" from I-082 S5); or "off"
 
 # How many tasks of one domain run at once (I-057 S2): a domain is the area
 # of a task's first target (a crate's directory, or "root"). 0 is no limit.
@@ -388,10 +388,9 @@ as `build` or `planner`). It applies to `koteli-cli ask` without `--agent`,
 a new GUI conversation until `/agent` chooses, a blank TUI tab (whose agent
 is the one whose profile it names; a profile the TUI has no agent for
 leaves its own default), and a turn that names no profile. In auto mode no
-role profile is used: the daemon routes each turn as `[router] mode =
-"decide"` does, delegating a change that names project files, and the
-turn reads, writes, and runs commands itself, each write and command
-confirmed (I-087 S1;
+role profile is used: the daemon routes each turn by `[router] mode`,
+and the turn reads, writes, and runs commands itself, each write and
+command confirmed, or delegates a change (I-087 S1, S2;
 [interaction routing](../semantic/interaction-routing.md#what-exists-today)).
 The daemon reports it in `daemon_status`; an empty value refuses to start
 the daemon, and so does a profile named `auto` in `agents.toml`

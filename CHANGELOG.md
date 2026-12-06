@@ -1580,6 +1580,14 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **Every message reaches the model (I-087 S2)**: the daemon delegated a change naming project
+  files to a coding task itself, without a chat model call, in auto mode and under `[router] mode
+  = "decide"`, the default, so "now fix that in src/util.rs" after a question reached a worker that
+  saw none of the conversation, and a one-file change became a task. Now every message reaches the
+  turn's model, with the turns before it, and the model makes the change itself or delegates it.
+  `[router] mode` defaults to `"advise"`, and an auto turn follows it as a named agent's turn does;
+  a `"decide"` setting is read as `"advise"`, and the daemon's log and `koteli-cli config validate`
+  warn of it until the next release ([migration](docs/migrations/2026-12-the-root-edits.md)).
 - **The chat agent makes changes itself in auto mode (I-087 S1)**: an auto turn, the default when
   no agent is named, could only read and hand every change to `run_coding_task`, so a one-line fix
   started a task with its own worker, checks, and budget. It now reads, writes, edits, and runs
@@ -1590,8 +1598,7 @@ Highlights since 0.1.0:
   parts can be made independently; the `run_coding_task` description says the same, and a change
   naming no file is routed `new_task (asks to fix but names no project file or definition; scope
   project)` without telling the model to delegate it. `[router] mode = "decide"` no longer takes a
-  turn's writing and shell tools away. A change naming project files is still delegated without a
-  model call.
+  turn's writing and shell tools away.
 - **`koteli-cli ask` fails when the turn's own file write is denied (I-087 S1)**: without `--yes`
   a denied `write_file` or `edit_file` now exits 5 naming `--yes`, as a denied delegation does,
   since the change asked for was not made; before, it exited 0.
