@@ -1388,6 +1388,49 @@ mod tests {
         runtime.shutdown().await.unwrap();
     }
 
+    /// I-088 S2: with no model, the status says what a turn meets now: the
+    /// setup line names a login made after the daemon started, and once a
+    /// model is picked, the status names it instead of the line.
+    #[tokio::test]
+    async fn a_daemon_with_no_model_reports_later_logins_and_picks() {
+        let (project_root, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mut config = resolve_daemon_config(
+            DaemonConfigOverrides::default(),
+            DaemonFileConfig::default(),
+            project_root.path().to_path_buf(),
+        )
+        .unwrap();
+        config.execution_home = Some(home.path().to_path_buf());
+        let runtime = bootstrap_daemon_runtime(&config).await.unwrap();
+        let application = runtime.application();
+
+        let mut store = koteli_infrastructure::model::provider::CredentialStore::default();
+        store.login("lm-studio", None, Some("http://127.0.0.1:9/v1"));
+        store.save_in(home.path()).unwrap();
+        let status = application.status().await.unwrap();
+        assert_eq!(status.llm_provider, None);
+        let line = status
+            .provider_status
+            .and_then(|provider| provider.last_error_message)
+            .unwrap_or_default();
+        assert!(
+            line.starts_with("No model is picked: logged in to") && line.contains("lm-studio"),
+            "{line}"
+        );
+
+        super::super::DefaultModel::in_home(home.path())
+            .save("lm-studio/qwen/coder")
+            .unwrap();
+        let status = application.status().await.unwrap();
+        assert_eq!(status.llm_provider.as_deref(), Some("lm-studio"));
+        assert_eq!(status.llm_model.as_deref(), Some("qwen/coder"));
+        let provider = status.provider_status.expect("a provider status");
+        assert_eq!(provider.state, ProviderReadinessState::Configured);
+        assert_eq!(provider.last_error_message, None);
+
+        runtime.shutdown().await.unwrap();
+    }
+
     #[tokio::test]
     async fn default_mock_runtime_bootstraps_and_shuts_down_cleanly() {
         // WHY: the resolved repository path is `<project root>/.`, and creating

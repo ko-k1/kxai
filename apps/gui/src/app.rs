@@ -15,8 +15,8 @@ use koteli_gui::gateway::{
     GraphHistory, forward_events,
 };
 use koteli_gui::model::{
-    Action, CommandSuggestion, ConnectionTarget, Effect, GuiModel, Nav, ThreadId, is_slash_input,
-    parse_slash_command, reduce, step_command_selection,
+    Action, CommandSuggestion, ConnectionTarget, DaemonModel, Effect, GuiModel, Nav, ThreadId,
+    is_slash_input, parse_slash_command, reduce, step_command_selection,
 };
 
 actions!(
@@ -843,8 +843,14 @@ impl App {
                 error.to_string()
             });
             // WHY not fatal: without it new conversations keep the daemon's
-            // own provider, as before.
-            let default_agent = gateway.default_agent().await.ok().flatten();
+            // own provider, as before, and the model goes unnamed.
+            let status = gateway.status().await.ok().flatten();
+            let default_agent = status
+                .as_ref()
+                .and_then(|status| status.default_agent.clone());
+            let daemon_model = status
+                .as_ref()
+                .map_or(DaemonModel::Unknown, DaemonModel::from_status);
 
             let endpoint = gateway.endpoint().clone();
             let (event_tx, mut event_rx) = mpsc::channel(EVENT_FORWARD_CAPACITY);
@@ -873,6 +879,7 @@ impl App {
                     cx,
                 );
                 this.dispatch(Action::DefaultAgentLoaded(default_agent), cx);
+                this.dispatch(Action::DaemonModelLoaded(daemon_model), cx);
                 true
             });
             if !matches!(connected, Ok(true)) {

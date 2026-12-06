@@ -470,7 +470,7 @@ impl ChatService {
     }
 
     /// The model an auto-mode turn with no model of its own runs on.
-    fn remembered_model(&self) -> Option<String> {
+    pub(crate) fn remembered_model(&self) -> Option<String> {
         let default = self.default_model.as_ref()?;
         match default.load() {
             Ok(model) => model,

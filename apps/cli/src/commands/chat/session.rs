@@ -103,8 +103,10 @@ pub(super) async fn run_chat_session(
     allow_destructive: bool,
     system_prompt: Option<String>,
 ) -> CliResult<()> {
-    let status = super::prepare_chat(gateway).await?;
-    print_banner(&BannerInfo::new_chat(&status, root));
+    super::prepare_chat(gateway, |status| {
+        print_banner(&BannerInfo::new_chat(status, root));
+    })
+    .await?;
 
     // One id for the whole REPL so the daemon can resolve and cancel the turn
     // this process is watching. A pid is unique among live processes, which is

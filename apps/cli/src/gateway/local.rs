@@ -54,7 +54,13 @@ impl ChatGateway for LocalGateway {
             .chat()
             .backend(None)
             .await
-            .map_err(|error| CliError::internal(anyhow::anyhow!(error)))
+            // WHY the setup refusal first: with no model set up (I-088 S2)
+            // `chat` exits 3 with the setup line, as `ask` does, not 1 with
+            // the provider error's raw form.
+            .map_err(|failure| {
+                super::setup_refusal(&failure.error)
+                    .unwrap_or_else(|| CliError::internal(anyhow::anyhow!(failure)))
+            })
     }
 }
 
@@ -127,7 +133,7 @@ fn map_chat_session_error(error: ChatSessionError) -> CliError {
         ChatSessionError::Detached
         | ChatSessionError::TurnInProgress
         | ChatSessionError::TaskNotWorking(_) => CliError::Unavailable(error.to_string()),
-        ChatSessionError::Provider(failure) => super::setup_refusal(&failure)
+        ChatSessionError::Provider(failure) => super::setup_refusal(&failure.error)
             .unwrap_or_else(|| CliError::OperationFailed(failure.to_string())),
         // WHY operation failed: the local runtime's store refused the turn
         // (a damaged or newer record); retrying the same call cannot help.

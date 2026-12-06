@@ -571,7 +571,7 @@ impl From<ClientError> for CliError {
                     ),
                 message,
             } => CliError::OperationFailed(message),
-            ClientError::Chat(failure) => match super::setup_refusal(&failure) {
+            ClientError::Chat(failure) => match super::setup_refusal(&failure.error) {
                 Some(refusal) => refusal,
                 None => CliError::internal(anyhow::anyhow!(
                     "daemon request failed: {}",

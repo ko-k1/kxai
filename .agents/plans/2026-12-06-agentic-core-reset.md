@@ -665,3 +665,51 @@ migration guide; the reversal of I-082 S2.
   user's go-ahead the build caches of the closed I-085, I-086, and I-087
   proposal worktrees were cleared (133 GB). Next: the feedback checkpoint
   (the user's own fresh-install path), then S2.
+- 2026-12-07 — S1's feedback checkpoint: the user gave no feedback on the
+  fresh-install path and said "continue"; S2 is the approved queue's next
+  Slice, so no scope was added. S2 starts (T-379). Found first: with no
+  model, `koteli-cli chat` (the default command, an in-process runtime)
+  exits 1 before its banner with the raw `Provider error:  - None - auth -
+  …`, because its start-up probe of the backend maps every refusal to an
+  internal error; S1 checked only `ask`. Plan: the daemon's status, with no
+  model of its own, reports the pick auto turns run on (`configured`) or
+  no model and the setup line as it stands at that call; `chat` prints its
+  banner (`no model set up`) before the probe and exits 3 with the line;
+  the TUI's landing page shows the line in place of its tips until a model
+  is picked, and its composer label falls back to the daemon's model when
+  a profile names none; the GUI's sidebar shows the line, or the model,
+  under its connection row. A turn refused for no model still reads as the
+  raw provider error in the TUI and GUI; left as it is unless the user asks.
+- 2026-12-07 — S2 done (T-379). Built as planned, plus `koteli-cli status`
+  (`LLM Provider | none set up`) and one helper for the TUI's model name,
+  which a connection's refresh had computed apart and kept as `daemon`.
+  Linked: `chat_with_no_model_says_so_and_how_to_set_one_up` runs the
+  binary piped in a scratch home: exit 3, the banner's second row `no
+  model set up`, `error: No model is …` on stderr, no prompt, no `Provider
+  error`; the status test logs in and picks after the daemon starts. Eleven
+  mutation checks, each failing the test that guards it: the status's
+  startup snapshot, the probe's internal mapping and its old order, the
+  banner's `provider unknown`, the blank status row, the TUI landing
+  ignoring the line or keeping it after a pick, the TUI handle forgetting
+  the provider, the composer's `daemon`, the GUI reading no line, and the
+  GUI ignoring a pick. Real binaries, scratch home, `kotelid` on spare
+  ports: `koteli-cli chat` in a 100x24 pty drew the mark beside `koteli
+  cli v0.1.0` / `no model set up` / `agent auto · ~/workspace`, then
+  `error: No model is set up: …`, exit 3, termios restored; `status` read
+  `none set up` and the line, then after `koteli-cli login lm-studio`
+  against the running daemon `No model is picked: logged in to lm-studio;
+  …`; the TUI (`koteli`, 100x30 pty, the drive-cli-chat VT model with
+  cursor positioning added in the job's copy) showed `Auto` and the line in
+  place of the tips, then the logged-in line; after `ask --model
+  mock/mock`, `status` read `mock`, `configured`, `mock`, the TUI `Auto ·
+  mock` and its tips, and `chat`'s banner `provider mock · model
+  mock-backend`. Gate: 12 steps with the GUI, 3,554 tests passed, 0
+  failed, 20 ignored. UNVERIFIED: the GUI on screen (its sidebar row is
+  covered by the model's unit test only; no window was opened on the
+  user's desktop); a refused turn still reads as the raw `Provider error:
+  - None - auth - …` in the TUI and GUI. The migration guide does not
+  name `koteli-cli chat`; adding that row needs the user's go-ahead (an
+  ask-first path). Seen in code, not run, and not changed: on a daemon
+  started with `--llm-provider`, an auto turn runs on a remembered pick
+  while the status names the flag's model. Next: S3, live on LM Studio and
+  Kilo.

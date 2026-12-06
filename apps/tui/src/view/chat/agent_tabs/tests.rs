@@ -89,6 +89,7 @@ impl Fixture {
                         agents: &agents,
                         is_focused: true,
                         composer_focused: true,
+                        setup_hint: None,
                     },
                 );
             })

@@ -161,18 +161,22 @@ pub(crate) fn forward_stdin() -> tokio::sync::mpsc::Receiver<String> {
     received
 }
 
-/// Read the status the banner reports, failing before the first prompt when
-/// the provider is unreachable.
+/// Read the status the banner reports and `show` it, then fail before the
+/// first prompt when the provider is unreachable or no model is set up.
 ///
 /// WHY: the turn itself runs daemon-side and builds its own tools, so nothing
 /// here is used to execute anything. Probing the backend up front turns a
 /// missing provider into an exit before the user types, instead of a failed
-/// turn after.
+/// turn after. WHY the banner before the probe: with no model set up it says
+/// so, and the error after it says how to set one up (I-088 S2).
 async fn prepare_chat(
     gateway: &mut (impl ChatGateway + StatusGateway),
-) -> CliResult<koteli_protocol::DaemonStatusResult> {
+    show: impl FnOnce(&koteli_protocol::DaemonStatusResult),
+) -> CliResult<()> {
+    let status = gateway.status().await?;
+    show(&status);
     let _backend = gateway.chat_backend().await?;
-    gateway.status().await
+    Ok(())
 }
 
 #[cfg(test)]
@@ -207,7 +211,13 @@ mod tests {
     #[async_trait]
     impl StatusGateway for FailingChatGateway {
         async fn status(&mut self) -> CliResult<DaemonStatusResult> {
-            unreachable!("backend failure stops preparation before status")
+            Ok(serde_json::from_value(serde_json::json!({
+                "running_tasks": 0,
+                "queued_tasks": 0,
+                "total_events": 0,
+                "uptime_secs": 0
+            }))
+            .unwrap())
         }
     }
 
@@ -237,10 +247,13 @@ mod tests {
     async fn chat_gateway_preserves_unavailable_and_internal_failures() {
         for (kind, expected_status) in [(FailureKind::Unavailable, 3), (FailureKind::Internal, 1)] {
             let mut gateway = FailingChatGateway(kind);
-            let error = prepare_chat(&mut gateway)
+            let mut shown = 0;
+            let error = prepare_chat(&mut gateway, |_| shown += 1)
                 .await
                 .expect_err("failing gateway must fail chat preparation");
             assert_eq!(error.exit_status(), expected_status);
+            // I-088 S2: the banner is up before the failure that follows it.
+            assert_eq!(shown, 1);
         }
     }
 }

@@ -222,6 +222,42 @@ mod tests {
         assert_eq!(chat.effective_auto_compact_threshold(), 60);
     }
 
+    /// I-088 S2: on a daemon with no model set up the open chat names no
+    /// model, where it said `daemon`; a daemon that names one shows it.
+    #[tokio::test]
+    async fn a_daemon_with_no_model_gives_the_chat_no_model_name() {
+        let status = |provider: Option<&str>, model: Option<&str>| {
+            serde_json::from_value(serde_json::json!({
+                "running_tasks": 0,
+                "queued_tasks": 0,
+                "total_events": 0,
+                "uptime_secs": 0,
+                "llm_provider": provider,
+                "llm_model": model,
+                "provider_status": {
+                    "provider": provider.unwrap_or_default(),
+                    "state": "invalid_config",
+                    "last_error_message": "No model is set up: log in first.",
+                    "updated_at": "2026-12-07T00:00:00Z"
+                }
+            }))
+            .unwrap()
+        };
+        let mut app = App::new_disconnected();
+
+        app.apply_daemon_connection(
+            DaemonHandle::with_test_status(status(None, None)),
+            Vec::new(),
+        );
+        assert_eq!(app.chat_model().unwrap().model_display(), "");
+
+        app.apply_daemon_connection(
+            DaemonHandle::with_test_status(status(Some("lm-studio"), Some("qwen"))),
+            Vec::new(),
+        );
+        assert_eq!(app.chat_model().unwrap().model_display(), "qwen");
+    }
+
     /// A blank tab starts on the daemon's `default_agent`; a tab with a
     /// conversation keeps its agent, and a profile with no TUI agent changes
     /// nothing (I-049 G2).
