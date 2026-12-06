@@ -794,3 +794,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-06 | review | approve change P68, applied by hand | used: - | helped: - | misled: - | changed: P68, plan-change
 - 2026-12-06 | review | approve change P69, applied by hand | used: - | helped: - | misled: - | changed: P69, plan-change
 - 2026-12-06 | task | I-087 S2: every message reaches the model; [router] mode defaults to advise, decide read as advise with a warning | used: plan-change, rules/docs, rules/git, select-work, update-docs, verify-change | helped: verify-change | misled: - | changed: -
+- 2026-12-06 | task | I-087 S3: a chat turn's delegation of one file or one coupled group is refused, reading the plan's coupling | used: improve-agents, plan-change, rules/architecture, rules/compatibility, rules/git, rules/rust, select-work, verify-change | helped: plan-change, select-work | misled: - | changed: P70
