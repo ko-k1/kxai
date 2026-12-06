@@ -18,7 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-088: real models by default
+
+#### T-378: I-088 S1 — with no model set up, a turn says how to set one, and `mock` runs only when named
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: application (daemon config, bootstrap, backend registry, behavior factory, chat turn, model catalog), cli (`ask`'s exit status, linked tests), kotelid (flag help), infrastructure (seeded files), docs (configuration, interaction model, testing strategy, README, migration guide)
+- **Desc**: D4 and D12 of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#i-088-real-models-by-default): a daemon started with no `--llm-provider` and no remembered pick has no model; a turn on it fails before any model call with one line naming `koteli-cli login` (TUI `/login`) and `/models` or `ask --model`, or, when logged in, the logins and `/models`; `ask` exits 3; `--llm-provider mock` and `ask --model mock/mock` still answer offline; a migration guide states the change.
 
 ## Backlog
 

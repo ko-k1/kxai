@@ -194,7 +194,8 @@ Rules for every Initiative in the program:
 Only D1–D3 are needed before I-087 starts; each other decision is asked when
 its Initiative is proposed. D1–D3 were decided by the user on 2026-12-06
 ("D1-D3 as recommended, approve I-087 and start S1"); D9–D11 were decided by the user on 2026-12-07 ("D9–D11 as
-recommended, next"); D4–D8 and D12 are open, D4 and D12 asked with I-088.
+recommended, next"); D4 and D12 were decided by the user on 2026-12-07 ("D4 and D12 as
+recommended, approve I-088 and start S1"); D5–D8 are open.
 
 | # | Decision | Recommended |
 |---|---|---|
@@ -607,3 +608,29 @@ migration guide; the reversal of I-082 S2.
   use; pi, `/login` or a key, then `/model`; none documents picking a model
   automatically (D12). Next: the user decides D4 and D12 and approves,
   changes, or drops I-088.
+- 2026-12-07 — The user approved I-088 with D4 and D12 as recommended;
+  S1 starts (T-378). Plan: with no `--llm-provider` and no remembered pick
+  the daemon's provider is empty, as a profile's empty provider already
+  means "names none" (`DEFAULT_PROVIDER`, used only inside
+  `koteli-application`, goes); the daemon starts without building a
+  backend, its readiness `invalid_config` with the setup line as its
+  message, and its default backend an unavailable one answering that line
+  (a terminal `auth` error, never retried). `BackendRegistry` refuses, as
+  a typed `NoModel`, the daemon's default and any profile whose provider is
+  still empty after inheriting the daemon's; the chat turn maps it to a
+  `ChatFailure` carrying a provider `auth` error whose message is the line:
+  with no login, `koteli-cli login <provider>` (TUI `/login`) then
+  `/models` or `ask --model <provider>/<model>`; with logins (read from the
+  model catalog at the turn, so a login after start counts), their names
+  and `/models`. `koteli-cli` maps a chat failure carrying a provider
+  `auth` error to `Unavailable` (exit 3) with only its message; no turn
+  start carries one today (backend failures are `invalid_response`, exit
+  1). Callers outside a turn: only the behavior factory holds the default
+  backend; the policy gateway passes over a `planner` profile with no
+  model as it does one on `mock` (I-084 R1), and tasks, the reviewer, and
+  tier or risk profiles reach a model only through a turn that had one.
+  `mock` stays in the catalog for a pick by name. In-crate tests that got
+  `mock` from the default name it. Linked: the first-run scenario becomes
+  the refusal (exit 3, the line, no model called); a login with no pick
+  names the login; `ask --model mock/mock` on a daemon with no model and
+  `kotelid --llm-provider mock` answer offline.

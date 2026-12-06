@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-088
-- **Status**: proposed
+- **Status**: approved (2026-12-07, the user: "D4 and D12 as recommended, approve I-088 and start S1")
 - **Outcome**: **real models by default**: with no model set up, a turn runs nothing and says in one line how to set one (`koteli-cli login <provider>` or TUI `/login`, then `/models` or `ask --model <provider>/<model>`), the clients show that no model is set up, and the offline `mock` provider runs only when named. The second Initiative of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#i-088-real-models-by-default).
 - **Why now**: [override](../docs/quality/agent-development-flow.md#overrides) 4 (below): next in the reset program, which the user's addendum asks for ("no `mock` by default"). A fresh install answers every message `[mock response to: …]` without saying no model is set up (plan, F10), so a new user's first impression is a fake answer; the same happens after `koteli-cli login` until a model is picked. opencode answers a session with no model "choose a model in `/models`"; Claude Code and Codex ask for a sign-in on first use; pi starts from `/login` and `/model`.
 - **Source gaps**: Config loading and `koteli-cli` (default — chat), both Done rows that promise the mock default. Owning pages: [configuration](../docs/architecture/configuration.md), [interaction model](../docs/agents/interaction-model.md).
@@ -33,7 +33,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | Linked, fresh scratch home, no flags: `ask "What does add do?"` exits 3, prints the one-line setup hint, and no model (fixture or `mock`) is called; logged in with no model picked, the hint names the login and `/models`; `kotelid --llm-provider mock` and `ask --model mock/mock` still answer offline; a migration guide states the new default. | to create | pending |
+| S1 | Linked, fresh scratch home, no flags: `ask "What does add do?"` exits 3, prints the one-line setup hint, and no model (fixture or `mock`) is called; logged in with no model picked, the hint names the login and `/models`; `kotelid --llm-provider mock` and `ask --model mock/mock` still answer offline; a migration guide states the new default. | T-378 | in_progress |
 | S2 | Linked: with no model set up, `koteli-cli chat`'s banner (in a pty), the TUI's first screen, and the GUI's status show that no model is set up and the hint, not `mock`; after a pick, the model's name. | to create | pending |
 | S3 | Live from a fresh scratch home, LM Studio `qwen4-35b-a3b` and Kilo nemotron, PASS / PARTIAL / FAIL: `ask` with nothing set up exits 3 with the hint; `koteli-cli login`, a pick, then the user's greenfield prompt built and run by hand; a client detached mid-turn re-attaches and follows the turn. | to create | pending |
 
