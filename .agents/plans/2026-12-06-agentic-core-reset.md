@@ -634,3 +634,34 @@ migration guide; the reversal of I-082 S2.
   the refusal (exit 3, the line, no model called); a login with no pick
   names the login; `ask --model mock/mock` on a daemon with no model and
   `kotelid --llm-provider mock` answer offline.
+- 2026-12-07 — S1 done (T-378). Built as planned; the status also reports
+  no model (`llm_model` was `Some("")` until the bootstrap test caught it),
+  and the CLI's in-process gateway maps the refusal as the daemon gateway
+  does. Linked on the fixture model: a first run's `ask "What does add do?"`
+  exits 3 with the setup line and calls no model; logged in with nothing
+  picked, the line names `stub` and `--model stub/<model>`; `ask --model
+  mock/mock` on a daemon with no model and every turn of `kotelid
+  --llm-provider mock` answer `[mock response to: …]`. On the old code the
+  first two exited 0 with `mock`'s answer; the third failed against a
+  catalog without `mock` (exit 1) and a daemon ignoring `--llm-provider
+  mock` (exit 3). Mutation checks, each failing its unit test: the
+  registry's default-provider refusal, the planner skip, the CLI's exit-3
+  arm, `mock` left out of the usable providers, and the status's empty
+  provider. The linked delegations on a daemon with no model of its own
+  (the split question on the picked model, a change on the picked model or
+  profile) pass unchanged. Real binaries, scratch home, `kotelid` on spare
+  ports: `ask` printed `error: No model is set up: log in to a provider with
+  `koteli-cli login <provider>` (TUI: /login), then pick a model with
+  /models or `koteli-cli ask --model <provider>/<model>`.`, exit 3; after
+  `koteli-cli login lm-studio` against the running daemon, `error: No model
+  is picked: logged in to lm-studio; pick one with /models or `koteli-cli
+  ask --model lm-studio/<model>` (`koteli-cli models` lists them).`, exit 3;
+  `ask --model mock/mock` answered offline, exit 0. Gate: 12 steps with the
+  GUI, 3,546 tests passed, 0 failed, 20 ignored. For S2: `koteli-cli status`
+  shows an empty `LLM Provider` row and, as `LLM Error`, the line set at
+  start, which does not name a later login; how the TUI and GUI show a
+  refused turn is UNVERIFIED (not looked at; the failure's own text reads
+  `Provider error:  - None - auth - …`). Found while building: the disk filled; with the
+  user's go-ahead the build caches of the closed I-085, I-086, and I-087
+  proposal worktrees were cleared (133 GB). Next: the feedback checkpoint
+  (the user's own fresh-install path), then S2.
