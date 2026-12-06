@@ -37,9 +37,9 @@ Highlights since 0.1.0:
   (the chat's own agent, as other harnesses name it), then one per agent, named by its task. An
   agent at work, and `main` while its turn runs, has the chat's thinking shimmer sweeping across
   it: a white band over the accent on the tab shown, the chat's own thinking colours on the
-  others. One waiting for you says `!`, a finished one `✓`, a failed one `✗`. The tab shown is
-  underlined in the accent, a hovered tab brightens like a tool call's fold row, and tabs that do
-  not fit are counted as `+N`. Clicking an agent's tab shows its timeline (thinking, tool
+  others. One waiting for you says `!`, a finished one `✓`, a failed one `✗`. The tab shown is all
+  accent, its title and its underline; a hovered tab brightens like a tool call's fold row, and
+  tabs that do not fit are counted as `+N`. Clicking an agent's tab shows its timeline (thinking, tool
   calls, approvals, output) in the transcript's place, with its history loaded and the wheel
   scrolling it; `main`, or sending a message, shows the transcript again. Steering stays in the
   graph (`Ctrl+G`).

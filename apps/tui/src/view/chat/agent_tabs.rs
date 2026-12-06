@@ -172,10 +172,10 @@ fn more_label(hidden: usize) -> String {
 }
 
 /// A tab's spans: its title and its mark, with no background of their own:
-/// the tabs read as text on the composer. While it works its title runs the
-/// thinking shimmer, over the accent on the tab shown and in the chat's own
-/// thinking colours on the others; the tab shown is underlined in the
-/// accent, whatever colour its text takes.
+/// the tabs read as text on the composer. The tab shown is all accent: its
+/// title in the accent (a white band sweeping over it while it works) and
+/// underlined in the accent. A working tab not shown runs the chat's own
+/// thinking shimmer; the rest are muted. Marks keep their state colours.
 fn tab_spans(tab: &Tab<'_>, chosen: bool, phase: f64) -> Vec<Span<'static>> {
     let title = if chosen {
         // WHY its own colour: an underline otherwise follows the text, and
@@ -208,9 +208,11 @@ fn tab_spans(tab: &Tab<'_>, chosen: bool, phase: f64) -> Vec<Span<'static>> {
             title,
         ));
     } else {
+        // WHY the accent before the waiting colour: the tab shown is the
+        // accent's whole; its `!` mark still says it waits.
         let fg = match tab.state {
+            _ if chosen => theme().accent,
             TabState::NeedsYou => theme().warn,
-            _ if chosen => theme().text,
             _ => theme().muted_light,
         };
         spans.push(Span::styled(tab.title.clone(), title.fg(fg)));
