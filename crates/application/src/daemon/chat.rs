@@ -6,7 +6,6 @@ mod injection;
 mod instructions;
 mod notices;
 mod prompt;
-mod routed;
 mod run_checks;
 mod scopes;
 mod session;
@@ -1081,13 +1080,6 @@ impl ChatService {
         if let Some(retry) = &params.retry {
             validate_retry(params.history.len(), retry).map_err(invalid)?;
         }
-        // WHY `decide` for auto whatever `[router] mode` says: auto mode is
-        // the router choosing, so it cannot be advisory or off there.
-        let router = if auto {
-            crate::router::RouterMode::Decide
-        } else {
-            self.router
-        };
         // WHY the turn's own tools are its whole grant, routed or not
         // (I-087 S1): `decide` took writing away from a `new_task` turn that
         // reached its model, so the model could only delegate even a
@@ -1099,7 +1091,7 @@ impl ChatService {
         };
         let workspace_permissions =
             auto_workspace_permissions(auto, self.workspace.shell_mode, permissions);
-        let route = self.route_turn(&params, router).await;
+        let route = self.route_turn(&params, self.router).await;
         // The daemon caches fetched pages itself rather than per client, in
         // the directory it keeps for this project.
         let web_cache_dir = self
@@ -1279,34 +1271,9 @@ impl ChatService {
             .as_ref()
             .map(|route| koteli_core::tool::ChatMessage::untrusted_user(route.line(), "router"));
         let context = self.turn_context(&params).await;
-        // WHY a routed backend: under `decide` a `new_task` turn delegates
-        // the message itself, without a chat model call (I-066; the router
-        // design's item 3). WHY only with targets: a change naming nothing
-        // in a project with files leaves them to the model (I-086 S2).
-        let backend: Arc<dyn koteli_core::model::SamplingBackend> = match route.as_ref() {
-            Some(route)
-                if router == crate::router::RouterMode::Decide
-                    && route.delegates()
-                    && params.retry.is_none() =>
-            {
-                let message = params
-                    .messages
-                    .iter()
-                    .rev()
-                    .find(|message| message.role == koteli_protocol::ChatRole::User)
-                    .map(|message| message.content.clone())
-                    .unwrap_or_default();
-                tracing::info!(conversation = %params.conversation_id, targets = ?route.targets, "a routed turn delegates without a model call");
-                Arc::new(routed::RoutedDelegation::new(
-                    &message,
-                    route.targets.clone(),
-                ))
-            }
-            _ => resolved.backend,
-        };
         let mut pre_allowed = params.allow_destructive;
         let mut prepared = agent::PreparedAgentTurn::new_guided(
-            backend,
+            resolved.backend,
             tools,
             config,
             history,
@@ -1434,13 +1401,15 @@ impl ChatService {
         // does not, and a notice per turn would crowd the conversation. A
         // task with no targets is left out too: its line is advice to the
         // model, which finds the files, and a delegation shows its task.
-        let notice = route.filter(crate::router::Route::delegates).map(|route| {
-            (
-                self.notice_board(),
-                params.conversation_id.clone(),
-                route.line(),
-            )
-        });
+        let notice = route
+            .filter(crate::router::Route::is_targeted_task)
+            .map(|route| {
+                (
+                    self.notice_board(),
+                    params.conversation_id.clone(),
+                    route.line(),
+                )
+            });
         let handle = tokio::spawn(async move {
             let ended = agent::run_turn(prepared, session_for_task, pending, timings).await;
             // WHY after the turn: the notice follows the turn it routed in

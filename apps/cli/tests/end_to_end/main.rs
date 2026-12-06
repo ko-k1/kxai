@@ -18,8 +18,7 @@ mod status_words;
 use std::time::Duration;
 
 use fixture_model::{
-    ANSWER_PREFIX, CHAT_COMMAND_PROMPT, CHAT_FIX_PROMPT, CHAT_WRITE, COMMAND_PREFIX,
-    FIXTURE_MODELS, SCOPE_FILE,
+    ANSWER_PREFIX, CHAT_COMMAND_PROMPT, CHAT_FIX_PROMPT, CHAT_WRITE, COMMAND_PREFIX, FIXTURE_MODELS,
 };
 use harness::{LOGIN_KEY, Run, Scenario, UTIL_RS};
 
@@ -617,26 +616,30 @@ fn settled_task(scenario: &Scenario) -> serde_json::Value {
     }
 }
 
-/// A routed change the user does not allow fails the command and says how
-/// to allow it, not "destructive" and not to add acceptance criteria
-/// (I-082 F19, F20).
+/// A delegation the user does not allow fails the command and says how to
+/// allow it, not "destructive" and not to add acceptance criteria (I-082
+/// F19, F20, first seen on a routed change). Since I-087 S2 only the
+/// turn's model delegates.
 #[test]
 fn a_refused_delegation_fails_and_says_how_to_allow_it() {
     let scenario = Scenario::start(append_marker);
 
     let run = scenario.cli(
-        &[
-            "ask",
-            "--timeout",
-            ASK_TIMEOUT_SECS,
-            "Add a comment to src/util.rs",
-        ],
+        &["ask", "--timeout", ASK_TIMEOUT_SECS, "TARGETS: src/util.rs"],
         ASK_DEADLINE,
     );
 
-    assert_eq!(run.code, Some(5), "{run}");
-    assert!(run.stdout.contains("you did not allow it"), "{run}");
-    assert!(run.stderr.contains("--yes"), "{run}");
+    assert_eq!(
+        run.code,
+        Some(5),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert!(
+        run.stderr
+            .contains("denied run_coding_task: rerun with --yes to allow it"),
+        "{run}"
+    );
     let all = format!("{}{}", run.stdout, run.stderr);
     assert!(!all.contains("destructive"), "{run}");
     assert!(!all.contains("acceptance criteria"), "{run}");
@@ -644,6 +647,11 @@ fn a_refused_delegation_fails_and_says_how_to_allow_it() {
         std::fs::read_to_string(scenario.project().join("src/util.rs")).unwrap(),
         UTIL_RS,
         "a refused delegation changed the file"
+    );
+    let tasks = all_tasks(&scenario);
+    assert!(
+        tasks.is_empty(),
+        "a refused delegation started a task: {tasks:?}"
     );
 }
 
@@ -792,8 +800,6 @@ fn a_change_that_breaks_a_test_is_rejected_and_left_off_disk() {
     );
 }
 
-/// What the fixture model saw of chat turns: their answers and delegations,
-/// not the worker's or the gateway's calls.
 /// `ask --agent build` for a change naming `src/util.rs`.
 fn named_agent_change(scenario: &Scenario) -> Run {
     scenario.cli(
@@ -810,6 +816,8 @@ fn named_agent_change(scenario: &Scenario) -> Run {
     )
 }
 
+/// What the fixture model saw of chat turns: their answers and delegations,
+/// not the worker's or the gateway's calls.
 fn chat_calls(scenario: &Scenario) -> Vec<String> {
     scenario
         .model
@@ -819,14 +827,127 @@ fn chat_calls(scenario: &Scenario) -> Vec<String> {
         .collect()
 }
 
-/// With no agent named, `ask` runs in auto mode: a change naming a project
-/// file is delegated by the daemon itself, with no chat model call, and the
-/// worker's change merges.
+/// A turn of `conversation` as a client sends it: `history` is the
+/// conversation before it, and `message` the user's new message.
+fn turn(
+    conversation: &str,
+    history: Vec<koteli_protocol::ChatMessage>,
+    message: &str,
+) -> koteli_protocol::ChatAgentStartParams {
+    koteli_protocol::ChatAgentStartParams {
+        conversation_id: conversation.into(),
+        root: String::new(),
+        history,
+        messages: vec![koteli_protocol::ChatMessage::user(message)],
+        retry: None,
+        previous_manifest: None,
+        profile: None,
+        model_profile: None,
+        model: None,
+        reasoning_effort: None,
+        system_prompt: None,
+        allow_destructive: true,
+        interactive_input: false,
+        unattended: Some(koteli_protocol::UnattendedMode::Automate),
+    }
+}
+
+/// The only session's messages, once its last turn completed and it holds
+/// more than the `before` it held when that turn started.
+fn settled_session(scenario: &Scenario, before: usize) -> Vec<koteli_protocol::ChatMessage> {
+    let started = std::time::Instant::now();
+    loop {
+        let list = scenario.cli(&["--output", "json", "session", "list"], READ_DEADLINE);
+        let session = list
+            .stdout
+            .lines()
+            .find_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .unwrap_or_default();
+        let grown = session["message_count"]
+            .as_u64()
+            .and_then(|count| usize::try_from(count).ok())
+            .is_some_and(|count| count > before);
+        match session["last_outcome"].as_str() {
+            Some("completed") if grown => return scenario.only_session_messages(),
+            Some("failed" | "cancelled" | "interrupted") => panic!(
+                "the turn ended: {session}\ndaemon log:\n{}",
+                scenario.daemon_log()
+            ),
+            _ => {}
+        }
+        assert!(
+            started.elapsed() < ASK_DEADLINE,
+            "the turn did not complete\n{list}\ndaemon log:\n{}",
+            scenario.daemon_log()
+        );
+        std::thread::sleep(Duration::from_millis(300));
+    }
+}
+
+/// I-087 S2: with no `[router]` setting, an auto turn asking to change a
+/// named project file reaches the model with the conversation before it,
+/// where the daemon delegated it with no model call; no task starts unless
+/// the model delegates one.
 #[test]
-fn with_no_agent_named_a_change_is_delegated_without_a_chat_model_call() {
+fn a_change_naming_a_file_reaches_the_model_with_the_conversation() {
+    let scenario = Scenario::start(append_marker);
+    let conversation = "01a23100-0000-7000-8000-000000000087";
+
+    scenario.start_turn(turn(conversation, Vec::new(), "what does helper do"));
+    let history = settled_session(&scenario, 0);
+    let before = history.len();
+    scenario.start_turn(turn(conversation, history, "now fix that in src/util.rs"));
+    settled_session(&scenario, before);
+
+    let requests = scenario.model.user_messages();
+    let second = requests
+        .iter()
+        .find(|users| {
+            users
+                .iter()
+                .any(|text| text == "now fix that in src/util.rs")
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "the second message never reached the model: {:?}\ndaemon log:\n{}",
+                scenario.model.seen(),
+                scenario.daemon_log()
+            )
+        });
+    assert!(
+        second.iter().any(|text| text == "what does helper do"),
+        "turn one was not sent with it: {second:?}"
+    );
+    assert_eq!(
+        chat_calls(&scenario),
+        [
+            format!("chat answers \"{ANSWER_PREFIX}what does helper do\""),
+            format!("chat answers \"{ANSWER_PREFIX}now fix that in src/util.rs\""),
+        ]
+    );
+    let tasks = all_tasks(&scenario);
+    assert!(tasks.is_empty(), "a task started: {tasks:?}");
+    assert_eq!(
+        scenario.model.routing_notes().last().map(String::as_str),
+        Some(
+            "Routing: new_task with targets src/util.rs \
+             (names src/util.rs and asks to fix; scope project)"
+        )
+    );
+}
+
+/// A change naming a file that does not exist yet is routed with it as a
+/// target (I-083 R3: the live run dropped `src/stats.rs`, and the worker
+/// inlined the module). Since I-087 S2 the turn's model reads that in its
+/// routing note, and no task starts without it.
+#[test]
+fn a_change_naming_a_new_file_tells_the_model_it_is_a_target() {
     let scenario = Scenario::start(append_marker);
 
-    let run = ask(&scenario, "change src/util.rs to add a comment");
+    let run = ask(
+        &scenario,
+        "create a new module src/stats.rs and declare it in src/lib.rs",
+    );
 
     assert_eq!(
         run.code,
@@ -834,90 +955,36 @@ fn with_no_agent_named_a_change_is_delegated_without_a_chat_model_call() {
         "{run}\ndaemon log:\n{}",
         scenario.daemon_log()
     );
-    let task = only_task(&scenario);
-    let id = task["id"].as_str().expect("task id").to_owned();
-    assert!(run.stderr.contains(&format!("task {id} Merged")), "{run}");
-    let on_disk = std::fs::read_to_string(scenario.project().join("src/util.rs")).unwrap();
     assert_eq!(
-        on_disk,
-        format!("{UTIL_RS}{MARKER}"),
-        "the change is not on disk"
-    );
-    assert!(
-        chat_calls(&scenario).is_empty(),
-        "auto mode asked the chat model: {:?}",
+        scenario.model.routing_notes(),
+        ["Routing: new_task with targets src/lib.rs, src/stats.rs \
+             (names src/lib.rs, src/stats.rs and asks to create; scope project)"],
+        "{:?}",
         scenario.model.seen()
     );
-}
-
-/// The fixture worker's edit for a new module and the file declaring it.
-fn add_module(path: &str, content: &str) -> String {
-    match path {
-        "src/lib.rs" => format!("{content}pub mod stats;\n"),
-        "src/stats.rs" => "pub fn count(items: &[u32]) -> usize {\n    items.len()\n}\n".into(),
-        _ => content.to_owned(),
-    }
-}
-
-/// A change naming a file that does not exist yet is routed with it as a
-/// target, so its worker creates it where the user asked (I-083 R3: the
-/// live run dropped `src/stats.rs`, and the worker inlined the module).
-#[test]
-fn a_routed_change_creates_the_new_file_it_names() {
-    let scenario = Scenario::start(add_module);
-
-    let run = ask(
-        &scenario,
-        "create a new module src/stats.rs and declare it in src/lib.rs",
-    );
-
-    let task = root_task(&scenario);
     assert_eq!(
-        task["plan"]["steps"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .flat_map(|step| step.as_array().cloned().unwrap_or_default())
-            .filter(|target| target == "src/stats.rs")
-            .count(),
+        chat_calls(&scenario).len(),
         1,
-        "the new file is not a target: {:#}",
-        task["plan"]
-    );
-    assert_eq!(
-        task["state"],
-        "Merged",
-        "{run}\ndaemon log:\n{}",
-        scenario.daemon_log()
-    );
-    assert_eq!(
-        std::fs::read_to_string(scenario.project().join("src/stats.rs")).unwrap_or_default(),
-        add_module("src/stats.rs", ""),
-        "the new file is not where the user named it"
-    );
-    assert!(
-        chat_calls(&scenario).is_empty(),
-        "the router left it to the chat model: {:?}",
+        "{:?}",
         scenario.model.seen()
     );
-}
-
-/// What the fixture worker writes into an empty project.
-const BUILT: &str = "# qol\nA small terminal tool, built by the fixture worker.\n";
-
-fn build_notes(_path: &str, _content: &str) -> String {
-    BUILT.to_owned()
+    let tasks = all_tasks(&scenario);
+    assert!(
+        tasks.is_empty(),
+        "a task started without the model: {tasks:?}"
+    );
 }
 
 /// The user's own greenfield prompt (I-083, I-084).
 const GREENFIELD_PROMPT: &str = "create some useful cli for linux terminal qol";
 
-/// I-086 S1: in an empty project a change that names no file is delegated
-/// over the whole project with no chat model call, where it was routed
-/// `answer` and left to the model (LM Studio answered with a menu, I-084).
+/// In an empty project a change that names no file is project work over
+/// `.` (I-086 S1, which delegated it with no chat model call). Since I-087
+/// S2 it reaches the turn's model with that note, and the model builds it
+/// itself or delegates it.
 #[test]
-fn a_build_request_in_an_empty_project_is_delegated_over_the_project() {
-    let scenario = Scenario::empty_project(build_notes);
+fn a_build_request_in_an_empty_project_reaches_the_model_as_project_work() {
+    let scenario = Scenario::empty_project(append_marker);
 
     let run = ask(&scenario, GREENFIELD_PROMPT);
 
@@ -927,33 +994,20 @@ fn a_build_request_in_an_empty_project_is_delegated_over_the_project() {
         "{run}\ndaemon log:\n{}",
         scenario.daemon_log()
     );
+    assert_eq!(
+        chat_calls(&scenario),
+        [format!(
+            "chat answers \"{ANSWER_PREFIX}{GREENFIELD_PROMPT}\""
+        )]
+    );
+    assert_eq!(
+        scenario.model.routing_notes(),
+        ["Routing: new_task with targets . (asks to create in an empty project; scope project)"]
+    );
+    let tasks = all_tasks(&scenario);
     assert!(
-        chat_calls(&scenario).is_empty(),
-        "the chat model was asked: {:?}",
-        scenario.model.seen()
-    );
-    let task = root_task(&scenario);
-    assert_eq!(
-        task["description"], GREENFIELD_PROMPT,
-        "the task is not the user's request: {task:#}"
-    );
-    let targets: Vec<_> = task["plan"]["steps"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .flat_map(|step| step.as_array().cloned().unwrap_or_default())
-        .collect();
-    assert_eq!(targets, ["."], "not a task over the project: {task:#}");
-    assert_eq!(
-        task["state"],
-        "Merged",
-        "{run}\ndaemon log:\n{}",
-        scenario.daemon_log()
-    );
-    assert_eq!(
-        std::fs::read_to_string(scenario.project().join(SCOPE_FILE)).unwrap_or_default(),
-        BUILT,
-        "what the task built is not on disk"
+        tasks.is_empty(),
+        "a task started without the model: {tasks:?}"
     );
 }
 
@@ -1160,11 +1214,11 @@ fn in_auto_mode_each_command_is_confirmed() {
     );
 }
 
-/// I-087 S1: `decide`, the default `[router] mode`, no longer takes a named
-/// agent's writing tools away when a change reaches its model: a `build`
-/// turn asked for a change naming no file writes it itself.
+/// A `build` turn asked for a change naming no file writes it itself
+/// (I-087 S1: `decide` had taken a named agent's writing tools away, and
+/// since S2 it is read as `advise`).
 #[test]
-fn under_decide_a_named_agent_keeps_its_writing_tools() {
+fn a_named_agent_keeps_its_writing_tools() {
     let scenario = Scenario::start(append_marker);
 
     let run = scenario.cli(
@@ -1197,53 +1251,63 @@ fn under_decide_a_named_agent_keeps_its_writing_tools() {
     );
 }
 
-/// A named agent keeps today's model-led turn: the same request is handed
-/// to the model, which answers it, and no task starts.
+/// A named agent's turn asked to change a named project file runs on its
+/// model, which answers it, and no task starts (I-087 S2; `[router] mode =
+/// "decide"`, the default since I-082 S5, delegated it with no model call).
 #[test]
-fn a_named_agent_delegates_a_routed_change_without_a_model_call() {
+fn a_named_agent_runs_a_change_naming_a_file_on_its_model() {
     let scenario = Scenario::start(append_marker);
 
     let run = named_agent_change(&scenario);
 
-    // WHY delegated: `[router] mode` defaults to `decide`, so a change
-    // naming project files goes to the task pipeline whatever agent the
-    // client names (I-082 F13).
+    assert_named_agent_answered(&scenario, &run);
+}
+
+/// The `build` agent's model answered [`named_agent_change`], and no task
+/// started.
+fn assert_named_agent_answered(scenario: &Scenario, run: &Run) {
     assert_eq!(
         run.code,
         Some(0),
         "{run}\ndaemon log:\n{}",
         scenario.daemon_log()
     );
-    let task = only_task(&scenario);
-    let id = task["id"].as_str().expect("task id").to_owned();
-    assert!(run.stderr.contains(&format!("task {id} Merged")), "{run}");
-    assert!(
-        chat_calls(&scenario).is_empty(),
-        "the named agent's model edited the file itself: {:?}",
-        scenario.model.seen()
-    );
-}
-
-#[test]
-fn under_advise_a_named_agent_runs_the_turn_on_its_model() {
-    let scenario = Scenario::configured(append_marker, "[router]\nmode = \"advise\"\n");
-
-    let run = named_agent_change(&scenario);
-
-    assert_eq!(run.code, Some(0), "{run}");
     assert!(
         run.stdout.contains(ANSWER_PREFIX),
         "the build agent's model did not answer\n{run}"
     );
     assert_eq!(
-        chat_calls(&scenario).len(),
+        chat_calls(scenario).len(),
         1,
         "expected one chat model call: {:?}",
         scenario.model.seen()
     );
-    let tasks = scenario.cli(&["task", "list"], READ_DEADLINE);
+    let tasks = all_tasks(scenario);
+    assert!(tasks.is_empty(), "a task started: {tasks:?}");
+}
+
+/// A `[router] mode = "decide"` setting is read as `advise` with a warning,
+/// in the daemon's log and from `config validate`, so a configuration
+/// written for it still loads (I-087 S2).
+#[test]
+fn a_decide_setting_is_read_as_advise_with_a_warning() {
+    let scenario = Scenario::configured(append_marker, "[router]\nmode = \"decide\"\n");
+    let warning = "[router] mode = \"decide\" is read as \"advise\"";
+
+    let run = named_agent_change(&scenario);
+    let validate = scenario.cli(&["config", "validate"], READ_DEADLINE);
+
+    assert_named_agent_answered(&scenario, &run);
     assert!(
-        tasks.stdout.contains("No tasks."),
-        "a task started\n{tasks}"
+        scenario.daemon_log().contains(warning),
+        "the daemon did not warn:\n{}",
+        scenario.daemon_log()
+    );
+    assert_eq!(validate.code, Some(0), "{validate}");
+    assert!(
+        validate
+            .stderr
+            .contains(&format!("warning: koteli.toml's {warning}")),
+        "{validate}"
     );
 }

@@ -6,19 +6,18 @@
 use std::collections::BTreeSet;
 
 /// How the router's decision is used (`[router] mode`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
+///
+/// WHY no mode delegates (I-087 S2): `decide` delegated a `new_task` turn
+/// naming project files with no model call (I-066, the default since I-082
+/// S5), so a message that followed earlier turns ("now fix that in …")
+/// reached a worker that saw none of them, and a one-file change became a
+/// task. Every message now reaches the turn's model, which makes the change
+/// itself or delegates it; a `decide` setting is read as `advise`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RouterMode {
     /// The turn's model is told the route, and the user sees it.
-    Advise,
-    /// As `advise`, and a `new_task` turn is delegated to a coding task
-    /// without a chat model call (I-066).
-    ///
-    /// WHY the default: under `advise` a real model edited a routed file
-    /// itself, skipping the task pipeline's validation, claims, and memory
-    /// (I-082 F13).
     #[default]
-    Decide,
+    Advise,
     /// No route.
     Off,
 }
@@ -90,10 +89,10 @@ pub struct Route {
 }
 
 impl Route {
-    /// Whether the router can delegate this turn itself: a `new_task` with
-    /// targets. A `new_task` without them (I-086 S2) leaves the targets to
-    /// the turn's model.
-    pub fn delegates(&self) -> bool {
+    /// Whether this is a `new_task` with targets, the route the user is shown.
+    /// A `new_task` without them (I-086 S2) leaves the targets to the turn's
+    /// model.
+    pub fn is_targeted_task(&self) -> bool {
         self.class == RouteClass::NewTask && !self.targets.is_empty()
     }
 
@@ -242,7 +241,7 @@ fn route_scanned(
         // WHY a task with no targets (I-086 D2): `answer` told the turn's
         // model a change was not one to make, and in auto mode the class is
         // the one signal it gets besides its prompt. The router cannot pick
-        // the files, so the model does ([`Route::delegates`]). WHY the note
+        // the files, so the model does ([`Route::is_targeted_task`]). WHY the note
         // does not say to delegate (I-087 S1): the turn makes the change
         // itself when it is small or coupled, and its prompt says so; a
         // note saying "delegate it" contradicted the prompt. A change is
@@ -679,8 +678,8 @@ mod tests {
     }
 
     /// I-086 S2: in a project with files a change naming nothing is a task
-    /// with no targets the turn's model finds; the router cannot delegate it
-    /// itself, and the request stays in later turns (scope `project`, where
+    /// with no targets the turn's model finds; the user is shown no route,
+    /// and the request stays in later turns (scope `project`, where
     /// it was an ephemeral `answer`). Since I-087 S1 the note no longer tells
     /// the model to delegate it.
     #[test]
@@ -694,14 +693,17 @@ mod tests {
             "Routing: new_task (asks to add but names no project file or definition; \
              scope project)"
         );
-        assert!(!unnamed.delegates(), "the router has no targets to send");
+        assert!(
+            !unnamed.is_targeted_task(),
+            "the router has no targets to show"
+        );
 
         for message in ["fix the build", "update ../etc/passwd"] {
             let route = routed(message);
             assert_eq!(route.class, RouteClass::NewTask, "{message}");
             assert!(route.targets.is_empty(), "{message}: {:?}", route.targets);
         }
-        assert!(routed("Fix the overflow in `src/app.rs`.").delegates());
-        assert!(!routed("what does add do").delegates());
+        assert!(routed("Fix the overflow in `src/app.rs`.").is_targeted_task());
+        assert!(!routed("what does add do").is_targeted_task());
     }
 }

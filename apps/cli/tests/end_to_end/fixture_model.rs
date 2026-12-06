@@ -80,6 +80,7 @@ pub struct FixtureModel {
     keys: Arc<Mutex<Vec<String>>>,
     asked: Arc<Mutex<Vec<String>>>,
     routing: Arc<Mutex<Vec<String>>>,
+    users: Arc<Mutex<Vec<Vec<String>>>>,
     stop: Arc<AtomicBool>,
     accept: Option<JoinHandle<()>>,
 }
@@ -91,6 +92,7 @@ struct Logs {
     keys: Arc<Mutex<Vec<String>>>,
     asked: Arc<Mutex<Vec<String>>>,
     routing: Arc<Mutex<Vec<String>>>,
+    users: Arc<Mutex<Vec<Vec<String>>>>,
 }
 
 impl FixtureModel {
@@ -103,6 +105,7 @@ impl FixtureModel {
             keys: Arc::new(Mutex::new(Vec::new())),
             asked: Arc::new(Mutex::new(Vec::new())),
             routing: Arc::new(Mutex::new(Vec::new())),
+            users: Arc::new(Mutex::new(Vec::new())),
         };
         let stop = Arc::new(AtomicBool::new(false));
         let accept = {
@@ -127,6 +130,7 @@ impl FixtureModel {
             keys: logs.keys,
             asked: logs.asked,
             routing: logs.routing,
+            users: logs.users,
             stop,
             accept: Some(accept),
         }
@@ -158,6 +162,12 @@ impl FixtureModel {
     /// what the router told the model about a turn.
     pub fn routing_notes(&self) -> Vec<String> {
         self.routing.lock().expect("fixture routing log").clone()
+    }
+
+    /// The user messages of each chat request, unwrapped, in arrival order:
+    /// what a turn's model was shown of the conversation.
+    pub fn user_messages(&self) -> Vec<Vec<String>> {
+        self.users.lock().expect("fixture user message log").clone()
     }
 }
 
@@ -202,6 +212,17 @@ fn serve(stream: TcpStream, edit: WorkerEdit, logs: &Logs) {
         .lock()
         .expect("fixture routing log")
         .extend(notes);
+    let users = request["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|message| message["role"].as_str() == Some("user"))
+        .map(|message| unwrapped(&text_of(message)))
+        .collect();
+    logs.users
+        .lock()
+        .expect("fixture user message log")
+        .push(users);
     let (answer, line) = decide(&request, edit);
     logs.seen.lock().expect("fixture log").push(line);
     // A broken pipe only means the daemon gave up on this call; the test's
