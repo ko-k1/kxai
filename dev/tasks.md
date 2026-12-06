@@ -18,7 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-087: the root does the work
+
+#### T-376: I-087 S4 — live on LM Studio and Kilo: the root makes the change
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: live checks (no production code), dev records
+- **Desc**: S4 of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#i-087-the-root-does-the-work), by [live-check-real-model](../.agents/skills/live-check-real-model/SKILL.md): on LM Studio `qwen4-35b-a3b` and Kilo `nvidia/nemotron-3.5-super-vl:free` (the user's pick), in auto mode with `ask --yes`, PASS / PARTIAL / FAIL per run judged by the result: a one-file fix and a coupled two-file change (a new variant and its `match`) made by the root that build and pass hidden tests; a question answered with no edit; the user's greenfield prompt built and run by hand; a client detached mid-turn that re-attaches with `chat --resume` and follows the turn to its end. Compared with the local baseline of 2 merges in 44 delegations.
 
 ## Backlog
 

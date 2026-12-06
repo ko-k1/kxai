@@ -392,3 +392,18 @@ guide; the security-boundary change (the auto turn writes and runs commands).
   now meets the root's own edit or the guard; UNVERIFIED on real models.
   Open for the user at the checkpoint: a lone directory target and a
   peer's delegation stay unguarded. S4 next.
+- 2026-12-06 — S4 starts (T-376) at the user's "next", after S3 merged.
+  Models: LM Studio `qwen4-35b-a3b` at 65536, and on Kilo the user's
+  current pick `nvidia/nemotron-3.5-super-vl:free` (I-086 ran
+  `nemotron-3-ultra`); both made a `write_file` call when probed. Debug
+  `kotelid` and `koteli-cli` from `origin/dev` at `ebca2a7a`, one scratch
+  home per provider, a fresh project per run, auto mode, `ask --yes
+  --timeout 3600`. The change scenarios use `shapes`, a small Rust CLI in
+  git (`src/shape.rs` has the `Shape` enum and its parser, `src/area.rs`
+  the `match` that measures it): the one-file fix plants `w + h` for a
+  rectangle; the coupled change adds a triangle, which needs a variant and
+  its arm. Hidden tests run the built binary: each fails 1 of 3 on the
+  fixture and passes 3 of 3 on a reference change. The re-attach run kills
+  `ask` with SIGKILL after the turn's first tool starts (no cancel is
+  sent) and follows the turn with `chat --resume` in a pty, answering each
+  confirmation.
