@@ -1,6 +1,6 @@
 # Agentic core reset (I-087 onward)
 
-Status: draft — 2026-12-06
+Status: in progress — 2026-12-06
 
 ## Goal
 
@@ -192,7 +192,8 @@ Rules for every Initiative in the program:
 ## Decisions for the user
 
 Only D1–D3 are needed before I-087 starts; each other decision is asked when
-its Initiative is proposed.
+its Initiative is proposed. D1–D3 were decided by the user on 2026-12-06
+("D1-D3 as recommended, approve I-087 and start S1"); D4–D8 are open.
 
 | # | Decision | Recommended |
 |---|---|---|
@@ -220,7 +221,7 @@ its Initiative is proposed.
 
 | Slice | Observable acceptance |
 |---|---|
-| S1 | Linked, on the fixture model: `koteli-cli ask --yes "fix the off-by-one in src/a.rs"` in auto mode makes the model's own edit to `src/a.rs`, with no `run_coding_task`, exit 0; the same message delegates without the change. The auto prompt and the `run_coding_task` description agree that small and coupled changes are the root's. |
+| S1 | Linked, on the fixture model: `koteli-cli ask --yes "fix the off-by-one bug"` in auto mode makes the model's own edit, with no `run_coding_task`, exit 0; without the change the turn has no writing tool and nothing changes; without `--yes` the write is denied and `ask` exits 5, as for a denied delegation. The auto prompt, the targetless `Routing:` note, and the `run_coding_task` description agree that small and coupled changes are the root's. |
 | S2 | Linked: in auto mode and with no `[router]` setting, a two-turn conversation whose second message is "now fix that in src/a.rs" reaches the model with turn one, and no turn delegates without a model call; a migration guide states the new default. |
 | S3 | Linked: `run_coding_task` with one target file, or targets the code graph couples into one group, is refused with the files and the coupling named; two independent groups are accepted. |
 | S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron, PASS, PARTIAL, or FAIL per run: a one-file fix and a coupled two-file change (a new variant and its `match`) made by the root and building; a question answered with no edit; the user's greenfield prompt built and run by hand; a client detached mid-turn re-attaches and follows the turn to its end. Compared with the local baseline of 2 merges in 44 delegations. |
@@ -281,3 +282,14 @@ guide; the security-boundary change (the auto turn writes and runs commands).
   proposed in `dev/now.md`; the alpha line is postponed in
   `docs/operations/release.md`. Nothing is built. Next: the user decides
   D1–D3 and approves, changes, or drops I-087.
+- 2026-12-06 — The user approved I-087 with D1–D3 as recommended. S1 starts
+  (T-373) with its example message changed from "fix the off-by-one in
+  src/a.rs" to "fix the off-by-one bug": a change naming a file is still
+  delegated by the router without a model call until S2, so S1's own edit
+  can only be seen on a message that names none. Two consequences belong in
+  S1: `decide` stops removing a turn's writing tools (it would remove the
+  root's on that very message), and `ask` fails on a denied write as on a
+  denied delegation (otherwise auto mode's `ask` without `--yes` would exit 0
+  having changed nothing, which I-082 F20 refused). Commands are confirmed as
+  a `build` turn's are: the shell's risk check runs common read and build
+  commands unasked and asks for every other.
