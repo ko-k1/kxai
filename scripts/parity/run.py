@@ -20,9 +20,11 @@ import datetime as dt
 import json
 import os
 import shutil
+import signal
 import subprocess
 import io
 import sys
+import uuid
 import tarfile
 import tempfile
 import time
@@ -142,7 +144,90 @@ def scratch_env(home: Path, base: dict[str, str] | None = None) -> dict[str, str
             "GIT_CONFIG_NOSYSTEM": "1",
         }
     )
+    # WHY first: a harness that installs what it made into `~/.local/bin`
+    # finds it there; with only the user's PATH, Kilo's P12 run copied its
+    # tools into the user's own `~/.local/bin` (2026-12-08).
+    env["PATH"] = os.pathsep.join([str(home / ".local" / "bin"), base.get("PATH", os.defpath)])
     return env
+
+
+# --- what a run leaves behind -------------------------------------------------
+
+RUN_MARKER = "KOTELI_PARITY_RUN"
+
+
+def real_home() -> Path:
+    return Path.home()
+
+
+def watched_dirs(path: str, home: Path, run_dir: Path) -> list[Path]:
+    """The directories on `path` under the user's `home`, outside the run: where a harness may install."""
+    found = []
+    for entry in path.split(os.pathsep):
+        folder = Path(entry)
+        if entry and folder.is_absolute() and folder.is_relative_to(home) and not folder.is_relative_to(run_dir):
+            if folder.is_dir() and folder not in found:
+                found.append(folder)
+    return found
+
+
+def listing(folders: list[Path]) -> dict[str, tuple[int, int]]:
+    """Each file directly in `folders` (and their `__pycache__`), with its size and modification time."""
+    files = {}
+    for folder in folders:
+        for parent in (folder, folder / "__pycache__"):
+            try:
+                entries = list(parent.iterdir())
+            except OSError:
+                continue
+            for path in entries:
+                try:
+                    stat = path.lstat()
+                except OSError:
+                    continue
+                if not path.is_dir():
+                    files[str(path)] = (stat.st_size, stat.st_mtime_ns)
+    return files
+
+
+def changes_between(before: dict[str, tuple[int, int]], after: dict[str, tuple[int, int]]) -> list[str]:
+    added = [f"added {path}" for path in sorted(after.keys() - before.keys())]
+    changed = [f"changed {path}" for path in sorted(before.keys() & after.keys()) if before[path] != after[path]]
+    removed = [f"removed {path}" for path in sorted(before.keys() - after.keys())]
+    return added + changed + removed
+
+
+def stop_leftovers(token: str, grace_s: float = 5.0) -> list[str]:
+    """Stop every process still carrying the run's marker; their command lines."""
+    needle = f"{RUN_MARKER}={token}".encode()
+    found: dict[int, str] = {}
+    for entry in Path("/proc").glob("[0-9]*"):
+        try:
+            if needle not in (entry / "environ").read_bytes().split(b"\0"):
+                continue
+            command = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
+        except OSError:
+            continue
+        found[int(entry.name)] = command
+    for signal_number in (signal.SIGTERM, signal.SIGKILL):
+        alive = [pid for pid in found if _alive(pid)]
+        for pid in alive:
+            try:
+                os.kill(pid, signal_number)
+            except ProcessLookupError:
+                pass
+        deadline = time.monotonic() + grace_s
+        while any(_alive(pid) for pid in alive) and time.monotonic() < deadline:
+            time.sleep(0.1)
+    return [command[:200] for command in found.values()]
+
+
+def _alive(pid: int) -> bool:
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (OSError, IndexError):
+        return False
+    return state != "Z"
 
 
 def make_home(home: Path) -> None:
@@ -200,14 +285,29 @@ def prune_build_output(project: Path) -> None:
 
 
 def run_one(harness: Harness, folder: Path, scenario: dict, run_dir: Path, model: Model, limit_s: int) -> dict:
-    """One scenario on one harness; never raises, and never reports PASS without a judgement."""
+    """One scenario on one harness; never raises, and never reports PASS without a judgement.
+
+    The runs are not sandboxed: a harness approving its own actions can write
+    and start anything the user can. What it leaves running is stopped and
+    what it writes where it installs (the PATH under the user's home) is
+    listed, each in the result.
+    """
+    token = uuid.uuid4().hex
+    watched = watched_dirs(scratch_env(run_dir / "home")["PATH"], real_home(), run_dir)
+    before = listing(watched)
+    result: dict = {}
     try:
-        return _run_one(harness, folder, scenario, run_dir, model, limit_s)
+        result = _run_one(harness, folder, scenario, run_dir, model, limit_s, token)
+        return result
     finally:
+        result["left_running"] = stop_leftovers(token)
+        result["outside_writes"] = changes_between(before, listing(watched))
         prune_build_output(run_dir / "project")
 
 
-def _run_one(harness: Harness, folder: Path, scenario: dict, run_dir: Path, model: Model, limit_s: int) -> dict:
+def _run_one(
+    harness: Harness, folder: Path, scenario: dict, run_dir: Path, model: Model, limit_s: int, token: str = ""
+) -> dict:
     result = {
         "scenario": scenario["id"],
         "title": scenario["title"],
@@ -227,7 +327,7 @@ def _run_one(harness: Harness, folder: Path, scenario: dict, run_dir: Path, mode
     make_home(home)
     project = run_dir / "project"
     before = prepare_project(folder, scenario, project)
-    ctx = RunContext(project, home, run_dir, scratch_env(home), model, limit_s)
+    ctx = RunContext(project, home, run_dir, {**scratch_env(home), RUN_MARKER: token}, model, limit_s)
     setup_started = time.monotonic()
     try:
         harness.setup(ctx)
@@ -342,6 +442,11 @@ def table(results: list[dict]) -> str:
             for check in part["checks"]
             if not check["passed"]
         )
+        if result.get("outside_writes"):
+            note += f"; wrote outside its run: {', '.join(result['outside_writes'])}"
+        if result.get("left_running"):
+            note += f"; left running, stopped: {', '.join(result['left_running'])}"
+        note = note.lstrip("; ")
         lines.append(
             f"| {result['scenario']} on {result['harness']} | {result['verdict']} | {result['seconds']:.0f} s"
             f" | {tokens} | {exits} | {files} | {note.replace('|', '/')[:300]} |"

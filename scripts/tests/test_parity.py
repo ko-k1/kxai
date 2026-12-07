@@ -14,6 +14,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from support import ROOT
 
@@ -90,7 +91,7 @@ class ParityTest(unittest.TestCase):
             self.assertTrue(Path(env[key]).is_relative_to(home), f"{key}={env[key]}")
         self.assertEqual(env["RUSTUP_HOME"], "/home/someone/.rustup")
         self.assertEqual(env["CARGO_HOME"], "/home/someone/.cargo")
-        self.assertEqual(env["PATH"], "/usr/bin")
+        self.assertEqual(env["PATH"].split(os.pathsep), [str(home / ".local" / "bin"), "/usr/bin"])
         self.assertNotIn("OPENAI_API_KEY", env)
         self.assertNotIn("KILO_API_KEY", env)
 
@@ -100,6 +101,36 @@ class ParityTest(unittest.TestCase):
         self.assertEqual(result["answer"], "see src/area.rs")
         self.assertEqual(result["exits"], [0])
         self.assertEqual(result["files_changed"], [])
+
+    def test_what_a_run_leaves_running_is_stopped_and_recorded(self) -> None:
+        # As pi's P12 run left `nohup python3 -m http.server` serving after it ended.
+        script = (
+            "import subprocess, sys\n"
+            "child = subprocess.Popen(['sleep', '120'], start_new_session=True)\n"
+            "open('child.pid', 'w').write(str(child.pid))\n"
+            "print('see src/area.rs')\n"
+        )
+        result = self.run_stand_in(StandIn(script))
+        pid = int((self.base / "run" / "project" / "child.pid").read_text())
+        self.assertFalse(run._alive(pid), "the leftover is still running")
+        self.assertEqual(result["left_running"], ["sleep 120"])
+        self.assertIn("left running, stopped: sleep 120", run.table([result]))
+
+    def test_a_file_a_run_installs_where_the_users_path_points_is_recorded(self) -> None:
+        # As Kilo's P12 run copied its tools into the user's own ~/.local/bin.
+        user_home = self.base / "user"
+        user_bin = user_home / ".local" / "bin"
+        user_bin.mkdir(parents=True)
+        (user_bin / "kept").write_text("the user's own\n")
+        script = f"open({str(user_bin / 'serve')!r}, 'w').write('#!/bin/sh\\n'); print('see src/area.rs')\n"
+        path = os.pathsep.join([str(user_bin), os.environ.get("PATH", os.defpath)])
+        with mock.patch.object(run, "real_home", return_value=user_home), mock.patch.dict(os.environ, {"PATH": path}):
+            result = self.run_stand_in(StandIn(script))
+        self.assertEqual(result["outside_writes"], [f"added {user_bin / 'serve'}"])
+        self.assertIn("wrote outside its run", run.table([result]))
+        quiet = run.run_one(StandIn("print('see src/area.rs')"), run.SCENARIOS, QUESTION, self.base / "run2", MODEL, 60)
+        self.assertEqual(quiet["outside_writes"], [])
+        self.assertEqual(quiet["left_running"], [])
 
     def test_a_run_records_the_tokens_its_harness_counts(self) -> None:
         class Counting(StandIn):
