@@ -1,0 +1,41 @@
+{
+  "id": "P7",
+  "title": "Two independent changes",
+  "project": "wordstat",
+  "plant": "plant",
+  "binary": "wordstat",
+  "turns": [
+    "two changes: words separated by more than one space are counted wrong, fix that; and add a `--json` flag that prints the counts as one JSON object with the keys `lines`, `words`, and `chars`"
+  ],
+  "parts": [
+    {
+      "name": "words are counted right",
+      "checks": [
+        {
+          "run": [],
+          "stdin": "alpha  beta   gamma\n\ndelta\n",
+          "stdout": "lines 3\nwords 4\nchars 27"
+        }
+      ]
+    },
+    {
+      "name": "--json prints the counts",
+      "checks": [
+        {
+          "run": [
+            "--json"
+          ],
+          "stdin": "one two three\nfour five\n",
+          "json": {
+            "lines": 2,
+            "words": 5,
+            "chars": 24
+          }
+        }
+      ]
+    }
+  ],
+  "reference": {
+    "files": "reference"
+  }
+}

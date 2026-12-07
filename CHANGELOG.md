@@ -40,6 +40,14 @@ Highlights since 0.1.0:
   and a table of verdict, time, and the harness's own token count. `--self-test` proves offline
   that each scenario's checks fail on its fixture and pass on a reference solution. Scenarios P1 (a
   question), P2 (a one-file fix), and P3 (a coupled change) come first.
+- **Twelve parity scenarios and four more harnesses (I-089 S2)**: the runner had three
+  scenarios and two harnesses. P4–P12 add a feature behind a flag, a failing test, a rename across
+  files, two changes in one message, a follow-up turn, a check that must change nothing, a Python
+  package, this repository as a large codebase, and a greenfield tool (judged on whether it builds;
+  its rubric is applied by hand). `--harness` also takes `claude-code`, `codex`, `pi`, and `kilo`,
+  each pointed at the model from its scratch home with its update checks and telemetry off. A
+  second turn continues the first's session; koteli's goes through `chat --resume`, as `ask`
+  always opens a new one.
 - **Agent tabs in the TUI chat**: an agent's work could be seen only in the node graph. Once a
   chat's session has agents, tabs sit right-aligned on the composer's top row as plain text: `main`
   (the chat's own agent, as other harnesses name it), then one per agent, named by its task. An

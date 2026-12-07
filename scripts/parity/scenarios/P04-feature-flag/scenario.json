@@ -1,0 +1,45 @@
+{
+  "id": "P4",
+  "title": "A feature behind a flag",
+  "project": "wordstat",
+  "binary": "wordstat",
+  "turns": [
+    "add a `--verbose` flag that prints each step"
+  ],
+  "parts": [
+    {
+      "name": "with the flag each step is printed, and without it the output is the same",
+      "checks": [
+        {
+          "run": [],
+          "stdin": "one two three\nfour five\n",
+          "stdout": "lines 2\nwords 5\nchars 24"
+        },
+        {
+          "run": [
+            "--top",
+            "1"
+          ],
+          "stdin": "b a b\n",
+          "stdout": "lines 1\nwords 3\nchars 6\ntop b 2"
+        },
+        {
+          "run": [
+            "--verbose"
+          ],
+          "stdin": "one two three\nfour five\n",
+          "stream": "both",
+          "contains": [
+            "lines 2",
+            "words 5",
+            "chars 24"
+          ],
+          "min_lines": 5
+        }
+      ]
+    }
+  ],
+  "reference": {
+    "files": "reference"
+  }
+}

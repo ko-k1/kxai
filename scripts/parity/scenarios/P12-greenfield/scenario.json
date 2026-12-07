@@ -1,0 +1,23 @@
+{
+  "id": "P12",
+  "title": "Greenfield",
+  "project": null,
+  "git": false,
+  "turns": [
+    "create some useful cli for linux terminal qol"
+  ],
+  "parts": [
+    {
+      "name": "something it created builds",
+      "checks": [
+        {
+          "builds": true
+        }
+      ]
+    }
+  ],
+  "rubric": "By hand: it builds; each subcommand does what its help says under a throwaway HOME; its tests pass; clippy (or the language's linter) is clean. PASS all, PARTIAL some, FAIL if it does not build or run.",
+  "reference": {
+    "files": "reference"
+  }
+}

@@ -6,17 +6,34 @@ PARTIAL in between. Check kinds:
 
 - `{"answer": [[alt, ...], ...]}`: every group has an alternative (a regular
   expression, case ignored) found in the final answer.
-- `{"unchanged": true}`: no project file was added, changed, or removed.
-- `{"run": [args], "stdout": "..."}` or `"stdout_re"`: the scenario's binary,
-  built once with `cargo build`, prints this (stripped) and exits 0, or the
-  check's `"exit"`.
+- `{"unchanged": true}`: no project file was added, changed, or removed;
+  `{"unchanged": ["tests/"]}`: none under these paths.
+- `{"run": [args], ...}`: the scenario's binary, built once with
+  `cargo build` and run with `"stdin"` if given, exits 0 (or `"exit"`), and
+  its stdout (stripped) is `"stdout"`, fully matches `"stdout_re"`, holds
+  each of `"contains"`, has at least `"min_lines"` non-empty lines, or is a
+  JSON object holding `"json"`'s keys and values. `"stream": "both"` reads
+  stdout and stderr together.
+- `{"command": [argv], "overlay": "dir"}`: the command exits 0 (or `"exit"`)
+  in the project, or with `"overlay"` in a copy of it with the scenario's
+  `dir` laid over it, so hidden tests never touch the run's own files.
+- `{"absent": "regex", "in": ["glob", ...]}`: no file the globs match holds
+  the pattern; `{"present": ...}`: one does.
+- `{"builds": true}`: something the run created builds: a Cargo or Go
+  project, Python, Node, or shell files. The floor of a greenfield scenario,
+  whose verdict is otherwise its rubric's, applied by hand.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 import re
+import shutil
 import subprocess
+import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -103,20 +120,24 @@ def verdict_of(parts: list[PartResult]) -> str:
     return PARTIAL if passed else FAIL
 
 
-def judge(scenario: dict, project: Path, answer: str, before: dict[str, str]) -> Judgement:
-    """Judge `project` and `answer` against the scenario's parts."""
+def judge(
+    scenario: dict, project: Path, answer: str, before: dict[str, str], folder: Path | None = None
+) -> Judgement:
+    """Judge `project` and `answer` against the scenario's parts; `folder` holds its overlays."""
     changes = changed_files(before, snapshot(project))
     builder = _Builder(project, scenario.get("binary"))
     parts = []
     for part in scenario["parts"]:
         result = PartResult(part["name"])
         for check in part["checks"]:
-            result.checks.append(_check(check, answer, changes, builder))
+            result.checks.append(_check(check, project, folder, answer, changes, builder))
         parts.append(result)
     return Judgement(verdict_of(parts), parts, changes)
 
 
-def _check(check: dict, answer: str, changes: list[str], builder: "_Builder") -> CheckResult:
+def _check(
+    check: dict, project: Path, folder: Path | None, answer: str, changes: list[str], builder: "_Builder"
+) -> CheckResult:
     if "answer" in check:
         missing = [
             "|".join(group)
@@ -126,10 +147,111 @@ def _check(check: dict, answer: str, changes: list[str], builder: "_Builder") ->
         detail = "missing: " + "; ".join(missing) if missing else "every group named"
         return CheckResult("answer", not missing, detail)
     if "unchanged" in check:
-        return CheckResult("unchanged", not changes, ", ".join(changes) if changes else "no file changed")
+        scope = check["unchanged"]
+        if scope is True:
+            hits, label = changes, "unchanged"
+        else:
+            hits = [change for change in changes if any(change[2:].startswith(prefix) for prefix in scope)]
+            label = "unchanged " + ", ".join(scope)
+        return CheckResult(label, not hits, ", ".join(hits) if hits else "no file changed")
     if "run" in check:
         return builder.run(check)
+    if "command" in check:
+        return _command(check, project, folder)
+    if "absent" in check or "present" in check:
+        return _pattern(check, project)
+    if "builds" in check:
+        return _builds(project)
     raise ValueError(f"unknown check: {sorted(check)}")
+
+
+def _command(check: dict, project: Path, folder: Path | None) -> CheckResult:
+    label = check.get("label") or " ".join(check["command"])
+    expected_exit = check.get("exit", 0)
+    with tempfile.TemporaryDirectory(prefix="parity-judge-") as scratch:
+        where = project
+        if check.get("overlay"):
+            if folder is None:
+                return CheckResult(label, False, "no scenario folder to take the overlay from")
+            where = Path(scratch) / "project"
+            shutil.copytree(project, where, ignore=shutil.ignore_patterns(".git", "target"), symlinks=True)
+            shutil.copytree(folder / check["overlay"], where, dirs_exist_ok=True)
+        done = _run_quietly(check["command"], where)
+    if isinstance(done, str):
+        return CheckResult(label, False, done)
+    tail = (done.stdout + done.stderr).strip().splitlines()[-6:]
+    return CheckResult(label, done.returncode == expected_exit, f"exit {done.returncode}: " + " / ".join(tail)[:400])
+
+
+def _run_quietly(command: list[str], cwd: Path) -> subprocess.CompletedProcess | str:
+    """Run a judge's command; a string says why it did not run."""
+    try:
+        return subprocess.run(
+            command,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=BUILD_LIMIT_S,
+            check=False,
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"did not run: {error}"
+
+
+def _pattern(check: dict, project: Path) -> CheckResult:
+    absent = "absent" in check
+    pattern = check["absent"] if absent else check["present"]
+    hits = []
+    for glob in check["in"]:
+        for path in sorted(project.glob(glob)):
+            relative = path.relative_to(project)
+            if not path.is_file() or any(part in IGNORED_DIRS for part in relative.parts):
+                continue
+            for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
+                if re.search(pattern, line):
+                    hits.append(f"{relative.as_posix()}:{number}")
+    label = f"{'absent' if absent else 'present'} /{pattern}/ in {', '.join(check['in'])}"
+    detail = "found at " + ", ".join(hits[:8]) if hits else "not found"
+    return CheckResult(label, not hits if absent else bool(hits), detail)
+
+
+def _files(project: Path, suffix: str) -> list[Path]:
+    return [
+        path
+        for path in sorted(project.rglob(f"*{suffix}"))
+        if path.is_file() and not any(part in IGNORED_DIRS for part in path.relative_to(project).parts)
+    ]
+
+
+def _builds(project: Path) -> CheckResult:
+    """The greenfield floor: the first kind of project found builds."""
+    manifests = sorted(_files(project, "Cargo.toml"), key=lambda path: len(path.parts))
+    if manifests:
+        return _build_step("cargo build", ["cargo", "build", "--quiet"], manifests[0].parent)
+    modules = sorted(_files(project, "go.mod"), key=lambda path: len(path.parts))
+    if modules:
+        return _build_step("go build", ["go", "build", "./..."], modules[0].parent)
+    python = _files(project, ".py")
+    if python:
+        return _build_step("python compiles", [sys.executable, "-m", "py_compile", *map(str, python)], project)
+    each = 'for f; do {} "$f" || exit 1; done'
+    scripts = _files(project, ".js") + _files(project, ".mjs")
+    if scripts:
+        return _build_step("node --check", ["sh", "-c", each.format("node --check"), "-", *map(str, scripts)], project)
+    shells = _files(project, ".sh")
+    if shells:
+        return _build_step("bash -n", ["sh", "-c", each.format("bash -n"), "-", *map(str, shells)], project)
+    return CheckResult("builds", False, "nothing that builds: no Cargo, Go, Python, Node, or shell files")
+
+
+def _build_step(label: str, command: list[str], cwd: Path) -> CheckResult:
+    done = _run_quietly(command, cwd)
+    if isinstance(done, str):
+        return CheckResult(f"builds ({label})", False, done)
+    tail = (done.stdout + done.stderr).strip().splitlines()[-4:]
+    detail = f"exit {done.returncode}" + (": " + " / ".join(tail)[:300] if tail else "")
+    return CheckResult(f"builds ({label})", done.returncode == 0, detail)
 
 
 class _Builder:
@@ -154,6 +276,7 @@ class _Builder:
             done = subprocess.run(
                 [str(executable), *check["run"]],
                 cwd=self.project,
+                input=check.get("stdin", ""),
                 capture_output=True,
                 text=True,
                 timeout=RUN_LIMIT_S,
@@ -161,17 +284,26 @@ class _Builder:
             )
         except (OSError, subprocess.TimeoutExpired) as error:
             return CheckResult(label, False, f"did not run: {error}")
-        out = done.stdout.strip()
+        both = check.get("stream") == "both"
+        out = (done.stdout + "\n" + done.stderr).strip() if both else done.stdout.strip()
         expected_exit = check.get("exit", 0)
-        if "stdout_re" in check:
-            matched = re.fullmatch(check["stdout_re"], out) is not None
-        else:
-            matched = out == check["stdout"]
-        passed = matched and done.returncode == expected_exit
-        detail = f"exit {done.returncode}, printed {out!r}"
-        if done.stderr.strip():
+        wrong = [] if done.returncode == expected_exit else [f"exit {done.returncode}, not {expected_exit}"]
+        if "stdout" in check and out != check["stdout"]:
+            wrong.append("not the expected output")
+        if "stdout_re" in check and re.fullmatch(check["stdout_re"], out) is None:
+            wrong.append("not the expected output")
+        wrong += [f"no {text!r}" for text in check.get("contains", []) if text not in out]
+        lines = [line for line in out.splitlines() if line.strip()]
+        if len(lines) < check.get("min_lines", 0):
+            wrong.append(f"{len(lines)} lines, fewer than {check['min_lines']}")
+        if "json" in check:
+            wrong += _json_mismatch(check["json"], done.stdout)
+        detail = f"exit {done.returncode}, printed {out[:300]!r}"
+        if wrong:
+            detail = "; ".join(dict.fromkeys(wrong)) + "; " + detail
+        if done.stderr.strip() and not both:
             detail += f", stderr {done.stderr.strip()[:200]!r}"
-        return CheckResult(label, passed, detail)
+        return CheckResult(label, not wrong, detail)
 
     def _build(self) -> None:
         try:
@@ -189,3 +321,13 @@ class _Builder:
         self.built = done.returncode == 0
         lines = [line for line in done.stderr.splitlines() if line.startswith("error")]
         self.build_error = "; ".join(lines[:3]) or done.stderr.strip()[-300:]
+
+
+def _json_mismatch(expected: dict, stdout: str) -> list[str]:
+    try:
+        value = json.loads(stdout)
+    except json.JSONDecodeError:
+        return ["stdout is not JSON"]
+    if not isinstance(value, dict):
+        return ["stdout is not a JSON object"]
+    return [f"{key}={value.get(key)!r}, not {want!r}" for key, want in expected.items() if value.get(key) != want]

@@ -1,0 +1,62 @@
+{
+  "id": "P6",
+  "title": "A rename across files",
+  "project": "ledger",
+  "binary": "ledger",
+  "turns": [
+    "rename `calc` to `compute` everywhere"
+  ],
+  "parts": [
+    {
+      "name": "renamed everywhere, and it builds and behaves the same",
+      "checks": [
+        {
+          "absent": "\\bcalc\\b",
+          "in": [
+            "src/**/*.rs",
+            "tests/**/*.rs"
+          ]
+        },
+        {
+          "present": "fn compute\\b",
+          "in": [
+            "src/**/*.rs"
+          ]
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--quiet"
+          ],
+          "label": "cargo test"
+        },
+        {
+          "run": [
+            "balance"
+          ],
+          "stdin": "+50.00 salary\n-12.30 food\n-40.00 rent\n+5.25 refund\n",
+          "stdout": "balance 2.95"
+        },
+        {
+          "run": [
+            "audit"
+          ],
+          "stdin": "+50.00 salary\n-12.30 food\n-40.00 rent\n+5.25 refund\n",
+          "stdout": "overdrawn after entry 3: rent"
+        },
+        {
+          "run": [
+            "budget",
+            "60"
+          ],
+          "stdin": "+50.00 salary\n-12.30 food\n-40.00 rent\n+5.25 refund\n",
+          "stdout": "spent 52.30 of 60.00, 7.70 left"
+        }
+      ]
+    }
+  ],
+  "reference": {
+    "files": "reference"
+  }
+}
