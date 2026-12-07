@@ -254,8 +254,7 @@ def _run_one(harness: Harness, folder: Path, scenario: dict, run_dir: Path, mode
     finally:
         harness.teardown(ctx)
     result["answer"] = harness.answer(ctx.outputs[-1] if ctx.outputs else "")
-    counted = [tokens for tokens in map(harness.tokens, ctx.outputs) if tokens is not None]
-    result["tokens"] = sum(counted) if counted else None
+    result["tokens"] = harness.run_tokens(ctx)
     try:
         judgement = judging.judge(scenario, project, result["answer"], before, folder)
     except Exception as error:  # noqa: BLE001 - a judge that fails must read as FAIL, not stop the batch

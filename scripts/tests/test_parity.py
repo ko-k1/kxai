@@ -101,6 +101,15 @@ class ParityTest(unittest.TestCase):
         self.assertEqual(result["exits"], [0])
         self.assertEqual(result["files_changed"], [])
 
+    def test_a_run_records_the_tokens_its_harness_counts(self) -> None:
+        class Counting(StandIn):
+            def run_tokens(self, ctx: harnesses.RunContext) -> int | None:
+                return 1234
+
+        self.assertEqual(self.run_stand_in(Counting("print('see src/area.rs')"))["tokens"], 1234)
+        silent = run.run_one(StandIn("print('see src/area.rs')"), run.SCENARIOS, QUESTION, self.base / "run2", MODEL, 60)
+        self.assertIsNone(silent["tokens"])
+
     def test_a_runs_time_counts_its_turns_not_its_setup(self) -> None:
         result = self.run_stand_in(StandIn("print('see src/area.rs')", setup_s=2.0))
         self.assertGreaterEqual(result["setup_seconds"], 2.0)
@@ -517,6 +526,23 @@ class AdapterTest(unittest.TestCase):
         )
         self.assertEqual(pi.answer(events), "final")
         self.assertEqual(pi.tokens(events), 100)
+
+    def test_koteli_counts_each_chat_model_calls_tokens_from_its_daemons_log(self) -> None:
+        koteli = harnesses.Koteli(self.home)
+        self.assertIsNone(koteli.run_tokens(self.ctx))
+
+        def call(turn: int, sent: int, received: int) -> str:
+            # The daemon's log line, colors and all.
+            fields = {"turn": turn, "elapsed_ms": 900, "tool_calls": 1, "input_tokens": sent,
+                      "output_tokens": received, "reasoning_tokens": 7}
+            values = " ".join(f"\x1b[3m{key}\x1b[0m\x1b[2m=\x1b[0m{value}" for key, value in fields.items())
+            return f"\x1b[2m2026-12-07T08:36:47Z\x1b[0m \x1b[32m INFO\x1b[0m koteli_core::chat: chat model turn done {values}"
+
+        tool = "2026-12-07T08:36:48Z  INFO koteli_core::chat: chat tool call done tool=read_file ok=true elapsed_ms=0"
+        (self.ctx.logs / "kotelid.log").write_text("\n".join([call(0, 3921, 52), tool, call(1, 4240, 29)]) + "\n")
+        self.assertEqual(koteli.run_tokens(self.ctx), 3921 + 52 + 4240 + 29)
+        (self.ctx.logs / "kotelid.log").write_text(tool + "\n")
+        self.assertIsNone(koteli.run_tokens(self.ctx))
 
 
 if __name__ == "__main__":

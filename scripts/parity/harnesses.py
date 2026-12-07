@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -17,6 +18,11 @@ import subprocess
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+
+
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# One chat model call in kotelid's log: `chat model turn done turn=0 … input_tokens=3921 output_tokens=52`.
+MODEL_CALL_TOKENS = re.compile(r"chat model turn done\b.*?\binput_tokens=(\d+)\s+output_tokens=(\d+)")
 
 
 class SetupError(RuntimeError):
@@ -70,6 +76,11 @@ class Harness:
     def tokens(self, stdout: str) -> int | None:
         """One turn's tokens, as the harness reports them, or None."""
         return None
+
+    def run_tokens(self, ctx: RunContext) -> int | None:
+        """The run's tokens: each turn's summed, or None when no turn reports any."""
+        counted = [tokens for tokens in map(self.tokens, ctx.outputs) if tokens is not None]
+        return sum(counted) if counted else None
 
     def teardown(self, ctx: RunContext) -> None:
         """Stop what setup started."""
@@ -226,6 +237,16 @@ class Koteli(Harness):
             return str(json.loads(stdout).get("reply", ""))
         except (json.JSONDecodeError, AttributeError):
             return _resumed_reply(stdout)
+
+    def run_tokens(self, ctx: RunContext) -> int | None:
+        # WHY the daemon's log: `ask` prints no usage; the daemon logs each
+        # chat model call's input and output tokens, as opencode counts them.
+        try:
+            log = (ctx.logs / "kotelid.log").read_text(errors="replace")
+        except OSError:
+            return None
+        calls = MODEL_CALL_TOKENS.findall(ANSI.sub("", log))
+        return sum(int(sent) + int(received) for sent, received in calls) if calls else None
 
     def teardown(self, ctx: RunContext) -> None:
         if self.daemon is not None:
