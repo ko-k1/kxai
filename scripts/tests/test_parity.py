@@ -33,6 +33,19 @@ QUESTION = {
 }
 
 
+# A `kotelid` that records its endpoint after a delay, as a real one does once listening.
+STAND_IN_KOTELID = (
+    f"#!{sys.executable}\n"
+    "import json, os, sys, time\n"
+    "port = int(sys.argv[sys.argv.index('--port') + 1])\n"
+    "time.sleep(1.5)\n"
+    "path = os.path.join(os.environ['HOME'], '.koteli', 'daemon.json')\n"
+    "os.makedirs(os.path.dirname(path), exist_ok=True)\n"
+    "open(path, 'w').write(json.dumps({'port': port, 'pid': os.getpid()}))\n"
+    "time.sleep(60)\n"
+)
+
+
 class StandIn(harnesses.Harness):
     """A harness that runs a Python snippet with the prompt as its argument."""
 
@@ -169,22 +182,31 @@ class ParityTest(unittest.TestCase):
         self.assertTrue((dest / "Cargo.toml").is_file())
         self.assertFalse((dest / "Cargo.toml.fixture").exists())
 
+    def test_a_runs_build_output_is_removed_once_judged_and_its_sources_kept(self) -> None:
+        script = (
+            "import os\n"
+            "os.makedirs('target/debug', exist_ok=True)\n"
+            "open('target/CACHEDIR.TAG', 'w').write('Signature: 8a477f597d28d172789f06886806bc55')\n"
+            "open('target/debug/shapes', 'w').write('build output')\n"
+            "os.makedirs('src/target', exist_ok=True)\n"
+            "open('src/target/notes.txt', 'w').write('a folder that only shares the name')\n"
+            "print('In src/area.rs: width times height.')\n"
+        )
+        result = self.run_stand_in(StandIn(script))
+        project = self.base / "run" / "project"
+        self.assertEqual(result["verdict"], judge.PASS, result)
+        self.assertFalse((project / "target").exists())
+        self.assertTrue((project / "src" / "target" / "notes.txt").is_file())
+        self.assertTrue((project / "src" / "area.rs").is_file())
+        self.assertTrue((self.base / "run" / "turn1.out").is_file())
+
     def test_koteli_calls_its_cli_only_once_its_scratch_daemon_records_its_endpoint(self) -> None:
         # Until then the CLI falls back to the default port, where the user's
         # own daemon may listen: stand-in binaries log each CLI call and
         # whether the scratch daemon's endpoint record existed at the time.
         bin_dir = self.base / "bin"
         bin_dir.mkdir()
-        (bin_dir / "kotelid").write_text(
-            f"#!{sys.executable}\n"
-            "import json, os, sys, time\n"
-            "port = int(sys.argv[sys.argv.index('--port') + 1])\n"
-            "time.sleep(1.5)\n"
-            "path = os.path.join(os.environ['HOME'], '.koteli', 'daemon.json')\n"
-            "os.makedirs(os.path.dirname(path), exist_ok=True)\n"
-            "open(path, 'w').write(json.dumps({'port': port, 'pid': os.getpid()}))\n"
-            "time.sleep(60)\n"
-        )
+        (bin_dir / "kotelid").write_text(STAND_IN_KOTELID)
         (bin_dir / "koteli-cli").write_text(
             f"#!{sys.executable}\n"
             "import os, sys\n"
@@ -207,6 +229,46 @@ class ParityTest(unittest.TestCase):
         calls = (home / "cli-calls.log").read_text().split()
         self.assertEqual(calls[-2:], ["login", "True"])
         self.assertNotIn("False", calls, calls)
+
+    def test_koteli_on_kilo_pipes_the_users_key_to_login_and_keeps_no_copy(self) -> None:
+        bin_dir = self.base / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "kotelid").write_text(STAND_IN_KOTELID)
+        (bin_dir / "koteli-cli").write_text(
+            f"#!{sys.executable}\n"
+            "import os, sys\n"
+            "if sys.argv[1] == 'login':\n"
+            "    home = os.environ['HOME']\n"
+            "    piped = sys.stdin.read()\n"
+            "    open(os.path.join(home, 'login.log'), 'w').write(repr(sys.argv[1:]) + '\\n' + piped)\n"
+            "    os.makedirs(os.path.join(home, '.koteli'), exist_ok=True)\n"
+            "    open(os.path.join(home, '.koteli', 'credentials.json'), 'w').write(piped)\n"
+        )
+        for name in ("kotelid", "koteli-cli"):
+            (bin_dir / name).chmod(0o755)
+        credentials = self.base / "user-credentials.json"
+        credentials.write_text(json.dumps({"version": 1, "providers": {"kilo": {"api_key": "kilo-test-key"}}}))
+        koteli = harnesses.KoteliKilo(bin_dir, credentials)
+        self.assertIsNone(koteli.missing())
+        home = self.base / "home"
+        run.make_home(home)
+        project = self.base / "project"
+        project.mkdir()
+        ctx = harnesses.RunContext(project, home, self.base, run.scratch_env(home), MODEL, 60)
+        try:
+            koteli.setup(ctx)
+            self.assertTrue((home / ".koteli" / "credentials.json").is_file())
+        finally:
+            koteli.teardown(ctx)
+        argv, piped = (home / "login.log").read_text().split("\n", 1)
+        self.assertNotIn("kilo-test-key", argv)
+        self.assertIn("'kilo'", argv)
+        self.assertIn("'--key', '-'", argv)
+        self.assertEqual(piped.strip(), "kilo-test-key")
+        self.assertFalse((home / ".koteli" / "credentials.json").exists())
+        self.assertIn("kilo/stand-in-model", " ".join(koteli.command(ctx, "a question", 0)))
+        absent = harnesses.KoteliKilo(bin_dir, self.base / "absent.json").missing()
+        self.assertIn("no Kilo key", absent or "")
 
     def test_the_adapters_read_the_final_answer(self) -> None:
         koteli = harnesses.Koteli(self.base)

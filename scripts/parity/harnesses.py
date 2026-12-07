@@ -173,12 +173,19 @@ class Koteli(Harness):
                 raise SetupError("kotelid did not start; see kotelid.log")
             time.sleep(0.25)
         login = [str(self.cli), "login", self.PROVIDER, "--base-url", ctx.model.base_url]
-        done = subprocess.run(
-            login, cwd=ctx.project, env=ctx.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60
-        )
+        key = self.key()
+        # WHY stdin: a key on a command line is visible to every process here.
+        source = {"input": key + "\n"} if key else {"stdin": subprocess.DEVNULL}
+        if key:
+            login += ["--key", "-"]
+        done = subprocess.run(login, cwd=ctx.project, env=ctx.env, capture_output=True, text=True, timeout=60, **source)
         (ctx.logs / "login.txt").write_text(done.stdout + done.stderr)
         if done.returncode != 0:
             raise SetupError(f"koteli-cli login exited {done.returncode}; see login.txt")
+
+    def key(self) -> str | None:
+        """The provider's key, piped to `login`; none for a local server."""
+        return None
 
     def _cli_ok(self, ctx: RunContext, args: list[str]) -> bool:
         try:
@@ -224,6 +231,37 @@ class Koteli(Harness):
         if self.daemon is not None:
             stop_group(self.daemon)
             self.daemon = None
+
+
+class KoteliKilo(Koteli):
+    """koteli on the Kilo gateway, logged in with the user's own Kilo key.
+
+    The key is read from the user's credentials and piped to `login`; the
+    scratch home's copy is removed when the run ends, as the home is kept.
+    """
+
+    name = "koteli-kilo"
+    PROVIDER = "kilo"
+
+    def __init__(self, bin_dir: Path, credentials: Path | None = None) -> None:
+        super().__init__(bin_dir)
+        self.credentials = credentials or Path.home() / ".koteli" / "credentials.json"
+
+    def missing(self) -> str | None:
+        if self.key() is None:
+            return f"no Kilo key in {self.credentials}: log in with `koteli-cli login kilo` first"
+        return super().missing()
+
+    def key(self) -> str | None:
+        try:
+            key = json.loads(self.credentials.read_text())["providers"][self.PROVIDER]["api_key"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        return key if isinstance(key, str) and key else None
+
+    def teardown(self, ctx: RunContext) -> None:
+        super().teardown(ctx)
+        (ctx.home / ".koteli" / "credentials.json").unlink(missing_ok=True)
 
 
 class Opencode(Harness):
@@ -539,5 +577,5 @@ def _is_text(event: dict) -> bool:
 
 
 def all_harnesses(koteli_bin: Path) -> dict[str, Harness]:
-    harnesses = (Koteli(koteli_bin), Opencode(), ClaudeCode(), Codex(), Pi(), Kilo())
+    harnesses = (Koteli(koteli_bin), KoteliKilo(koteli_bin), Opencode(), ClaudeCode(), Codex(), Pi(), Kilo())
     return {harness.name: harness for harness in harnesses}

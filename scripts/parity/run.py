@@ -184,8 +184,30 @@ def run_turn(
     return {"exit": code, "seconds": round(time.monotonic() - started, 1), "timed_out": timed_out, "error": ""}
 
 
+def prune_build_output(project: Path) -> None:
+    """Remove cargo's build output (a `target` holding `CACHEDIR.TAG`) under `project`.
+
+    WHY: a batch keeps every run's project, and build output is not evidence;
+    a hundred runs' `target` directories would fill the disk.
+    """
+    for folder, dirs, _ in os.walk(project):
+        for name in list(dirs):
+            path = Path(folder) / name
+            if name == ".git" or (name == "target" and (path / "CACHEDIR.TAG").is_file()):
+                dirs.remove(name)
+                if name == "target":
+                    shutil.rmtree(path, ignore_errors=True)
+
+
 def run_one(harness: Harness, folder: Path, scenario: dict, run_dir: Path, model: Model, limit_s: int) -> dict:
     """One scenario on one harness; never raises, and never reports PASS without a judgement."""
+    try:
+        return _run_one(harness, folder, scenario, run_dir, model, limit_s)
+    finally:
+        prune_build_output(run_dir / "project")
+
+
+def _run_one(harness: Harness, folder: Path, scenario: dict, run_dir: Path, model: Model, limit_s: int) -> dict:
     result = {
         "scenario": scenario["id"],
         "title": scenario["title"],
