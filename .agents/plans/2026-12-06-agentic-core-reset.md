@@ -417,8 +417,10 @@ by its result. Files changed, wall time, and the harness's own token count
 |---|---|
 | `scripts/parity/run.py` (new) | The runner, Python standard library only: per run a scratch `HOME` (rustup's and cargo's homes kept reachable, P71), the scenario's project copied to a fresh directory, the harness run non-interactively on the model under a 3,600 s limit, then the scenario's judge; `--self-test` judges each fixture and each reference solution offline. Results go to `results.json` and a Markdown table in a directory outside the repository. |
 | `scripts/parity/harnesses.py` (new) | One adapter per harness: the command and the scratch configuration that point it at the model. koteli: `login lm-studio`, then `ask --yes --model`; opencode and Kilo: `run --auto -m` with an OpenAI-compatible provider; Claude Code: `-p --dangerously-skip-permissions` with `ANTHROPIC_BASE_URL`; Codex: `exec --oss --local-provider lmstudio`; pi: `-p` with a custom provider. A second turn continues the session. Each harness's documented telemetry opt-out is set. |
-| `scripts/parity/scenarios/P01-…` to `P12-…` (new) | Per scenario: `prompt.txt` (one turn per line), `project/` (a `Cargo.toml` stored under another name and renamed when copied, so neither this workspace's cargo nor the repository checks read it), `hidden/`, `reference.patch`, and `judge.py` (exit 0 PASS, 2 PARTIAL, 1 FAIL). P11's project is this repository at a pinned commit, exported with `git archive`, not stored. P12's judge is the rubric, applied by hand. |
-| `scripts/tests/test_parity.py` (new) | The runner's own parts: the scratch environment points no home at the user's; a missing transcript, a crash, or an unreadable judge reads FAIL, never PASS; a run past its limit is stopped and FAIL; the table matches the results. |
+| `scripts/parity/judge.py` (new, S1) | One judge for every scenario: the files a run added, changed, or removed (by content hash, skipping `.git`, `target`, and the harnesses' own state directories); an answer's required facts (groups of alternatives, case ignored); the built binary's output. A scenario is PASS when all its parts pass, FAIL when none does, PARTIAL between. |
+| `scripts/parity/projects/<name>/` (new, S1) | The fixture projects scenarios share, starting with `shapes`; a `Cargo.toml` or `Cargo.lock` is stored as `*.fixture` and renamed when copied, so neither this workspace's cargo nor the repository checks read it. |
+| `scripts/parity/scenarios/P01-…` to `P12-…` (new) | Per scenario, `scenario.json`: its project, its turns, its parts and their checks (hidden: only the project is copied into a run), and its reference (an answer, or files laid over the project); `plant/` and `reference/` hold files laid over the project before the run and for the self-test. P11's project is this repository at a pinned commit, exported with `git archive`, not stored. P12's judge is the rubric, applied by hand. |
+| `scripts/tests/test_parity.py` (new) | The runner's own parts: the scratch environment points no home at the user's and passes no credential; a harness that does not start, cannot be set up, or whose judge fails reads FAIL, never PASS; a run past its limit is stopped with what it started and FAIL; the table matches the results. |
 | `docs/quality/parity-baseline.md` (new), `docs/INDEX.md` | S3: how to rerun it, the scenarios, the dated scoreboard, and each koteli loss with its cause and owner; the index regenerated. |
 | `dev/gaps.md` | Evaluation (AO8): the parity baseline as what exists; a new row for a loss no Initiative owns. |
 | this plan, `dev/now.md`, `dev/tasks.md` | Progress records. |
@@ -913,3 +915,53 @@ condition, stays open until the baseline exists.
   entry's description: `src/shape.rs` holds the `Shape` enum and its
   parser, `src/area.rs` the `match` that measures it, and the binary prints
   `<shape> area <value>`. It has no circle, so P8 (S2) can add one.
+- 2026-12-07 — S1 done (T-381). Built: `scripts/parity/run.py` (the
+  runner, `--self-test`, `--table`); `judge.py`, one judge for every
+  scenario, which is declarative (`scenario.json`) where the plan first had
+  a judge script each; `harnesses.py`, koteli (a scratch `kotelid` on free
+  ports, `login lm-studio --base-url`, `ask --yes --output json --model`)
+  and opencode (`run --standalone --auto --format json -m parity/<model>`,
+  the provider given in `OPENCODE_CONFIG_CONTENT`, autoupdate and model
+  fetches off); the `shapes` fixture and P1–P3; and 13 tests in
+  `scripts/tests/test_parity.py`. The self-test judged each fixture FAIL
+  for its own reason (P1 the answer, P2 `rect area 5.00`, P3 `unknown
+  shape `triangle``) and each reference PASS; nine mutations of the runner
+  each failed the test that guards it. Live on LM Studio `qwen4-35b-a3b`
+  (IQ2_XS) at 65,536, one run each, at `b58b69c2` with this slice:
+
+  | Scenario | koteli | opencode |
+  |---|---|---|
+  | P1 A question | PASS · 110 s | PASS · 62 s · 16,377 tok |
+  | P2 A one-file fix | PASS · 180 s: `src/area.rs` | PASS · 170 s · 45,560 tok: `src/area.rs` |
+  | P3 A coupled change | PASS · 452 s: `area.rs`, `main.rs`, `shape.rs` | PASS · 392 s · 90,113 tok: the same and `README.md` |
+
+  Every run exited 0, and koteli made no task. koteli's tokens are not
+  reported: `ask`'s JSON carries no usage, as the chat's `TokenUsage`
+  events stay in the chat; a proxy counting at the server would measure
+  every harness alike, left for S2 to decide. Found and fixed: the koteli
+  adapter called `koteli-cli status` before the scratch daemon wrote its
+  endpoint, and the CLI's discovery then falls back to `127.0.0.1:42137`,
+  where the user's own daemon refused it as unauthenticated (a log line at
+  each of the three koteli setups; nothing was read or changed). The
+  adapter now waits until the scratch home's `daemon.json` names its port
+  (a test with stand-in binaries fails on the old loop); P1 on koteli rerun
+  passed in 48 s and left the user's `kotelid.log` as it was (983 refused
+  lines before and after, its time unchanged). Changed after the batch,
+  so its koteli times include them: a run's time now counts its turns
+  only, its setup apart (`setup_seconds`, 0.3 s for koteli's daemon and
+  login in the rerun); and the fixture's `shape.rs` was rustfmt-ed, layout
+  only, as a harness may otherwise fix lint the task never asked for. The
+  user's homes (`~/.koteli`, opencode's config, data, state, and cache)
+  kept every file's time except those the user's own running TUI (render
+  metrics every 5 s) and opencode service (its log, its database's WAL)
+  write; no run path, session id, or prompt reached them. One run per cell
+  is noisy, as the risks said: P1 on koteli took 110 s, then 48 s. Gate:
+  steps 1–4 passed (fmt, workspace check, bench check, strict Clippy);
+  steps 5 and 6 (`cargo test --workspace`, doc tests) were NOT RUN, as the
+  session stopped the gate for low memory (swap 7.0 of 7.5 GiB), and this
+  slice changes no workspace crate; steps 7–12 passed one by one, 176
+  script tests among them. The live-check-real-model skill's step 4 polls
+  `koteli-cli status` the same way the adapter did: P76 proposes waiting
+  for the endpoint record. Next:
+  the feedback checkpoint (the user reads P1–P3 on both and confirms the
+  scenario style and the judging before nine more are written), then S2.

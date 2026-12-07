@@ -18,17 +18,19 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-### I-089: a parity baseline
-
-#### T-381: I-089 S1 — the parity runner, and P1–P3 on koteli and opencode on LM Studio
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: scripts (`scripts/parity/`, `scripts/tests/test_parity.py`), dev and plan records
-- **Desc**: S1 of [I-089](../.agents/plans/2026-12-06-agentic-core-reset.md#i-089-a-parity-baseline), D5 and D13 as recommended: a runner kept in `scripts/parity/` (Python standard library) that runs a scenario on a harness in a scratch home on one model and judges the run by what it produced; the `shapes` fixture and scenarios P1 (a question), P2 (a one-file fix), and P3 (a coupled change), each with hidden checks and a reference solution. Acceptance: offline, `run.py --self-test` judges each fixture FAIL and each reference PASS; live on LM Studio `qwen4-35b-a3b`, koteli and opencode on P1–P3 (six runs) print verdict, wall time, tokens where reported, and files changed per cell, each backed by its transcript and judge output; the user's own `~/.koteli` and opencode homes keep their modification times; the runner's unit tests pass in the gate.
+None.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-089: a parity baseline
+
+#### T-381: I-089 S1 — the parity runner, and P1–P3 on koteli and opencode on LM Studio
+- **Status**: ✅ done | **Priority**: high | **Area**: scripts (`scripts/parity/`, `scripts/tests/test_parity.py`), dev and plan records
+- **Desc**: S1 of [I-089](../.agents/plans/2026-12-06-agentic-core-reset.md#i-089-a-parity-baseline), D5 and D13 as recommended: a runner kept in `scripts/parity/` (Python standard library) that runs a scenario on a harness in a scratch home on one model and judges the run by what it produced; the `shapes` fixture and scenarios P1 (a question), P2 (a one-file fix), and P3 (a coupled change), each with hidden checks and a reference solution. Acceptance: offline, `run.py --self-test` judges each fixture FAIL and each reference PASS; live on LM Studio `qwen4-35b-a3b`, koteli and opencode on P1–P3 (six runs) print verdict, wall time, tokens where reported, and files changed per cell, each backed by its transcript and judge output; the user's own `~/.koteli` and opencode homes keep their modification times; the runner's unit tests pass in the gate. Done 2026-12-07: self-test each fixture FAIL and reference PASS; live on LM Studio `qwen4-35b-a3b`, koteli and opencode each PASS on P1–P3; found and fixed: the koteli adapter's CLI reached the user's own daemon before the scratch daemon recorded its endpoint ([plan](../.agents/plans/2026-12-06-agentic-core-reset.md#progress-log)).
 
 ### I-088: real models by default
 

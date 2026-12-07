@@ -33,7 +33,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | Offline, `run.py --self-test` judges P1–P3's fixtures FAIL and their reference solutions PASS; live on LM Studio, `run.py --harness koteli,opencode --scenario P1,P2,P3` makes six scratch-home runs and prints verdict, wall time, tokens where reported, and files changed per cell, each backed by its transcript and judge output; the user's own `~/.koteli` and opencode homes keep their modification times; the runner's unit tests pass in the gate. | T-381 | in_progress |
+| S1 | Offline, `run.py --self-test` judges P1–P3's fixtures FAIL and their reference solutions PASS; live on LM Studio, `run.py --harness koteli,opencode --scenario P1,P2,P3` makes six scratch-home runs and prints verdict, wall time, tokens where reported, and files changed per cell, each backed by its transcript and judge output; the user's own `~/.koteli` and opencode homes keep their modification times; the runner's unit tests pass in the gate. | T-381 | done |
 | S2 | The self-test judges all twelve fixtures FAIL and references PASS; Claude Code, Codex, pi, and Kilo each run P1 on LM Studio with the answer judged, or the reason one cannot run is recorded. | to create | pending |
 | S3 | P1–P12 on all five harnesses on LM Studio and koteli's twelve on Kilo nemotron, a second run where koteli differs from the best reference; `docs/quality/parity-baseline.md` records the scoreboard, commit, versions, model, and each koteli loss with its cause and owner. | to create | pending |
 
