@@ -807,3 +807,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-07 | review | approve change P73, applied by hand | used: - | helped: - | misled: - | changed: P73, plan-change
 - 2026-12-07 | task | I-088 S3 (T-380) Kilo half: no model exit 3, login, pick kept, greenfield tqol PASS with flaws, re-attach PASS; LM Studio not on this host, waits for the user | used: live-check-real-model, select-work | helped: live-check-real-model | misled: live-check-real-model | changed: P74, P75
 - 2026-12-07 | task | I-088 S3 (T-380) LM Studio half: no model exit 3, login, pick kept, re-attach PASS, greenfield qol PASS with flaws; S3 done on both models; LM Studio was first wrongly reported absent | used: live-check-real-model, select-work | helped: live-check-real-model | misled: live-check-real-model | changed: P75
+- 2026-12-07 | review | approve change P75, applied by hand | used: - | helped: - | misled: - | changed: P75, live-check-real-model
