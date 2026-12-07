@@ -502,7 +502,8 @@ class Pi(Harness):
 def _resumed_reply(transcript: str) -> str:
     """The reply of the last turn a `koteli-cli chat --resume` transcript shows.
 
-    The reply follows the last `> ` input prompt before the turn's `● done` row.
+    The reply follows the last `> ` input prompt before the turn's `● done`
+    row; its thinking rows (`◆ thinking`) and tool rows (`✓`, `✗`) are left out.
     """
     lines = transcript.splitlines()
     done = [index for index, line in enumerate(lines) if line.lstrip().startswith("● done")]
@@ -513,7 +514,8 @@ def _resumed_reply(transcript: str) -> str:
         return "\n".join(lines[: done[-1]]).strip()
     body = lines[prompts[-1] : done[-1]]
     body[0] = body[0][2:]
-    return "\n".join(body).strip()
+    reply = [line for line in body if not line.startswith(("◆ thinking", "✓ ", "✗ "))]
+    return "\n".join(reply).strip()
 
 
 def _json_lines(text: str) -> list[dict]:

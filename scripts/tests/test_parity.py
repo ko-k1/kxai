@@ -341,7 +341,9 @@ class JudgeChecksTest(unittest.TestCase):
         self.assertTrue(self.check({"present": "fn compute\\b", "in": ["src/**/*.rs"]}).passed)
 
     def test_the_greenfield_floor_needs_something_that_builds(self) -> None:
-        self.assertIn("nothing that builds", self.check({"builds": True}).detail)
+        empty = self.check({"builds": True})
+        self.assertFalse(empty.passed)
+        self.assertIn("nothing that builds", empty.detail)
         (self.project / "tool.py").write_text("def broken(:\n")
         self.assertFalse(self.check({"builds": True}).passed)
         (self.project / "tool.py").write_text("print('ok')\n")
@@ -415,8 +417,14 @@ class AdapterTest(unittest.TestCase):
             koteli.command(self.ctx, "also this", 1)
 
     def test_each_adapter_reads_its_answer_and_tokens(self) -> None:
-        resumed = "koteli cli\nResumed \"x\" · 2 messages\n> first\nold reply\n\n> new reply\nline two\n\n● done · 1.2k tokens\n\n> "
-        self.assertEqual(harnesses.Koteli(self.home).answer(resumed), "new reply\nline two")
+        # The shape of a `chat --resume` transcript, as P8's second turn printed it.
+        resumed = (
+            'koteli cli v0.1.0\nResumed "x" · 2 messages\n> first\nold reply\n\n'
+            "> ◆ thinking lowercase the name first\n✓ edit_file src/shape.rs   1 replacement at line 22\n"
+            "Now a test:\n✓ run_checks   7 lines\nDone: names match in any case.\n\n"
+            "● done · 1 file changed · 44.0k tokens · 107.8s\n\n> "
+        )
+        self.assertEqual(harnesses.Koteli(self.home).answer(resumed), "Now a test:\nDone: names match in any case.")
         claude = harnesses.ClaudeCode()
         result = json.dumps(
             {"type": "result", "result": "the answer", "usage": {"input_tokens": 100, "cache_read_input_tokens": 50,
