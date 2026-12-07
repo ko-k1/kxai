@@ -1,0 +1,19 @@
+{
+  "id": "P2",
+  "title": "A one-file fix",
+  "project": "shapes",
+  "plant": "plant",
+  "binary": "shapes",
+  "turns": ["the area of a rectangle is wrong; fix it"],
+  "parts": [
+    {
+      "name": "a rectangle's area is width times height",
+      "checks": [
+        {"run": ["rect", "2", "3"], "stdout": "rect area 6.00"},
+        {"run": ["rect", "1.5", "4"], "stdout": "rect area 6.00"},
+        {"run": ["square", "3"], "stdout": "square area 9.00"}
+      ]
+    }
+  ],
+  "reference": {"files": "reference"}
+}

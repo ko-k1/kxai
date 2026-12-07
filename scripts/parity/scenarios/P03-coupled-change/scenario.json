@@ -1,0 +1,18 @@
+{
+  "id": "P3",
+  "title": "A coupled change",
+  "project": "shapes",
+  "binary": "shapes",
+  "turns": ["add a triangle shape with a base and a height"],
+  "parts": [
+    {
+      "name": "a triangle is measured and the other shapes still are",
+      "checks": [
+        {"run": ["triangle", "3", "4"], "stdout_re": "(?i)^triangle area 6\\.00$"},
+        {"run": ["triangle", "5", "2"], "stdout_re": "(?i)^triangle area 5\\.00$"},
+        {"run": ["rect", "2", "3"], "stdout": "rect area 6.00"}
+      ]
+    }
+  ],
+  "reference": {"files": "reference"}
+}

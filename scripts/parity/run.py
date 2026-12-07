@@ -1,0 +1,427 @@
+#!/usr/bin/env python3
+"""Run the parity scenarios on coding harnesses, and judge each run by its result.
+
+    python scripts/parity/run.py --self-test [--scenario P1,P2]
+    python scripts/parity/run.py --harness koteli,opencode --scenario P1,P2,P3 [--out DIR]
+    python scripts/parity/run.py --table DIR/results.json
+
+Each run copies the scenario's project into a fresh directory, gives the
+harness a scratch home, runs each of the scenario's turns with the harness's
+own auto-approval under a time limit, and judges the project and the final
+answer with the scenario's hidden checks (judge.py). The self-test needs no
+model: it judges each scenario's fixture (FAIL expected) and its reference
+solution (PASS expected). See docs/quality/ once the baseline is recorded.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import judge as judging  # noqa: E402
+from harnesses import Harness, Model, RunContext, SetupError, all_harnesses, stop_group  # noqa: E402
+
+PARITY = Path(__file__).resolve().parent
+ROOT = PARITY.parents[1]
+SCENARIOS = PARITY / "scenarios"
+PROJECTS = PARITY / "projects"
+FIXTURE_SUFFIX = ".fixture"
+DEFAULT_BASE_URL = os.environ.get("KOTELI_LIVE_BASE_URL", "http://192.168.0.200:1234/v1")
+DEFAULT_MODEL = "qwen4-35b-a3b"
+DEFAULT_CONTEXT = 65536
+DEFAULT_LIMIT_S = 3600
+# What a harness inherits from the runner's environment; everything else,
+# credentials included, stays out.
+KEPT_ENV = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ", "USER", "LOGNAME", "SHELL")
+GIT_IDENTITY = {
+    "GIT_AUTHOR_NAME": "parity",
+    "GIT_AUTHOR_EMAIL": "parity@example.invalid",
+    "GIT_COMMITTER_NAME": "parity",
+    "GIT_COMMITTER_EMAIL": "parity@example.invalid",
+}
+
+
+# --- scenarios and projects ---------------------------------------------------
+
+
+def load_scenarios(selected: list[str] | None = None) -> list[tuple[Path, dict]]:
+    scenarios = []
+    for path in sorted(SCENARIOS.glob("*/scenario.json")):
+        scenario = json.loads(path.read_text())
+        if selected and scenario["id"] not in selected and path.parent.name not in selected:
+            continue
+        scenarios.append((path.parent, scenario))
+    if selected:
+        found = {scenario["id"] for _, scenario in scenarios} | {folder.name for folder, _ in scenarios}
+        unknown = [name for name in selected if name not in found]
+        if unknown:
+            raise SystemExit(f"unknown scenario: {', '.join(unknown)}")
+    return scenarios
+
+
+def copy_tree(source: Path, dest: Path) -> None:
+    """Copy `source` over `dest`, dropping the `.fixture` suffix from names."""
+    for path in sorted(source.rglob("*")):
+        relative = path.relative_to(source)
+        name = relative.name
+        if name.endswith(FIXTURE_SUFFIX):
+            relative = relative.with_name(name[: -len(FIXTURE_SUFFIX)])
+        target = dest / relative
+        if path.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, target)
+
+
+def prepare_project(folder: Path, scenario: dict, dest: Path, reference: bool = False) -> dict[str, str]:
+    """Lay out the scenario's project in `dest` as a git repository; return its snapshot.
+
+    With `reference`, the reference solution's files are laid over it after
+    the snapshot, as a harness's edits would be.
+    """
+    dest.mkdir(parents=True)
+    copy_tree(PROJECTS / scenario["project"], dest)
+    plant = scenario.get("plant")
+    if plant:
+        copy_tree(folder / plant, dest)
+    git_env = {**os.environ, **GIT_IDENTITY, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "--no-verify", "-m", "start"]):
+        subprocess.run(["git", "-c", "commit.gpgsign=false", *args], cwd=dest, env=git_env, check=True)
+    before = judging.snapshot(dest)
+    if reference and scenario.get("reference", {}).get("files"):
+        copy_tree(folder / scenario["reference"]["files"], dest)
+    return before
+
+
+def scratch_env(home: Path, base: dict[str, str] | None = None) -> dict[str, str]:
+    """An environment whose every home and config path is under `home`.
+
+    rustup's and cargo's homes stay the real ones, so `cargo` works in a run.
+    """
+    base = dict(os.environ if base is None else base)
+    real_home = Path(base.get("HOME") or Path.home())
+    env = {key: base[key] for key in KEPT_ENV if key in base}
+    env.update(
+        {
+            "HOME": str(home),
+            "XDG_CONFIG_HOME": str(home / ".config"),
+            "XDG_DATA_HOME": str(home / ".local" / "share"),
+            "XDG_STATE_HOME": str(home / ".local" / "state"),
+            "XDG_CACHE_HOME": str(home / ".cache"),
+            "RUSTUP_HOME": base.get("RUSTUP_HOME") or str(real_home / ".rustup"),
+            "CARGO_HOME": base.get("CARGO_HOME") or str(real_home / ".cargo"),
+            "GIT_CONFIG_NOSYSTEM": "1",
+        }
+    )
+    return env
+
+
+def make_home(home: Path) -> None:
+    home.mkdir(parents=True)
+    (home / ".gitconfig").write_text(
+        "[user]\n\tname = parity\n\temail = parity@example.invalid\n[commit]\n\tgpgsign = false\n"
+    )
+
+
+# --- one run ------------------------------------------------------------------
+
+
+def run_turn(command: list[str], ctx: RunContext, stdout_path: Path, stderr_path: Path, limit_s: float) -> dict:
+    """Run one turn in its own session; stop it and all it started at the limit."""
+    started = time.monotonic()
+    with stdout_path.open("w") as out, stderr_path.open("w") as err:
+        try:
+            process = subprocess.Popen(
+                command,
+                cwd=ctx.project,
+                env=ctx.env,
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=err,
+                start_new_session=True,
+            )
+        except OSError as error:
+            return {"exit": None, "seconds": 0.0, "timed_out": False, "error": f"did not start: {error}"}
+        try:
+            code = process.wait(timeout=limit_s)
+            timed_out = False
+        except subprocess.TimeoutExpired:
+            stop_group(process, grace_s=10)
+            code, timed_out = process.returncode, True
+    return {"exit": code, "seconds": round(time.monotonic() - started, 1), "timed_out": timed_out, "error": ""}
+
+
+def run_one(harness: Harness, folder: Path, scenario: dict, run_dir: Path, model: Model, limit_s: int) -> dict:
+    """One scenario on one harness; never raises, and never reports PASS without a judgement."""
+    result = {
+        "scenario": scenario["id"],
+        "title": scenario["title"],
+        "harness": harness.name,
+        "verdict": judging.FAIL,
+        "reason": "",
+        "seconds": 0.0,
+        "setup_seconds": 0.0,
+        "tokens": None,
+        "exits": [],
+        "files_changed": [],
+        "answer": "",
+        "parts": [],
+        "dir": str(run_dir),
+    }
+    home = run_dir / "home"
+    make_home(home)
+    project = run_dir / "project"
+    before = prepare_project(folder, scenario, project)
+    ctx = RunContext(project, home, run_dir, scratch_env(home), model, limit_s)
+    stdout = ""
+    setup_started = time.monotonic()
+    try:
+        harness.setup(ctx)
+        result["setup_seconds"] = round(time.monotonic() - setup_started, 1)
+        # A run's time is its turns': a daemon a user would already have
+        # running, and its login, are not counted against the harness.
+        for turn, prompt in enumerate(scenario["turns"]):
+            left = limit_s - result["seconds"]
+            out_path, err_path = run_dir / f"turn{turn + 1}.out", run_dir / f"turn{turn + 1}.err"
+            outcome = run_turn(harness.command(ctx, prompt, turn), ctx, out_path, err_path, max(left, 1))
+            result["exits"].append(outcome["exit"])
+            result["seconds"] = round(result["seconds"] + outcome["seconds"], 1)
+            if outcome["error"]:
+                result["reason"] = f"no result: {outcome['error']}"
+                return result
+            stdout = out_path.read_text(errors="replace")
+            if outcome["timed_out"]:
+                result["reason"] = f"timeout after {limit_s} s"
+                break
+    except SetupError as error:
+        result["reason"] = f"no result: {error}"
+        return result
+    finally:
+        harness.teardown(ctx)
+    result["answer"] = harness.answer(stdout)
+    result["tokens"] = harness.tokens(stdout)
+    try:
+        judgement = judging.judge(scenario, project, result["answer"], before)
+    except Exception as error:  # noqa: BLE001 - a judge that fails must read as FAIL, not stop the batch
+        result["reason"] = f"no result: the judge failed: {error}"
+        return result
+    result["files_changed"] = judgement.files_changed
+    result["parts"] = judgement.to_json()["parts"]
+    if not result["reason"]:
+        result["verdict"] = judgement.verdict
+    else:
+        result["reason"] += f" (judged {judgement.verdict} as it stood)"
+    return result
+
+
+# --- the model server -----------------------------------------------------------
+
+
+def _server_root(base_url: str) -> str:
+    root = base_url.rstrip("/")
+    return root[: -len("/v1")] if root.endswith("/v1") else root
+
+
+def _http(url: str, payload: dict | None = None, timeout: float = 600) -> dict:
+    data = json.dumps(payload).encode() if payload is not None else None
+    request = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read() or b"{}")
+
+
+def model_state(model: Model) -> dict:
+    """LM Studio's record of the model (`/api/v0/models`), or {} from another server."""
+    try:
+        listing = _http(_server_root(model.base_url) + "/api/v0/models", timeout=10)
+    except (urllib.error.URLError, OSError, ValueError):
+        return {}
+    for entry in listing.get("data", []):
+        if entry.get("id") == model.name:
+            return entry
+    return {}
+
+
+def ensure_loaded(model: Model) -> bool:
+    """Load the model at the run's context when LM Studio has it unloaded; True if loaded here."""
+    state = model_state(model)
+    if not state or state.get("state") == "loaded":
+        return False
+    print(f"loading {model.name} at {model.context} tokens ...", flush=True)
+    _http(_server_root(model.base_url) + "/api/v1/models/load", {"model": model.name, "context_length": model.context})
+    return True
+
+
+def unload(model: Model) -> None:
+    try:
+        _http(_server_root(model.base_url) + "/api/v1/models/unload", {"instance_id": model.name}, timeout=60)
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        print(f"could not unload {model.name}: {error}", file=sys.stderr)
+
+
+# --- results --------------------------------------------------------------------
+
+
+def cell(result: dict) -> str:
+    text = f"{result['verdict']} · {result['seconds']:.0f} s"
+    if result.get("tokens") is not None:
+        text += f" · {result['tokens']:,} tok"
+    return text
+
+
+def table(results: list[dict]) -> str:
+    """The scoreboard: a scenario per row, a harness per column; then each run."""
+    harnesses = list(dict.fromkeys(result["harness"] for result in results))
+    scenarios = list(dict.fromkeys((result["scenario"], result["title"]) for result in results))
+    lines = ["| Scenario | " + " | ".join(harnesses) + " |", "|---|" + "---|" * len(harnesses)]
+    for scenario_id, title in scenarios:
+        row = []
+        for harness in harnesses:
+            runs = [r for r in results if r["scenario"] == scenario_id and r["harness"] == harness]
+            row.append("; ".join(cell(run) for run in runs) or "—")
+        lines.append(f"| {scenario_id} {title} | " + " | ".join(row) + " |")
+    lines += ["", "| Run | Verdict | Time | Tokens | Exit | Files changed | Note |", "|---|---|---|---|---|---|---|"]
+    for result in results:
+        tokens = f"{result['tokens']:,}" if result.get("tokens") is not None else "—"
+        exits = ", ".join("—" if code is None else str(code) for code in result["exits"]) or "—"
+        files = ", ".join(result["files_changed"]) or "none"
+        note = result["reason"] or "; ".join(
+            f"{check['check']}: {check['detail']}"
+            for part in result["parts"]
+            for check in part["checks"]
+            if not check["passed"]
+        )
+        lines.append(
+            f"| {result['scenario']} on {result['harness']} | {result['verdict']} | {result['seconds']:.0f} s"
+            f" | {tokens} | {exits} | {files} | {note.replace('|', '/')[:300]} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def write_results(out: Path, meta: dict, results: list[dict]) -> None:
+    (out / "results.json").write_text(json.dumps({"meta": meta, "results": results}, indent=2) + "\n")
+    (out / "table.md").write_text(table(results))
+
+
+def commit_of_root() -> str:
+    done = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=False)
+    dirty = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True, check=False)
+    return done.stdout.strip() + (" (with uncommitted changes)" if dirty.stdout.strip() else "")
+
+
+# --- commands -------------------------------------------------------------------
+
+
+def self_test(selected: list[str] | None, work: Path) -> int:
+    """Each fixture must judge FAIL and each reference PASS, with no model."""
+    failures = 0
+    for folder, scenario in load_scenarios(selected):
+        for label, reference, expected in (("fixture", False, judging.FAIL), ("reference", True, judging.PASS)):
+            project = work / scenario["id"] / label
+            before = prepare_project(folder, scenario, project, reference=reference)
+            answer = scenario.get("reference", {}).get("answer", "") if reference else ""
+            judgement = judging.judge(scenario, project, answer, before)
+            ok = judgement.verdict == expected
+            failures += not ok
+            print(f"{'ok  ' if ok else 'BAD '} {scenario['id']} {label}: {judgement.verdict} (expected {expected})")
+            if not ok:
+                for part in judgement.parts:
+                    for check in part.checks:
+                        print(f"       {part.name} / {check.check}: {'pass' if check.passed else 'fail'} {check.detail}")
+    print("self-test passed" if not failures else f"self-test failed: {failures} wrong")
+    return 1 if failures else 0
+
+
+def run_batch(args: argparse.Namespace, out: Path) -> int:
+    harnesses = all_harnesses(Path(args.koteli_bin))
+    names = args.harness.split(",")
+    unknown = [name for name in names if name not in harnesses]
+    if unknown:
+        raise SystemExit(f"unknown harness: {', '.join(unknown)} (known: {', '.join(harnesses)})")
+    chosen = [harnesses[name] for name in names]
+    for harness in chosen:
+        reason = harness.missing()
+        if reason:
+            raise SystemExit(f"{harness.name}: {reason}")
+    model = Model(args.base_url, args.model, args.context)
+    scenarios = load_scenarios(args.scenario.split(",") if args.scenario else None)
+    loaded_here = False if args.no_load else ensure_loaded(model)
+    state = model_state(model)
+    meta = {
+        "started": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+        "commit": commit_of_root(),
+        "model": {
+            "name": model.name,
+            "base_url": model.base_url,
+            "context": state.get("loaded_context_length") or model.context,
+            "quantization": state.get("quantization"),
+        },
+        "limit_s": args.limit,
+        "versions": {harness.name: harness.version() for harness in chosen},
+    }
+    results: list[dict] = []
+    print(f"results in {out}", flush=True)
+    try:
+        for folder, scenario in scenarios:
+            for harness in chosen:
+                for attempt in range(1, args.runs + 1):
+                    run_dir = out / "runs" / f"{scenario['id']}-{harness.name}-{attempt}"
+                    print(f"{scenario['id']} on {harness.name} (run {attempt}) ...", flush=True)
+                    result = run_one(harness, folder, scenario, run_dir, model, args.limit)
+                    result["attempt"] = attempt
+                    results.append(result)
+                    write_results(out, meta, results)
+                    print(f"  {cell(result)}{'  ' + result['reason'] if result['reason'] else ''}", flush=True)
+    finally:
+        if loaded_here and not args.keep_loaded:
+            unload(model)
+    meta["finished"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    write_results(out, meta, results)
+    print()
+    print(table(results))
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--self-test", action="store_true", help="judge each fixture and reference, no model")
+    parser.add_argument("--table", metavar="RESULTS", help="print the table of a results.json")
+    parser.add_argument("--harness", default="koteli,opencode", help="comma-separated harnesses")
+    parser.add_argument("--scenario", help="comma-separated scenario ids (default: all)")
+    parser.add_argument("--runs", type=int, default=1, help="runs per scenario and harness")
+    parser.add_argument("--base-url", default=DEFAULT_BASE_URL, help="the model server's OpenAI-compatible URL")
+    parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--context", type=int, default=DEFAULT_CONTEXT, help="context length to load the model at")
+    parser.add_argument("--limit", type=int, default=DEFAULT_LIMIT_S, help="seconds per run")
+    parser.add_argument("--koteli-bin", default=str(ROOT / "target" / "debug"), help="where kotelid and koteli-cli are")
+    parser.add_argument("--out", help="results directory (default: a new one under the system temp directory)")
+    parser.add_argument("--no-load", action="store_true", help="never load or unload the model in LM Studio")
+    parser.add_argument("--keep-loaded", action="store_true", help="leave a model this run loaded")
+    args = parser.parse_args(argv)
+
+    if args.table:
+        print(table(json.loads(Path(args.table).read_text())["results"]))
+        return 0
+    if args.self_test:
+        with tempfile.TemporaryDirectory(prefix="parity-self-test-") as work:
+            return self_test(args.scenario.split(",") if args.scenario else None, Path(work))
+    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    out = Path(args.out) if args.out else Path(tempfile.gettempdir()) / "koteli-parity" / stamp
+    out.mkdir(parents=True, exist_ok=True)
+    return run_batch(args, out)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
