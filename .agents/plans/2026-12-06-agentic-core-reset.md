@@ -1015,3 +1015,35 @@ condition, stays open until the baseline exists.
   column stays without tokens; P12's verdict is its build floor until the
   rubric is applied by hand. Next: S3, the baseline (about 75 runs on LM
   Studio), whose hours were approved with I-089.
+- 2026-12-07 — S3 starts (T-383), the hours approved with I-089. Two
+  runner changes, found while preparing the batch: koteli's Kilo column
+  needs its own adapter, `koteli-kilo`, which pipes the user's Kilo key
+  from `~/.koteli/credentials.json` to `login kilo --key -` and removes
+  the scratch home's copy when the run ends (the homes are kept as
+  evidence); and each run's cargo `target/` is removed once the run is
+  judged, as the batch keeps every project and P11 is this repository.
+  Two tests, each failing under the mutations it guards (no prune; the
+  key on the command line; the scratch copy kept). Results go to
+  `~/.cache/koteli-parity/` on disk, not the default under `/tmp`, a
+  RAM-backed tmpfs here with 3.9 GB free. The LM Studio batch (six
+  harnesses, P1–P12) and the Kilo batch (koteli, P1–P12) run side by
+  side: both wait mostly on a remote model, and only the LM Studio
+  column's times are compared with each other.
+- 2026-12-08 — S3 done (T-383): the [parity baseline](../../docs/quality/parity-baseline.md)
+  is recorded. On LM Studio every harness passed P1–P11, so those
+  compared time and tokens: koteli beat the median reference on 8 of 11.
+  P12 by the rubric: koteli PASS, then PARTIAL in its second run;
+  opencode, pi, and Kilo PARTIAL; Claude Code and Codex stopped at the
+  hour limit. koteli on Kilo nemotron passed all twelve in 687 s. The
+  second runs made P7 and P8 noise and P11 koteli's one loss (1 of 3,
+  opencode and pi 2 of 2), with two causes: `grep_code` reads only the
+  first 100 files its glob matches, and a turn the failed-rounds guard
+  stops answers with the stop notice alone, which also cost P12's second
+  run its tests. Proposed owners, for the user: a new gaps row for
+  `grep_code`, and the Interaction routing row for the stopped turn.
+  Two reference runs reached outside their scratch homes (Kilo's P12
+  copied its tools into the user's `~/.local/bin`, since moved out;
+  pi's left `http.server` processes running); the runner now puts the
+  scratch `~/.local/bin` first on the PATH, stops what a run leaves
+  running, and records both, seen live in Kilo's second P12. Left for
+  the user: the owners, and closing I-089 on its exit criteria.
