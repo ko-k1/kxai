@@ -748,3 +748,30 @@ migration guide; the reversal of I-082 S2.
   is left. LM Studio: no server answers at `localhost:1234` and no
   `~/.lmstudio` exists on this host, so its runs need the user to start it
   with `qwen4-35b-a3b`.
+- 2026-12-07 — S3 on LM Studio done at the user's "continue", which ends
+  S3. The two entries above are wrong that LM Studio is not on this host:
+  it runs on the LAN at `192.168.0.200:1234`, as this Initiative's
+  Dependencies say; the scratch home's login used that URL, and
+  `qwen4-35b-a3b` was loaded at 65536 for the runs and unloaded after.
+  The same binaries; one scratch home; the greenfield prompt and the
+  re-attach are one run here (`ask` SIGKILLed after its first tool row,
+  then `chat --resume` in a pty to the end).
+
+  | Step | LM Studio `qwen4-35b-a3b` |
+  |---|---|
+  | `ask "What does add do?"`, nothing set up | PASS: exit 3, `error: No model is set up: log in to a provider with …`, no model called |
+  | `koteli-cli login lm-studio --base-url http://192.168.0.200:1234/v1`, then `ask` | PASS: exit 3, `No model is picked: logged in to lm-studio; pick one with /models or … lm-studio/<model>` |
+  | The pick: `ask --model lm-studio/qwen4-35b-a3b` | PASS, 23 s: answered from `lib.rs` (`find_symbol`, `read_file`); `status` then read `lm-studio`, `configured`, `qwen4-35b-a3b` |
+  | A later `ask` with no `--model` | PASS, 16 s: answered on the kept pick |
+  | Re-attach (greenfield prompt, empty directory, a new daemon, no `--model`; `ask` SIGKILLed after `⚙ bash`) | PASS: killed at 10 s while `running`; the resumed client said `a turn is running in this session; following it`, showed the banner `provider lm-studio · model qwen4-35b-a3b`, and followed the turn to `● done · 8 files changed` at 2456 s with no prompt to answer (108 messages, no task) |
+  | Greenfield, built and run by hand under a throwaway `HOME` | PASS with flaws: `qol`, std only, 3 subcommands; builds, 19 tests pass, clippy `-D warnings` clean; `recent` sorts by age and honours `-n` and `-d`; `port 47499` named a real listener's PID and `port --kill 47499` stopped it; `jump` records directories, `cd $(qol jump kot)` lands there, a miss exits 1; flaws: the shell hook its help gives (`qol --record`) is an unknown command, so plain `cd`s are never recorded, `jump` matches the query's letters anywhere in the path, so `mus` chose the more-visited `koteli` over `music`, and `recent --help` and `port --help` print their help and then run |
+
+  S3's acceptance holds on both models: with nothing set up and with a
+  login but no pick, `ask` exits 3 with the setup line and calls no model;
+  a pick answers and is kept; the greenfield prompt is built and works by
+  hand; a client killed mid-turn re-attaches and follows the turn to its
+  end. Cleanup: no scratch `kotelid` runs and no scratch `credentials.json`
+  is left; the user's own daemon restarted at 13:32 and rewrote
+  `~/.koteli/daemon.json`, which the runs (scratch `HOME`, binaries in the
+  job directory) never touched. I-088's exit criteria are now evidenced;
+  closing it waits for the user.
