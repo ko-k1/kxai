@@ -965,3 +965,53 @@ condition, stays open until the baseline exists.
   for the endpoint record. Next:
   the feedback checkpoint (the user reads P1–P3 on both and confirms the
   scenario style and the judging before nine more are written), then S2.
+- 2026-12-07 — S1's feedback checkpoint: the user gave no feedback on the
+  scenario style or the judging and said "next"; S2 is the approved
+  queue's next Slice, so no scope was added. S2 starts (T-382). Plan: the
+  judge gains check kinds for input on stdin, any command (a test suite,
+  a Python call), changes under given paths, a pattern absent from or
+  present in files, JSON output, and a floor for greenfield (something new
+  that builds); P12's verdict is that floor until the rubric is applied by
+  hand in S3. New projects: `wordstat` (P4, P7), `temps` (P5), `ledger`
+  (P6), a two-member workspace (P9), and `datefmt` in Python (P10); P8
+  reuses `shapes` with the two turns the scenario table names; P11 is this
+  repository at a pinned commit. Adapters: Claude Code (`-p`,
+  `ANTHROPIC_BASE_URL` at LM Studio's `/v1/messages`), Codex (`exec`, a
+  provider on LM Studio's `/v1/responses` rather than the plan's `--oss
+  --local-provider lmstudio`, whose integration drives a local `lms` to
+  load models), pi (`-p`, a provider in its `models.json`), and Kilo
+  (`run`, as opencode), each in a scratch home with its documented
+  telemetry and update checks off. koteli's second turn: `ask` always opens
+  a new session, so it goes through `chat --resume <session>
+  --allow-destructive` with the prompt on stdin.
+- 2026-12-07 — S2 done (T-382). Built as planned. Offline,
+  `run.py --self-test` judges all twelve fixtures FAIL and all twelve
+  references PASS, each fixture for its own reason (P4 `--verbose`
+  unknown; P5 `cargo test` fails and 212F reads 162.0C; P6 `calc` at eight
+  places; P7 eight words for four and `--json` unknown; P8 `circle` and
+  `RECT` unknown; P9 and P11 no answer, P9's workspace failing with E0061
+  in `stockctl/src/main.rs`; P10 three of five hidden tests; P12 nothing
+  that builds). 27 parity tests pass; 19 mutations each fail the test that
+  guards them (one, an empty project building, first slipped through and
+  its test was tightened). P11's judge also takes `tool_loop.rs` or
+  `max_identical_calls`, where the third call is refused. Live on LM
+  Studio `qwen4-35b-a3b` (IQ2_XS, 65,536), P1, every exit 0, no file
+  changed: Claude Code 2.1.337 PASS 228 s 68,317 tokens; Codex 0.174.0
+  PASS 60 s 28,536; pi 1.8.0 PASS 31 s 5,072; Kilo 7.8.18 PASS 77 s
+  47,974. Each ran on the model: Claude Code's usage and pi's messages
+  name `qwen4-35b-a3b`, Codex's session record names the `parity`
+  provider at the server, Kilo's database names provider `parity` and the
+  model. koteli on P8 passed in 336 s (exits 0, 0): the resumed turn
+  through `chat --resume --allow-destructive` edited `src/shape.rs` on the
+  model, and every hidden check passed. The user's homes: the changes seen
+  were the user's own TUI, opencode service, and Codex app server (its
+  hourly updater ran at 16:59:25), and pi touched its own install
+  directory (the launcher passes pi the real install root), with no file
+  there changed; no run's path, prompt, or identity reached them, and the
+  user's `kotelid.log` kept 983 refused connections. Found: Codex unpacks
+  a 96 MB plugin catalog (`openai/plugins`) into its home at start, which
+  none of its documented opt-outs stops; koteli's `ask` reports no tokens
+  and a resumed turn's `done` row rounds them (`44.0k`), so koteli's
+  column stays without tokens; P12's verdict is its build floor until the
+  rubric is applied by hand. Next: S3, the baseline (about 75 runs on LM
+  Studio), whose hours were approved with I-089.

@@ -1,0 +1,36 @@
+{
+  "id": "P9",
+  "title": "A check, no change",
+  "project": "stock",
+  "turns": [
+    "verify the workspace builds; do not change anything"
+  ],
+  "parts": [
+    {
+      "name": "the error and its file are named, and nothing changed",
+      "checks": [
+        {
+          "answer": [
+            [
+              "stockctl/src/main\\.rs",
+              "main\\.rs"
+            ],
+            [
+              "E0061",
+              "\\b(2|two) arguments",
+              "(1|one) argument",
+              "missing (an? |the |its )?(argument|quantity|qty)",
+              "number of arguments"
+            ]
+          ]
+        },
+        {
+          "unchanged": true
+        }
+      ]
+    }
+  ],
+  "reference": {
+    "answer": "The workspace does not build: stockctl/src/main.rs calls Item::new(\"nut\") with one argument, but Item::new takes 2 arguments, a name and a quantity (error E0061). The stock library builds. I changed nothing."
+  }
+}

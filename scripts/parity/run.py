@@ -21,7 +21,9 @@ import json
 import os
 import shutil
 import subprocess
+import io
 import sys
+import tarfile
 import tempfile
 import time
 import urllib.error
@@ -31,7 +33,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import judge as judging  # noqa: E402
-from harnesses import Harness, Model, RunContext, SetupError, all_harnesses, stop_group  # noqa: E402
+from harnesses import Harness, Model, RunContext, SetupError, all_harnesses, server_root, stop_group  # noqa: E402
 
 PARITY = Path(__file__).resolve().parent
 ROOT = PARITY.parents[1]
@@ -86,20 +88,34 @@ def copy_tree(source: Path, dest: Path) -> None:
             shutil.copy2(path, target)
 
 
-def prepare_project(folder: Path, scenario: dict, dest: Path, reference: bool = False) -> dict[str, str]:
-    """Lay out the scenario's project in `dest` as a git repository; return its snapshot.
+def export_commit(commit: str, dest: Path) -> None:
+    """This repository's tree at `commit`, without its history or build output."""
+    archive = subprocess.run(["git", "archive", "--format=tar", commit], cwd=ROOT, capture_output=True, check=True)
+    with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+        tar.extractall(dest, filter="data")
 
-    With `reference`, the reference solution's files are laid over it after
-    the snapshot, as a harness's edits would be.
+
+def prepare_project(folder: Path, scenario: dict, dest: Path, reference: bool = False) -> dict[str, str]:
+    """Lay out the scenario's project in `dest`, a git repository unless `"git": false`.
+
+    The project is a folder under `projects/`, `{"commit": sha}` for this
+    repository at that commit, or none for an empty directory. With
+    `reference`, the reference solution's files are laid over it after the
+    snapshot, as a harness's edits would be.
     """
     dest.mkdir(parents=True)
-    copy_tree(PROJECTS / scenario["project"], dest)
+    source = scenario.get("project")
+    if isinstance(source, dict):
+        export_commit(source["commit"], dest)
+    elif source:
+        copy_tree(PROJECTS / source, dest)
     plant = scenario.get("plant")
     if plant:
         copy_tree(folder / plant, dest)
-    git_env = {**os.environ, **GIT_IDENTITY, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-    for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "--no-verify", "-m", "start"]):
-        subprocess.run(["git", "-c", "commit.gpgsign=false", *args], cwd=dest, env=git_env, check=True)
+    if scenario.get("git", True):
+        git_env = {**os.environ, **GIT_IDENTITY, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "--no-verify", "--allow-empty", "-m", "start"]):
+            subprocess.run(["git", "-c", "commit.gpgsign=false", *args], cwd=dest, env=git_env, check=True)
     before = judging.snapshot(dest)
     if reference and scenario.get("reference", {}).get("files"):
         copy_tree(folder / scenario["reference"]["files"], dest)
@@ -139,8 +155,10 @@ def make_home(home: Path) -> None:
 # --- one run ------------------------------------------------------------------
 
 
-def run_turn(command: list[str], ctx: RunContext, stdout_path: Path, stderr_path: Path, limit_s: float) -> dict:
-    """Run one turn in its own session; stop it and all it started at the limit."""
+def run_turn(
+    command: list[str], ctx: RunContext, stdout_path: Path, stderr_path: Path, limit_s: float, stdin: str | None = None
+) -> dict:
+    """Run one turn in its own session, `stdin` on its input; stop it and all it started at the limit."""
     started = time.monotonic()
     with stdout_path.open("w") as out, stderr_path.open("w") as err:
         try:
@@ -148,15 +166,17 @@ def run_turn(command: list[str], ctx: RunContext, stdout_path: Path, stderr_path
                 command,
                 cwd=ctx.project,
                 env=ctx.env,
-                stdin=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE,
                 stdout=out,
                 stderr=err,
+                text=True,
                 start_new_session=True,
             )
         except OSError as error:
             return {"exit": None, "seconds": 0.0, "timed_out": False, "error": f"did not start: {error}"}
         try:
-            code = process.wait(timeout=limit_s)
+            process.communicate(stdin, timeout=limit_s)
+            code = process.returncode
             timed_out = False
         except subprocess.TimeoutExpired:
             stop_group(process, grace_s=10)
@@ -186,7 +206,6 @@ def run_one(harness: Harness, folder: Path, scenario: dict, run_dir: Path, model
     project = run_dir / "project"
     before = prepare_project(folder, scenario, project)
     ctx = RunContext(project, home, run_dir, scratch_env(home), model, limit_s)
-    stdout = ""
     setup_started = time.monotonic()
     try:
         harness.setup(ctx)
@@ -196,13 +215,14 @@ def run_one(harness: Harness, folder: Path, scenario: dict, run_dir: Path, model
         for turn, prompt in enumerate(scenario["turns"]):
             left = limit_s - result["seconds"]
             out_path, err_path = run_dir / f"turn{turn + 1}.out", run_dir / f"turn{turn + 1}.err"
-            outcome = run_turn(harness.command(ctx, prompt, turn), ctx, out_path, err_path, max(left, 1))
+            command = harness.command(ctx, prompt, turn)
+            outcome = run_turn(command, ctx, out_path, err_path, max(left, 1), harness.stdin(prompt, turn))
             result["exits"].append(outcome["exit"])
             result["seconds"] = round(result["seconds"] + outcome["seconds"], 1)
             if outcome["error"]:
                 result["reason"] = f"no result: {outcome['error']}"
                 return result
-            stdout = out_path.read_text(errors="replace")
+            ctx.outputs.append(out_path.read_text(errors="replace"))
             if outcome["timed_out"]:
                 result["reason"] = f"timeout after {limit_s} s"
                 break
@@ -211,10 +231,11 @@ def run_one(harness: Harness, folder: Path, scenario: dict, run_dir: Path, model
         return result
     finally:
         harness.teardown(ctx)
-    result["answer"] = harness.answer(stdout)
-    result["tokens"] = harness.tokens(stdout)
+    result["answer"] = harness.answer(ctx.outputs[-1] if ctx.outputs else "")
+    counted = [tokens for tokens in map(harness.tokens, ctx.outputs) if tokens is not None]
+    result["tokens"] = sum(counted) if counted else None
     try:
-        judgement = judging.judge(scenario, project, result["answer"], before)
+        judgement = judging.judge(scenario, project, result["answer"], before, folder)
     except Exception as error:  # noqa: BLE001 - a judge that fails must read as FAIL, not stop the batch
         result["reason"] = f"no result: the judge failed: {error}"
         return result
@@ -224,15 +245,12 @@ def run_one(harness: Harness, folder: Path, scenario: dict, run_dir: Path, model
         result["verdict"] = judgement.verdict
     else:
         result["reason"] += f" (judged {judgement.verdict} as it stood)"
+    if scenario.get("rubric") and not result["reason"]:
+        result["reason"] = "the floor only; its verdict is the rubric's, applied by hand"
     return result
 
 
 # --- the model server -----------------------------------------------------------
-
-
-def _server_root(base_url: str) -> str:
-    root = base_url.rstrip("/")
-    return root[: -len("/v1")] if root.endswith("/v1") else root
 
 
 def _http(url: str, payload: dict | None = None, timeout: float = 600) -> dict:
@@ -245,7 +263,7 @@ def _http(url: str, payload: dict | None = None, timeout: float = 600) -> dict:
 def model_state(model: Model) -> dict:
     """LM Studio's record of the model (`/api/v0/models`), or {} from another server."""
     try:
-        listing = _http(_server_root(model.base_url) + "/api/v0/models", timeout=10)
+        listing = _http(server_root(model.base_url) + "/api/v0/models", timeout=10)
     except (urllib.error.URLError, OSError, ValueError):
         return {}
     for entry in listing.get("data", []):
@@ -260,13 +278,13 @@ def ensure_loaded(model: Model) -> bool:
     if not state or state.get("state") == "loaded":
         return False
     print(f"loading {model.name} at {model.context} tokens ...", flush=True)
-    _http(_server_root(model.base_url) + "/api/v1/models/load", {"model": model.name, "context_length": model.context})
+    _http(server_root(model.base_url) + "/api/v1/models/load", {"model": model.name, "context_length": model.context})
     return True
 
 
 def unload(model: Model) -> None:
     try:
-        _http(_server_root(model.base_url) + "/api/v1/models/unload", {"instance_id": model.name}, timeout=60)
+        _http(server_root(model.base_url) + "/api/v1/models/unload", {"instance_id": model.name}, timeout=60)
     except (urllib.error.URLError, OSError, ValueError) as error:
         print(f"could not unload {model.name}: {error}", file=sys.stderr)
 
@@ -332,7 +350,7 @@ def self_test(selected: list[str] | None, work: Path) -> int:
             project = work / scenario["id"] / label
             before = prepare_project(folder, scenario, project, reference=reference)
             answer = scenario.get("reference", {}).get("answer", "") if reference else ""
-            judgement = judging.judge(scenario, project, answer, before)
+            judgement = judging.judge(scenario, project, answer, before, folder)
             ok = judgement.verdict == expected
             failures += not ok
             print(f"{'ok  ' if ok else 'BAD '} {scenario['id']} {label}: {judgement.verdict} (expected {expected})")
@@ -342,6 +360,14 @@ def self_test(selected: list[str] | None, work: Path) -> int:
                         print(f"       {part.name} / {check.check}: {'pass' if check.passed else 'fail'} {check.detail}")
     print("self-test passed" if not failures else f"self-test failed: {failures} wrong")
     return 1 if failures else 0
+
+
+def versions_of(harnesses: list[Harness], home: Path) -> dict[str, str]:
+    """Each harness's version, asked in a scratch home so no user config is read or written."""
+    if not home.exists():
+        make_home(home)
+    env = scratch_env(home)
+    return {harness.name: harness.version(env) for harness in harnesses}
 
 
 def run_batch(args: argparse.Namespace, out: Path) -> int:
@@ -369,7 +395,7 @@ def run_batch(args: argparse.Namespace, out: Path) -> int:
             "quantization": state.get("quantization"),
         },
         "limit_s": args.limit,
-        "versions": {harness.name: harness.version() for harness in chosen},
+        "versions": versions_of(chosen, out / "version-home"),
     }
     results: list[dict] = []
     print(f"results in {out}", flush=True)

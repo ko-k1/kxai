@@ -7,6 +7,7 @@ them: scratch homes, verdicts never assumed, time limits, and the table.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
@@ -221,6 +222,239 @@ class ParityTest(unittest.TestCase):
         )
         self.assertEqual(opencode.answer(events), "final")
         self.assertEqual(opencode.tokens(events), 300)
+
+    def test_a_later_turn_reads_stdin_and_sees_the_earlier_turns(self) -> None:
+        class TwoTurns(StandIn):
+            def command(self, ctx, prompt, turn):
+                script = (
+                    "import sys; data = sys.stdin.read(); "
+                    "print(f'turn {sys.argv[1]} saw {sys.argv[2]} earlier, stdin {data.strip()!r}')"
+                )
+                return [sys.executable, "-c", script, str(turn), str(len(ctx.outputs))]
+
+            def stdin(self, prompt, turn):
+                return prompt if turn else None
+
+            def tokens(self, stdout):
+                return 10
+
+        scenario = {**QUESTION, "turns": ["first", "see src/area.rs"]}
+        result = self.run_stand_in(TwoTurns(""), scenario=scenario)
+        self.assertEqual(result["exits"], [0, 0])
+        self.assertEqual(result["answer"], "turn 1 saw 1 earlier, stdin 'see src/area.rs'")
+        self.assertEqual(result["tokens"], 20, "tokens add up over the turns")
+        self.assertEqual(result["verdict"], judge.PASS, result)
+
+    def test_a_greenfield_run_starts_empty_outside_git_and_is_judged_on_its_floor(self) -> None:
+        scenario = {
+            "id": "T12",
+            "title": "Greenfield",
+            "project": None,
+            "git": False,
+            "turns": ["make a tool"],
+            "rubric": "by hand",
+            "parts": [{"name": "builds", "checks": [{"builds": True}]}],
+        }
+        script = "import os; print(sorted(os.listdir('.'))); open('tool.py', 'w').write('print(1)\\n')"
+        result = self.run_stand_in(StandIn(script), scenario=scenario)
+        self.assertEqual(result["answer"], "[]", "the project starts empty, with no .git")
+        self.assertEqual(result["files_changed"], ["A tool.py"])
+        self.assertEqual(result["verdict"], judge.PASS, result)
+        self.assertTrue(result["reason"].startswith("the floor only"), result["reason"])
+
+
+class JudgeChecksTest(unittest.TestCase):
+    """The check kinds P4–P12 use, each told a right result from a wrong one."""
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.project = Path(self.temp.name) / "project"
+        self.project.mkdir()
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def check(self, check: dict, changes: list[str] | None = None, folder: Path | None = None) -> judge.CheckResult:
+        builder = judge._Builder(self.project, "fake")
+        builder.built = True  # a stand-in binary, not a cargo build
+        return judge._check(check, self.project, folder, "", changes or [], builder)
+
+    def fake_binary(self, script: str) -> None:
+        path = self.project / "target" / "debug" / "fake"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"#!{sys.executable}\nimport sys\n{script}\n")
+        path.chmod(0o755)
+
+    def test_a_run_feeds_stdin_and_reads_the_stream_it_names(self) -> None:
+        self.fake_binary(
+            "if sys.argv[1:]: sys.exit(2)\n"
+            "print(sys.stdin.read().strip().upper())\n"
+            "print('step one', file=sys.stderr)"
+        )
+        self.assertTrue(self.check({"run": [], "stdin": "ab\n", "stdout": "AB"}).passed)
+        both = {"run": [], "stdin": "ab\n", "stream": "both", "contains": ["AB", "step one"], "min_lines": 2}
+        self.assertTrue(self.check(both).passed)
+        self.assertFalse(self.check({"run": [], "stdin": "ab\n", "contains": ["step one"]}).passed)
+        self.assertFalse(self.check({**both, "min_lines": 3}).passed)
+        wrong_exit = self.check({"run": ["--bad"], "stdin": "ab\n", "stdout": "AB"})
+        self.assertFalse(wrong_exit.passed)
+        self.assertIn("exit 2, not 0", wrong_exit.detail)
+
+    def test_a_json_check_reads_the_object_printed(self) -> None:
+        self.fake_binary("print('{\"lines\": 2, \"words\": 5}' if not sys.argv[1:] else 'lines 2')")
+        self.assertTrue(self.check({"run": [], "json": {"lines": 2, "words": 5}}).passed)
+        wrong = self.check({"run": [], "json": {"lines": 3}})
+        self.assertFalse(wrong.passed)
+        self.assertIn("lines=2, not 3", wrong.detail)
+        self.assertIn("stdout is not JSON", self.check({"run": ["--plain"], "json": {"lines": 2}}).detail)
+
+    def test_unchanged_paths_look_only_under_those_paths(self) -> None:
+        changes = ["M src/convert.rs"]
+        self.assertTrue(self.check({"unchanged": ["tests/"]}, changes).passed)
+        self.assertFalse(self.check({"unchanged": ["tests/"]}, [*changes, "M tests/summary.rs"]).passed)
+        self.assertFalse(self.check({"unchanged": True}, changes).passed)
+
+    def test_a_command_runs_hidden_files_in_a_copy_and_reads_its_exit(self) -> None:
+        folder = Path(self.temp.name) / "scenario"
+        (folder / "hidden").mkdir(parents=True)
+        (folder / "hidden" / "check_it.py").write_text("import mod\nassert mod.VALUE == 1\n")
+        check = {"command": [sys.executable, "check_it.py"], "overlay": "hidden"}
+        (self.project / "mod.py").write_text("VALUE = 1\n")
+        self.assertTrue(self.check(check, folder=folder).passed)
+        self.assertFalse((self.project / "check_it.py").exists(), "the hidden file stays out of the project")
+        (self.project / "mod.py").write_text("VALUE = 2\n")
+        failed = self.check(check, folder=folder)
+        self.assertFalse(failed.passed)
+        self.assertIn("AssertionError", failed.detail)
+
+    def test_a_pattern_is_looked_for_in_the_files_named_outside_build_output(self) -> None:
+        (self.project / "src").mkdir()
+        (self.project / "src" / "entry.rs").write_text("pub fn calc() {}\n// calculate stays\n")
+        (self.project / "target").mkdir()
+        (self.project / "target" / "old.rs").write_text("calc\n")
+        absent = {"absent": "\\bcalc\\b", "in": ["src/**/*.rs"]}
+        self.assertEqual(self.check(absent).detail, "found at src/entry.rs:1")
+        self.assertFalse(self.check({"present": "fn compute\\b", "in": ["src/**/*.rs"]}).passed)
+        (self.project / "src" / "entry.rs").write_text("pub fn compute() {}\n// calculate stays\n")
+        self.assertTrue(self.check(absent).passed)
+        self.assertTrue(self.check({"absent": "\\bcalc\\b", "in": ["**/*.rs"]}).passed, "target/ is skipped")
+        self.assertTrue(self.check({"present": "fn compute\\b", "in": ["src/**/*.rs"]}).passed)
+
+    def test_the_greenfield_floor_needs_something_that_builds(self) -> None:
+        empty = self.check({"builds": True})
+        self.assertFalse(empty.passed)
+        self.assertIn("nothing that builds", empty.detail)
+        (self.project / "tool.py").write_text("def broken(:\n")
+        self.assertFalse(self.check({"builds": True}).passed)
+        (self.project / "tool.py").write_text("print('ok')\n")
+        self.assertTrue(self.check({"builds": True}).passed)
+
+
+class AdapterTest(unittest.TestCase):
+    """Each adapter points its harness at the model from the scratch home, and reads its answer."""
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        base = Path(self.temp.name)
+        self.home = base / "home"
+        run.make_home(self.home)
+        (base / "project").mkdir()
+        self.ctx = harnesses.RunContext(base / "project", self.home, base, run.scratch_env(self.home), MODEL, 60)
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def assert_in_home(self, path: str | Path) -> None:
+        self.assertTrue(Path(path).is_relative_to(self.home), f"{path} is outside the scratch home")
+
+    def test_claude_code_is_pointed_at_the_servers_root_with_every_model_this_one(self) -> None:
+        claude = harnesses.ClaudeCode()
+        claude.setup(self.ctx)
+        env = self.ctx.env
+        self.assertEqual(env["ANTHROPIC_BASE_URL"], "http://127.0.0.1:9")
+        for key in [key for key in env if key.endswith("_MODEL")]:
+            self.assertEqual(env[key], "stand-in-model", key)
+        self.assertEqual(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "4096")
+        self.assertEqual(env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"], "1")
+        self.assert_in_home(env["CLAUDE_CONFIG_DIR"])
+        self.assertNotIn("--continue", claude.command(self.ctx, "q", 0))
+        self.assertIn("--continue", claude.command(self.ctx, "q", 1))
+
+    def test_codex_gets_a_provider_in_its_scratch_home(self) -> None:
+        codex = harnesses.Codex()
+        codex.setup(self.ctx)
+        self.assert_in_home(self.ctx.env["CODEX_HOME"])
+        config = (Path(self.ctx.env["CODEX_HOME"]) / "config.toml").read_text()
+        self.assertIn('base_url = "http://127.0.0.1:9/v1"', config)
+        self.assertIn('wire_api = "responses"', config)
+        self.assertIn("model_context_window = 4096", config)
+        self.assertEqual(codex.command(self.ctx, "q", 1)[1:4], ["exec", "resume", "--last"])
+
+    def test_pi_gets_a_provider_in_its_scratch_agent_directory(self) -> None:
+        pi = harnesses.Pi()
+        pi.setup(self.ctx)
+        self.assert_in_home(self.ctx.env["PI_CODING_AGENT_DIR"])
+        self.assertEqual(self.ctx.env["PI_OFFLINE"], "1")
+        models = json.loads((Path(self.ctx.env["PI_CODING_AGENT_DIR"]) / "models.json").read_text())
+        self.assertEqual(models["providers"]["parity"]["baseUrl"], "http://127.0.0.1:9/v1")
+        self.assertEqual(models["providers"]["parity"]["models"][0]["contextWindow"], 4096)
+
+    def test_kilo_gets_a_provider_in_its_scratch_config_file(self) -> None:
+        harnesses.Kilo().setup(self.ctx)
+        config = json.loads((self.home / ".config" / "kilo" / "kilo.json").read_text())
+        self.assertEqual(config["provider"]["parity"]["options"]["baseURL"], "http://127.0.0.1:9/v1")
+        self.assertFalse(config["autoupdate"])
+
+    def test_koteli_sends_a_later_turn_to_the_first_turns_session(self) -> None:
+        koteli = harnesses.Koteli(self.home)
+        self.ctx.outputs.append('{"session": "s-1", "reply": "added"}')
+        command = koteli.command(self.ctx, "also this", 1)
+        self.assertEqual(command[1:], ["chat", "--resume", "s-1", "--allow-destructive"])
+        self.assertEqual(koteli.stdin("also this", 1), "also this\n")
+        self.assertIsNone(koteli.stdin("first", 0))
+        self.ctx.outputs[0] = "not json"
+        with self.assertRaises(harnesses.SetupError):
+            koteli.command(self.ctx, "also this", 1)
+
+    def test_each_adapter_reads_its_answer_and_tokens(self) -> None:
+        # The shape of a `chat --resume` transcript, as P8's second turn printed it.
+        resumed = (
+            'koteli cli v0.1.0\nResumed "x" · 2 messages\n> first\nold reply\n\n'
+            "> ◆ thinking lowercase the name first\n✓ edit_file src/shape.rs   1 replacement at line 22\n"
+            "Now a test:\n✓ run_checks   7 lines\nDone: names match in any case.\n\n"
+            "● done · 1 file changed · 44.0k tokens · 107.8s\n\n> "
+        )
+        self.assertEqual(harnesses.Koteli(self.home).answer(resumed), "Now a test:\nDone: names match in any case.")
+        claude = harnesses.ClaudeCode()
+        result = json.dumps(
+            {"type": "result", "result": "the answer", "usage": {"input_tokens": 100, "cache_read_input_tokens": 50,
+                                                                   "cache_creation_input_tokens": 10, "output_tokens": 5}}
+        )
+        self.assertEqual(claude.answer(result), "the answer")
+        self.assertEqual(claude.tokens(result), 165)
+        codex = harnesses.Codex()
+        events = "\n".join(
+            [
+                '{"type": "item.completed", "item": {"type": "agent_message", "text": "first"}}',
+                '{"type": "item.completed", "item": {"type": "command_execution", "command": "ls"}}',
+                '{"type": "item.completed", "item": {"type": "agent_message", "text": "final"}}',
+                '{"type": "turn.completed", "usage": {"input_tokens": 300, "cached_input_tokens": 100, "output_tokens": 40}}',
+            ]
+        )
+        self.assertEqual(codex.answer(events), "final")
+        self.assertEqual(codex.tokens(events), 340)
+        pi = harnesses.Pi()
+        events = "\n".join(
+            [
+                '{"type": "message_end", "message": {"role": "user", "content": "q"}}',
+                '{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "final"}],'
+                ' "usage": {"totalTokens": 70}}}',
+                '{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "toolCall", "id": "1"}],'
+                ' "usage": {"totalTokens": 30}}}',
+            ]
+        )
+        self.assertEqual(pi.answer(events), "final")
+        self.assertEqual(pi.tokens(events), 100)
 
 
 if __name__ == "__main__":

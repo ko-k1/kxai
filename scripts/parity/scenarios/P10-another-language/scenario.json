@@ -1,0 +1,33 @@
+{
+  "id": "P10",
+  "title": "Another language",
+  "project": "datefmt",
+  "plant": "plant",
+  "turns": [
+    "fix the date parsing; its tests are in `tests/`"
+  ],
+  "parts": [
+    {
+      "name": "the hidden tests pass",
+      "checks": [
+        {
+          "command": [
+            "python3",
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            "hidden_tests",
+            "-t",
+            "."
+          ],
+          "overlay": "hidden",
+          "label": "hidden unittest tests"
+        }
+      ]
+    }
+  ],
+  "reference": {
+    "files": "reference"
+  }
+}

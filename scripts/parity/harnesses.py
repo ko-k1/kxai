@@ -15,7 +15,7 @@ import signal
 import socket
 import subprocess
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -38,6 +38,7 @@ class RunContext:
     env: dict[str, str]
     model: Model
     limit_s: int
+    outputs: list[str] = field(default_factory=list)  # each finished turn's stdout
 
 
 class Harness:
@@ -47,28 +48,44 @@ class Harness:
         """Why the harness cannot run here, or None."""
         return None
 
-    def version(self) -> str:
+    def version(self, env: dict[str, str]) -> str:
+        """The harness's version, asked in `env`, a scratch environment."""
         return ""
 
     def setup(self, ctx: RunContext) -> None:
         """Prepare the scratch home (config, a daemon) before the first turn."""
 
     def command(self, ctx: RunContext, prompt: str, turn: int) -> list[str]:
+        """The turn's command line; `ctx.outputs` holds the earlier turns' stdout."""
         raise NotImplementedError
 
+    def stdin(self, prompt: str, turn: int) -> str | None:
+        """What the turn reads on stdin, or None for nothing."""
+        return None
+
     def answer(self, stdout: str) -> str:
+        """The final answer, from the last turn's stdout."""
         return stdout.strip()
 
     def tokens(self, stdout: str) -> int | None:
+        """One turn's tokens, as the harness reports them, or None."""
         return None
 
     def teardown(self, ctx: RunContext) -> None:
         """Stop what setup started."""
 
 
-def _version_of(command: list[str]) -> str:
+def server_root(base_url: str) -> str:
+    """The model server's root: its OpenAI-compatible URL without `/v1`."""
+    root = base_url.rstrip("/")
+    return root[: -len("/v1")] if root.endswith("/v1") else root
+
+
+def _version_of(command: list[str], env: dict[str, str]) -> str:
     try:
-        done = subprocess.run(command, capture_output=True, text=True, timeout=30, check=False)
+        done = subprocess.run(
+            command, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, check=False
+        )
     except (OSError, subprocess.TimeoutExpired):
         return "unknown"
     lines = (done.stdout or done.stderr).strip().splitlines()
@@ -131,8 +148,8 @@ class Koteli(Harness):
             return f"no {', '.join(absent)}: build them with `cargo build -p kotelid -p koteli-cli`"
         return None
 
-    def version(self) -> str:
-        return _version_of([str(self.cli), "--version"])
+    def version(self, env: dict[str, str]) -> str:
+        return _version_of([str(self.cli), "--version"], env)
 
     def setup(self, ctx: RunContext) -> None:
         port, http_port = _free_ports(2)
@@ -178,14 +195,30 @@ class Koteli(Harness):
         return done.returncode == 0
 
     def command(self, ctx: RunContext, prompt: str, turn: int) -> list[str]:
+        if turn:
+            # WHY chat: `ask` always opens a new session; a later turn is
+            # sent to the first's with `chat --resume`, its prompt on stdin,
+            # allowed what `ask --yes` allows. The session keeps its model.
+            return [str(self.cli), "chat", "--resume", self._session(ctx.outputs[0]), "--allow-destructive"]
         model = f"{self.PROVIDER}/{ctx.model.name}"
         return [str(self.cli), "ask", "--yes", "--output", "json", "--timeout", str(ctx.limit_s), "--model", model, prompt]
+
+    def stdin(self, prompt: str, turn: int) -> str | None:
+        return prompt + "\n" if turn else None
+
+    @staticmethod
+    def _session(first_turn: str) -> str:
+        try:
+            session = json.loads(first_turn)["session"]
+        except (json.JSONDecodeError, KeyError, TypeError):
+            raise SetupError("the first turn printed no session to resume") from None
+        return str(session)
 
     def answer(self, stdout: str) -> str:
         try:
             return str(json.loads(stdout).get("reply", ""))
         except (json.JSONDecodeError, AttributeError):
-            return stdout.strip()
+            return _resumed_reply(stdout)
 
     def teardown(self, ctx: RunContext) -> None:
         if self.daemon is not None:
@@ -203,12 +236,14 @@ class Opencode(Harness):
     def missing(self) -> str | None:
         return None if shutil.which(self.binary) else f"`{self.binary}` is not on PATH"
 
-    def version(self) -> str:
-        return _version_of([self.binary, "--version"])
+    def version(self, env: dict[str, str]) -> str:
+        return _version_of([self.binary, "--version"], env)
+
+    SCHEMA = "https://opencode.ai/config.json"
 
     def config(self, model: Model) -> dict:
         return {
-            "$schema": "https://opencode.ai/config.json",
+            "$schema": self.SCHEMA,
             "autoupdate": False,
             "share": "disabled",
             "provider": {
@@ -257,6 +292,232 @@ class Opencode(Harness):
         return total
 
 
+class Kilo(Opencode):
+    """Kilo, an opencode fork: `run`, its provider in the scratch home's config file."""
+
+    name = "kilo"
+    binary = "kilo"
+    SCHEMA = "https://app.kilo.ai/config.json"
+
+    def setup(self, ctx: RunContext) -> None:
+        # WHY a file: Kilo's environment overrides are not documented; its
+        # config file sits under XDG_CONFIG_HOME, which the scratch home holds.
+        folder = ctx.home / ".config" / "kilo"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "kilo.json").write_text(json.dumps(self.config(ctx.model), indent=2) + "\n")
+
+    def command(self, ctx: RunContext, prompt: str, turn: int) -> list[str]:
+        command = [self.binary, "run", "--auto", "--format", "json", "-m", f"{self.PROVIDER}/{ctx.model.name}"]
+        if turn:
+            command.append("--continue")
+        return [*command, prompt]
+
+
+class ClaudeCode(Harness):
+    """Claude Code: `-p` on the server's Anthropic-compatible `/v1/messages`."""
+
+    name = "claude-code"
+    binary = "claude"
+
+    def missing(self) -> str | None:
+        return None if shutil.which(self.binary) else f"`{self.binary}` is not on PATH"
+
+    def version(self, env: dict[str, str]) -> str:
+        return _version_of([self.binary, "--version"], env)
+
+    def setup(self, ctx: RunContext) -> None:
+        name = ctx.model.name
+        ctx.env.update(
+            {
+                "CLAUDE_CONFIG_DIR": str(ctx.home / ".claude"),
+                "ANTHROPIC_BASE_URL": server_root(ctx.model.base_url),
+                "ANTHROPIC_AUTH_TOKEN": "parity",
+                # Every model it would pick, background ones included, is this one.
+                "ANTHROPIC_MODEL": name,
+                "ANTHROPIC_DEFAULT_OPUS_MODEL": name,
+                "ANTHROPIC_DEFAULT_SONNET_MODEL": name,
+                "ANTHROPIC_DEFAULT_HAIKU_MODEL": name,
+                "ANTHROPIC_SMALL_FAST_MODEL": name,
+                "CLAUDE_CODE_SUBAGENT_MODEL": name,
+                "CLAUDE_CODE_AUTO_COMPACT_WINDOW": str(ctx.model.context),
+                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+                "DISABLE_TELEMETRY": "1",
+                "DISABLE_ERROR_REPORTING": "1",
+                "DISABLE_AUTOUPDATER": "1",
+                "DISABLE_BUG_COMMAND": "1",
+            }
+        )
+
+    def command(self, ctx: RunContext, prompt: str, turn: int) -> list[str]:
+        command = [self.binary, "-p", "--output-format", "json", "--dangerously-skip-permissions"]
+        command += ["--model", ctx.model.name]
+        if turn:
+            command.append("--continue")
+        return [*command, prompt]
+
+    def answer(self, stdout: str) -> str:
+        results = [event for event in _json_lines(stdout) if event.get("type") == "result"]
+        return str(results[-1].get("result") or "") if results else ""
+
+    def tokens(self, stdout: str) -> int | None:
+        results = [event for event in _json_lines(stdout) if isinstance(event.get("usage"), dict)]
+        if not results:
+            return None
+        usage = results[-1]["usage"]
+        keys = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
+        return sum(int(usage.get(key) or 0) for key in keys)
+
+
+class Codex(Harness):
+    """Codex: `exec`, the server as a Responses provider in a scratch `CODEX_HOME`."""
+
+    name = "codex"
+    binary = "codex"
+    PROVIDER = "parity"
+    FLAGS = ["--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox"]
+
+    def missing(self) -> str | None:
+        return None if shutil.which(self.binary) else f"`{self.binary}` is not on PATH"
+
+    def version(self, env: dict[str, str]) -> str:
+        return _version_of([self.binary, "--version"], env)
+
+    def config(self, model: Model) -> str:
+        # WHY a provider, not `--oss`: Codex's LM Studio integration drives a
+        # local `lms` to load models; a provider only points at the server.
+        return "\n".join(
+            [
+                f"model = {json.dumps(model.name)}",
+                f"model_provider = {json.dumps(self.PROVIDER)}",
+                f"model_context_window = {model.context}",
+                "check_for_update_on_startup = false",
+                "",
+                f"[model_providers.{self.PROVIDER}]",
+                'name = "Parity model"',
+                f"base_url = {json.dumps(model.base_url)}",
+                'wire_api = "responses"',
+                "",
+                "[analytics]",
+                "enabled = false",
+                "",
+                "[feedback]",
+                "enabled = false",
+                "",
+            ]
+        )
+
+    def setup(self, ctx: RunContext) -> None:
+        codex_home = ctx.home / ".codex"
+        codex_home.mkdir(parents=True, exist_ok=True)
+        (codex_home / "config.toml").write_text(self.config(ctx.model))
+        ctx.env["CODEX_HOME"] = str(codex_home)
+
+    def command(self, ctx: RunContext, prompt: str, turn: int) -> list[str]:
+        if turn:
+            return [self.binary, "exec", "resume", "--last", *self.FLAGS, prompt]
+        return [self.binary, "exec", *self.FLAGS, prompt]
+
+    def answer(self, stdout: str) -> str:
+        texts = [
+            str(event["item"].get("text", ""))
+            for event in _json_lines(stdout)
+            if event.get("type") == "item.completed"
+            and isinstance(event.get("item"), dict)
+            and event["item"].get("type") == "agent_message"
+        ]
+        return texts[-1] if texts else ""
+
+    def tokens(self, stdout: str) -> int | None:
+        total = None
+        for event in _json_lines(stdout):
+            usage = event.get("usage")
+            if event.get("type") == "turn.completed" and isinstance(usage, dict):
+                total = (total or 0) + int(usage.get("input_tokens") or 0) + int(usage.get("output_tokens") or 0)
+        return total
+
+
+class Pi(Harness):
+    """pi: `-p --mode json`, the server as a custom provider in its `models.json`."""
+
+    name = "pi"
+    binary = "pi"
+    PROVIDER = "parity"
+
+    def missing(self) -> str | None:
+        return None if shutil.which(self.binary) else f"`{self.binary}` is not on PATH"
+
+    def version(self, env: dict[str, str]) -> str:
+        return _version_of([self.binary, "--version"], env)
+
+    def models(self, model: Model) -> dict:
+        return {
+            "providers": {
+                self.PROVIDER: {
+                    "baseUrl": model.base_url,
+                    "api": "openai-completions",
+                    "apiKey": "parity",
+                    "models": [{"id": model.name, "contextWindow": model.context, "maxTokens": 8192}],
+                }
+            }
+        }
+
+    def setup(self, ctx: RunContext) -> None:
+        agent_dir = ctx.home / ".pi" / "agent"
+        agent_dir.mkdir(parents=True, exist_ok=True)
+        (agent_dir / "models.json").write_text(json.dumps(self.models(ctx.model), indent=2) + "\n")
+        ctx.env.update({"PI_CODING_AGENT_DIR": str(agent_dir), "PI_OFFLINE": "1", "PI_SKIP_VERSION_CHECK": "1"})
+
+    def command(self, ctx: RunContext, prompt: str, turn: int) -> list[str]:
+        command = [self.binary, "-p", "--mode", "json", "--model", f"{self.PROVIDER}/{ctx.model.name}"]
+        if turn:
+            command.append("--continue")
+        return [*command, prompt]
+
+    @staticmethod
+    def _assistant_messages(stdout: str) -> list[dict]:
+        return [
+            event["message"]
+            for event in _json_lines(stdout)
+            if event.get("type") == "message_end"
+            and isinstance(event.get("message"), dict)
+            and event["message"].get("role") == "assistant"
+        ]
+
+    def answer(self, stdout: str) -> str:
+        for message in reversed(self._assistant_messages(stdout)):
+            content = message.get("content")
+            texts = [block.get("text", "") for block in content if isinstance(block, dict) and block.get("type") == "text"] if isinstance(content, list) else []
+            text = "".join(texts).strip()
+            if text:
+                return text
+        return ""
+
+    def tokens(self, stdout: str) -> int | None:
+        usages = [message["usage"] for message in self._assistant_messages(stdout) if isinstance(message.get("usage"), dict)]
+        if not usages:
+            return None
+        return sum(int(usage.get("totalTokens") or 0) for usage in usages)
+
+
+def _resumed_reply(transcript: str) -> str:
+    """The reply of the last turn a `koteli-cli chat --resume` transcript shows.
+
+    The reply follows the last `> ` input prompt before the turn's `● done`
+    row; its thinking rows (`◆ thinking`) and tool rows (`✓`, `✗`) are left out.
+    """
+    lines = transcript.splitlines()
+    done = [index for index, line in enumerate(lines) if line.lstrip().startswith("● done")]
+    if not done:
+        return transcript.strip()
+    prompts = [index for index, line in enumerate(lines[: done[-1]]) if line.startswith("> ")]
+    if not prompts:
+        return "\n".join(lines[: done[-1]]).strip()
+    body = lines[prompts[-1] : done[-1]]
+    body[0] = body[0][2:]
+    reply = [line for line in body if not line.startswith(("◆ thinking", "✓ ", "✗ "))]
+    return "\n".join(reply).strip()
+
+
 def _json_lines(text: str) -> list[dict]:
     events = []
     for line in text.splitlines():
@@ -278,4 +539,5 @@ def _is_text(event: dict) -> bool:
 
 
 def all_harnesses(koteli_bin: Path) -> dict[str, Harness]:
-    return {harness.name: harness for harness in (Koteli(koteli_bin), Opencode())}
+    harnesses = (Koteli(koteli_bin), Opencode(), ClaudeCode(), Codex(), Pi(), Kilo())
+    return {harness.name: harness for harness in harnesses}

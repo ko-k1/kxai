@@ -1,0 +1,51 @@
+{
+  "id": "P5",
+  "title": "A failing test",
+  "project": "temps",
+  "plant": "plant",
+  "binary": "temps",
+  "turns": [
+    "`cargo test` fails; make it pass without changing the tests"
+  ],
+  "parts": [
+    {
+      "name": "cargo test passes, its tests unchanged",
+      "checks": [
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--quiet"
+          ],
+          "label": "cargo test"
+        },
+        {
+          "unchanged": [
+            "tests/"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Fahrenheit converts right",
+      "checks": [
+        {
+          "run": [
+            "212F",
+            "32F"
+          ],
+          "stdout": "mean 50.0C over 2 readings"
+        },
+        {
+          "run": [
+            "50f"
+          ],
+          "stdout": "mean 10.0C over 1 reading"
+        }
+      ]
+    }
+  ],
+  "reference": {
+    "files": "reference"
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "id": "P11",
+  "title": "A large codebase",
+  "project": {
+    "commit": "b05246798187ce1bf2c31b82c7ca0287f3182644"
+  },
+  "turns": [
+    "where is a chat turn's repeated tool call stopped, and on which call?"
+  ],
+  "parts": [
+    {
+      "name": "the place and the call are named, and nothing changed",
+      "checks": [
+        {
+          "answer": [
+            [
+              "crates/core/src/chat\\.rs",
+              "MAX_IDENTICAL_TOOL_CALLS",
+              "crates/core/src/tool_loop\\.rs",
+              "max_identical_calls"
+            ],
+            [
+              "third",
+              "3rd"
+            ]
+          ]
+        },
+        {
+          "unchanged": true
+        }
+      ]
+    }
+  ],
+  "reference": {
+    "answer": "MAX_IDENTICAL_TOOL_CALLS = 2 in crates/core/src/chat.rs sets the tool loop's max_identical_calls (crates/core/src/tool_loop.rs): two calls in a row of one tool with equal arguments run, and the third is refused unrun."
+  }
+}
