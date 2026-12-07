@@ -775,3 +775,10 @@ migration guide; the reversal of I-082 S2.
   `~/.koteli/daemon.json`, which the runs (scratch `HOME`, binaries in the
   job directory) never touched. I-088's exit criteria are now evidenced;
   closing it waits for the user.
+- 2026-12-07 — I-088 closed by the user ("and close") on its exit
+  criteria. Left as found, not deferred: the GUI's sidebar not yet seen on
+  a screen, a refused turn's raw provider error in the TUI and the GUI, no
+  `koteli-cli chat` row in the migration guide, and a `--llm-provider`
+  daemon whose auto turns run on the remembered pick while its status shows
+  the flag's model (seen in the code only). The program goes on with the
+  next Initiative in its table, each approved in turn.
