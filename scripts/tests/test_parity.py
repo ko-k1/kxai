@@ -420,6 +420,20 @@ class JudgeChecksTest(unittest.TestCase):
         (self.project / "tool.py").write_text("print('ok')\n")
         self.assertTrue(self.check({"builds": True}).passed)
 
+    def test_the_greenfield_floor_reads_a_script_with_no_suffix_by_its_shebang(self) -> None:
+        (self.project / "bin").mkdir()
+        (self.project / "LICENSE").write_text("MIT\n")
+        self.assertIn("nothing that builds", self.check({"builds": True}).detail)
+        tool = self.project / "bin" / "tool"
+        tool.write_text("#!/usr/bin/env bash\nif then\n")
+        broken = self.check({"builds": True})
+        self.assertFalse(broken.passed)
+        self.assertIn("bash -n", broken.check)
+        tool.write_text("#!/usr/bin/env bash\necho ok\n")
+        self.assertTrue(self.check({"builds": True}).passed)
+        (self.project / "bin" / "other").write_text("#!/usr/bin/python3\ndef broken(:\n")
+        self.assertFalse(self.check({"builds": True}).passed)
+
 
 class AdapterTest(unittest.TestCase):
     """Each adapter points its harness at the model from the scratch home, and reads its answer."""

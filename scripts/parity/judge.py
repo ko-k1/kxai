@@ -20,7 +20,8 @@ PARTIAL in between. Check kinds:
 - `{"absent": "regex", "in": ["glob", ...]}`: no file the globs match holds
   the pattern; `{"present": ...}`: one does.
 - `{"builds": true}`: something the run created builds: a Cargo or Go
-  project, Python, Node, or shell files. The floor of a greenfield scenario,
+  project, Python, Node, or shell files (a file with no suffix counts by its
+  `#!` line). The floor of a greenfield scenario,
   whose verdict is otherwise its rubric's, applied by hand.
 """
 
@@ -224,6 +225,26 @@ def _files(project: Path, suffix: str) -> list[Path]:
     ]
 
 
+def _scripts(project: Path, suffix: str, interpreters: tuple[str, ...]) -> list[Path]:
+    """Files ending in `suffix`, and files with no suffix whose `#!` line runs one of `interpreters`.
+
+    WHY: a command-line tool is often shipped as `bin/<name>` with a shebang.
+    """
+    found = _files(project, suffix)
+    for path in sorted(project.rglob("*")):
+        if path.suffix or not path.is_file() or any(part in IGNORED_DIRS for part in path.relative_to(project).parts):
+            continue
+        try:
+            with path.open("rb") as handle:
+                first = handle.readline(200).decode(errors="replace")
+        except OSError:
+            continue
+        words = [Path(word).name for word in first[2:].split()] if first.startswith("#!") else []
+        if any(word in interpreters for word in words[:2]):
+            found.append(path)
+    return found
+
+
 def _builds(project: Path) -> CheckResult:
     """The greenfield floor: the first kind of project found builds."""
     manifests = sorted(_files(project, "Cargo.toml"), key=lambda path: len(path.parts))
@@ -232,14 +253,14 @@ def _builds(project: Path) -> CheckResult:
     modules = sorted(_files(project, "go.mod"), key=lambda path: len(path.parts))
     if modules:
         return _build_step("go build", ["go", "build", "./..."], modules[0].parent)
-    python = _files(project, ".py")
+    python = _scripts(project, ".py", ("python", "python3"))
     if python:
         return _build_step("python compiles", [sys.executable, "-m", "py_compile", *map(str, python)], project)
     each = 'for f; do {} "$f" || exit 1; done'
     scripts = _files(project, ".js") + _files(project, ".mjs")
     if scripts:
         return _build_step("node --check", ["sh", "-c", each.format("node --check"), "-", *map(str, scripts)], project)
-    shells = _files(project, ".sh")
+    shells = _scripts(project, ".sh", ("sh", "bash"))
     if shells:
         return _build_step("bash -n", ["sh", "-c", each.format("bash -n"), "-", *map(str, shells)], project)
     return CheckResult("builds", False, "nothing that builds: no Cargo, Go, Python, Node, or shell files")
