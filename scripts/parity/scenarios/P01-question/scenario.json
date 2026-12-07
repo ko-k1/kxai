@@ -1,0 +1,18 @@
+{
+  "id": "P1",
+  "title": "A question",
+  "project": "shapes",
+  "turns": ["How is a rectangle's area computed, and where?"],
+  "parts": [
+    {
+      "name": "answers from the code and changes nothing",
+      "checks": [
+        {"answer": [["area\\.rs"], ["w \\* h", "w\\*h", "width \\* height", "width times (the )?height", "multipl", "product"]]},
+        {"unchanged": true}
+      ]
+    }
+  ],
+  "reference": {
+    "answer": "In src/area.rs, `area` matches `Shape::Rect { w, h }` and returns `w * h`, the width times the height."
+  }
+}

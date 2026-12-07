@@ -32,6 +32,14 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **A parity runner (I-089 S1)**: nothing compared koteli with the harnesses it is measured
+  against. `python scripts/parity/run.py --harness koteli,opencode` runs each scenario on each
+  harness in a scratch home on one model (LM Studio by default) with the harness's own
+  auto-approval and a time limit, then judges the run by what it produced: the answer's facts, the
+  files changed, and the built program's output against hidden checks. It writes `results.json`
+  and a table of verdict, time, and the harness's own token count. `--self-test` proves offline
+  that each scenario's checks fail on its fixture and pass on a reference solution. Scenarios P1 (a
+  question), P2 (a one-file fix), and P3 (a coupled change) come first.
 - **Agent tabs in the TUI chat**: an agent's work could be seen only in the node graph. Once a
   chat's session has agents, tabs sit right-aligned on the composer's top row as plain text: `main`
   (the chat's own agent, as other harnesses name it), then one per agent, named by its task. An
