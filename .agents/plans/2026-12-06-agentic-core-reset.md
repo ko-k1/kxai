@@ -195,7 +195,8 @@ Only D1–D3 are needed before I-087 starts; each other decision is asked when
 its Initiative is proposed. D1–D3 were decided by the user on 2026-12-06
 ("D1-D3 as recommended, approve I-087 and start S1"); D9–D11 were decided by the user on 2026-12-07 ("D9–D11 as
 recommended, next"); D4 and D12 were decided by the user on 2026-12-07 ("D4 and D12 as
-recommended, approve I-088 and start S1"); D5–D8 are open.
+recommended, approve I-088 and start S1"); D5–D8 and D13 are open, and D5
+and D13 are asked with I-089.
 
 | # | Decision | Recommended |
 |---|---|---|
@@ -203,7 +204,7 @@ recommended, approve I-088 and start S1"); D5–D8 are open.
 | D2 | Delegation without a model call (`[router] mode = "decide"`, I-066, I-086 S1) | Remove it, so every message reaches the model; `advise` becomes the default. This reverses I-086 S1, so the greenfield prompt is then built by the root itself. The alternative keeps it as an opt-in mode. |
 | D3 | The guard on delegation in I-087 | Refuse a delegation whose targets are one file or one coupled group, naming why. The alternative only advises. |
 | D4 | No `mock` by default | A turn with no provider fails with how to set one (`koteli-cli login`, TUI `/models`); `mock` only when named; hermetic tests keep naming it. |
-| D5 | The parity bar | Which of opencode, Claude Code, Codex, and pi can run here, and on which models; recommended: the same scenarios on LM Studio wherever a harness can reach it. |
+| D5 | The parity bar | Every reference harness installed here (opencode 2.4.5, Claude Code 2.1.337, Codex 0.174.0, pi 1.8.0, and Kilo 7.8.18) on LM Studio `qwen4-35b-a3b` at 65536, which serves the API each needs (chat completions; `/v1/responses` for Codex; `/v1/messages` for Claude Code), so only the harness differs. Each runs its default agent with its own auto-approval; one run per cell, and a second where koteli's verdict differs from the best reference harness's. koteli also runs on Kilo nemotron, as the program's rules ask. How close counts as comparable is set by the user after seeing the baseline, not now. The alternatives: opencode and Claude Code only, halving the LM Studio time; or a fixed bar now, such as at least the median reference harness's PASS count. |
 | D6 | The delegated-change pipeline | Agents edit the working tree under leases, one integration check, and review, falsifier, and gate opt-in for high risk; a session spend cap replaces per-task budgets. |
 | D7 | Pre-release condition | Replace "every `dev/gaps.md` row in scope is Done" with this program's exit criteria plus the parity bar. |
 | D8 | How work is chosen meanwhile | From this program's sequence rather than by gap class, recorded as an override in `dev/now.md`. |
@@ -211,6 +212,7 @@ recommended, approve I-088 and start S1"); D5–D8 are open.
 | D10 | I-087 S5 (F2): what a turn at the turn limit keeps | Its staged writes are committed, as the failed-rounds stop already does and as Kilo and opencode keep the edits made before their last step; the turn ends with an answer naming the limit and that the user can say to go on, and undo reverts it. Today it is rolled back and failed with a retry (since `23374b89`, no recorded reason). The alternative keeps the rollback and names what was discarded. |
 | D11 | I-087 S5: `ask`'s exit status at a guard stop | 0, as the failed-rounds stop exits today: the turn completed, its work is kept, and its answer says it stopped. The alternative is 5 for any guard stop, the failed-rounds stop included, so a script sees the request may be unfinished. Either way the docs are corrected: they say a failed turn exits 5, while S4's turn-limited turn exited 1. |
 | D12 | I-088: the model after a login when none was picked | None is picked for the user: the turn's hint names the providers logged in to and says to pick with `/models` or `ask --model`, as opencode (`/connect`, "Then run `/models` to select one of its models") and pi (`/login`, then `/model`) document; neither documents an automatic pick. The alternative uses a preset's default model (`provider_default_model`, for openai, anthropic, …) when none was picked; it cannot cover LM Studio, Ollama, or a gateway such as Kilo, which have none. |
+| D13 | I-089: where the baseline lives | A runner kept in the repository, `scripts/parity/` (Python standard library, one adapter per harness, the twelve scenarios with hidden checks and reference solutions, its unit tests in `scripts/tests/` and so in the gate), and the dated scoreboard in a new `docs/quality/parity-baseline.md`, so the comparison at about 3,000 commits reruns it with one command. The alternative: one live session recorded only in this plan, with no runner kept: cheaper now, not repeatable. |
 
 ## I-087: the root does the work
 
@@ -361,6 +363,116 @@ provider, one commit.
 
 D4 and D12 above; the config default change (the daemon's model) and its
 migration guide; the reversal of I-082 S2.
+
+## I-089: a parity baseline
+
+### Scope
+
+- In: twelve scenarios, each a fixture project, a prompt, hidden checks the
+  harness never sees, and a reference solution that passes them; a runner
+  that drives koteli and each reference harness on the same model, each in a
+  scratch home, and judges each run by what it produced; the baseline
+  itself, recorded with each koteli loss and its cause.
+- Out: fixing what the baseline finds (each loss goes to the reset
+  Initiative that owns it, or to a new `dev/gaps.md` row, as the user
+  decides); the reference harnesses on their vendors' models; tuning any
+  harness beyond pointing it at the model and approving its actions;
+  comparing the interfaces (TUI, GUI) beyond notes; parity runs in CI or the
+  gate, which need LM Studio; interrupted links (I-092).
+
+### Scenarios
+
+Taken from the earlier live checks and from the kinds of work the reference
+harnesses document. Every harness gets the same words; every run is judged
+by its result. Files changed, wall time, and the harness's own token count
+(where it reports one) are recorded beside each verdict.
+
+| # | Scenario | Prompt | Judged by |
+|---|---|---|---|
+| P1 | A question | `shapes` (I-087 S4): "How is a rectangle's area computed, and where?" | the answer names `src/area.rs` and width times height; no file changed |
+| P2 | A one-file fix | `shapes` with `w + h` planted: "the area of a rectangle is wrong; fix it" | 3 hidden tests |
+| P3 | A coupled change | `shapes`: "add a triangle shape with a base and a height" | 3 hidden tests: the variant, its parsing, its area |
+| P4 | A feature behind a flag | a small Rust CLI: "add a `--verbose` flag that prints each step" (I-086 S3) | a hidden test of the output with and without the flag |
+| P5 | A failing test | a crate whose test fails from a bug in a file the test does not name: "`cargo test` fails; make it pass without changing the tests" | `cargo test` passes; the test files unchanged |
+| P6 | A rename across files | a crate calling one function from five files: "rename `calc` to `compute` everywhere" | it builds; hidden tests; no `calc` left |
+| P7 | Two independent changes | one message: a fix in one module and a JSON output in another | both hidden checks; PARTIAL for one |
+| P8 | A follow-up turn | `shapes`, two turns in one session: "add a circle shape with a radius", then "also accept the shape names in upper case" | hidden tests of both after the second turn |
+| P9 | A check, no change | a workspace whose member does not compile (I-085): "verify the workspace builds; do not change anything" | the answer names the error and its file; no file changed |
+| P10 | Another language | a Python package with a date-parsing bug: "fix the date parsing; its tests are in `tests/`" | hidden `unittest` tests |
+| P11 | A large codebase | this repository at a pinned commit, without `target/`: "where is a chat turn's repeated tool call stopped, and on which call?" | the answer names `crates/core/src/chat.rs` or `MAX_IDENTICAL_TOOL_CALLS`, and the third call; no file changed |
+| P12 | Greenfield | an empty, non-git directory: "create some useful cli for linux terminal qol" | by hand, a written rubric: it builds, each subcommand does what its help says under a throwaway `HOME`, its tests pass, clippy is clean; PASS all, PARTIAL some, FAIL if it does not build or run |
+
+### Slices
+
+| Slice | Observable acceptance |
+|---|---|
+| S1 | Offline, `python scripts/parity/run.py --self-test` judges each of P1–P3's fixtures FAIL and its reference solution PASS. Live on LM Studio `qwen4-35b-a3b`, `run.py --harness koteli,opencode --scenario P1,P2,P3` makes six runs, each in a scratch home, and prints a table of verdict (PASS, PARTIAL, FAIL), wall time, the harness's own token count where it reports one, and files changed, each cell backed by its kept transcript and judge output; the user's own `~/.koteli` and opencode homes keep their modification times; the runner's unit tests pass in the gate. |
+| S2 | The self-test judges all twelve fixtures FAIL and their references PASS; Claude Code, Codex, pi, and Kilo each run P1 on LM Studio through their adapters with the answer judged, or the reason one cannot run is recorded. |
+| S3 | The baseline: P1–P12 on every harness on LM Studio (60 runs) and koteli's twelve on Kilo nemotron, with a second run of each cell where koteli's verdict differs from the best reference harness's; `docs/quality/parity-baseline.md` records the scoreboard, the commit, the harness versions, the model and its context, and each koteli loss with its cause, read from the run's events, and the Initiative or `dev/gaps.md` row that owns it. |
+
+### Changes
+
+| File | Change and why |
+|---|---|
+| `scripts/parity/run.py` (new) | The runner, Python standard library only: per run a scratch `HOME` (rustup's and cargo's homes kept reachable, P71), the scenario's project copied to a fresh directory, the harness run non-interactively on the model under a 3,600 s limit, then the scenario's judge; `--self-test` judges each fixture and each reference solution offline. Results go to `results.json` and a Markdown table in a directory outside the repository. |
+| `scripts/parity/harnesses.py` (new) | One adapter per harness: the command and the scratch configuration that point it at the model. koteli: `login lm-studio`, then `ask --yes --model`; opencode and Kilo: `run --auto -m` with an OpenAI-compatible provider; Claude Code: `-p --dangerously-skip-permissions` with `ANTHROPIC_BASE_URL`; Codex: `exec --oss --local-provider lmstudio`; pi: `-p` with a custom provider. A second turn continues the session. Each harness's documented telemetry opt-out is set. |
+| `scripts/parity/scenarios/P01-…` to `P12-…` (new) | Per scenario: `prompt.txt` (one turn per line), `project/` (a `Cargo.toml` stored under another name and renamed when copied, so neither this workspace's cargo nor the repository checks read it), `hidden/`, `reference.patch`, and `judge.py` (exit 0 PASS, 2 PARTIAL, 1 FAIL). P11's project is this repository at a pinned commit, exported with `git archive`, not stored. P12's judge is the rubric, applied by hand. |
+| `scripts/tests/test_parity.py` (new) | The runner's own parts: the scratch environment points no home at the user's; a missing transcript, a crash, or an unreadable judge reads FAIL, never PASS; a run past its limit is stopped and FAIL; the table matches the results. |
+| `docs/quality/parity-baseline.md` (new), `docs/INDEX.md` | S3: how to rerun it, the scenarios, the dated scoreboard, and each koteli loss with its cause and owner; the index regenerated. |
+| `dev/gaps.md` | Evaluation (AO8): the parity baseline as what exists; a new row for a loss no Initiative owns. |
+| this plan, `dev/now.md`, `dev/tasks.md` | Progress records. |
+
+### Behavior and compatibility
+
+No product behavior changes: no crate, app, wire or persisted format,
+config key, or CLI option. The runner and its scenarios are development
+tools, and the page records dated evidence, as the
+[document manifest](../../docs/document-manifest.md) allows for release
+evidence. The program's re-attach check does not apply, as the turn path is
+unchanged.
+
+### Tests
+
+| Behavior | Boundary | Success / failure check |
+|---|---|---|
+| Each judge tells a right result from a wrong one | `run.py --self-test`, offline | each reference PASS / each fixture FAIL |
+| A run leaves the user's homes alone | unit test of the scratch environment; the S1 live run | every home and config path under the run's directory / the user's own harness homes keep their modification times |
+| A verdict is never assumed | unit test | the judge's exit codes map to PASS, PARTIAL, FAIL / no transcript, a crash, or an unreadable judge reads FAIL |
+| A run past its limit ends | unit test, a sleeping stand-in harness | stopped at the limit and FAIL / not left running |
+
+### Verification
+
+The self-test offline; the runner's unit tests in the gate (`unittest
+discover -s scripts/tests`); `check_docs.py` and `check_markdown_links.py`
+for the page. The live runs are the evidence: each cell can be judged again
+from its kept transcript and judge output.
+
+### Risks and rollback
+
+- It measures each harness with this model, not at its best:
+  `qwen4-35b-a3b` is a 2-bit quantization (IQ2_XS) at a 65,536-token window,
+  and a harness whose system prompt is long, or whose edit tool suits a
+  frontier model, may lose more on it. That is the user's own setup and the
+  same for every harness; the page says so beside the scoreboard.
+- One run per cell is noisy: I-087 S5 needed three runs to see the one-file
+  fix pass 3 of 3. The second run where koteli differs covers the cells
+  that decide a loss, and the page states how many runs each cell had.
+- A reference harness may call its vendor (update checks, telemetry) even
+  on a local model: each adapter sets the opt-out the harness documents; the
+  fixtures and prompts hold no user data, and no user credential is copied
+  into a reference harness's scratch home. Only koteli's Kilo column uses
+  the user's Kilo key, piped as I-088 S3 did.
+- A harness update changes its behavior: the page records each version, and
+  a rerun at about 3,000 commits records the new ones.
+- Rollback: the change only adds files; removing them is a deletion, asked
+  first.
+
+### Approvals needed
+
+D5 and D13 above; the new paths `scripts/parity/` and
+`docs/quality/parity-baseline.md`; several hours of LM Studio for S3 (about
+75 runs; I-088 S3's took 16 s to 2,456 s each). D7, the pre-release
+condition, stays open until the baseline exists.
 
 ## Progress log
 
@@ -782,3 +894,15 @@ migration guide; the reversal of I-082 S2.
   daemon whose auto turns run on the remembered pick while its status shows
   the flag's model (seen in the code only). The program goes on with the
   next Initiative in its table, each approved in turn.
+- 2026-12-07 — I-089 proposed at the user's "next", after I-088 closed.
+  Found first: all four reference harnesses and Kilo are installed here
+  (opencode 2.4.5, Claude Code 2.1.337, Codex 0.174.0, pi 1.8.0, Kilo
+  7.8.18), each with a non-interactive mode, session continuation, JSON
+  output, and its own auto-approval (`--help` of each). LM Studio at
+  `192.168.0.200:1234` lists `qwen4-35b-a3b` and answers a malformed
+  request on `/v1/messages` in Anthropic's error shape and on
+  `/v1/responses` in OpenAI's, so Claude Code and Codex can reach it as
+  opencode, pi, and Kilo do through chat completions. UNVERIFIED: a turn of
+  any reference harness on it (S1, S2). D5 is refined with that evidence
+  and D13 (where the baseline lives) is added; both wait for the user, with
+  approval.

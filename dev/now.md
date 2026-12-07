@@ -15,7 +15,27 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-089
+- **Status**: proposed
+- **Outcome**: **a parity baseline**: the same twelve scenarios run on koteli and on opencode, Claude Code, Codex, pi, and Kilo, all on LM Studio `qwen4-35b-a3b`, each run judged by what it produced (hidden tests, or building and running it), recorded as a scoreboard with each koteli loss's cause and owner, and rerunnable with one command. The third Initiative of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#i-089-a-parity-baseline).
+- **Why now**: [override](../docs/quality/agent-development-flow.md#overrides) 4 (below): next in the reset program. The alpha line waits on koteli being comparable to those harnesses at about 3,000 commits (2,505 now), and nothing measures that: I-087 and I-088 compared koteli with the harnesses' docs, never with a run of them. All five are installed here, and LM Studio serves the API each needs, so the model is the same and only the harness differs. The losses it finds order I-090 to I-096 by evidence.
+- **Source gaps**: Evaluation (AO8), Partial: an offline benchmark of koteli's own pipeline and no comparison with another harness. Owning page: [adaptive orchestration](../docs/core/adaptive-orchestration.md); S3 adds `docs/quality/parity-baseline.md`.
+- **Scope**: S1, the runner and scenarios P1–P3 on koteli and opencode; S2, P4–P12 and the adapters for Claude Code, Codex, pi, and Kilo; S3, the whole baseline recorded.
+- **Non-goals**: fixing the losses (each goes to its Initiative or a gaps row, as the user decides); the reference harnesses on their vendors' models; tuning any harness beyond pointing it at the model and approving its actions; comparing the interfaces beyond notes; parity runs in CI; interrupted links (I-092).
+- **First Vertical Slice**: S1.
+- **Dependencies**: decisions D5 and D13 in the plan; LM Studio at `192.168.0.200:1234` with `qwen4-35b-a3b` loaded at 65536 (several hours for S3, about 75 runs); the Kilo gateway for koteli's second column; the harnesses as installed (opencode 2.4.5, Claude Code 2.1.337, Codex 0.174.0, pi 1.8.0, Kilo 7.8.18).
+- **Verification**: `run.py --self-test` offline (every reference PASS, every fixture FAIL); the runner's unit tests in the gate; the live runs, each cell judged again from its kept transcript and judge output; `check_docs.py` and the link check for the page.
+- **Feedback checkpoint**: after S1, the user reads koteli against opencode on P1–P3 and confirms the scenario style and judging before nine more are written.
+- **Exit criteria**: S1–S3 done: every cell judged by outcome and recorded with the commit and versions; each koteli loss has a named cause and an owner (a reset Initiative or a `dev/gaps.md` row); one command reruns the baseline; or each blocker is named and deferred by the user.
+- **Deferred**: see the plan's I-089 Out list.
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | Offline, `run.py --self-test` judges P1–P3's fixtures FAIL and their reference solutions PASS; live on LM Studio, `run.py --harness koteli,opencode --scenario P1,P2,P3` makes six scratch-home runs and prints verdict, wall time, tokens where reported, and files changed per cell, each backed by its transcript and judge output; the user's own `~/.koteli` and opencode homes keep their modification times; the runner's unit tests pass in the gate. | to create | pending |
+| S2 | The self-test judges all twelve fixtures FAIL and references PASS; Claude Code, Codex, pi, and Kilo each run P1 on LM Studio with the answer judged, or the reason one cannot run is recorded. | to create | pending |
+| S3 | P1–P12 on all five harnesses on LM Studio and koteli's twelve on Kilo nemotron, a second run where koteli differs from the best reference; `docs/quality/parity-baseline.md` records the scoreboard, commit, versions, model, and each koteli loss with its cause and owner. | to create | pending |
 
 ## Last closed
 
