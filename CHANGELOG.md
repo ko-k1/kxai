@@ -48,6 +48,15 @@ Highlights since 0.1.0:
   each pointed at the model from its scratch home with its update checks and telemetry off. A
   second turn continues the first's session; koteli's goes through `chat --resume`, as `ask`
   always opens a new one.
+- **The parity baseline (I-089 S3)**: nothing recorded how koteli compares.
+  `docs/quality/parity-baseline.md` holds P1–P12 on koteli, opencode, Claude Code, Codex, pi, and
+  Kilo on LM Studio `qwen4-35b-a3b`, koteli's twelve on Kilo, and each koteli loss with its cause.
+  The runner gains `--harness koteli-kilo`, which pipes the user's Kilo key to `login` on stdin and
+  removes the scratch copy afterwards; it counts koteli's tokens from its daemon's log, removes a
+  run's cargo build output once judged, and reads a greenfield script with no suffix by its
+  shebang. Runs are not sandboxed: a run's PATH now starts with its scratch `~/.local/bin`, what a
+  run leaves running is stopped, and what it writes into the PATH under the user's home is
+  recorded, each in the run's result and table.
 - **Agent tabs in the TUI chat**: an agent's work could be seen only in the node graph. Once a
   chat's session has agents, tabs sit right-aligned on the composer's top row as plain text: `main`
   (the chat's own agent, as other harnesses name it), then one per agent, named by its task. An
