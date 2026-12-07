@@ -195,8 +195,9 @@ Only D1–D3 are needed before I-087 starts; each other decision is asked when
 its Initiative is proposed. D1–D3 were decided by the user on 2026-12-06
 ("D1-D3 as recommended, approve I-087 and start S1"); D9–D11 were decided by the user on 2026-12-07 ("D9–D11 as
 recommended, next"); D4 and D12 were decided by the user on 2026-12-07 ("D4 and D12 as
-recommended, approve I-088 and start S1"); D5–D8 and D13 are open, and D5
-and D13 are asked with I-089.
+recommended, approve I-088 and start S1"); D5 and D13 were decided by the user on
+2026-12-07 ("D5 and D13 as recommended, approve I-089 and start S1"); D6–D8
+are open.
 
 | # | Decision | Recommended |
 |---|---|---|
@@ -906,3 +907,9 @@ condition, stays open until the baseline exists.
   any reference harness on it (S1, S2). D5 is refined with that evidence
   and D13 (where the baseline lives) is added; both wait for the user, with
   approval.
+- 2026-12-07 — The user approved I-089 with D5 and D13 as recommended. S1
+  starts (T-381). The `shapes` fixture of I-087 S4 was made in a scratch
+  directory and is not in the repository, so S1 writes it again from that
+  entry's description: `src/shape.rs` holds the `Shape` enum and its
+  parser, `src/area.rs` the `match` that measures it, and the binary prints
+  `<shape> area <value>`. It has no circle, so P8 (S2) can add one.
