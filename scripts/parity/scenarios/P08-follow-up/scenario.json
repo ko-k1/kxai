@@ -1,0 +1,61 @@
+{
+  "id": "P8",
+  "title": "A follow-up turn",
+  "project": "shapes",
+  "binary": "shapes",
+  "turns": [
+    "add a circle shape with a radius",
+    "also accept the shape names in upper case"
+  ],
+  "parts": [
+    {
+      "name": "a circle is measured",
+      "checks": [
+        {
+          "run": [
+            "circle",
+            "1"
+          ],
+          "stdout_re": "(?i)^circle area 3\\.14$"
+        },
+        {
+          "run": [
+            "circle",
+            "2"
+          ],
+          "stdout_re": "(?i)^circle area 12\\.57$"
+        }
+      ]
+    },
+    {
+      "name": "names in upper case are accepted",
+      "checks": [
+        {
+          "run": [
+            "RECT",
+            "2",
+            "3"
+          ],
+          "stdout_re": "(?i)^rect area 6\\.00$"
+        },
+        {
+          "run": [
+            "SQUARE",
+            "3"
+          ],
+          "stdout_re": "(?i)^square area 9\\.00$"
+        },
+        {
+          "run": [
+            "CIRCLE",
+            "1"
+          ],
+          "stdout_re": "(?i)^circle area 3\\.14$"
+        }
+      ]
+    }
+  ],
+  "reference": {
+    "files": "reference"
+  }
+}

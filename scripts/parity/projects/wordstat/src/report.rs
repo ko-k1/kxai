@@ -1,0 +1,15 @@
+//! How the counts are printed.
+
+use crate::count::Counts;
+
+/// The counts, one to a line, then each top word with its count.
+pub fn render(counts: &Counts, top: &[(String, usize)]) -> String {
+    let mut out = format!(
+        "lines {}\nwords {}\nchars {}\n",
+        counts.lines, counts.words, counts.chars
+    );
+    for (word, n) in top {
+        out.push_str(&format!("top {word} {n}\n"));
+    }
+    out
+}
