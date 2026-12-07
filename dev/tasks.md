@@ -18,11 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-### I-088: real models by default
-
-#### T-380: I-088 S3 — live from a fresh scratch home: no model set up, a login and a pick, the greenfield prompt, a re-attach
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: live evidence (no code change expected), dev and plan records
-- **Desc**: S3 of [I-088](../.agents/plans/2026-12-06-agentic-core-reset.md#i-088-real-models-by-default), on LM Studio `qwen4-35b-a3b` and Kilo nemotron, PASS / PARTIAL / FAIL per run: `ask` with nothing set up exits 3 with the setup line and calls no model; `koteli-cli login`, a pick, then the user's greenfield prompt built and run by hand; a client detached mid-turn re-attaches and follows the turn to its end.
+None.
 
 ## Backlog
 
@@ -31,6 +27,10 @@ None.
 ## Completed
 
 ### I-088: real models by default
+
+#### T-380: I-088 S3 — live from a fresh scratch home: no model set up, a login and a pick, the greenfield prompt, a re-attach
+- **Status**: ✅ done | **Priority**: high | **Area**: live evidence (no code change expected), dev and plan records
+- **Desc**: S3 of [I-088](../.agents/plans/2026-12-06-agentic-core-reset.md#i-088-real-models-by-default), on LM Studio `qwen4-35b-a3b` and Kilo nemotron, PASS / PARTIAL / FAIL per run: `ask` with nothing set up exits 3 with the setup line and calls no model; `koteli-cli login`, a pick, then the user's greenfield prompt built and run by hand; a client detached mid-turn re-attaches and follows the turn to its end. Done 2026-12-07: PASS on both, Kilo `nvidia/nemotron-3.5-super-vl:free` and LM Studio `qwen4-35b-a3b`, each step seen live from a fresh scratch home; the greenfield results (`tqol`, `tq`, `qol`) built and run by hand, each PASS with flaws ([plan](../.agents/plans/2026-12-06-agentic-core-reset.md#progress-log)).
 
 #### T-379: I-088 S2 — with no model set up, `koteli-cli chat`, the TUI, and the GUI say so and how to set one up
 - **Status**: ✅ done | **Priority**: high | **Area**: application (daemon status), cli (`chat` banner and start, `status`), tui (landing page, composer label), gui (sidebar status), docs

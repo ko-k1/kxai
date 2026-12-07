@@ -35,7 +35,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | Linked, fresh scratch home, no flags: `ask "What does add do?"` exits 3, prints the one-line setup hint, and no model (fixture or `mock`) is called; logged in with no model picked, the hint names the login and `/models`; `kotelid --llm-provider mock` and `ask --model mock/mock` still answer offline; a migration guide states the new default. | T-378 | done |
 | S2 | Linked: with no model set up, `koteli-cli chat`'s banner (in a pty), the TUI's first screen, and the GUI's status show that no model is set up and the hint, not `mock`; after a pick, the model's name. | T-379 | done |
-| S3 | Live from a fresh scratch home, LM Studio `qwen4-35b-a3b` and Kilo nemotron, PASS / PARTIAL / FAIL: `ask` with nothing set up exits 3 with the hint; `koteli-cli login`, a pick, then the user's greenfield prompt built and run by hand; a client detached mid-turn re-attaches and follows the turn. | T-380 | in_progress |
+| S3 | Live from a fresh scratch home, LM Studio `qwen4-35b-a3b` and Kilo nemotron, PASS / PARTIAL / FAIL: `ask` with nothing set up exits 3 with the hint; `koteli-cli login`, a pick, then the user's greenfield prompt built and run by hand; a client detached mid-turn re-attaches and follows the turn. | T-380 | done |
 
 ## Last closed
 
