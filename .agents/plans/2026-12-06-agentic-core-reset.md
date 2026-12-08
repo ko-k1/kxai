@@ -1228,3 +1228,10 @@ additive event (S2); a new ADR; LM Studio for S1 (about 16 runs) and S4
   path; S2 is built as designed, changed, or dropped. Not measured: a
   session long enough to be compacted, where the list would survive what
   the conversation loses.
+- 2026-12-08 — At the S1 checkpoint the user deferred I-090's build ("as
+  recommended"): S2–S4 are not built, ADR-0018 stays the accepted design,
+  and I-090 closes on S1 under its exit criteria (each blocker deferred by
+  the user). Open for the user: the next Initiative, or first a scenario
+  long enough to be compacted. I-091 as written depends on I-090 (a
+  spawned agent works one task), so it needs restating before it is
+  proposed.

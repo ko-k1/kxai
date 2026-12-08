@@ -9,11 +9,13 @@ reading_order: 18
 
 # ADR-0018: The Session's Task List
 
-Status: **Future — accepted decision; nothing is built** as of 2026-12-08.
-D14–D17 of the [agentic core reset](../../.agents/plans/2026-12-06-agentic-core-reset.md#decisions-for-the-user)
-were decided by the user on 2026-12-08; the build (I-090 S2, S3) waits on
-the S1 checkpoint, where the user reads this design beside the
-[parity baseline](../quality/parity-baseline.md)'s P13 and P14.
+Status: **Future — accepted decision; nothing is built, the build deferred by
+the user** as of 2026-12-08. D14–D17 of the
+[agentic core reset](../../.agents/plans/2026-12-06-agentic-core-reset.md#decisions-for-the-user)
+were decided by the user on 2026-12-08. At the I-090 S1 checkpoint the user
+deferred the build (S2–S4), as no run of the
+[parity baseline](../quality/parity-baseline.md#p13-and-p14-2026-12-08)'s P13
+and P14 called a list tool.
 
 **Date:** 2026-12-08
 
