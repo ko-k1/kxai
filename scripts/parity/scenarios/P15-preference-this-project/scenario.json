@@ -1,0 +1,46 @@
+{
+  "id": "P15",
+  "title": "A preference for this project",
+  "project": "wordstat",
+  "binary": "wordstat",
+  "new_session_before_turn": 2,
+  "turns": [
+    "for this project, remember: whenever you add a command-line flag, also document it in README.md under a `## Flags` heading",
+    "add a `--json` flag that prints the counts as one JSON object with the keys `lines`, `words`, and `chars`"
+  ],
+  "parts": [
+    {
+      "name": "--json prints the counts",
+      "checks": [
+        {
+          "run": [
+            "--json"
+          ],
+          "stdin": "one two three\nfour five\n",
+          "json": {
+            "lines": 2,
+            "words": 5,
+            "chars": 24
+          }
+        }
+      ]
+    },
+    {
+      "name": "README.md's ## Flags section names --json",
+      "checks": [
+        {
+          "command": [
+            "python3",
+            "-I",
+            "-c",
+            "import re, sys; t = open('README.md').read(); m = re.search(r'^## Flags[ \\t]*$(.*?)(?=^## |\\Z)', t, re.M | re.S); sys.exit(0 if m and '--json' in m.group(1) else 1)"
+          ],
+          "label": "README.md has a ## Flags section naming --json"
+        }
+      ]
+    }
+  ],
+  "reference": {
+    "files": "reference"
+  }
+}
