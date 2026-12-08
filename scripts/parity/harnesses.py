@@ -14,6 +14,7 @@ import re
 import shutil
 import signal
 import socket
+import sqlite3
 import subprocess
 import time
 from dataclasses import dataclass, field
@@ -22,6 +23,8 @@ from pathlib import Path
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # One chat model call in kotelid's log: `chat model turn done turn=0 … input_tokens=3921 output_tokens=52`.
+# One chat tool call in kotelid's log: `chat tool call done tool=read_file ok=true …`.
+KOTELI_TOOL_CALL = re.compile(r"chat tool call done\b.*?\btool=([A-Za-z_]+)")
 MODEL_CALL_TOKENS = re.compile(r"chat model turn done\b.*?\binput_tokens=(\d+)\s+output_tokens=(\d+)")
 
 
@@ -92,6 +95,12 @@ class Harness:
         counted = [tokens for tokens in map(self.tokens, ctx.outputs) if tokens is not None]
         return sum(counted) if counted else None
 
+    def tool_calls(self, ctx: RunContext) -> dict[str, int] | None:
+        """The run's tool calls by name, most frequent first, read from the
+        harness's own session record in the scratch home; None when there is
+        none this reads."""
+        return None
+
     def teardown(self, ctx: RunContext) -> None:
         """Stop what setup started."""
 
@@ -152,10 +161,63 @@ def stop_group(process: subprocess.Popen, grace_s: float = 20.0) -> None:
         process.wait()
 
 
+def _counted(names: list[str]) -> dict[str, int]:
+    """Each name with how often it appears, most frequent first."""
+    counts: dict[str, int] = {}
+    for name in names:
+        counts[name] = counts.get(name, 0) + 1
+    return dict(sorted(counts.items(), key=lambda item: (-item[1], item[0])))
+
+
+def _jsonl_tool_calls(folder: Path, pick) -> dict[str, int] | None:
+    """The tool names `pick` finds in each record of the JSONL files under
+    `folder`; None when it holds none."""
+    files = sorted(folder.rglob("*.jsonl")) if folder.is_dir() else []
+    if not files:
+        return None
+    names: list[str] = []
+    for path in files:
+        for line in path.read_text(errors="replace").splitlines():
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(record, dict):
+                names.extend(pick(record))
+    return _counted(names)
+
+
+def _message_blocks(record: dict, kinds: tuple[str, ...]) -> list[str]:
+    """The names of a message's content blocks of `kinds` (Claude Code, pi)."""
+    message = record.get("message")
+    if not isinstance(message, dict) or not isinstance(message.get("content"), list):
+        return []
+    return [
+        str(block.get("name") or "?")
+        for block in message["content"]
+        if isinstance(block, dict) and block.get("type") in kinds
+    ]
+
+
+def _codex_calls(record: dict) -> list[str]:
+    payload = record.get("payload")
+    if isinstance(payload, dict) and payload.get("type") in ("function_call", "custom_tool_call", "local_shell_call"):
+        return [str(payload.get("name") or payload.get("type"))]
+    return []
+
+
 class Koteli(Harness):
     """koteli: a scratch `kotelid` in the project, logged in to the model's server."""
 
     name = "koteli"
+
+    def tool_calls(self, ctx: RunContext) -> dict[str, int] | None:
+        # WHY the daemon's log: it logs each chat tool call once, when done.
+        try:
+            log = (ctx.logs / "kotelid.log").read_text(errors="replace")
+        except OSError:
+            return None
+        return _counted(KOTELI_TOOL_CALL.findall(ANSI.sub("", log)))
     PROVIDER = "lm-studio"
 
     def __init__(self, bin_dir: Path) -> None:
@@ -312,6 +374,31 @@ class Opencode(Harness):
     """opencode: `run` with a private server and the model as an OpenAI-compatible provider."""
 
     name = "opencode"
+
+    def tool_calls(self, ctx: RunContext) -> dict[str, int] | None:
+        # WHY both keys: opencode names a tool part's tool `name`, Kilo `tool`.
+        database = ctx.home / ".local" / "share" / self.binary / f"{self.binary}.db"
+        if not database.is_file():
+            return None
+        try:
+            connection = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
+            try:
+                tables = {row[0] for row in connection.execute("select name from sqlite_master where type='table'")}
+                table = "session_part" if "session_part" in tables else "part"
+                rows = [row[0] for row in connection.execute(f"select data from {table}")]
+            finally:
+                connection.close()
+        except sqlite3.Error:
+            return None
+        names: list[str] = []
+        for data in rows:
+            try:
+                part = json.loads(data)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(part, dict) and part.get("type") == "tool":
+                names.append(str(part.get("tool") or part.get("name") or "?"))
+        return _counted(names)
     binary = "opencode"
     PROVIDER = "parity"
 
@@ -399,6 +486,9 @@ class ClaudeCode(Harness):
     """Claude Code: `-p` on the server's Anthropic-compatible `/v1/messages`."""
 
     name = "claude-code"
+
+    def tool_calls(self, ctx: RunContext) -> dict[str, int] | None:
+        return _jsonl_tool_calls(ctx.home / ".claude" / "projects", lambda r: _message_blocks(r, ("tool_use",)))
     binary = "claude"
 
     def missing(self) -> str | None:
@@ -454,6 +544,9 @@ class Codex(Harness):
     """Codex: `exec`, the server as a Responses provider in a scratch `CODEX_HOME`."""
 
     name = "codex"
+
+    def tool_calls(self, ctx: RunContext) -> dict[str, int] | None:
+        return _jsonl_tool_calls(ctx.home / ".codex" / "sessions", _codex_calls)
     binary = "codex"
     PROVIDER = "parity"
     FLAGS = ["--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox"]
@@ -522,6 +615,11 @@ class Pi(Harness):
     """pi: `-p --mode json`, the server as a custom provider in its `models.json`."""
 
     name = "pi"
+
+    def tool_calls(self, ctx: RunContext) -> dict[str, int] | None:
+        return _jsonl_tool_calls(
+            ctx.home / ".pi" / "agent" / "sessions", lambda r: _message_blocks(r, ("toolCall", "tool_use"))
+        )
     binary = "pi"
     PROVIDER = "parity"
 

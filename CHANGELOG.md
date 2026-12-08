@@ -32,6 +32,7 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **Parity results say how a run worked (P78)**: each result records its tool calls by name, read from the harness's own session record, and the instruction or memory files it left in its scratch home, where I-090 S1 and I-093 S1 each needed a script of their own.
 - **Taught memory (I-093 S2)**: nothing the user said reached a later session. A turn that may
   write now has `remember`, which keeps one line the user wants remembered, confirmed as a write,
   in `~/.koteli/MEMORY.md` for every project or in the project's `MEMORY.md` under its runtime

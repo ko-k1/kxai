@@ -821,4 +821,6 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-08 | task | I-093 S1: P15 all six pass, P16 only Codex; koteli loses P16 2 of 2 for want of a user-wide memory it reads; ADR-0019 | used: plan-change, select-work, update-docs, verify-change | helped: plan-change | misled: - | changed: -
 - 2026-12-08 | task | I-093 S2: taught memory built (MEMORY.md files, remember, memory in turns and code workers); gate green | used: plan-change, update-docs, verify-change | helped: verify-change | misled: - | changed: -
 - 2026-12-08 | curate | curation: status showed no lesson, revision, promotion, retirement, or overlap; P78 proposes recording each parity run's tool calls and memory files | used: - | helped: - | misled: - | changed: P78
+- 2026-12-08 | review | approve change P78, applied by hand | used: - | helped: - | misled: - | changed: P78
+- 2026-12-08 | task | P78 applied: parity results record tool calls by name and memory files | used: improve-agents | helped: - | misled: - | changed: P78
 - 2026-12-08 | task | I-093 S3: /memory and memory.remove in the TUI and koteli-cli chat; memory list shows taught items; gate green | used: drive-cli-chat, plan-change, update-docs, verify-change | helped: drive-cli-chat, verify-change | misled: - | changed: -
