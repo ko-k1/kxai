@@ -80,7 +80,7 @@ Agent model, memory hierarchy, interaction surfaces
 | Page | Status | As of | Priority | Order | Tags |
 |---|---|---|---|---|---|
 | [Agent Model](agents/agent-model.md) | Partial | 2026-11-29 | required | 1 | agent, lifecycle, hierarchy, capabilities, actor-model, concurrency |
-| [Conversational Agent](agents/conversational-agent.md) | Current | 2026-12-07 | required | 4 | architecture, agent, conversational, tool-use, interactive |
+| [Conversational Agent](agents/conversational-agent.md) | Current | 2026-12-08 | required | 4 | architecture, agent, conversational, tool-use, interactive |
 | [Interaction Model](agents/interaction-model.md) | Current | 2026-12-07 | required | 8 | cli, tui, api, daemon, protocol |
 | [Memory Model](agents/memory-model.md) | Future | 2026-09-24 | required | 5 | memory, context, hierarchy, cache, compression |
 | [Worker Agent](agents/worker-agent.md) | Current | 2026-11-17 | required | 5 | agent, worker, coordinator, code-task, tool-loop |
@@ -169,7 +169,7 @@ Architecture Decision Records (immutable once accepted)
 | [ADR-0016: Remote Daemon Clients](adr/0016-remote-daemon-clients.md) | Current | 2026-11-24 | required | 16 | adr, decision, security, daemon, authentication, protocol, remote |
 | [ADR-0017: Interrupted Work Resumes on Its Own](adr/0017-interrupted-work-resumes.md) | Current | 2026-11-25 | required | 17 | adr, decision, runtime, lifecycle, recovery, snapshots, suspension |
 | [ADR-0018: The Session's Task List](adr/0018-session-task-list.md) | Future | 2026-12-08 | recommended | 18 | adr, decision, sessions, tasks, conversation, work-list, evidence |
-| [ADR-0019: Taught Memory](adr/0019-taught-memory.md) | Future | 2026-12-08 | recommended | 19 | adr, decision, memory, sessions, preferences, instructions |
+| [ADR-0019: Taught Memory](adr/0019-taught-memory.md) | Partial | 2026-12-08 | recommended | 19 | adr, decision, memory, sessions, preferences, instructions |
 
 ### migrations/
 

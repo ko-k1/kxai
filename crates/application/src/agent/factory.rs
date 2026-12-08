@@ -256,6 +256,9 @@ pub struct ApplicationBehaviorFactory {
     /// The directory whose `AGENTS.md` code workers receive; none sends
     /// them no project instructions.
     instructions_root: Option<PathBuf>,
+    /// What the user taught koteli (ADR-0019), given to every code worker
+    /// after the instructions; none gives them nothing.
+    taught_memory: Option<crate::taught_memory::TaughtMemory>,
     /// Asks the human whose chat delegated a task; none offers workers no
     /// `ask_human` (I-041).
     asker: Option<Arc<dyn HumanAsker>>,
@@ -354,6 +357,7 @@ impl ApplicationBehaviorFactory {
             context_routes: Arc::default(),
             spend_escalations: Arc::default(),
             instructions_root: None,
+            taught_memory: None,
             asker: None,
             questions_asked: Arc::default(),
             models: None,
@@ -414,6 +418,23 @@ impl ApplicationBehaviorFactory {
     /// conventions would mislead it.
     pub fn with_project_instructions(mut self, root: PathBuf) -> Self {
         self.instructions_root = Some(root);
+        self
+    }
+
+    /// Give each code worker what the user taught koteli for `project_root`
+    /// and for every project, kept under `koteli_home` (ADR-0019).
+    ///
+    /// WHY opt-in, like the instructions: a runtime with no home keeps no
+    /// memory between runs, so there is none to give.
+    pub fn with_taught_memory(
+        mut self,
+        koteli_home: &std::path::Path,
+        project_root: &std::path::Path,
+    ) -> Self {
+        self.taught_memory = Some(crate::taught_memory::TaughtMemory::new(
+            koteli_home,
+            project_root,
+        ));
         self
     }
 
@@ -1338,6 +1359,12 @@ impl ApplicationBehaviorFactory {
             .and_then(crate::project_instructions::project_instructions)
         {
             Some(guidance) => input.with_project_instructions(guidance),
+            None => input,
+        };
+        // WHY read here too: an item the user removed is gone from the next
+        // attempt, and one a turn kept reaches it.
+        let input = match &self.taught_memory {
+            Some(memory) => input.with_taught_memory(memory.guidance()),
             None => input,
         };
         let input = match &change_check {

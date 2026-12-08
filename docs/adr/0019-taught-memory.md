@@ -9,11 +9,16 @@ reading_order: 19
 
 # ADR-0019: Taught Memory
 
-Status: **Future — accepted decision; nothing is built** as of 2026-12-08.
-D18–D20 of the [agentic core reset](../../.agents/plans/2026-12-06-agentic-core-reset.md#decisions-for-the-user)
-were decided by the user on 2026-12-08; the build (I-093 S2, S3) waits on
-the S1 checkpoint, where the user reads this design beside the
-[parity baseline](../quality/parity-baseline.md)'s P15 and P16.
+Status: **Partial — accepted decision; the files, `remember`, and the memory
+in every turn and in a task's code workers are built (I-093 S2; its reviewer
+and coordinator get none); `/memory` and the taught items
+in `koteli-cli memory list` are not (S3)** as of 2026-12-08. D18–D20 of the
+[agentic core reset](../../.agents/plans/2026-12-06-agentic-core-reset.md#decisions-for-the-user)
+were decided by the user on 2026-12-08, and at the S1 checkpoint the user
+chose to build it as designed. Built as decided, with one placement: the
+sentence ranking memory below the user's message and `AGENTS.md` heads each
+memory message rather than each profile's prompt, so every turn and worker
+gets it ([conversational agent](../agents/conversational-agent.md#taught-memory)).
 
 **Date:** 2026-12-08
 

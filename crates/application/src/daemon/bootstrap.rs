@@ -1080,6 +1080,11 @@ fn create_behavior_factory(
     if let Some(task_root) = &config.repo_path {
         factory = factory.with_project_instructions(task_root.clone());
     }
+    // WHY the daemon's project, not the task repository: the memory is what
+    // the user taught in this project's chat (ADR-0019).
+    if let Some(home) = &config.execution_home {
+        factory = factory.with_taught_memory(home, &config.project_root);
+    }
     Arc::new(match code_graph {
         Some(code_graph) => factory.with_code_graph(code_graph),
         None => factory,
