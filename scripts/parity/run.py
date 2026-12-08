@@ -21,6 +21,7 @@ import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import io
 import sys
@@ -29,6 +30,7 @@ import tarfile
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -533,25 +535,65 @@ def run_batch(args: argparse.Namespace, out: Path) -> int:
     }
     results: list[dict] = []
     print(f"results in {out}", flush=True)
+    planned = [
+        (folder, scenario, harness, attempt)
+        for folder, scenario in scenarios
+        for harness in chosen
+        for attempt in range(1, args.runs + 1)
+    ]
+    status = 0
     try:
-        for folder, scenario in scenarios:
-            for harness in chosen:
-                for attempt in range(1, args.runs + 1):
-                    run_dir = out / "runs" / f"{scenario['id']}-{harness.name}-{attempt}"
-                    print(f"{scenario['id']} on {harness.name} (run {attempt}) ...", flush=True)
-                    result = run_one(harness, folder, scenario, run_dir, model, args.limit)
-                    result["attempt"] = attempt
-                    results.append(result)
-                    write_results(out, meta, results)
-                    print(f"  {cell(result)}{'  ' + result['reason'] if result['reason'] else ''}", flush=True)
+        for index, (folder, scenario, harness, attempt) in enumerate(planned):
+            # WHY: a run against a server that does not answer is judged on
+            # the network, not the harness, and a harness may retry until
+            # its limit; the batch stops and says what it did not run.
+            if not server_answers(model.base_url):
+                status = _stop(meta, model, planned[index:], "does not answer")
+                break
+            run_dir = out / "runs" / f"{scenario['id']}-{harness.name}-{attempt}"
+            print(f"{scenario['id']} on {harness.name} (run {attempt}) ...", flush=True)
+            result = run_one(harness, folder, scenario, run_dir, model, args.limit)
+            result["attempt"] = attempt
+            if not server_answers(model.base_url):
+                result["verdict"] = judging.FAIL
+                result["reason"] = "no result: the model server stopped answering during the run" + (
+                    f" ({result['reason']})" if result["reason"] else ""
+                )
+                status = _stop(meta, model, planned[index + 1 :], "stopped answering")
+            results.append(result)
+            write_results(out, meta, results)
+            print(f"  {cell(result)}{'  ' + result['reason'] if result['reason'] else ''}", flush=True)
+            if status:
+                break
     finally:
         if loaded_here and not args.keep_loaded:
             unload(model)
     meta["finished"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     write_results(out, meta, results)
-    print()
-    print(table(results))
-    return 0
+    if results:
+        print()
+        print(table(results))
+    return status
+
+
+def server_answers(base_url: str, timeout_s: float = 10.0) -> bool:
+    """Whether the model server accepts a connection (no request, so no key is sent)."""
+    parts = urllib.parse.urlsplit(base_url)
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    try:
+        with socket.create_connection((parts.hostname or "", port), timeout=timeout_s):
+            return True
+    except OSError:
+        return False
+
+
+def _stop(meta: dict, model: Model, left: list[tuple], how: str) -> int:
+    """Record why the batch stops and which runs it did not make; the batch's exit status."""
+    not_run = [f"{scenario['id']} on {harness.name} (run {attempt})" for _, scenario, harness, attempt in left]
+    meta["stopped"] = f"the model server at {model.base_url} {how}"
+    meta["not_run"] = not_run
+    print(f"stopping: {meta['stopped']}; not run: {', '.join(not_run) or 'none'}", flush=True)
+    return 3
 
 
 def main(argv: list[str] | None = None) -> int:

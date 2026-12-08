@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import sys
 import tempfile
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -203,6 +205,54 @@ class ParityTest(unittest.TestCase):
         self.assertEqual(judge.verdict_of([passing, failing]), judge.PARTIAL)
         self.assertEqual(judge.verdict_of([failing]), judge.FAIL)
         self.assertEqual(judge.verdict_of([]), judge.FAIL)
+
+    def run_batch(self, answers: list[bool]) -> tuple[int, dict]:
+        """A batch of P1 and P2 on a stand-in, the server answering as `answers` says, in turn."""
+        args = types.SimpleNamespace(
+            koteli_bin=str(self.base / "bin"),
+            harness="stand-in",
+            scenario="P1,P2",
+            runs=1,
+            base_url=MODEL.base_url,
+            model=MODEL.name,
+            context=MODEL.context,
+            limit=60,
+            no_load=True,
+            keep_loaded=False,
+        )
+        harness = StandIn("print('see src/area.rs: width times height')")
+        (self.base / "out").mkdir()  # as main makes it
+        with (
+            mock.patch.object(run, "all_harnesses", return_value={"stand-in": harness}),
+            mock.patch.object(run, "model_state", return_value={}),
+            mock.patch.object(run, "versions_of", return_value={}),
+            mock.patch.object(run, "server_answers", side_effect=answers),
+        ):
+            status = run.run_batch(args, self.base / "out")
+        return status, json.loads((self.base / "out" / "results.json").read_text())
+
+    def test_a_batch_makes_no_run_while_the_model_server_does_not_answer(self) -> None:
+        status, saved = self.run_batch([False])
+        self.assertEqual(status, 3)
+        self.assertEqual(saved["results"], [])
+        self.assertIn("does not answer", saved["meta"]["stopped"])
+        self.assertEqual(saved["meta"]["not_run"], ["P1 on stand-in (run 1)", "P2 on stand-in (run 1)"])
+
+    def test_a_run_the_model_server_stopped_answering_during_is_no_result_and_the_batch_stops(self) -> None:
+        status, saved = self.run_batch([True, False])
+        self.assertEqual(status, 3)
+        [result] = saved["results"]
+        self.assertEqual((result["scenario"], result["verdict"]), ("P1", judge.FAIL))
+        self.assertTrue(result["reason"].startswith("no result: the model server stopped answering"), result)
+        self.assertEqual(saved["meta"]["not_run"], ["P2 on stand-in (run 1)"])
+
+    def test_a_server_answers_when_it_accepts_a_connection(self) -> None:
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            self.assertTrue(run.server_answers(f"http://127.0.0.1:{port}/v1", timeout_s=2))
+        self.assertFalse(run.server_answers(f"http://127.0.0.1:{port}/v1", timeout_s=2))
 
     def test_the_table_puts_each_run_under_its_harness_with_its_note(self) -> None:
         results = [
