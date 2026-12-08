@@ -51,7 +51,7 @@ Pages: [Agent Model](../docs/agents/agent-model.md)
 
 ## Memory
 
-Pages: [Semantic memory](../docs/semantic/semantic-memory.md)
+Pages: [Semantic memory](../docs/semantic/semantic-memory.md), [ADR-0019](../docs/adr/0019-taught-memory.md)
 
 The earlier memory hierarchy (Global/Domain/Task/Ephemeral layers, L1–L3
 cache, 7-step context assembly) was superseded by semantic memory in ADR-0010
@@ -61,6 +61,7 @@ and is no longer tracked.
 |-----------|--------|---------|
 | Project memory (failures, decisions, unknowns from task outcomes) | 🟡 Partial | I-054 S2: recorded when a task ends, kept in `memory.jsonl`, superseded by a later decision, listed with staleness by `koteli-cli memory list`, given to each worker for its files and their dependents (S3), superseded by a merged decision covering its files and trimmed stale-first (S4). Chat turns read the memory of the files their message names (I-062). Not built: searching the targets' dependencies. The old `MemoryLayer` trait was removed. |
 | Semantic memory beyond the project memory (blocks, entities, evidence) | 🟡 Partial | I-055: memory items name the definitions they are about (S5), entities with blocks (S2), evidence (S3); workers get items about definitions their targets use. Missing: semantic blocks beyond code, entity state and history, retrieval beyond one dependency hop. |
+| Taught memory (what the user states for later) | ⚪ Design | [ADR-0019](../docs/adr/0019-taught-memory.md) (I-093 S1): the user's and the project's preferences, corrections, and decisions in two Markdown files under `~/.koteli/`, written by the root's `remember` tool and by the user, listed and removed with `/memory`, and given to every turn and worker after `AGENTS.md`. Nothing is built; S2 and S3 wait on the S1 checkpoint. |
 
 ## Semantic World
 

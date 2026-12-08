@@ -169,6 +169,7 @@ Architecture Decision Records (immutable once accepted)
 | [ADR-0016: Remote Daemon Clients](adr/0016-remote-daemon-clients.md) | Current | 2026-11-24 | required | 16 | adr, decision, security, daemon, authentication, protocol, remote |
 | [ADR-0017: Interrupted Work Resumes on Its Own](adr/0017-interrupted-work-resumes.md) | Current | 2026-11-25 | required | 17 | adr, decision, runtime, lifecycle, recovery, snapshots, suspension |
 | [ADR-0018: The Session's Task List](adr/0018-session-task-list.md) | Future | 2026-12-08 | recommended | 18 | adr, decision, sessions, tasks, conversation, work-list, evidence |
+| [ADR-0019: Taught Memory](adr/0019-taught-memory.md) | Future | 2026-12-08 | recommended | 19 | adr, decision, memory, sessions, preferences, instructions |
 
 ### migrations/
 

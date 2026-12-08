@@ -353,6 +353,8 @@ client and server. It is distinct from the future MCP design documents.
 
 **Task Memory** — *(Superseded by [ADR-0010](adr/0010-semantic-world-direction.md))* A layer of the withdrawn memory hierarchy. See Context Compiler.
 
+**Taught Memory** — Preferences, corrections, and decisions the user states, kept in Markdown files the user can edit (`~/.koteli/MEMORY.md` for every project, and one per project under the runtime directory) and given to every turn and worker as untrusted guidance; not the task-outcome items of the project memory. See [ADR-0019](adr/0019-taught-memory.md).
+
 **Terminal Width Profile** — Whether the terminal sizes a multi-code-point grapheme such as `▶️` per cluster or per code point; the TUI measures it once at startup and lays text out with it ([ADR-0011](adr/0011-tui-render-blocks.md)).
 
 **Text Projection** — A **Render Block**'s width-independent plain text: what the reader sees without padding, borders, or other chrome. TUI selection, copy, and search work on it instead of on screen cells ([ADR-0011](adr/0011-tui-render-blocks.md)).

@@ -189,6 +189,15 @@ superseded layers (Global, Domain, Task, Ephemeral).
 2. The `memory.jsonl` store, version 1, newest 500 kept.
 3. `memory.list` and `koteli-cli memory list`.
 
+## Taught memory (design, ADR-0019)
+
+What the user teaches, as opposed to what tasks taught: preferences,
+corrections, and decisions the user states, kept in two Markdown files the
+user can edit (theirs, for every project, and the project's), written by
+the root's `remember` tool, and given to every turn and worker after
+`AGENTS.md`. Designed and accepted in
+[ADR-0019](../adr/0019-taught-memory.md); nothing of it is built (I-093).
+
 ## What exists today
 
 An item about a definition reaches a task on the definition it was renamed
