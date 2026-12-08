@@ -102,7 +102,16 @@ impl AgentBehavior for CodeWorkerAgent {
 
         let chat_backend =
             SamplingWorkerBackend::new(self.context.backend.clone(), task.budget.max_tokens)
-                .with_guidance(self.context.guidance.clone());
+                // WHY in this order: the project's instructions, then what
+                // the user taught, which ranks below them (ADR-0019).
+                .with_guidance(
+                    self.context
+                        .guidance
+                        .iter()
+                        .chain(&self.context.memory)
+                        .cloned()
+                        .collect(),
+                );
         let mut tracker = ChangeTracker::new(self.context.repository.clone(), &snapshot);
         if let Some(resumed) = &self.context.resumed {
             tracker.restore(&resumed.changes);
