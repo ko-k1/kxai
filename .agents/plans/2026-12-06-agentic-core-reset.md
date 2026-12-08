@@ -197,7 +197,8 @@ its Initiative is proposed. D1–D3 were decided by the user on 2026-12-06
 recommended, next"); D4 and D12 were decided by the user on 2026-12-07 ("D4 and D12 as
 recommended, approve I-088 and start S1"); D5 and D13 were decided by the user on
 2026-12-07 ("D5 and D13 as recommended, approve I-089 and start S1"); D6–D8
-are open, and D14–D17 are asked with I-090.
+are open; D14–D17 were decided by the user on 2026-12-08 ("yes", to
+approving I-090 with D14–D17 as recommended and starting S1).
 
 | # | Decision | Recommended |
 |---|---|---|
@@ -1203,3 +1204,6 @@ additive event (S2); a new ADR; LM Studio for S1 (about 16 runs) and S4
   owners proposed) on its exit criteria: `grep_code`'s 100-file cap goes
   to the "Code search in a turn" row in `dev/gaps.md`, the stopped turn's
   answer and the router's "accept" to the Interaction routing row.
+- 2026-12-08 — The user approved I-090 with D14–D17 as recommended
+  ("yes"). S1 starts (T-384): P13 and P14 on the parity runner, then live
+  on all six harnesses, then the design in a new ADR.
