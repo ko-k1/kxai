@@ -819,3 +819,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-08 | task | I-090 closed after S1 at the user's checkpoint: build deferred, no measured need; LM Studio model unloaded | used: select-work | helped: - | misled: - | changed: -
 - 2026-12-08 | task | I-093 proposed: memory that changes the next session, measured first on P15 and P16 | used: select-work | helped: select-work | misled: - | changed: -
 - 2026-12-08 | task | I-093 S1: P15 all six pass, P16 only Codex; koteli loses P16 2 of 2 for want of a user-wide memory it reads; ADR-0019 | used: plan-change, select-work, update-docs, verify-change | helped: plan-change | misled: - | changed: -
+- 2026-12-08 | task | I-093 S2: taught memory built (MEMORY.md files, remember, memory in turns and code workers); gate green | used: plan-change, update-docs, verify-change | helped: verify-change | misled: - | changed: -

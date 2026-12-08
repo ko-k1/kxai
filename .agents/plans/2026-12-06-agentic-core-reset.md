@@ -1401,3 +1401,28 @@ minutes in the baseline).
   design is [ADR-0019](../../docs/adr/0019-taught-memory.md). Checkpoint,
   for the user: P16 is a measured loss whose cause ADR-0019 removes; S2 is
   built as designed, changed, or dropped.
+- 2026-12-08 — At the S1 checkpoint the user chose to build S2 as designed
+  ("as recommended, build S2"). S2 starts (T-386): the store and loader in
+  `koteli-application` (durable appends through `atomic_file`, serialized
+  by one lock), `remember` offered on turns that may write and confirmed
+  as a write, the memory after `AGENTS.md` in every turn, and, through an
+  additive `with_taught_memory` on the worker input, in every task
+  worker's attempt.
+- 2026-12-08 — I-093 S2 done (T-386). `~/.koteli/MEMORY.md` and the
+  project's `MEMORY.md` under its runtime directory; `remember` (scope and
+  one line), offered on turns that may write and confirmed as a write,
+  appends an item with its session and date and keeps the user's edits;
+  every daemon turn gets both files after `AGENTS.md`, and every attempt of
+  a task's code workers after its instructions, at most 8 KiB each, newest
+  lines kept, as untrusted data headed by the ranking line. Linked on the
+  fixture model, each seen failing first: an item kept in each scope; a new
+  session after a daemon restart given both, after `AGENTS.md`; a deleted
+  line gone from the next turn; `team` refused, nothing written; a
+  delegated worker given the memory. Five mutations each fail their test.
+  Full gate: 12 steps, 3,568 tests, 0 failed. One placement differs from
+  D20's words: the ranking sentence heads each memory message instead of
+  each profile's prompt, recorded in ADR-0019's status. Left as found: two
+  daemons writing the user's file at one moment can lose one item (the
+  last rename wins); "never a credential" is the tool's guidance, not
+  enforced; the in-process `koteli-cli chat` keeps memory for its run only;
+  a task's reviewer and coordinator get none. Next: S3, `/memory`.
