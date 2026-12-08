@@ -57,6 +57,15 @@ Highlights since 0.1.0:
   shebang. Runs are not sandboxed: a run's PATH now starts with its scratch `~/.local/bin`, what a
   run leaves running is stopped, and what it writes into the PATH under the user's home is
   recorded, each in the run's result and table.
+- **Parity scenarios for several tasks in one session (I-090 S1)**: no scenario asked for more
+  than two changes or steered a plan. P13 asks for six changes in one message; P14 plans four
+  changes without making them, drops one and adds another by talking, then makes them, with
+  koteli's daemon restarted before the last turn (`restart_before_turn`), and an `unchanged` check
+  can now read the project as an earlier turn left it (`after_turn`). A batch checks that the model
+  server answers before and after each run, and stops with exit status 3 and the runs it did not
+  make when it does not, instead of judging a harness on a lost network. The results, in
+  `docs/quality/parity-baseline.md`, and the design of the session's task list,
+  `docs/adr/0018-session-task-list.md`, are for the I-090 checkpoint.
 - **Agent tabs in the TUI chat**: an agent's work could be seen only in the node graph. Once a
   chat's session has agents, tabs sit right-aligned on the composer's top row as plain text: `main`
   (the chat's own agent, as other harnesses name it), then one per agent, named by its task. An

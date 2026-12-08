@@ -21,6 +21,7 @@ import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import io
 import sys
@@ -29,6 +30,7 @@ import tarfile
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -329,16 +331,22 @@ def _run_one(
     before = prepare_project(folder, scenario, project)
     ctx = RunContext(project, home, run_dir, {**scratch_env(home), RUN_MARKER: token}, model, limit_s)
     setup_started = time.monotonic()
+    turns: list[dict[str, str]] = []
     try:
         harness.setup(ctx)
         result["setup_seconds"] = round(time.monotonic() - setup_started, 1)
         # A run's time is its turns': a daemon a user would already have
-        # running, and its login, are not counted against the harness.
+        # running, its login, and its restart are not counted against the harness.
         for turn, prompt in enumerate(scenario["turns"]):
+            if scenario.get("restart_before_turn") == turn + 1:
+                restart_started = time.monotonic()
+                harness.restart(ctx)
+                result["setup_seconds"] = round(result["setup_seconds"] + time.monotonic() - restart_started, 1)
             left = limit_s - result["seconds"]
             out_path, err_path = run_dir / f"turn{turn + 1}.out", run_dir / f"turn{turn + 1}.err"
             command = harness.command(ctx, prompt, turn)
             outcome = run_turn(command, ctx, out_path, err_path, max(left, 1), harness.stdin(prompt, turn))
+            turns.append(judging.snapshot(project))
             result["exits"].append(outcome["exit"])
             result["seconds"] = round(result["seconds"] + outcome["seconds"], 1)
             if outcome["error"]:
@@ -356,7 +364,7 @@ def _run_one(
     result["answer"] = harness.answer(ctx.outputs[-1] if ctx.outputs else "")
     result["tokens"] = harness.run_tokens(ctx)
     try:
-        judgement = judging.judge(scenario, project, result["answer"], before, folder)
+        judgement = judging.judge(scenario, project, result["answer"], before, folder, turns)
     except Exception as error:  # noqa: BLE001 - a judge that fails must read as FAIL, not stop the batch
         result["reason"] = f"no result: the judge failed: {error}"
         return result
@@ -476,7 +484,9 @@ def self_test(selected: list[str] | None, work: Path) -> int:
             project = work / scenario["id"] / label
             before = prepare_project(folder, scenario, project, reference=reference)
             answer = scenario.get("reference", {}).get("answer", "") if reference else ""
-            judgement = judging.judge(scenario, project, answer, before, folder)
+            # WHY: a reference is the run that changed nothing until its last turn.
+            turns = [before] * (len(scenario["turns"]) - 1) + [judging.snapshot(project)]
+            judgement = judging.judge(scenario, project, answer, before, folder, turns)
             ok = judgement.verdict == expected
             failures += not ok
             print(f"{'ok  ' if ok else 'BAD '} {scenario['id']} {label}: {judgement.verdict} (expected {expected})")
@@ -525,25 +535,65 @@ def run_batch(args: argparse.Namespace, out: Path) -> int:
     }
     results: list[dict] = []
     print(f"results in {out}", flush=True)
+    planned = [
+        (folder, scenario, harness, attempt)
+        for folder, scenario in scenarios
+        for harness in chosen
+        for attempt in range(1, args.runs + 1)
+    ]
+    status = 0
     try:
-        for folder, scenario in scenarios:
-            for harness in chosen:
-                for attempt in range(1, args.runs + 1):
-                    run_dir = out / "runs" / f"{scenario['id']}-{harness.name}-{attempt}"
-                    print(f"{scenario['id']} on {harness.name} (run {attempt}) ...", flush=True)
-                    result = run_one(harness, folder, scenario, run_dir, model, args.limit)
-                    result["attempt"] = attempt
-                    results.append(result)
-                    write_results(out, meta, results)
-                    print(f"  {cell(result)}{'  ' + result['reason'] if result['reason'] else ''}", flush=True)
+        for index, (folder, scenario, harness, attempt) in enumerate(planned):
+            # WHY: a run against a server that does not answer is judged on
+            # the network, not the harness, and a harness may retry until
+            # its limit; the batch stops and says what it did not run.
+            if not server_answers(model.base_url):
+                status = _stop(meta, model, planned[index:], "does not answer")
+                break
+            run_dir = out / "runs" / f"{scenario['id']}-{harness.name}-{attempt}"
+            print(f"{scenario['id']} on {harness.name} (run {attempt}) ...", flush=True)
+            result = run_one(harness, folder, scenario, run_dir, model, args.limit)
+            result["attempt"] = attempt
+            if not server_answers(model.base_url):
+                result["verdict"] = judging.FAIL
+                result["reason"] = "no result: the model server stopped answering during the run" + (
+                    f" ({result['reason']})" if result["reason"] else ""
+                )
+                status = _stop(meta, model, planned[index + 1 :], "stopped answering")
+            results.append(result)
+            write_results(out, meta, results)
+            print(f"  {cell(result)}{'  ' + result['reason'] if result['reason'] else ''}", flush=True)
+            if status:
+                break
     finally:
         if loaded_here and not args.keep_loaded:
             unload(model)
     meta["finished"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     write_results(out, meta, results)
-    print()
-    print(table(results))
-    return 0
+    if results:
+        print()
+        print(table(results))
+    return status
+
+
+def server_answers(base_url: str, timeout_s: float = 10.0) -> bool:
+    """Whether the model server accepts a connection (no request, so no key is sent)."""
+    parts = urllib.parse.urlsplit(base_url)
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    try:
+        with socket.create_connection((parts.hostname or "", port), timeout=timeout_s):
+            return True
+    except OSError:
+        return False
+
+
+def _stop(meta: dict, model: Model, left: list[tuple], how: str) -> int:
+    """Record why the batch stops and which runs it did not make; the batch's exit status."""
+    not_run = [f"{scenario['id']} on {harness.name} (run {attempt})" for _, scenario, harness, attempt in left]
+    meta["stopped"] = f"the model server at {model.base_url} {how}"
+    meta["not_run"] = not_run
+    print(f"stopping: {meta['stopped']}; not run: {', '.join(not_run) or 'none'}", flush=True)
+    return 3
 
 
 def main(argv: list[str] | None = None) -> int:

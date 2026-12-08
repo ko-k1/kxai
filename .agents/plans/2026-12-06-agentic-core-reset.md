@@ -1207,3 +1207,31 @@ additive event (S2); a new ADR; LM Studio for S1 (about 16 runs) and S4
 - 2026-12-08 — The user approved I-090 with D14–D17 as recommended
   ("yes"). S1 starts (T-384): P13 and P14 on the parity runner, then live
   on all six harnesses, then the design in a new ADR.
+- 2026-12-08 — S1 done (T-384). The runner judges the project as each
+  turn ended and restarts koteli's daemon before a named turn; P13 (six
+  asks in one message, on `wordstat`) and P14 (four changes to `temps`
+  planned, the third dropped and `--precise` added by talking, then made)
+  each judge their fixture FAIL and reference PASS, and a run that made
+  the dropped change, or wrote a plan before "go ahead", reads PARTIAL.
+  Found live: this machine left LM Studio's network mid-batch and
+  opencode's P14 retried `ETIMEDOUT` toward the hour limit; it was stopped
+  uncounted, the remaining runs reached LM Studio on a public address the
+  user gave, and the runner now stops a batch itself when the server stops
+  answering (seen live: 31 s, exit 3). Results ([parity baseline](../../docs/quality/parity-baseline.md#p13-and-p14-2026-12-08)):
+  koteli passed both on LM Studio (377 s, 1,460 s) and Kilo nemotron;
+  opencode, Claude Code, and pi passed both; Codex (the hour limit) and
+  Kilo (its model's output limit) failed P14. No run of the 14 called a
+  list tool, as none of the baseline's 60 did. The design is
+  [ADR-0018](../../docs/adr/0018-session-task-list.md). Checkpoint, for the
+  user: the measured need for a list on this model is none so far, where
+  the program's rules ask for one before a system goes on the model's
+  path; S2 is built as designed, changed, or dropped. Not measured: a
+  session long enough to be compacted, where the list would survive what
+  the conversation loses.
+- 2026-12-08 — At the S1 checkpoint the user deferred I-090's build ("as
+  recommended"): S2–S4 are not built, ADR-0018 stays the accepted design,
+  and I-090 closes on S1 under its exit criteria (each blocker deferred by
+  the user). Open for the user: the next Initiative, or first a scenario
+  long enough to be compacted. I-091 as written depends on I-090 (a
+  spawned agent works one task), so it needs restating before it is
+  proposed.

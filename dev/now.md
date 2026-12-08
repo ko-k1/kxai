@@ -15,30 +15,25 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-090
-- **Status**: approved (2026-12-08, the user: "yes", to approving I-090 with D14–D17 as recommended and starting S1)
-- **Outcome**: **tasks are the session's work list**: the root writes and updates a list of tasks (several per session), the user reads it and steers it by talking, it persists with the session through restarts, resumes, and compaction, and a task marked done shows the files it changed and the last check on them, recorded by the system. The fourth Initiative of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#i-090-tasks-are-the-sessions-work-list).
-- **Why now**: [override](../docs/quality/agent-development-flow.md#overrides) 4 (below): next in the reset program, and the user's third point ("Task should be what other harnesses call a goal, done better"). A session has no list the root and the user keep together (plan, F9). The I-089 baseline found no need for one where one request is the whole work: no reference harness called its list tool in 60 runs. So S1 measures the need on scenarios with several tasks per session before anything is built.
-- **Source gaps**: Sessions and Task Ownership ([ADR-0012](../docs/adr/0012-sessions-own-orchestration.md), [ADR-0015](../docs/adr/0015-daemon-owned-conversations.md)), every row Done, none for a work list. S1 writes its design in a new ADR.
-- **Scope**: S1, scenarios P13 and P14 on all six harnesses and the design; S2, the list kept with the session and the root's `update_tasks` tool; S3, done evidenced by the system and the clients showing the list; S4, live on both models, P1–P12 rerun on koteli.
-- **Non-goals**: a task carried out by a spawned agent, and a delegated job linked to its task (I-091); pending tasks continued without a user message (D17); any way to edit the list but talking; a budget per task; renaming `koteli-cli task` and the delegated records (I-091).
-- **First Vertical Slice**: S1.
-- **Dependencies**: D14–D17 in the plan, decided as recommended; the ask-first items there (the session record's `schema_version` 3, an additive event, a new ADR); LM Studio at `192.168.0.200:1234` with `qwen4-35b-a3b` at 65536 (about 16 runs for S1, more for S4); the Kilo gateway; the harnesses as installed for I-089.
-- **Verification**: `run.py --self-test` and the runner's unit tests (S1); linked tests on the fixture model, each seen failing first, and the gate (S2, S3); drive-cli-chat and the TUI's harness for the screens; live runs judged by outcome (S1, S4), with the greenfield prompt and a re-attach (S4).
-- **Feedback checkpoint**: after S1, the user reads P13 and P14's numbers and the design, and S2 is built as designed, changed, or dropped.
-- **Exit criteria**: S1–S4 done: the list persists with the session and every client shows it; a task marked done shows its evidence; on both models P13 and P14 are no worse than S1 measured, and koteli's P1–P12 are no worse than the baseline; or each blocker is named and deferred by the user.
-- **Deferred**: see the plan's I-090 Out list.
-
-## Queue
-
-| Slice | Observable acceptance | Task | State |
-|---|---|---|---|
-| S1 | `run.py --self-test` judges P13's and P14's fixtures FAIL and their references PASS; live on LM Studio, P13 and P14 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page as a dated addition, each koteli loss with its cause; the design written in a new ADR with D14–D17. | T-384 | in_progress |
-| S2 | On the fixture model, linked: a turn's `update_tasks` call shows as the list in `koteli-cli chat`'s transcript and `ask`'s output, is kept in the session's record, survives a daemon restart, and is in the next turn's request after compaction; a call naming an unknown id is refused and changes nothing; a version-2 session record opens with an empty list. | to create | pending |
-| S3 | On the fixture model: a task marked done shows the files changed while it was in progress and the last check on them, or `unchecked`; the TUI's `/tasks` and the GUI show the session's list; a scripted update after the user's steering words shows in two clients following the session. | to create | pending |
-| S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P13 and P14 rerun on koteli and compared with S1; koteli's P1–P12 rerun once and compared with the baseline; the greenfield prompt built and run by hand; a client detached mid-turn re-attaches and follows the turn to its end. | to create | pending |
+None
 
 ## Last closed
+
+I-090 (tasks are the session's work list) closed 2026-12-08 by the user
+("as recommended") after S1, its build deferred: S1 (T-384) added P13
+(six asks in one message) and P14 (four changes planned, one dropped and
+one added by talking, then made, koteli's daemon restarted before the last
+turn) to the parity runner and ran them on all six harnesses on LM Studio
+`qwen4-35b-a3b`: koteli passed both, as on Kilo nemotron, and so did
+opencode, Claude Code, and pi, with Codex (the hour limit) and Kilo (its
+model's output limit) failing P14. No run of the 14 called a list tool,
+as none of the I-089 baseline's 60 did, so no measured need put a list on
+the model's path. The design stays accepted and unbuilt in
+[ADR-0018](../docs/adr/0018-session-task-list.md); S2–S4 (the record and
+`update_tasks`, evidence of done and the clients, the live runs) were
+deferred by the user. Found and fixed in S1: a batch now stops when the
+model server stops answering. Not measured: a session long enough to be
+compacted.
 
 I-089 (a parity baseline) closed 2026-12-08 by the user ("yes", to
 closing it with the owners proposed) on its exit criteria: twelve

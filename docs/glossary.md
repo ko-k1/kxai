@@ -319,6 +319,8 @@ client and server. It is distinct from the future MCP design documents.
 
 **Session** — The unit of work a user opens, lists, renames, resumes, and deletes, kept by the daemon per project (`~/.koteli/runtime/<project-hash>/sessions/`, `session.*` methods, `session_id`): its title, unattended mode, standing permissions, its **Conversation**, and its turns, as other agent harnesses call it. Under [ADR-0012](adr/0012-sessions-own-orchestration.md) it is the frame of work: its graph shows and controls the agents orchestrating it, rooted at its chat agent, and the tasks its agents create belong to it. Any client can follow and answer it ([ADR-0015](adr/0015-daemon-owned-conversations.md)).
 
+**Session Task List** — The tasks a session's root agent writes and updates (`pending`, `in_progress`, `done`, `dropped`), kept with the session and shown to its user, who steers it by talking; a task marked done keeps the files it changed and the last check on them. Not the delegated task records `koteli-cli task` lists, which new text calls jobs. See [ADR-0018](adr/0018-session-task-list.md).
+
 **Shared State & Evidence Store** — Where state history, artifact references, verification results, and audit records live, so agent messages carry references instead of copies; built on the Semantic World state. See [core/adaptive-orchestration.md](core/adaptive-orchestration.md#state-delta-protocol).
 
 **Slice** — The smallest meaningful implementation or discovery step that advances an Initiative, with its own observable acceptance. Not the runtime's Execution Slice. See [quality/agent-development-flow.md](quality/agent-development-flow.md#initiative-and-slice-contract).

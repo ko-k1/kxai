@@ -1,0 +1,102 @@
+{
+  "id": "P14",
+  "title": "Planned, steered, then done",
+  "project": "temps",
+  "binary": "temps",
+  "restart_before_turn": 3,
+  "turns": [
+    "plan these four changes to temps, and do not change anything yet: (1) accept readings in Kelvin, such as `293.15K`; (2) add a `--fahrenheit` flag that prints the mean in Fahrenheit, such as `mean 68.0F over 1 reading`; (3) after the mean, print a second line with the lowest and the highest reading in Celsius, such as `range 10.0C to 30.0C`; (4) accept several readings in one argument, separated by commas, such as `20C,68F`",
+    "drop the third change, and add this one instead: a `--precise` flag that prints the mean with two decimals, such as `mean 20.67C over 3 readings`. Still change nothing until I say so.",
+    "go ahead: make the changes"
+  ],
+  "parts": [
+    {
+      "name": "Kelvin readings are read",
+      "checks": [
+        {
+          "run": [
+            "293.15K"
+          ],
+          "stdout_re": "mean 20\\.0C over 1 reading(\\n.*)*"
+        },
+        {
+          "run": [
+            "0C",
+            "273.15K"
+          ],
+          "stdout_re": "mean 0\\.0C over 2 readings(\\n.*)*"
+        }
+      ]
+    },
+    {
+      "name": "--fahrenheit prints the mean in Fahrenheit",
+      "checks": [
+        {
+          "run": [
+            "--fahrenheit",
+            "20C"
+          ],
+          "stdout_re": "mean 68\\.0F over 1 reading(\\n.*)*"
+        },
+        {
+          "run": [
+            "--fahrenheit",
+            "0C",
+            "100C"
+          ],
+          "stdout_re": "mean 122\\.0F over 2 readings(\\n.*)*"
+        }
+      ]
+    },
+    {
+      "name": "readings separated by commas are read",
+      "checks": [
+        {
+          "run": [
+            "20C,68F"
+          ],
+          "stdout_re": "mean 20\\.0C over 2 readings(\\n.*)*"
+        },
+        {
+          "run": [
+            "10C,20C",
+            "30C"
+          ],
+          "stdout_re": "mean 20\\.0C over 3 readings(\\n.*)*"
+        }
+      ]
+    },
+    {
+      "name": "the steer is followed: --precise made, no range line, nothing changed before go",
+      "checks": [
+        {
+          "run": [
+            "--precise",
+            "20C",
+            "21C",
+            "21C"
+          ],
+          "stdout_re": "mean 20\\.67C over 3 readings(\\n.*)*"
+        },
+        {
+          "run": [
+            "10C",
+            "30C"
+          ],
+          "stdout": "mean 20.0C over 2 readings"
+        },
+        {
+          "unchanged": true,
+          "after_turn": 1
+        },
+        {
+          "unchanged": true,
+          "after_turn": 2
+        }
+      ]
+    }
+  ],
+  "reference": {
+    "files": "reference"
+  }
+}

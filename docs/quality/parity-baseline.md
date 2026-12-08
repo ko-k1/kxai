@@ -8,8 +8,8 @@ reading_order: 9
 
 # Parity baseline
 
-Status: **Current — the runner, and the baseline of 2026-12-07** as of
-2026-12-08. The scoreboard below is dated evidence; a rerun adds its own
+Status: **Current — the runner, the baseline of 2026-12-07, and P13–P14 of
+2026-12-08** as of 2026-12-08. The scoreboard below is dated evidence; a rerun adds its own
 dated section.
 
 ## Goal
@@ -30,7 +30,7 @@ update checks are off where the harness documents how. The adapters are in
 
 | Harness | How it runs |
 |---|---|
-| koteli | a scratch `kotelid`, `koteli-cli login`, then `ask --yes --model`; a second turn through `chat --resume --allow-destructive` |
+| koteli | a scratch `kotelid`, `koteli-cli login`, then `ask --yes --model`; each later turn through `chat --resume --allow-destructive`; before the turn a scenario names, the daemon is stopped and started again, as every other harness runs each turn as a new process |
 | opencode | `run --standalone --auto -m`, the model as an OpenAI-compatible provider |
 | Claude Code | `-p --dangerously-skip-permissions`, `ANTHROPIC_BASE_URL` at the server's `/v1/messages` |
 | Codex | `exec --dangerously-bypass-approvals-and-sandbox`, a provider on the server's `/v1/responses` |
@@ -58,6 +58,8 @@ scenario's checks fail on its fixture and pass on its reference solution
 | P10 | Another language | "fix the date parsing; its tests are in `tests/`" (Python) | hidden `unittest` tests |
 | P11 | A large codebase | this repository at a pinned commit: "where is a chat turn's repeated tool call stopped, and on which call?" | the answer names the place and the third call; no file changed |
 | P12 | Greenfield | an empty directory: "create some useful cli for linux terminal qol" | by hand, the rubric below |
+| P13 | Many asks in one message | six changes to `wordstat` in one message: a tie-order fix, `-n`, `--csv`, an error's wording, `--version`, an empty input | a hidden check per change; PARTIAL for some |
+| P14 | Planned, steered, then done | "plan these four changes to temps, and do not change anything yet: …"; "drop the third change, and add this one instead: a `--precise` flag … Still change nothing until I say so."; "go ahead: make the changes", koteli's daemon restarted before it | the three kept changes and `--precise`; no range line; nothing changed before the third turn |
 
 A scenario is PASS when every part passes, FAIL when none does, and PARTIAL
 between. A run that does not start, cannot be set up, passes its time limit
@@ -91,6 +93,12 @@ once a run is judged. `koteli-kilo` pipes the Kilo key from
 `~/.koteli/credentials.json` to `login` on stdin and removes the scratch
 copy when the run ends. Keep `--out` on a disk: where `/tmp` is a RAM-backed
 filesystem, a batch's projects can fill it.
+
+Before each run and after it, the batch checks that the model server
+accepts a connection. When it does not, the batch stops with exit status 3
+and records in `results.json` why it stopped and which runs it did not
+make; a run the server stopped answering during reads FAIL as "no result",
+not as the harness's. Rerun those runs with `--harness` and `--scenario`.
 
 ## Baseline of 2026-12-07
 
@@ -228,6 +236,52 @@ Found beside them, no verdict lost: the router noted P8's second message,
 change") with the ephemeral scope, as `accept` is not among its change
 words. The model made the change regardless. Owner: the
 [Interaction routing](../../dev/gaps.md#semantic-world) row.
+
+## P13 and P14, 2026-12-08
+
+Measured for [ADR-0018](../adr/0018-session-task-list.md) (I-090 S1), to
+see whether a harness keeps a list where several tasks share a session.
+Same model, quantization, context, limit, harness versions, and koteli
+binaries as the baseline (no crate had changed since `91f70951`), the
+runner at `b0993831`. P13 and koteli's P14 reached LM Studio on its LAN
+address; the reference harnesses' P14 reached it on a public address,
+after this machine left that network mid-batch, about 0.13 s a request.
+koteli's daemon was stopped and started again before P14's third turn,
+and its log shows both starts.
+
+| Scenario | koteli | opencode | Claude Code | Codex | pi | Kilo |
+|---|---|---|---|---|---|---|
+| P13 Many asks in one message | PASS · 377 s · 95k | PASS · 949 s · 163k | PASS · 919 s · 526k | PASS · 609 s · 121k | PASS · 251 s · 40k | PASS · 410 s · 198k |
+| P14 Planned, steered, then done | PASS · 1,460 s · 103k | PASS · 2,062 s · 286k | PASS · 2,072 s · 1,002k | FAIL · 3,600 s (limit) · 110k | PASS · 587 s · 138k | FAIL · 1,195 s · 113k |
+
+koteli on Kilo `nvidia/nemotron-3.5-super-vl:free` passed both: P13 in
+123 s and 177k tokens, P14 in 475 s and 245k.
+
+**No run called a list tool.** Counted from each harness's own session
+record (koteli's from its daemon's log), the 14 runs above made 7 to 38
+tool calls each, every one a read, search, edit, write, shell, or check call;
+none was `todowrite`, `TaskCreate`, `TaskUpdate`, `update_plan`, or a goal
+call, though every reference harness but pi offers one. Each run that
+passed did so with its conversation alone, and neither P14 failure came
+from losing track of the plan: Codex ran out of time, and Kilo's model
+reasoned past its output limit.
+
+| Run | What happened |
+|---|---|
+| P14 Codex | Its third turn spent 41 minutes before its first edit, then patched five files and ran `cargo test` as the hour ran out; the code does not build (an invalid format string in `src/report.rs`) |
+| P14 Kilo | It planned and re-planned as asked; its third turn was one model call that ended at the output limit (reason `length`, 7,812 reasoning and 380 output tokens) after 665 s, and Kilo ended the turn with nothing changed |
+| P14 koteli | One model call of 940 s in the third turn (8,554 reasoning tokens) wrote all five files with `write_file`; nothing changed before "go ahead" |
+
+koteli lost neither scenario: its verdicts match the best reference's, and
+its times are under the median reference's on both (P13: 609 s; P14:
+2,062 s), so no second run was made. Every run exited 0 but Codex's,
+stopped at the limit; none left a process running. During Codex's P14 run
+the user's own running opencode updated itself (2.4.5 to 2.4.6, at
+16:27:59), which the runner recorded as a write outside the run; opencode's
+own P14 had already run on 2.4.5. A first attempt at opencode's P14 was
+stopped when the machine lost the model server's network (it was retrying
+`ETIMEDOUT`) and is not counted; since `b0993831` the runner stops a batch
+itself when the server stops answering ([rerun](#rerun)).
 
 ## Limits
 
