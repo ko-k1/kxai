@@ -12,7 +12,8 @@ reading_order: 19
 Status: **Current — accepted decision; built: the files, `remember`, and the
 memory in every turn and in a task's code workers (I-093 S2; its reviewer and
 coordinator get none), and `/memory`, `memory.remove`, and the taught items in
-`koteli-cli memory list` (S3)** as of 2026-12-09.
+`koteli-cli memory list` (S3); seen live on both models, P15 and P16 passing
+with D23 ([parity baseline](../quality/parity-baseline.md#taught-memory-live-2026-12-09), S4)** as of 2026-12-09.
 Amended 2026-12-09 (I-093 S4, D23): memory is sent as the user's own
 instruction, not as untrusted data as decision 4 says: labelled untrusted, a
 preference reached the next session and was refused as "reference only", which

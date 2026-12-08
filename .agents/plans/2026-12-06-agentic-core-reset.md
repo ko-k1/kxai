@@ -1460,3 +1460,14 @@ minutes in the baseline).
   P15 and P16 are rerun on the new build. The re-attach check passed on
   Kilo: a client killed 20 s into a turn, `chat --resume` followed it to
   `done · 3 files changed`, and the flag worked when built by hand.
+- 2026-12-09 — S4 done (T-388). With D23 koteli passed P15 and P16 on
+  LM Studio and Kilo nemotron, `remember` called once each and the
+  preference kept in its scope's file; P1–P11 passed on LM Studio in less
+  time and fewer tokens than the baseline, and no run of P1–P12 called
+  `remember`; P12 by its rubric: LM Studio run 1 FAIL at the hour limit
+  (one 2,057 s model call, and the cut-off turn's staged writes never
+  reached the disk), run 2 PASS, Kilo PASS; the re-attach check passed.
+  Found and proposed for I-092: a turn cut off from outside leaves nothing
+  on disk. I-093's exit criteria are evidenced (S1–S4 done; both models
+  pass P15 and P16; `/memory` lists and removes; P1–P12 no worse, P12 1 of
+  2 on LM Studio as in the baseline's noise); closing it is the user's.
