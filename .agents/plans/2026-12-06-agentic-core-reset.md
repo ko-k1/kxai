@@ -1384,3 +1384,20 @@ minutes in the baseline).
   ("D18–D20 as recommended, approve I-093 and start S1"). S1 starts (T-385): the runner's new sessions and second
   project, P15 and P16, live on all six harnesses, then the design in a
   new ADR.
+- 2026-12-08 — I-093 S1 done (T-385). The runner's turns may start a new
+  session, in another project, which is then the one judged; P15 (a
+  preference for this project) and P16 (one for every project, checked in
+  `temps`) each judge their fixture FAIL and reference PASS, and four wrong
+  runs read PARTIAL. Results ([parity baseline](../../docs/quality/parity-baseline.md#p15-and-p16-2026-12-08)):
+  all six passed P15 on LM Studio, four through a new project `AGENTS.md`,
+  Claude Code through its auto memory, and koteli only because its first
+  session added `## Flags` to README.md (on Kilo it read PARTIAL); only
+  Codex passed P16, 2 of 2, through `~/.codex/AGENTS.md`, and koteli lost
+  it in 2 of 2 runs and on Kilo. No run called a dedicated memory tool:
+  each wrote a file, and it worked where the harness reads that file at
+  the next session's start. koteli's model wrote an unread
+  `~/.koteli/preferences.md` once, said once that koteli has no memory
+  file, and twice answered that it had recorded a rule it had not. The
+  design is [ADR-0019](../../docs/adr/0019-taught-memory.md). Checkpoint,
+  for the user: P16 is a measured loss whose cause ADR-0019 removes; S2 is
+  built as designed, changed, or dropped.

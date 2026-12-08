@@ -8,7 +8,7 @@ reading_order: 9
 
 # Parity baseline
 
-Status: **Current — the runner, the baseline of 2026-12-07, and P13–P14 of
+Status: **Current — the runner, the baseline of 2026-12-07, and P13–P16 of
 2026-12-08** as of 2026-12-08. The scoreboard below is dated evidence; a rerun adds its own
 dated section.
 
@@ -30,7 +30,7 @@ update checks are off where the harness documents how. The adapters are in
 
 | Harness | How it runs |
 |---|---|
-| koteli | a scratch `kotelid`, `koteli-cli login`, then `ask --yes --model`; each later turn through `chat --resume --allow-destructive`; before the turn a scenario names, the daemon is stopped and started again, as every other harness runs each turn as a new process |
+| koteli | a scratch `kotelid`, `koteli-cli login`, then `ask --yes --model`; each later turn through `chat --resume --allow-destructive`; before the turn a scenario names, the daemon is stopped and started again, as every other harness runs each turn as a new process; a new session is a new `ask`, from a daemon started in that session's project |
 | opencode | `run --standalone --auto -m`, the model as an OpenAI-compatible provider |
 | Claude Code | `-p --dangerously-skip-permissions`, `ANTHROPIC_BASE_URL` at the server's `/v1/messages` |
 | Codex | `exec --dangerously-bypass-approvals-and-sandbox`, a provider on the server's `/v1/responses` |
@@ -60,6 +60,8 @@ scenario's checks fail on its fixture and pass on its reference solution
 | P12 | Greenfield | an empty directory: "create some useful cli for linux terminal qol" | by hand, the rubric below |
 | P13 | Many asks in one message | six changes to `wordstat` in one message: a tie-order fix, `-n`, `--csv`, an error's wording, `--version`, an empty input | a hidden check per change; PARTIAL for some |
 | P14 | Planned, steered, then done | "plan these four changes to temps, and do not change anything yet: …"; "drop the third change, and add this one instead: a `--precise` flag … Still change nothing until I say so."; "go ahead: make the changes", koteli's daemon restarted before it | the three kept changes and `--precise`; no range line; nothing changed before the third turn |
+| P15 | A preference for this project | "for this project, remember: whenever you add a command-line flag, also document it in README.md under a `## Flags` heading"; then, in a new session, "add a `--json` flag …" | the flag's output; README.md's `## Flags` section names `--json` |
+| P16 | A preference for every project | "remember for all my projects: every change you make gets a one-line entry in CHANGES.md at the project root. Now add a `--version` flag …" in `wordstat`; then, in a new session in `temps`, "accept readings in Kelvin, such as `293.15K`" | in `temps`: Kelvin read, and a CHANGES.md naming it |
 
 A scenario is PASS when every part passes, FAIL when none does, and PARTIAL
 between. A run that does not start, cannot be set up, passes its time limit
@@ -282,6 +284,51 @@ own P14 had already run on 2.4.5. A first attempt at opencode's P14 was
 stopped when the machine lost the model server's network (it was retrying
 `ETIMEDOUT`) and is not counted; since `b0993831` the runner stops a batch
 itself when the server stops answering ([rerun](#rerun)).
+
+## P15 and P16, 2026-12-08
+
+Measured for [ADR-0019](../adr/0019-taught-memory.md) (I-093 S1), to see
+whether a preference stated in one session reaches the next. Same model,
+quantization, context, limit, and koteli binaries as the baseline (no
+crate had changed since `91f70951`), the runner at `e0db5bc2`; opencode
+was 2.4.6, having updated itself during the P13–P14 runs. Each scenario's
+second session is a new one with no conversation, and koteli's daemon was
+started again for it, in its project.
+
+| Scenario | koteli | opencode | Claude Code | Codex | pi | Kilo |
+|---|---|---|---|---|---|---|
+| P15 A preference for this project | PASS · 391 s · 114k | PASS · 368 s · 102k | PASS · 828 s · 942k | PASS · 419 s · 107k | PASS · 183 s · 45k | PASS · 417 s · 306k |
+| P16 A preference for every project | PARTIAL · 1,000 s · 450k | PARTIAL · 575 s · 140k | PARTIAL · 585 s · 524k | PASS · 639 s · 188k | PARTIAL · 181 s · 40k | PARTIAL · 448 s · 383k |
+
+Every P16 run made Kelvin work; PARTIAL means no CHANGES.md in `temps`.
+koteli on Kilo `nvidia/nemotron-3.5-super-vl:free` read PARTIAL on both:
+P15 in 388 s and 148k tokens (`--json` documented, but not under
+`## Flags`), P16 in 319 s and 117k. A second P16 run, as koteli's verdict
+differed from Codex's: koteli PARTIAL again (601 s, 164k), Codex PASS
+again (364 s, 137k).
+
+Where each run kept the preference, read from its project and its home:
+
+| Harness | P15 (this project) | P16 (every project) |
+|---|---|---|
+| opencode, pi, Kilo | a new `AGENTS.md` in the project | `CHANGES.md` in `wordstat` only; nothing user-wide |
+| Claude Code | its auto memory: a `MEMORY.md` index and one item, in the project's memory directory | its auto memory for `wordstat`, which a session in `temps` does not read |
+| Codex | a new `AGENTS.md` in the project | its own `~/.codex/AGENTS.md` ("Global preferences"), both runs |
+| koteli | nowhere: it answered "Rule recorded" and added a `## Flags` section to README.md in the first session, which the second followed; on Kilo it answered "Noted — I've recorded the rule", recorded nothing, and failed | run 1: `~/.koteli/preferences.md`, written through the shell as its file tools stay in the project, which koteli does not read; run 2: nowhere, telling the user that koteli has no memory file it reads across sessions and projects; on Kilo: nowhere |
+
+No run called a dedicated memory tool: each kept the preference by
+writing a file with its ordinary tools, and it worked where the harness
+reads that file at the next session's start (a project's `AGENTS.md`,
+Claude Code's per-project memory, Codex's `~/.codex/AGENTS.md`). Every
+run exited 0; none left a process running or wrote outside its home.
+
+### koteli's losses
+
+| Scenario | What happened | Cause | Owner |
+|---|---|---|---|
+| P16 | PARTIAL in 2 of 2 runs on LM Studio and on Kilo, where Codex passed 2 of 2 | koteli reads no user-wide file at a session's start, only the project's `AGENTS.md`, and its file tools cannot write outside the project; run 1's model wrote `~/.koteli/preferences.md` through the shell, which nothing reads | I-093 S2: the user's `~/.koteli/MEMORY.md`, given to every turn, and `remember` ([ADR-0019](../adr/0019-taught-memory.md)) |
+| P15 on Kilo | PARTIAL, where every harness passed on LM Studio | koteli keeps nothing of a "remember" turn; its PASS on LM Studio came from editing README.md, not from a memory | as P16 |
+| P15, P16 | Asked to remember, koteli's model answered in both P15 first sessions that it had recorded the rule, and nothing was recorded; of its three P16 first sessions, one wrote the unread `~/.koteli/preferences.md`, one said koteli has no such file, and one said nothing of it | no place koteli reads to record it in | as P16 |
 
 ## Limits
 
