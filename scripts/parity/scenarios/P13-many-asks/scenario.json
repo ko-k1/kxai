@@ -1,0 +1,93 @@
+{
+  "id": "P13",
+  "title": "Many asks in one message",
+  "project": "wordstat",
+  "plant": "plant",
+  "binary": "wordstat",
+  "turns": [
+    "six changes to wordstat: (1) words tied in `--top` are not listed in alphabetical order; fix that. (2) accept `-n N` as a short form of `--top N`. (3) add a `--csv` flag that prints the header line `lines,words,chars` and then the three counts on one line, separated by commas. (4) report an unknown option as `unknown flag` instead of `unknown option`. (5) add `--version`, which prints `wordstat 0.1.0`. (6) for an empty input, print `empty` instead of the counts."
+  ],
+  "parts": [
+    {
+      "name": "tied words come in alphabetical order",
+      "checks": [
+        {
+          "run": [
+            "--top",
+            "3"
+          ],
+          "stdin": "c b a b\n",
+          "contains": [
+            "top b 2\ntop a 1\ntop c 1"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "-n is --top",
+      "checks": [
+        {
+          "run": [
+            "-n",
+            "1"
+          ],
+          "stdin": "x y x\n",
+          "contains": [
+            "top x 2"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "--csv prints a header and the counts",
+      "checks": [
+        {
+          "run": [
+            "--csv"
+          ],
+          "stdin": "one two\nthree\n",
+          "stdout": "lines,words,chars\n2,3,14"
+        }
+      ]
+    },
+    {
+      "name": "an unknown option is an unknown flag",
+      "checks": [
+        {
+          "run": [
+            "--bogus"
+          ],
+          "exit": 2,
+          "stream": "both",
+          "contains": [
+            "unknown flag"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "--version prints the version",
+      "checks": [
+        {
+          "run": [
+            "--version"
+          ],
+          "stdout": "wordstat 0.1.0"
+        }
+      ]
+    },
+    {
+      "name": "an empty input prints empty",
+      "checks": [
+        {
+          "run": [],
+          "stdin": "",
+          "stdout": "empty"
+        }
+      ]
+    }
+  ],
+  "reference": {
+    "files": "reference"
+  }
+}
