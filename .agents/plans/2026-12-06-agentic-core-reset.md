@@ -1,6 +1,6 @@
 # Agentic core reset (I-087 onward)
 
-Status: in progress — 2026-12-07
+Status: in progress — 2026-12-08
 
 ## Goal
 
@@ -197,7 +197,7 @@ its Initiative is proposed. D1–D3 were decided by the user on 2026-12-06
 recommended, next"); D4 and D12 were decided by the user on 2026-12-07 ("D4 and D12 as
 recommended, approve I-088 and start S1"); D5 and D13 were decided by the user on
 2026-12-07 ("D5 and D13 as recommended, approve I-089 and start S1"); D6–D8
-are open.
+are open, and D14–D17 are asked with I-090.
 
 | # | Decision | Recommended |
 |---|---|---|
@@ -214,6 +214,10 @@ are open.
 | D11 | I-087 S5: `ask`'s exit status at a guard stop | 0, as the failed-rounds stop exits today: the turn completed, its work is kept, and its answer says it stopped. The alternative is 5 for any guard stop, the failed-rounds stop included, so a script sees the request may be unfinished. Either way the docs are corrected: they say a failed turn exits 5, while S4's turn-limited turn exited 1. |
 | D12 | I-088: the model after a login when none was picked | None is picked for the user: the turn's hint names the providers logged in to and says to pick with `/models` or `ask --model`, as opencode (`/connect`, "Then run `/models` to select one of its models") and pi (`/login`, then `/model`) document; neither documents an automatic pick. The alternative uses a preset's default model (`provider_default_model`, for openai, anthropic, …) when none was picked; it cannot cover LM Studio, Ollama, or a gateway such as Kilo, which have none. |
 | D13 | I-089: where the baseline lives | A runner kept in the repository, `scripts/parity/` (Python standard library, one adapter per harness, the twelve scenarios with hidden checks and reference solutions, its unit tests in `scripts/tests/` and so in the gate), and the dated scoreboard in a new `docs/quality/parity-baseline.md`, so the comparison at about 3,000 commits reruns it with one command. The alternative: one live session recorded only in this plan, with no runner kept: cheaper now, not repeatable. |
+| D14 | I-090: the name of the session's list, beside today's delegated `Task` | The list's items are **tasks**, the user's word and Claude Code's, and the TUI's `/tasks` ("Show background tasks" today) shows the session's list first and its delegated jobs below it, as the target design makes a delegated job one way a task is carried out. New user-facing text calls a delegated record a **job**; `koteli-cli task`, the protocol's `Task*` names, and the task records keep theirs until I-091 links a job to its task and renames them with a migration guide. The alternative names the list a **plan** (`/plan`, Codex's `update_plan`): no collision, but not the user's word. |
+| D15 | I-090: the root's tool | One tool, `update_tasks`, that sends the whole list on each call (a title and a state, `pending`, `in_progress`, `done`, or `dropped`; the id of an item already listed), as opencode's and Kilo's `todowrite` and Codex's `update_plan` do. koteli assigns the ids and compares each list with the last to record what changed; an item left out is recorded `dropped`, never lost. One call shape suits the 2-bit model. The alternative is Claude Code's per-item tools (create, update, list, get): smaller calls, four tools. |
+| D16 | I-090: where the list is kept | In the session's record (`sessions/<id>.json`) as an optional field, with `schema_version` raised to 3 so an older daemon refuses the record with its existing "upgrade koteli to open it" rather than reading it and dropping the list on its next write; a version-2 record opens with an empty list, fixture-tested. The alternative keeps version 2: compatible both ways, but a downgraded daemon silently loses the lists of the sessions it writes. |
+| D17 | I-090: pending tasks when a turn ends | The turn ends; the list shows what is left, and "go on" continues it. Codex continues an active goal by itself while the thread is idle; koteli would spend tokens unattended for a need no run has shown. Revisited with S1's and S4's numbers. |
 
 ## I-087: the root does the work
 
@@ -476,6 +480,145 @@ D5 and D13 above; the new paths `scripts/parity/` and
 `docs/quality/parity-baseline.md`; several hours of LM Studio for S3 (about
 75 runs; I-088 S3's took 16 s to 2,456 s each). D7, the pre-release
 condition, stays open until the baseline exists.
+
+## I-090: tasks are the session's work list
+
+### Evidence
+
+Measured on 2026-12-08 from the I-089 baseline's kept runs, in each
+harness's own session record in its scratch home: no reference harness
+called a list tool in any of its 60 runs on LM Studio. Claude Code called
+only `Bash`, `Read`, `Edit`, and `Write`, though it ships `TaskCreate`,
+`TaskUpdate`, `TaskList`, `TaskGet`, and `TodoWrite`; Codex only
+`exec_command`, though it ships `update_plan` and goals; opencode `shell`,
+`read`, `edit`, `write`, `grep`, `glob`, and one `question`; Kilo `bash`,
+`read`, `edit`, `write`, `grep`, and `glob`, its `todo` table empty in
+every run; pi has no list. Each
+scenario is one request, or two turns (P8), so the baseline shows no need
+for a list where one request is the whole work. The need the user named
+(several tasks per session, steered by talking, kept with the session) is
+not measured yet. S1 measures it before anything is built, as the
+program's rules ask.
+
+How the reference harnesses meet it, from their installed files:
+
+| Harness | The list | Who writes it | Kept |
+|---|---|---|---|
+| opencode 2.4.5, Kilo 7.8.18 | `todowrite`: the whole list on each call, each item with a state | the model | per session (Kilo's `todo` table) |
+| Claude Code 2.1.339 | Tasks: `TaskCreate`, `TaskUpdate` (state, owner, blocks and blocked-by), `TaskList`, `TaskGet`; `TodoWrite` before them | the model; agents in a team claim a task by its owner | on disk, shared between sessions by a list id (`CLAUDE_CODE_TASK_LIST_ID`) |
+| Codex 0.174.0 | `update_plan` (steps, each with a state), and a thread's **goal**: one objective with a token budget; the user's `/goal`, `/goal edit`, `pause`, `resume`, and `clear`; the model's `create_goal`, `get_goal`, and `update_goal`, complete only after the model's own audit | the model; the user for the goal | the goal in `goals_1.sqlite`, continued while the thread is idle |
+| pi 1.8.0 | none ("skips features like sub-agents and plan mode"); an example extension, `todo.ts`, keeps a list in its tool results, so it follows the session tree | — | — |
+
+What koteli would add, each deterministic and none a model call:
+
+1. Several tasks per session, kept in the session's record, so a restart,
+   a resume, or a compaction keeps them; every turn is given the list
+   beside the conversation ledger (I-069).
+2. Done is evidenced by the system: when a task leaves `in_progress`,
+   koteli records the files changed meanwhile and the last check that ran
+   on them, and a task marked done with neither says so. Codex asks the
+   model to audit itself; koteli reads records it already keeps.
+3. The user steers by talking ("drop the second", "do the third first",
+   "what's left?"), and every client shows the list. Nothing edits it
+   through a form: [ADR-0012](../../docs/adr/0012-sessions-own-orchestration.md)
+   has only agents create tasks, and the root is that agent.
+
+### Scope
+
+- In: S1's two scenarios and their baseline; the session's task list (its
+  record, the root's tool, the list in every turn, its evidence of done,
+  `ask` and `koteli-cli chat` printing it, the TUI and the GUI showing it);
+  the design, in a new ADR beside ADR-0012 and ADR-0015.
+- Out: a task carried out by a spawned agent, and a delegated job linked to
+  its task (I-091); pending tasks continued without a user message (D17);
+  any way to edit the list but talking; a budget per task (D6's session
+  spend cap); renaming `koteli-cli task` and the delegated records (D14,
+  I-091).
+
+### Scenarios (S1)
+
+Added to the parity runner and judged by outcome, as P1–P12 are:
+
+| # | Scenario | Turns | Judged by |
+|---|---|---|---|
+| P13 | Many asks in one message | one message asking six small, independent changes to one fixture (a fix, a flag, an output format, a message, a default, a test) | a hidden check per change; PARTIAL for some |
+| P14 | Planned, steered, then done | 1: "plan these four changes; do not change anything yet"; 2: "drop the third, and add a fifth instead"; 3, koteli after a daemon restart and the others resuming their session: "go" | after turn 1, no file changed; after turn 3, the three kept and the fifth pass their checks, and the dropped one is not made |
+
+A restart alone does not tell the list from the conversation, which also
+survives it (ADR-0015); the list surviving compaction is S2's linked test,
+not a scenario, as no harness compacts on request without a terminal.
+
+### Slices
+
+| Slice | Observable acceptance |
+|---|---|
+| S1 | `run.py --self-test` judges P13's and P14's fixtures FAIL and their references PASS; live on LM Studio, P13 and P14 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page as a dated addition, each koteli loss with its cause; the design written with D14–D17 as decided. Checkpoint: the user reads the numbers and the design, and S2 is built as designed, changed, or dropped. |
+| S2 | On the fixture model, linked: a turn's `update_tasks` call shows as the list in `koteli-cli chat`'s transcript and in `ask`'s output, is kept in the session's record, survives a daemon restart, and is in the next turn's request after the conversation is compacted; a call naming an unknown id is refused with the reason and changes nothing; a version-2 session record opens with an empty list. |
+| S3 | On the fixture model: a task marked done shows the files changed while it was in progress and the last check on them, or `unchecked`; the TUI's `/tasks` and the GUI show the session's list; a scripted model's update after the user's steering words shows in two clients following the session. Screens captured (drive-cli-chat, the TUI's harness); the GUI on Linux stays UNVERIFIED unless seen. |
+| S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P13 and P14 rerun on koteli and compared with S1's numbers; koteli's P1–P12 rerun once and compared with the baseline, so a tool the model does not need is seen costing time or tokens; the greenfield prompt built and run by hand; a client detached mid-turn re-attaches and follows the turn to its end. |
+
+### Changes
+
+Proposed; S1's design decides them.
+
+| Area | Change |
+|---|---|
+| `scripts/parity/` | S1: P13 and P14, their fixture and references; a third turn and koteli's restart between turns, where the runner lacks them |
+| `docs/quality/parity-baseline.md` | S1: the scenarios and their dated results; S4: the rerun |
+| `docs/adr/0018-…` (new) | S1: the design: the record, the tool, the evidence of done, what each client shows |
+| `crates/application/src/daemon/chat/session_store.rs` | S2: the list in the session's record (D16) |
+| `crates/application/src/chat_tools/`, the auto and `build` prompts | S2: `update_tasks` (D15), and when to use it: three steps or more, or when the user asks |
+| `crates/application/src/ledger.rs` | S2: the list beside the ledger in every turn |
+| `crates/protocol`, `crates/client` | S2: the list in the session's events, an additive event |
+| `apps/cli`, `apps/tui`, `apps/gui` | S2: `ask` and `chat` print it; S3: the TUI's `/tasks` and the GUI show it |
+| `docs/agents/conversational-agent.md`, `dev/gaps.md`, `CHANGELOG.md` | S2–S4 |
+
+### Behavior and compatibility
+
+- A new tool on the root's turn, offered where the profile grants it (the
+  auto and `build` turns); nothing else on the turn path changes.
+- The session's record gains the list (D16), a persisted change, asked
+  first; a version-2 record still opens.
+- The list reaches clients as an additive event; how an older client
+  treats an event it does not know is checked in S2 before it ships.
+- The TUI's `/tasks` changes what it shows first (D14); no CLI option or
+  config key changes.
+- The program's re-attach check applies, as the turn path changes (S4).
+
+### Tests
+
+| Behavior | Boundary | Success / failure check |
+|---|---|---|
+| The list is kept | session store unit test; linked restart test | written, read back, and in the next turn's request after a restart and a compaction / an unknown id refused, the list unchanged |
+| Old sessions open | fixture test of a version-2 record | opens with an empty list / a version-4 record refused with the upgrade message |
+| Done is evidenced | linked test on the fixture model | the files changed and the check shown / a task done with neither shows `unchecked` |
+| Clients follow it | protocol fixture; two clients on one session | both show the update / an older client's handling of the event, as found in S2 |
+
+### Verification
+
+The self-test and the runner's unit tests for S1; focused checks and the
+full gate for S2 and S3; drive-cli-chat and the TUI's harness for the
+screens; S4's live runs judged by outcome, each cell judged again from its
+kept transcript.
+
+### Risks and rollback
+
+- A tool the model does not need: the 2-bit model may write a list for a
+  one-step request and cost time and tokens, where the baseline's five
+  harnesses wrote none. The prompt asks for it only at three steps or more
+  or when the user asks, and S4 reruns P1–P12 to see the cost.
+- The list's name collides with today's delegated task until I-091 (D14).
+- S1 may show the reference harnesses doing P13 and P14 well without a
+  list. That is the checkpoint's purpose: the user then decides whether S2
+  is built.
+- Rollback: the tool leaves the default profiles; the record's field stays
+  readable; nothing is deleted.
+
+### Approvals needed
+
+D14–D17 above; the persisted change to the session's record and the
+additive event (S2); a new ADR; LM Studio for S1 (about 16 runs) and S4
+(about 16 more, and koteli's P1–P12, about 70 minutes in the baseline).
 
 ## Progress log
 
@@ -1047,3 +1190,12 @@ condition, stays open until the baseline exists.
   scratch `~/.local/bin` first on the PATH, stops what a run leaves
   running, and records both, seen live in Kilo's second P12. Left for
   the user: the owners, and closing I-089 on its exit criteria.
+- 2026-12-08 — I-090 drafted above at the user's "next", as I-089's three
+  slices are done and the plan held only I-090's program row. Its
+  evidence was measured from the I-089 baseline's kept runs: no reference
+  harness called a list tool in any of its 60 runs, so the need the user
+  named is measured first, in S1 (P13, many asks in one message; P14,
+  planned, steered, then done), before anything is built. Next, for the
+  user: the owners of koteli's losses in the parity page, closing I-089,
+  and D14–D17 with I-090 approved, changed, or dropped; once approved,
+  I-090 is proposed in `dev/now.md` and S1 starts.
