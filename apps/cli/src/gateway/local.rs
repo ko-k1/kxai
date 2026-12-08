@@ -9,7 +9,7 @@ use koteli_protocol::DaemonStatusResult;
 
 use crate::error::{CliError, CliResult};
 
-use super::{ChatAgentGateway, ChatGateway, StatusGateway};
+use super::{ChatAgentGateway, ChatGateway, StatusGateway, TaughtMemoryGateway};
 
 /// In-process implementation backed by the same application services as
 /// `kotelid`; it owns runtime shutdown as part of the adapter lifecycle.
@@ -42,6 +42,32 @@ impl StatusGateway for LocalGateway {
     async fn status(&mut self) -> CliResult<DaemonStatusResult> {
         self.application
             .status()
+            .await
+            .map_err(map_application_error)
+    }
+}
+
+#[async_trait]
+impl TaughtMemoryGateway for LocalGateway {
+    async fn taught(&self) -> CliResult<Vec<koteli_protocol::TaughtItemSummary>> {
+        Ok(self
+            .application
+            .list_memory(None)
+            .await
+            .map_err(map_application_error)?
+            .taught)
+    }
+
+    async fn remove_taught(
+        &self,
+        number: u32,
+        text: &str,
+    ) -> CliResult<koteli_protocol::MemoryRemoveResult> {
+        self.application
+            .remove_memory(koteli_protocol::MemoryRemoveParams {
+                number,
+                text: text.to_owned(),
+            })
             .await
             .map_err(map_application_error)
     }

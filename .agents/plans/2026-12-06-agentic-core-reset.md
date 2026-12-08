@@ -222,6 +222,8 @@ approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were d
 | D18 | I-093: where taught memory is kept, and its scopes | Two plain Markdown files the user can open and edit, one item a line with the session and date it came from: the user's, `~/.koteli/MEMORY.md`, for every project, and the project's, `~/.koteli/runtime/<project-hash>/MEMORY.md`, outside the repository and never committed, as Claude Code keeps its per-project auto memory and Codex its memories under their homes. The alternatives: the project's `AGENTS.md`, shared through git as opencode and pi keep instructions, which makes the root write a checked-in file the user's team reads; or a JSONL store with ids, which only a command can edit. |
 | D19 | I-093: who writes it | The root, with one tool, `remember` (scope and text), when the user states a preference, a correction, or a decision, as Claude Code's auto memory and Kilo's memory operations do; and the user, by saying so, by `/memory` (list and remove, in the TUI and `koteli-cli chat`), or by editing the file. Nothing extracts memory from past sessions in the background, as Codex's consolidation and Kilo's extraction do with model calls no one asked for. |
 | D20 | I-093: how it reaches the model | Both files go to every turn after `AGENTS.md`, each at most 8 KiB with the newest items kept, labelled untrusted data (`memory:user`, `memory:project`) and never stored in the transcript, as `AGENTS.md` is today; the turn's prompt ranks them below the user's current message and `AGENTS.md`, as Kilo ranks memory below policy. A delegated task's workers get them through the same loader, so a delegated change follows the same preferences. The alternative gives them to chat turns only. |
+| D21 | I-093 S3: how `/memory` removes an item | A new typed RPC, `memory.remove`, an additive wire change: it takes the item's number in `/memory`'s list (the user's items first, then the project's) and its text, and removes that line only while the text still matches, refusing with "run `/memory` again" when the file changed since; the line goes by the durable rewrite `remember` uses. Decided by the user on 2026-12-08 ("memory.remove, text-guarded"). The alternative listed only, the user editing the file to remove. |
+| D22 | I-093 S3: the in-process `koteli-cli chat`'s memory | It reads and writes the user's real memory files, as the daemon does, while its other state (sessions, undo) stays temporary: the chat command gives its runtime a memory home from the user's config directory. Decided by the user on 2026-12-08 ("Yes, memory files only"). The alternative kept taught memory to the daemon's turns. |
 
 ## I-087: the root does the work
 
@@ -1426,3 +1428,9 @@ minutes in the baseline).
   last rename wins); "never a credential" is the tool's guidance, not
   enforced; the in-process `koteli-cli chat` keeps memory for its run only;
   a task's reviewer and coordinator get none. Next: S3, `/memory`.
+- 2026-12-08 — S3 starts (T-387) at the user's "continue". Asked first,
+  as a new RPC is: removal is a text-guarded `memory.remove` (D21), and
+  the in-process `koteli-cli chat` uses the user's real memory files
+  (D22), found while planning: it runs with no koteli home, so its turns
+  never read `~/.koteli/MEMORY.md` and `remember` there wrote to a
+  temporary directory.

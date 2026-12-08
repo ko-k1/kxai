@@ -83,8 +83,10 @@ pub(super) struct PendingUndo {
     _task: OwnedTask,
 }
 
+#[cfg(test)]
+pub(crate) use daemon_list::memory_notices;
 pub(super) use daemon_list::{
-    PendingDaemonEdit, PendingDaemonList, PendingDaemonOpen, PendingPermissions,
+    PendingDaemonEdit, PendingDaemonList, PendingDaemonOpen, PendingMemory, PendingPermissions,
 };
 pub(super) use models::PendingModelList;
 pub(super) use stored::PendingStoredRead;

@@ -472,6 +472,39 @@ impl Scenario {
             })
     }
 
+    /// Run `koteli-cli <args>` in the project with `typed` on its stdin,
+    /// closed after it as a user's end of input; killed after `deadline`.
+    pub fn cli_typed(&self, args: &[&str], typed: &str, deadline: Duration) -> Run {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_koteli-cli"));
+        command
+            .args(args)
+            .current_dir(self.project())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        isolate(&mut command, &self.home());
+        let mut child = command.spawn().expect("start koteli-cli");
+        child
+            .stdin
+            .take()
+            .expect("koteli-cli stdin")
+            .write_all(typed.as_bytes())
+            .expect("type into koteli-cli");
+        let started = Instant::now();
+        while child.try_wait().expect("poll koteli-cli").is_none() {
+            if started.elapsed() > deadline {
+                child.kill().expect("stop koteli-cli");
+                let run = Run::from(child.wait_with_output().expect("koteli-cli output"));
+                panic!(
+                    "koteli-cli {args:?} ran past {deadline:?}\n{run}\ndaemon log:\n{}",
+                    self.daemon_log()
+                );
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Run::from(child.wait_with_output().expect("koteli-cli output"))
+    }
+
     /// Run `koteli-cli <args>` in the project, killed after `deadline`.
     pub fn cli(&self, args: &[&str], deadline: Duration) -> Run {
         let mut command = Command::new(env!("CARGO_BIN_EXE_koteli-cli"));

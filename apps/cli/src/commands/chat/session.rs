@@ -8,7 +8,7 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
 use crate::error::{CliError, CliResult};
-use crate::gateway::{ChatAgentGateway, ChatGateway, StatusGateway};
+use crate::gateway::{ChatAgentGateway, ChatGateway, StatusGateway, TaughtMemoryGateway};
 
 use super::banner::{BannerInfo, print_banner};
 use super::composer::{Composer, ComposerOutcome, SlashCommand};
@@ -34,6 +34,10 @@ const COMMANDS: &[SlashCommand] = &[
     SlashCommand {
         name: "/thinking",
         about: "show the model's thinking in full, or fold it",
+    },
+    SlashCommand {
+        name: "/memory",
+        about: "list what koteli was taught; /memory remove <n> removes one",
     },
     SlashCommand {
         name: "/exit",
@@ -98,7 +102,7 @@ impl Prompt {
 /// daemon owns the agent loop and every tool it runs. Closing the CLI mid-turn
 /// therefore cannot abandon a half-applied workspace change.
 pub(super) async fn run_chat_session(
-    gateway: &mut (impl ChatGateway + StatusGateway + ChatAgentGateway),
+    gateway: &mut (impl ChatGateway + StatusGateway + ChatAgentGateway + TaughtMemoryGateway),
     root: &str,
     allow_destructive: bool,
     system_prompt: Option<String>,
@@ -126,6 +130,7 @@ pub(super) async fn run_chat_session(
     let mut reader = tokio::io::BufReader::new(stdin);
     let mut prompt = Prompt::for_this_terminal();
     let mut view = ChatView::for_this_terminal();
+    let mut memory = super::memory::MemoryView::default();
 
     loop {
         let Some(line) = prompt.next(&mut reader).await? else {
@@ -133,6 +138,10 @@ pub(super) async fn run_chat_session(
         };
         let input = line.trim().to_string();
         if input.is_empty() {
+            continue;
+        }
+        if let Some(reply) = memory.answer(&*gateway, &input).await {
+            println!("{reply}");
             continue;
         }
 

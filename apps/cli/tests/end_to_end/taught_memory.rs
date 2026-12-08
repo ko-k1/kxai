@@ -10,7 +10,7 @@
 
 use std::path::PathBuf;
 
-use super::{TWO_GROUPS, append_marker, ask};
+use super::{ASK_DEADLINE, ASK_TIMEOUT_SECS, READ_DEADLINE, TWO_GROUPS, append_marker, ask};
 use crate::fixture_model::REMEMBERED_PREFIX;
 use crate::harness::{Run, Scenario};
 
@@ -223,4 +223,114 @@ fn a_delegated_worker_is_given_the_memory() {
             "the worker request {line:?} carried no memory: {guidance:?}"
         );
     }
+}
+
+/// The scenario's user memory, two items, and the project's, one.
+fn taught_both(scenario: &Scenario) {
+    std::fs::write(user_memory(scenario), "- use tabs\n- keep answers short\n").unwrap();
+    std::fs::write(
+        project_memory(scenario),
+        "- run cargo fmt (session s-1, 2026-12-08)\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn memory_list_shows_the_taught_items_in_text_and_json() {
+    let scenario = Scenario::start(append_marker);
+    taught_both(&scenario);
+
+    let text = scenario.cli(&["memory", "list"], READ_DEADLINE);
+    let json = scenario.cli(&["--output", "json", "memory", "list"], READ_DEADLINE);
+
+    assert_eq!(text.code, Some(0), "{text}");
+    assert!(
+        text.stdout.contains(
+            "Taught memory (remove one with /memory remove <n> in a chat):\n  1. [user] use tabs\n  2. [user] keep answers short\n  3. [project] run cargo fmt (session s-1, 2026-12-08)"
+        ),
+        "{text}"
+    );
+    assert_eq!(json.code, Some(0), "{json}");
+    let taught: Vec<serde_json::Value> = json
+        .stdout
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|line| line["kind"] == "taught")
+        .collect();
+    assert_eq!(taught.len(), 3, "{json}");
+    assert_eq!(taught[2]["scope"], "project");
+    assert_eq!(taught[0]["number"], 1);
+}
+
+#[test]
+fn memory_in_a_resumed_chat_lists_and_removes_an_item_by_its_number() {
+    let scenario = Scenario::start(append_marker);
+    taught_both(&scenario);
+    let started = scenario.cli(
+        &[
+            "ask",
+            "--yes",
+            "--output",
+            "json",
+            "--timeout",
+            ASK_TIMEOUT_SECS,
+            "hello",
+        ],
+        ASK_DEADLINE,
+    );
+    assert_eq!(started.code, Some(0), "{started}");
+    let session = started.json()["session"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no session\n{started}"))
+        .to_owned();
+
+    let run = scenario.cli_typed(
+        &["chat", "--resume", &session],
+        "/memory\n/memory remove 1\n/exit\n",
+        ASK_DEADLINE,
+    );
+
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert!(run.stdout.contains("1. [user] use tabs"), "{run}");
+    assert!(run.stdout.contains("3. [project] run cargo fmt"), "{run}");
+    assert!(run.stdout.contains("Removed [user] use tabs"), "{run}");
+    assert_eq!(
+        std::fs::read_to_string(user_memory(&scenario)).unwrap(),
+        "- keep answers short\n",
+        "only the item removed is gone"
+    );
+}
+
+#[test]
+fn the_in_process_chat_lists_the_users_own_memory() {
+    let scenario = Scenario::start(append_marker);
+    std::fs::write(user_memory(&scenario), "- use tabs\n").unwrap();
+    let base_url = scenario.model.base_url();
+
+    let run = scenario.cli_typed(
+        &[
+            "chat",
+            "--provider",
+            "stub",
+            "--base-url",
+            &base_url,
+            "--model",
+            "stub",
+            "--api-key",
+            "stub-key",
+        ],
+        "/memory\n/exit\n",
+        ASK_DEADLINE,
+    );
+
+    assert_eq!(run.code, Some(0), "{run}");
+    assert!(
+        run.stdout.contains("1. [user] use tabs"),
+        "the in-process chat reads ~/.koteli/MEMORY.md (I-093 D22)\n{run}"
+    );
 }

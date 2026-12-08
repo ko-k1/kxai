@@ -18,7 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-093: memory changes the next session
+
+#### T-387: I-093 S3 — `/memory` in the TUI and `koteli-cli chat`, and the taught items in `koteli-cli memory list`
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: protocol (`memory.list`'s `taught`, `memory.remove`), application (taught memory items and removal, the in-process runtime's memory home), kotelid (dispatch), client, cli (`memory list`, chat `/memory`), tui (`/memory`), docs
+- **Desc**: S3 of [I-093](../.agents/plans/2026-12-06-agentic-core-reset.md#i-093-memory-changes-the-next-session), D21 and D22 as the user decided: `memory.list` gains the taught items, numbered across both scopes (the user's first), an additive field; `memory.remove` removes item n while its text still matches; `/memory` in the TUI and `koteli-cli chat` (in-process and `--resume`) lists them and `/memory remove <n>` removes one; `koteli-cli memory list` shows them beside the task-outcome items; the in-process chat reads and writes the user's real memory files. Acceptance: `/memory` lists both scopes' items and removes one by its number, a changed file refused; `koteli-cli memory list` shows the taught items; screens captured (drive-cli-chat, the TUI's harness).
 
 ## Backlog
 

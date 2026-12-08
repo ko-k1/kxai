@@ -22,6 +22,44 @@ pub(in crate::app) struct PendingPermissions {
     _task: OwnedTask,
 }
 
+pub(in crate::app) struct PendingMemory {
+    ask: crate::daemon::MemoryAsk,
+    rx: tokio::sync::oneshot::Receiver<Result<crate::daemon::MemoryAnswer, String>>,
+    _task: OwnedTask,
+}
+
+/// The notices `/memory`'s answer shows, one per line, so each renders as a
+/// row of its own.
+pub(crate) fn memory_notices(
+    ask: crate::daemon::MemoryAsk,
+    answer: &Result<crate::daemon::MemoryAnswer, String>,
+) -> Vec<String> {
+    use crate::daemon::{MemoryAnswer, MemoryAsk};
+    match (answer, ask) {
+        (Ok(MemoryAnswer::Listed(items)), _) if items.is_empty() => vec![
+            "Nothing taught yet: ask koteli to remember something, or edit ~/.koteli/MEMORY.md."
+                .to_owned(),
+        ],
+        (Ok(MemoryAnswer::Listed(items)), _) => {
+            std::iter::once("Taught memory (/memory remove <n> removes one):".to_owned())
+                .chain(
+                    items
+                        .iter()
+                        .map(|item| format!("{}. [{}] {}", item.number, item.scope, item.text)),
+                )
+                .collect()
+        }
+        (Ok(MemoryAnswer::Removed(removed)), _) => {
+            vec![format!("Removed [{}] {}", removed.scope, removed.text)]
+        }
+        (Ok(MemoryAnswer::NoSuchItem(number)), _) => {
+            vec![format!("There is no item {number}: /memory lists them.")]
+        }
+        (Err(error), MemoryAsk::List) => vec![format!("Cannot read the memory: {error}")],
+        (Err(error), MemoryAsk::Remove(_)) => vec![format!("Not removed: {error}")],
+    }
+}
+
 pub(in crate::app) struct PendingDaemonList {
     rx: tokio::sync::oneshot::Receiver<
         Result<Option<Vec<koteli_protocol::SessionSummary>>, String>,
@@ -187,6 +225,59 @@ impl App {
         });
     }
 
+    /// Ask the daemon what `/memory` named (I-093 S3).
+    pub(crate) fn request_memory(&mut self, ask: crate::daemon::MemoryAsk) {
+        let Some(endpoint) = self.connection.chat_daemon_endpoint.current() else {
+            self.notify_focused_chat("Cannot read it: not connected to the daemon.");
+            return;
+        };
+        if self.chat.pending_memory.is_some() {
+            self.notify_focused_chat("Wait for the last /memory to finish.");
+            return;
+        }
+        let shown = self.chat.memory_shown.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            let _ = tx.send(crate::daemon::taught_memory(endpoint, ask, shown).await);
+        });
+        self.chat.pending_memory = Some(PendingMemory {
+            ask,
+            rx,
+            _task: OwnedTask::new(task),
+        });
+    }
+
+    /// Tell the user what the daemon answered to `/memory`.
+    fn poll_memory(&mut self) -> bool {
+        let answer = match self
+            .chat
+            .pending_memory
+            .as_mut()
+            .map(|pending| pending.rx.try_recv())
+        {
+            None | Some(Err(tokio::sync::oneshot::error::TryRecvError::Empty)) => return false,
+            Some(answer) => answer,
+        };
+        let Some(pending) = self.chat.pending_memory.take() else {
+            return false;
+        };
+        let Ok(answer) = answer else {
+            return true;
+        };
+        // WHY forget after a removal: it renumbers the items after it.
+        self.chat.memory_shown = match &answer {
+            Ok(crate::daemon::MemoryAnswer::Listed(items)) => items.clone(),
+            _ => Vec::new(),
+        };
+        let notices = memory_notices(pending.ask, &answer);
+        if let Some(chat) = self.chat_model_mut() {
+            for notice in notices {
+                chat.notify_info(notice);
+            }
+        }
+        true
+    }
+
     /// Tell the user what the daemon answered to `/permissions`.
     fn poll_permissions(&mut self) -> bool {
         let answer = match self
@@ -223,6 +314,7 @@ impl App {
     pub(crate) fn poll_daemon_conversations(&mut self) -> bool {
         let mut changed = self.poll_daemon_edit();
         changed |= self.poll_permissions();
+        changed |= self.poll_memory();
         if let Some(pending) = self.chat.pending_daemon_list.as_mut() {
             match pending.rx.try_recv() {
                 Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {}
