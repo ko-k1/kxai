@@ -428,6 +428,33 @@ class ParityTest(unittest.TestCase):
         self.assertGreaterEqual(result["setup_seconds"], 1.0, "a restart counts as setup")
         self.assertLess(result["seconds"], 1.0, "not as the turns' time")
 
+    def test_a_new_session_starts_over_in_the_project_it_names_and_is_judged_there(self) -> None:
+        class Sessions(StandIn):
+            """Prints its turn in the session and where it runs; records each restart's project."""
+
+            def command(self, ctx, prompt, turn):
+                return [sys.executable, "-c", f"import os; print({turn}, os.path.basename(os.getcwd()))"]
+
+            def restart(self, ctx):
+                with (ctx.logs / "restarts.log").open("a") as log:
+                    log.write(f"{ctx.project.name} after {len(ctx.outputs)} turns\n")
+
+        scenario = {
+            **QUESTION,
+            "project": "shapes",
+            "turns": ["remember this", "also this", "now use it"],
+            "new_session_before_turn": 3,
+            "new_session_project": "wordstat",
+            "parts": [{"name": "judged in wordstat", "checks": [{"present": "name = \"wordstat\"", "in": ["Cargo.toml"]}]}],
+        }
+        result = self.run_stand_in(Sessions(""), scenario=scenario)
+        run_dir = self.base / "run"
+        outputs = [(run_dir / f"turn{n}.out").read_text().strip() for n in (1, 2, 3)]
+        self.assertEqual(outputs, ["0 project", "1 project", "0 project2"], "a new session starts at turn 0")
+        self.assertEqual((run_dir / "restarts.log").read_text(), "project2 after 2 turns\n")
+        self.assertEqual(result["verdict"], judge.PASS, result)
+        self.assertTrue((run_dir / "project" / "src" / "shape.rs").is_file(), "the first project is kept")
+
     def test_koteli_restarts_its_daemon_on_a_new_endpoint_and_keeps_one_log(self) -> None:
         bin_dir = self.base / "bin"
         bin_dir.mkdir()
@@ -658,6 +685,12 @@ class AdapterTest(unittest.TestCase):
         self.ctx.outputs[0] = "not json"
         with self.assertRaises(harnesses.SetupError):
             koteli.command(self.ctx, "also this", 1)
+        # A new session's first turn opens one; its next turn resumes it, not the run's first.
+        self.ctx.outputs[0] = '{"session": "s-1", "reply": "added"}'
+        self.ctx.outputs.append('{"session": "s-2", "reply": "noted"}')
+        self.ctx.session_start = 1
+        self.assertEqual(koteli.command(self.ctx, "next", 0)[1], "ask")
+        self.assertEqual(koteli.command(self.ctx, "next", 1)[3], "s-2")
 
     def test_each_adapter_reads_its_answer_and_tokens(self) -> None:
         # The shape of a `chat --resume` transcript, as P8's second turn printed it.

@@ -286,6 +286,15 @@ def prune_build_output(project: Path) -> None:
                     shutil.rmtree(path, ignore_errors=True)
 
 
+def judged_layout(scenario: dict) -> dict:
+    """The scenario as the project it is judged in: the one a new session opens in
+    (`new_session_project`) when it names one, which the plant is not laid over."""
+    second = scenario.get("new_session_project")
+    if not second:
+        return scenario
+    return {**scenario, "project": second, "plant": None}
+
+
 def run_one(harness: Harness, folder: Path, scenario: dict, run_dir: Path, model: Model, limit_s: int) -> dict:
     """One scenario on one harness; never raises, and never reports PASS without a judgement.
 
@@ -304,7 +313,8 @@ def run_one(harness: Harness, folder: Path, scenario: dict, run_dir: Path, model
     finally:
         result["left_running"] = stop_leftovers(token)
         result["outside_writes"] = changes_between(before, listing(watched))
-        prune_build_output(run_dir / "project")
+        for name in ("project", "project2"):
+            prune_build_output(run_dir / name)
 
 
 def _run_one(
@@ -328,7 +338,16 @@ def _run_one(
     home = run_dir / "home"
     make_home(home)
     project = run_dir / "project"
-    before = prepare_project(folder, scenario, project)
+    judged_spec = judged_layout(scenario)
+    if judged_spec is scenario:
+        judged = project
+        before = prepare_project(folder, scenario, project)
+    else:
+        # WHY both now: the judged project's snapshot must be taken before
+        # any turn, as nothing but the run may change it.
+        prepare_project(folder, scenario, project)
+        judged = run_dir / "project2"
+        before = prepare_project(folder, judged_spec, judged)
     ctx = RunContext(project, home, run_dir, {**scratch_env(home), RUN_MARKER: token}, model, limit_s)
     setup_started = time.monotonic()
     turns: list[dict[str, str]] = []
@@ -337,16 +356,23 @@ def _run_one(
         result["setup_seconds"] = round(time.monotonic() - setup_started, 1)
         # A run's time is its turns': a daemon a user would already have
         # running, its login, and its restart are not counted against the harness.
+        session_turn = 0
         for turn, prompt in enumerate(scenario["turns"]):
-            if scenario.get("restart_before_turn") == turn + 1:
+            new_session = scenario.get("new_session_before_turn") == turn + 1
+            if new_session:
+                # A new session, with no conversation, in the project it names.
+                ctx.project, ctx.session_start, session_turn = judged, len(ctx.outputs), 0
+            if new_session or scenario.get("restart_before_turn") == turn + 1:
                 restart_started = time.monotonic()
                 harness.restart(ctx)
                 result["setup_seconds"] = round(result["setup_seconds"] + time.monotonic() - restart_started, 1)
             left = limit_s - result["seconds"]
             out_path, err_path = run_dir / f"turn{turn + 1}.out", run_dir / f"turn{turn + 1}.err"
-            command = harness.command(ctx, prompt, turn)
-            outcome = run_turn(command, ctx, out_path, err_path, max(left, 1), harness.stdin(prompt, turn))
-            turns.append(judging.snapshot(project))
+            command = harness.command(ctx, prompt, session_turn)
+            stdin = harness.stdin(prompt, session_turn)
+            outcome = run_turn(command, ctx, out_path, err_path, max(left, 1), stdin)
+            session_turn += 1
+            turns.append(judging.snapshot(judged))
             result["exits"].append(outcome["exit"])
             result["seconds"] = round(result["seconds"] + outcome["seconds"], 1)
             if outcome["error"]:
@@ -364,7 +390,7 @@ def _run_one(
     result["answer"] = harness.answer(ctx.outputs[-1] if ctx.outputs else "")
     result["tokens"] = harness.run_tokens(ctx)
     try:
-        judgement = judging.judge(scenario, project, result["answer"], before, folder, turns)
+        judgement = judging.judge(scenario, judged, result["answer"], before, folder, turns)
     except Exception as error:  # noqa: BLE001 - a judge that fails must read as FAIL, not stop the batch
         result["reason"] = f"no result: the judge failed: {error}"
         return result
@@ -482,7 +508,7 @@ def self_test(selected: list[str] | None, work: Path) -> int:
     for folder, scenario in load_scenarios(selected):
         for label, reference, expected in (("fixture", False, judging.FAIL), ("reference", True, judging.PASS)):
             project = work / scenario["id"] / label
-            before = prepare_project(folder, scenario, project, reference=reference)
+            before = prepare_project(folder, judged_layout(scenario), project, reference=reference)
             answer = scenario.get("reference", {}).get("answer", "") if reference else ""
             # WHY: a reference is the run that changed nothing until its last turn.
             turns = [before] * (len(scenario["turns"]) - 1) + [judging.snapshot(project)]

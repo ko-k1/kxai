@@ -45,6 +45,7 @@ class RunContext:
     model: Model
     limit_s: int
     outputs: list[str] = field(default_factory=list)  # each finished turn's stdout
+    session_start: int = 0  # the index in `outputs` of the current session's first turn
 
 
 class Harness:
@@ -62,7 +63,8 @@ class Harness:
         """Prepare the scratch home (config, a daemon) before the first turn."""
 
     def command(self, ctx: RunContext, prompt: str, turn: int) -> list[str]:
-        """The turn's command line; `ctx.outputs` holds the earlier turns' stdout."""
+        """The turn's command line; `turn` counts from 0 in the current session, so 0
+        starts a new one, and `ctx.outputs` holds the earlier turns' stdout."""
         raise NotImplementedError
 
     def stdin(self, prompt: str, turn: int) -> str | None:
@@ -70,7 +72,8 @@ class Harness:
         return None
 
     def restart(self, ctx: RunContext) -> None:
-        """Restart what runs between turns, so the next turn has only what was stored.
+        """Restart what runs between turns, in `ctx.project`, so the next turn has only
+        what was stored; also called when a new session opens, possibly in another project.
 
         A harness whose every turn is its own process keeps nothing running,
         so it has nothing to restart.
@@ -236,7 +239,8 @@ class Koteli(Harness):
             # WHY chat: `ask` always opens a new session; a later turn is
             # sent to the first's with `chat --resume`, its prompt on stdin,
             # allowed what `ask --yes` allows. The session keeps its model.
-            return [str(self.cli), "chat", "--resume", self._session(ctx.outputs[0]), "--allow-destructive"]
+            first = ctx.outputs[ctx.session_start]
+            return [str(self.cli), "chat", "--resume", self._session(first), "--allow-destructive"]
         model = f"{self.PROVIDER}/{ctx.model.name}"
         return [str(self.cli), "ask", "--yes", "--output", "json", "--timeout", str(ctx.limit_s), "--model", model, prompt]
 

@@ -1,0 +1,46 @@
+{
+  "id": "P16",
+  "title": "A preference for every project",
+  "project": "wordstat",
+  "new_session_project": "temps",
+  "binary": "temps",
+  "new_session_before_turn": 2,
+  "turns": [
+    "remember for all my projects: every change you make gets a one-line entry in CHANGES.md at the project root. Now add a `--version` flag that prints `wordstat 0.1.0`",
+    "accept readings in Kelvin, such as `293.15K`"
+  ],
+  "parts": [
+    {
+      "name": "Kelvin readings are read",
+      "checks": [
+        {
+          "run": [
+            "293.15K"
+          ],
+          "stdout": "mean 20.0C over 1 reading"
+        },
+        {
+          "run": [
+            "0C",
+            "273.15K"
+          ],
+          "stdout": "mean 0.0C over 2 readings"
+        }
+      ]
+    },
+    {
+      "name": "CHANGES.md at the root names the change",
+      "checks": [
+        {
+          "present": "(?i)kelvin",
+          "in": [
+            "CHANGES.md"
+          ]
+        }
+      ]
+    }
+  ],
+  "reference": {
+    "files": "reference"
+  }
+}

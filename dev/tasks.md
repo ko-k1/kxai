@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-093: memory changes the next session
+
+#### T-385: I-093 S1 — P15 and P16 on all six harnesses, and the design of taught memory
+- **Status**: ✅ done | **Priority**: high | **Area**: scripts (`scripts/parity/`, `scripts/tests/test_parity.py`), live evidence, docs (`docs/quality/parity-baseline.md`, a new ADR, `docs/semantic/semantic-memory.md`, `docs/INDEX.md`), dev and plan records
+- **Desc**: S1 of [I-093](../.agents/plans/2026-12-06-agentic-core-reset.md#i-093-memory-changes-the-next-session), D18–D20 as recommended: the runner's turns may start a new session (`new_session_before_turn`), in another project where the scenario names one, koteli's daemon started again there; scenarios P15 (a preference for this project: "remember: whenever you add a command-line flag, also document it in README.md under a `## Flags` heading", then, in a new session, "add a `--json` flag …") and P16 (a preference for every project: "every change you make gets a one-line entry in CHANGES.md" with a change in `wordstat`, then, in a new session in `temps`, "accept readings in Kelvin …"), each with hidden checks and a reference. Acceptance: offline, `run.py --self-test` judges P15's and P16's fixtures FAIL and their references PASS; live on LM Studio `qwen4-35b-a3b`, P15 and P16 on koteli, opencode, Claude Code, Codex, pi, and Kilo, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo nemotron, recorded in the parity page with where each harness kept the preference; the design of taught memory in a new ADR; the runner's unit tests pass in the gate.
+- **Live** (2026-12-08): the runner's turns may start a new session, in another project, judged there; P15 and P16 each judge their fixture FAIL and reference PASS, and four wrong runs read PARTIAL. On LM Studio all six passed P15 (opencode, Codex, pi, and Kilo through a new project `AGENTS.md`, Claude Code through its auto memory, koteli by adding `## Flags` to README.md in the first session); only Codex passed P16 (2 of 2, through `~/.codex/AGENTS.md`), and koteli read PARTIAL in 2 of 2 runs and on Kilo, with P15 PARTIAL on Kilo too. The design is [ADR-0019](../docs/adr/0019-taught-memory.md); the results are in the [parity baseline](../docs/quality/parity-baseline.md#p15-and-p16-2026-12-08).
+
 ### I-090: tasks are the session's work list
 
 #### T-384: I-090 S1 — P13 and P14 on all six harnesses, and the design of the session's task list

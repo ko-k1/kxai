@@ -66,6 +66,12 @@ Highlights since 0.1.0:
   make when it does not, instead of judging a harness on a lost network. The results, in
   `docs/quality/parity-baseline.md`, and the design of the session's task list,
   `docs/adr/0018-session-task-list.md`, are for the I-090 checkpoint.
+- **Parity scenarios across sessions (I-093 S1)**: no scenario checked what reaches a new session.
+  A turn may now start one (`new_session_before_turn`), in another project
+  (`new_session_project`), which the run is then judged in; koteli's daemon is started again
+  there. P15 states a preference for the project, P16 one for every project, each checked in a
+  new session. The results, in `docs/quality/parity-baseline.md`, and the design of taught memory,
+  `docs/adr/0019-taught-memory.md`, are for the I-093 checkpoint.
 - **Agent tabs in the TUI chat**: an agent's work could be seen only in the node graph. Once a
   chat's session has agents, tabs sit right-aligned on the composer's top row as plain text: `main`
   (the chat's own agent, as other harnesses name it), then one per agent, named by its task. An
