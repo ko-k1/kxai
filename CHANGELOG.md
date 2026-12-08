@@ -32,6 +32,12 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **Taught memory (I-093 S2)**: nothing the user said reached a later session. A turn that may
+  write now has `remember`, which keeps one line the user wants remembered, confirmed as a write,
+  in `~/.koteli/MEMORY.md` for every project or in the project's `MEMORY.md` under its runtime
+  directory, both plain Markdown the user can edit. Every daemon turn and a task's code workers get
+  both files after `AGENTS.md`, at most 8 KiB each, as untrusted guidance read again each time, so
+  an edit applies at once and a compaction cannot drop them ([ADR-0019](docs/adr/0019-taught-memory.md)).
 - **A parity runner (I-089 S1)**: nothing compared koteli with the harnesses it is measured
   against. `python scripts/parity/run.py --harness koteli,opencode` runs each scenario on each
   harness in a scratch home on one model (LM Studio by default) with the harness's own

@@ -76,12 +76,27 @@ pub const LIMIT_PROMPT: &str = "LIMIT:";
 /// What the answer to [`CHAT_COMMAND_PROMPT`]'s command result starts with.
 pub const COMMAND_PREFIX: &str = "command result: ";
 
+/// `REMEMBER <scope>: <text>`: a chat turn offered `remember` calls it with
+/// that scope and text (I-093 S2), and its answer to the result is
+/// [`REMEMBERED_PREFIX`] and the result, so a test reads whether it was kept.
+pub const REMEMBER_PROMPT: &str = "REMEMBER ";
+
+/// What the answer to a `remember` result starts with.
+pub const REMEMBERED_PREFIX: &str = "remembered: ";
+
 /// How a worker rewrites a target: `(path, content) -> new content`.
 pub type WorkerEdit = fn(&str, &str) -> String;
 
 /// The file a worker shown only a directory scope (`.`, `src/`) writes in
 /// it, through the scenario's [`WorkerEdit`].
 pub const SCOPE_FILE: &str = "NOTES.md";
+
+/// The untrusted guidance one request carried, `(source, content)` in the
+/// order sent.
+pub type Guidance = Vec<(String, String)>;
+
+/// Each request's [`FixtureModel::seen`] line with its [`Guidance`].
+type GuidanceLog = Arc<Mutex<Vec<(String, Guidance)>>>;
 
 /// A running fixture model; stopped and joined on drop.
 pub struct FixtureModel {
@@ -91,6 +106,7 @@ pub struct FixtureModel {
     asked: Arc<Mutex<Vec<String>>>,
     routing: Arc<Mutex<Vec<String>>>,
     users: Arc<Mutex<Vec<Vec<String>>>>,
+    guidance: GuidanceLog,
     stop: Arc<AtomicBool>,
     accept: Option<JoinHandle<()>>,
 }
@@ -103,6 +119,7 @@ struct Logs {
     asked: Arc<Mutex<Vec<String>>>,
     routing: Arc<Mutex<Vec<String>>>,
     users: Arc<Mutex<Vec<Vec<String>>>>,
+    guidance: GuidanceLog,
 }
 
 impl FixtureModel {
@@ -116,6 +133,7 @@ impl FixtureModel {
             asked: Arc::new(Mutex::new(Vec::new())),
             routing: Arc::new(Mutex::new(Vec::new())),
             users: Arc::new(Mutex::new(Vec::new())),
+            guidance: Arc::new(Mutex::new(Vec::new())),
         };
         let stop = Arc::new(AtomicBool::new(false));
         let accept = {
@@ -141,6 +159,7 @@ impl FixtureModel {
             asked: logs.asked,
             routing: logs.routing,
             users: logs.users,
+            guidance: logs.guidance,
             stop,
             accept: Some(accept),
         }
@@ -178,6 +197,13 @@ impl FixtureModel {
     /// what a turn's model was shown of the conversation.
     pub fn user_messages(&self) -> Vec<Vec<String>> {
         self.users.lock().expect("fixture user message log").clone()
+    }
+
+    /// Each chat request's [`Self::seen`] line with the untrusted guidance it
+    /// carried, `(source, content)` in the order sent: what a turn's or a
+    /// worker's model was given beside the conversation (I-093 S2).
+    pub fn guidance(&self) -> Vec<(String, Guidance)> {
+        self.guidance.lock().expect("fixture guidance log").clone()
     }
 }
 
@@ -233,7 +259,28 @@ fn serve(stream: TcpStream, edit: WorkerEdit, logs: &Logs) {
         .lock()
         .expect("fixture user message log")
         .push(users);
+    let guidance = request["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|message| message["role"].as_str() == Some("user"))
+        .filter_map(|message| {
+            let value: Value = serde_json::from_str(&text_of(message)).ok()?;
+            let data = &value["koteli_untrusted_data"];
+            Some((
+                data["source"].as_str()?.to_owned(),
+                data["content"].as_str()?.to_owned(),
+            ))
+        })
+        .collect();
     let (answer, line) = decide(&request, edit);
+    // WHY one entry with its line: requests are served on their own threads,
+    // so two logs pushed apart could pair one request's guidance with
+    // another's line.
+    logs.guidance
+        .lock()
+        .expect("fixture guidance log")
+        .push((line.clone(), guidance));
     logs.seen.lock().expect("fixture log").push(line);
     // A broken pipe only means the daemon gave up on this call; the test's
     // own assertions report what that caused.
@@ -388,15 +435,36 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
     if let Some(answer) = endless_calls(messages, &role) {
         return answer;
     }
-    if messages.iter().any(|m| role(m, "tool")) {
-        return (text("done".into()), "tool result".into());
-    }
     let asked = messages
         .iter()
         .rev()
         .find(|m| role(m, "user"))
         .map(text_of)
         .unwrap_or_default();
+    let remembering = asked.trim().strip_prefix(REMEMBER_PROMPT);
+    if let (Some(_), Some(body)) = (remembering, &command_result) {
+        let answer = format!(
+            "{REMEMBERED_PREFIX}{}",
+            body.split_whitespace().collect::<Vec<_>>().join(" ")
+        );
+        return (text(answer), "remember result".into());
+    }
+    if messages.iter().any(|m| role(m, "tool")) {
+        return (text("done".into()), "tool result".into());
+    }
+    if let (true, Some(rest)) = (tools.contains(&"remember"), remembering) {
+        let (scope, item) = rest.split_once(':').unwrap_or((rest, ""));
+        return (
+            Answer {
+                content: String::new(),
+                calls: vec![(
+                    "remember",
+                    json!({"scope": scope.trim(), "text": item.trim()}),
+                )],
+            },
+            format!("chat remembers {:?}", scope.trim()),
+        );
+    }
     if tools.contains(&"run_checks") && asked.trim().to_lowercase().starts_with("verify") {
         return (
             Answer {

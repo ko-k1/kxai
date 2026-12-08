@@ -68,6 +68,7 @@ pub struct CodeWorkerInput {
     world_facts: Option<String>,
     world_notes: Vec<String>,
     guidance: Option<ChatMessage>,
+    memory: Vec<ChatMessage>,
     meter: Option<Arc<TokenMeter>>,
     checkpoints: Option<Checkpointing>,
     resume: Option<WorkerCheckpoint>,
@@ -115,6 +116,7 @@ impl CodeWorkerInput {
             world_facts: None,
             world_notes: Vec::new(),
             guidance: None,
+            memory: Vec::new(),
             meter: None,
             checkpoints: None,
             resume: None,
@@ -293,6 +295,18 @@ impl CodeWorkerInput {
         self
     }
 
+    /// Sends `memory`, what the user taught koteli (ADR-0019), after the
+    /// project's instructions on every call, without saving it with the
+    /// conversation; the caller reads it again for each attempt, so an
+    /// edit of the files applies from the next one.
+    ///
+    /// WHY not budgeted with the hints: its loader caps each file far below
+    /// any context window, as it caps the instructions.
+    pub fn with_taught_memory(mut self, memory: Vec<ChatMessage>) -> Self {
+        self.memory = memory;
+        self
+    }
+
     /// Records the worker's spend in `meter` and keeps it within the task's
     /// budget less what `meter` reserved for sub-tasks; the same meter
     /// goes to the worker's `spawn_subtask` tool.
@@ -351,6 +365,9 @@ pub struct WorkerContext {
     /// The project's instructions, sent after the task on every call and
     /// never saved with the conversation.
     pub(super) guidance: Option<ChatMessage>,
+    /// What the user taught koteli, sent after the instructions on every
+    /// call and never saved with the conversation.
+    pub(super) memory: Vec<ChatMessage>,
     pub(super) request_context: LlmRequestContext,
     pub(super) loop_config: ToolLoopConfig,
     pub(super) clock: Arc<dyn WorkerClock>,
@@ -463,6 +480,7 @@ impl WorkerContext {
             system_prompt: input.model.system_prompt,
             messages: messages.into(),
             guidance,
+            memory: input.memory,
             request_context: LlmRequestContext {
                 purpose: "worker".into(),
                 context_window: input.model.context_window,

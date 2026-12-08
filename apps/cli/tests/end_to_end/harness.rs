@@ -350,6 +350,42 @@ impl Scenario {
         true
     }
 
+    /// Stop the daemon and start it again on the same home and project, as a
+    /// user's restart does, so only what it stored carries over (I-093 S2).
+    pub fn restart_daemon(&mut self) {
+        if let Err(error) = self.daemon.kill()
+            && error.kind() != std::io::ErrorKind::InvalidInput
+        {
+            panic!("could not stop kotelid: {error}");
+        }
+        self.daemon.wait().expect("reap kotelid");
+        // WHY removed: a killed daemon leaves its endpoint records, and the
+        // wait below takes a record's presence for the new daemon serving.
+        let koteli = self.home().join(".koteli");
+        let mut records = vec![koteli.join("daemon.json")];
+        if let Ok(projects) = std::fs::read_dir(koteli.join("runtime")) {
+            records.extend(
+                projects
+                    .flatten()
+                    .map(|entry| entry.path().join("daemon.json")),
+            );
+        }
+        for record in records {
+            match std::fs::remove_file(&record) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => panic!("remove {}: {error}", record.display()),
+            }
+        }
+        let args = daemon_model_args(self.wiring, &self.model);
+        self.daemon = spawn_daemon(self.root.path(), &args);
+        assert!(
+            self.wait_until_serving(),
+            "kotelid did not start again\n{}",
+            self.daemon_log()
+        );
+    }
+
     /// Start `koteli-cli <args>` in the project and return at once, for a
     /// command another one acts on while it runs (a cancel).
     pub fn spawn_cli(&self, args: &[&str]) -> Child {

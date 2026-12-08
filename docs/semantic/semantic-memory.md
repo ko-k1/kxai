@@ -196,7 +196,10 @@ corrections, and decisions the user states, kept in two Markdown files the
 user can edit (theirs, for every project, and the project's), written by
 the root's `remember` tool, and given to every turn and worker after
 `AGENTS.md`. Designed and accepted in
-[ADR-0019](../adr/0019-taught-memory.md); nothing of it is built (I-093).
+[ADR-0019](../adr/0019-taught-memory.md); the files, `remember`, and the
+memory in every turn and worker are built (I-093 S2,
+[conversational agent](../agents/conversational-agent.md#taught-memory)),
+and `/memory` is not (S3).
 
 ## What exists today
 

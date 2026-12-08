@@ -3,6 +3,7 @@
 pub(crate) mod coding_task;
 pub mod image;
 pub(crate) mod paths;
+pub(crate) mod remember;
 pub(crate) mod run_checks;
 
 use std::path::{Path, PathBuf};
@@ -234,6 +235,7 @@ pub const BUILT_IN_TURN_TOOLS: &[&str] = &[
     "create_image",
     "run_coding_task",
     "run_checks",
+    "remember",
 ];
 
 /// The operator's command tools for a turn, offered only when the turn has
@@ -745,6 +747,7 @@ pub fn tool_definitions(
         .chain(permissions.read.then(image::definition))
         .chain(coding_task::delegation_granted(permissions).then(coding_task::definition))
         .chain(coding_task::delegation_granted(permissions).then(run_checks::definition))
+        .chain(permissions.write.then(remember::definition))
         .collect())
 }
 
@@ -1143,6 +1146,7 @@ mod tests {
         composable.push("create_image".into());
         composable.push(coding_task::CODING_TASK_TOOL.to_owned());
         composable.push(run_checks::RUN_CHECKS_TOOL.to_owned());
+        composable.push(remember::REMEMBER_TOOL.to_owned());
         composable.sort();
         let mut listed: Vec<String> = BUILT_IN_TURN_TOOLS
             .iter()

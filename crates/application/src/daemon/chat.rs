@@ -6,6 +6,7 @@ mod injection;
 mod instructions;
 mod notices;
 mod prompt;
+mod remember;
 mod run_checks;
 mod scopes;
 mod session;
@@ -574,6 +575,15 @@ impl ChatService {
     ) -> Self {
         self.turn_context = Some(factory);
         self
+    }
+
+    /// What the user taught koteli, here and in every project (ADR-0019),
+    /// read again for each turn so an edit of the files applies at once.
+    fn taught_memory(&self) -> crate::taught_memory::TaughtMemory {
+        crate::taught_memory::TaughtMemory::new(
+            self.workspace.state.root(),
+            &self.workspace.project_root,
+        )
     }
 
     /// The compiled context about the files `params`' last user message
@@ -1198,11 +1208,20 @@ impl ChatService {
                 as Arc<dyn koteli_core::tool::Tool>),
             _ => None,
         };
+        // WHY with `write`: it changes a file every later session reads, as
+        // a write changes the project (ADR-0019).
+        let remember_tool = workspace_permissions.write.then(|| {
+            Arc::new(remember::Remember::new(
+                self.taught_memory(),
+                params.conversation_id.clone(),
+            )) as Arc<dyn koteli_core::tool::Tool>
+        });
         let workspace = image_tool
             .into_iter()
             .chain(create_tool)
             .chain(command_tools)
             .chain(why_tool)
+            .chain(remember_tool)
             .fold(workspace, TurnWorkspace::with_tool);
         let delegated = coding_task::DelegatedWork::default();
         let progress = coding_task::ProgressSink::default();
@@ -1309,6 +1328,9 @@ impl ChatService {
             input,
             instructions::project_instructions(&self.workspace.project_root)
                 .into_iter()
+                // WHY after the instructions: what the user taught ranks
+                // below them, and above the turn's routing note (ADR-0019).
+                .chain(self.taught_memory().guidance())
                 .chain(routing)
                 .chain(context)
                 .collect(),

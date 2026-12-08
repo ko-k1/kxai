@@ -2809,6 +2809,94 @@ async fn project_instructions_follow_the_task_on_every_call_and_stay_out_of_the_
 }
 
 #[tokio::test]
+async fn taught_memory_follows_the_instructions_on_every_call_and_stays_out_of_the_checkpoint() {
+    use koteli_core::tool::ChatMessage;
+
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
+        .await
+        .unwrap();
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        response(
+            "",
+            5,
+            vec![tool_call(
+                "write_file",
+                json!({"path": "src/lib.rs", "content": "pub fn new() {}"}),
+            )],
+        ),
+        response("done", 3, vec![]),
+    ]));
+    let store = Arc::new(MemoryCheckpoints::default());
+    let task = task("src/lib.rs");
+    let task_id = task.id;
+    let agent_id = AgentId::new();
+    let memory = vec![
+        ChatMessage::untrusted_user("- keep functions short", "memory:user"),
+        ChatMessage::untrusted_user("- run cargo fmt", "memory:project"),
+    ];
+    let agent = CodeBehaviorFactory::default()
+        .create(
+            worker_input(task, agent_id, backend.clone(), repo)
+                .with_checkpoints(store.clone(), None, None)
+                .with_project_instructions(guidance())
+                .with_taught_memory(memory),
+        )
+        .await
+        .unwrap();
+
+    agent
+        .execute(&mut Mailbox::new(agent_id), &EventBus::new())
+        .await
+        .unwrap();
+
+    let conversations = backend.conversations.lock().unwrap();
+    assert_eq!(conversations.len(), 2);
+    for conversation in conversations.iter() {
+        let sources: Vec<Option<&str>> = conversation
+            .messages
+            .iter()
+            .take(4)
+            .map(|message| message.source.as_deref())
+            .collect();
+        assert_eq!(
+            sources,
+            vec![
+                Some("worker_task_description"),
+                Some(GUIDANCE_SOURCE),
+                Some("memory:user"),
+                Some("memory:project"),
+            ],
+            "the task, the instructions, then the memory: {:?}",
+            conversation.messages
+        );
+        assert!(
+            conversation.messages[2..4]
+                .iter()
+                .all(|message| message.trust == koteli_shared::context::ContextTrust::UntrustedData)
+        );
+        assert_eq!(
+            conversation
+                .messages
+                .iter()
+                .filter(|message| message.source.as_deref() == Some("memory:user"))
+                .count(),
+            1,
+            "sent once per call"
+        );
+    }
+    let checkpoint = store.0.lock().unwrap()[&task_id].clone();
+    assert!(
+        checkpoint.messages.iter().all(|message| !message
+            .source
+            .as_deref()
+            .unwrap_or("")
+            .starts_with("memory:")),
+        "a resume reads the files again rather than an old copy"
+    );
+}
+
+#[tokio::test]
 async fn a_resumed_worker_gets_the_project_instructions_it_is_given_now() {
     use koteli_core::execution::{CHECKPOINT_VERSION, WorkerCheckpoint};
     use koteli_core::tool::ChatMessage;

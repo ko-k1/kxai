@@ -85,6 +85,12 @@ impl StateRoot {
         project_runtime_dir(&self.root, &canonical).join(SESSIONS_DIR)
     }
 
+    /// The directory everything is kept under: the user's `~/.koteli`, or
+    /// a temporary one; its `MEMORY.md` is the user's taught memory.
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// The cache of pages fetched for turns in `project_root`.
     pub fn web_cache_dir(&self, project_root: &Path) -> PathBuf {
         project_web_cache_dir(&project_runtime_dir(&self.root, project_root))
