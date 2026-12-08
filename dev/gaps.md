@@ -144,6 +144,16 @@ task is a unit of work inside a session; only agents create tasks. Planned in
 | Daemon-owned conversations every client shares | 🟢 Done | The daemon stores each conversation per project and runs every turn; a turn outlives its client and survives a restart as `interrupted` with its retry; compaction and undo happen in the daemon; unattended `wait` (24 h) and `automate` modes; several clients follow one turn, see who asked (`UserMessage`) and who answered (`PromptResolved`), and get prompts typed (`Prompt`); the TUI detaches on quit and catches up, `koteli-cli chat --resume` and `conversation list`, the GUI lists, opens, and follows conversations and answers in text (I-045 S2 to S6, [conversational agent](../docs/agents/conversational-agent.md#current-implementation); seen live in S6). The TUI's session picker lists the daemon's conversations with `awaiting you` and opens one it never had (I-046 S1); the TUI, GUI, and `koteli-cli ask --unattended` show and switch the unattended mode (I-046 S2); the TUI shows a worker's question as a question and quits while a prompt is open (I-046 S3); an automated merge-gate or worker-question answer is published as `PromptResolved` by `automation` (I-046 S4); seen live (I-046 S5): `koteli-cli ask --unattended wait` left its prompts, a fresh TUI listed the conversation `awaiting you`, opened it, allowed the delegation, answered the worker's question in text, and the task merged. The GUI on screen is UNVERIFIED (reducer tests); remote access stays designed in ADR-0015, not built. |
 | Removed-path guidance | 🟢 Done | The guidance errors last one migration release: a version-pinned test in `koteli-protocol` fails at the release that ships them until it is recorded, and at the next bump lists the code to remove ([migration guide](../docs/migrations/2026-10-session-owned-tasks.md#what-was-removed-and-what-old-callers-see)). |
 
+## Session Task List
+
+Pages: [ADR-0018](../docs/adr/0018-session-task-list.md)
+
+The session's own list of work, which its root writes and its user steers by talking (I-090); not the delegated task records under [Sessions and Task Ownership](#sessions-and-task-ownership).
+
+| Component | Status | Reality |
+|-----------|--------|---------|
+| Session task list | ⚪ Design | [ADR-0018](../docs/adr/0018-session-task-list.md) (I-090 S1): the root writes a list of tasks with one `update_tasks` tool, kept in the session's record (`schema_version` 3) and given to every turn, done evidenced by the files it committed and the last check on them, shown by every client and steered by talking. Nothing is built; S2 and S3 wait on the S1 checkpoint. |
+
 ## Adaptive Orchestration
 
 Pages: [Adaptive Orchestration](../docs/core/adaptive-orchestration.md), [ADR-0013](../docs/adr/0013-adaptive-orchestration.md)
