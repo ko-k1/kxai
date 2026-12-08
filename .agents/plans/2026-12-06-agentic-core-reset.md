@@ -198,7 +198,7 @@ recommended, next"); D4 and D12 were decided by the user on 2026-12-07 ("D4 and 
 recommended, approve I-088 and start S1"); D5 and D13 were decided by the user on
 2026-12-07 ("D5 and D13 as recommended, approve I-089 and start S1"); D6–D8
 are open; D14–D17 were decided by the user on 2026-12-08 ("yes", to
-approving I-090 with D14–D17 as recommended and starting S1). D18–D20 are asked with I-093.
+approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were decided by the user on 2026-12-08 ("D18–D20 as recommended, approve I-093 and start S1").
 
 | # | Decision | Recommended |
 |---|---|---|
@@ -1380,3 +1380,7 @@ minutes in the baseline).
   P15 (a preference for this project) and P16 (one for every project,
   checked in another project) before anything is built. Next, for the
   user: D18–D20, and I-093 approved, changed, or dropped.
+- 2026-12-08 — The user approved I-093 with D18–D20 as recommended
+  ("D18–D20 as recommended, approve I-093 and start S1"). S1 starts (T-385): the runner's new sessions and second
+  project, P15 and P16, live on all six harnesses, then the design in a
+  new ADR.

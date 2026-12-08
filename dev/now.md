@@ -16,14 +16,14 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-093
-- **Status**: proposed (2026-12-08)
+- **Status**: approved (2026-12-08, the user: "D18–D20 as recommended, approve I-093 and start S1")
 - **Outcome**: **memory changes the next session**: a preference, a correction, or a decision the user states in one session changes what the next session does, on a real model; the user reads and removes what koteli remembers, at their own scope and the project's. The fifth Initiative of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#i-093-memory-changes-the-next-session).
 - **Why now**: [override](../docs/quality/agent-development-flow.md#overrides) 4 (below): next in the reset program now that I-090's build is deferred, and the user's fifth point ("Memory has no effect"). koteli keeps nothing the user says between sessions (plan, F8): its project memory is task outcomes, mostly compiler failures. Every reference harness but pi keeps some memory beyond its instruction files, and none of it has been measured: S1 measures whether a stated preference reaches a new session before anything is built, as I-090 S1 did.
 - **Source gaps**: Memory, "Project memory" (Partial: task outcomes only, nothing the user teaches). Owning page: [semantic memory](../docs/semantic/semantic-memory.md); S1 adds a new ADR.
 - **Scope**: S1, the runner's new sessions and second project, P15 and P16 on all six harnesses, and the design; S2, the memory files, `remember`, and the memory in every turn and worker; S3, `/memory` in the TUI and `koteli-cli chat`, and `koteli-cli memory list`; S4, live on both models, with P1–P12 rerun on koteli.
 - **Non-goals**: retiring the task-outcome memory items; extracting memory from past sessions in the background; memory shared between users or machines; the root writing the user's `AGENTS.md`.
 - **First Vertical Slice**: S1.
-- **Dependencies**: decisions D18–D20 in the plan; the ask-first items there (the new files under `~/.koteli/`, a new ADR); LM Studio at `192.168.0.200:1234` with `qwen4-35b-a3b` at 65536 (about 16 runs for S1); the Kilo gateway; the harnesses as installed (opencode now 2.4.6, which updated itself on 2026-12-08).
+- **Dependencies**: decisions D18–D20 in the plan, decided as recommended; the ask-first items there (the new files under `~/.koteli/`, a new ADR); LM Studio at `192.168.0.200:1234` with `qwen4-35b-a3b` at 65536 (about 16 runs for S1); the Kilo gateway; the harnesses as installed (opencode now 2.4.6, which updated itself on 2026-12-08).
 - **Verification**: `run.py --self-test` and the runner's unit tests (S1); linked tests on the fixture model, each seen failing first, and the gate (S2, S3); drive-cli-chat and the TUI's harness for the screens; live runs judged by outcome (S1, S4), with the greenfield prompt and a re-attach (S4).
 - **Feedback checkpoint**: after S1, the user reads P15 and P16's numbers, where each harness kept the preference, and the design, and S2 is built as designed, changed, or dropped.
 - **Exit criteria**: S1–S4 done: on both models koteli passes P15 and P16; the user can list and remove what is remembered; koteli's P1–P12 are no worse than the baseline; or each blocker is named and deferred by the user.
@@ -33,7 +33,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | `run.py --self-test` judges P15's and P16's fixtures FAIL and their references PASS; live on LM Studio, P15 and P16 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page with where each harness kept the preference; the design in a new ADR with D18–D20. | to create | pending |
+| S1 | `run.py --self-test` judges P15's and P16's fixtures FAIL and their references PASS; live on LM Studio, P15 and P16 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page with where each harness kept the preference; the design in a new ADR with D18–D20. | T-385 | in_progress |
 | S2 | On the fixture model, linked: `remember` writes its item to the scope's file; a new session after a daemon restart, and a delegated worker, get both files under the bound, labelled untrusted; a deleted line is gone from the next turn; an unknown scope is refused. | to create | pending |
 | S3 | `/memory` in the TUI and `koteli-cli chat` lists both scopes and removes an item; `koteli-cli memory list` shows the taught items; screens captured. | to create | pending |
 | S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P15 and P16 rerun on koteli and compared with S1; koteli's P1–P12 rerun once and compared with the baseline; the greenfield prompt built and run by hand; a client detached mid-turn re-attaches and follows the turn to its end. | to create | pending |

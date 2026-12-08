@@ -18,7 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-093: memory changes the next session
+
+#### T-385: I-093 S1 — P15 and P16 on all six harnesses, and the design of taught memory
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: scripts (`scripts/parity/`, `scripts/tests/test_parity.py`), live evidence, docs (`docs/quality/parity-baseline.md`, a new ADR, `docs/semantic/semantic-memory.md`, `docs/INDEX.md`), dev and plan records
+- **Desc**: S1 of [I-093](../.agents/plans/2026-12-06-agentic-core-reset.md#i-093-memory-changes-the-next-session), D18–D20 as recommended: the runner's turns may start a new session (`new_session_before_turn`), in another project where the scenario names one, koteli's daemon started again there; scenarios P15 (a preference for this project: "remember: whenever you add a command-line flag, also document it in README.md under a `## Flags` heading", then, in a new session, "add a `--json` flag …") and P16 (a preference for every project: "every change you make gets a one-line entry in CHANGES.md" with a change in `wordstat`, then, in a new session in `temps`, "accept readings in Kelvin …"), each with hidden checks and a reference. Acceptance: offline, `run.py --self-test` judges P15's and P16's fixtures FAIL and their references PASS; live on LM Studio `qwen4-35b-a3b`, P15 and P16 on koteli, opencode, Claude Code, Codex, pi, and Kilo, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo nemotron, recorded in the parity page with where each harness kept the preference; the design of taught memory in a new ADR; the runner's unit tests pass in the gate.
 
 ## Backlog
 
