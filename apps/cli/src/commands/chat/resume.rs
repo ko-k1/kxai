@@ -13,7 +13,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 
 use crate::error::CliResult;
-use crate::gateway::{ChatAgentGateway, ConversationGateway};
+use crate::gateway::{ChatAgentGateway, ConversationGateway, TaughtMemoryGateway};
 
 use super::render::ForwardedLines;
 use super::session::render_deltas;
@@ -39,7 +39,7 @@ pub(super) struct ResumeOptions {
 /// While waiting for input, a turn another client sends on the
 /// conversation is shown, who sent it included, running or just finished.
 pub(super) async fn run_resumed_chat<W: std::io::Write>(
-    gateway: &(impl ChatAgentGateway + ConversationGateway),
+    gateway: &(impl ChatAgentGateway + ConversationGateway + TaughtMemoryGateway),
     conversation_id: &str,
     options: &ResumeOptions,
     lines: &mut ForwardedLines,
@@ -51,6 +51,7 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
     let mut seen = HashSet::new();
     // This terminal's turns, newest last, for `/undo`.
     let mut own_turns: Vec<String> = Vec::new();
+    let mut memory = super::memory::MemoryView::default();
     if let Some(turn) = gateway.latest_turn(conversation_id).await? {
         seen.insert(turn.session_id.clone());
         if turn.running {
@@ -82,6 +83,10 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
                 prompted = false;
                 let Some(line) = line else { break };
                 let input = line.trim();
+                if let Some(reply) = memory.answer(gateway, input).await {
+                    println!("{reply}");
+                    continue;
+                }
                 match input {
                     "" => continue,
                     "/exit" | "/quit" => break,
@@ -442,6 +447,22 @@ mod tests {
             content: String::new(),
             retry: None,
             event: Some(Box::new(event)),
+        }
+    }
+
+    /// A daemon with nothing taught, for the tests that never type `/memory`.
+    #[async_trait]
+    impl TaughtMemoryGateway for FakeDaemon {
+        async fn taught(&self) -> CliResult<Vec<koteli_protocol::TaughtItemSummary>> {
+            Ok(Vec::new())
+        }
+
+        async fn remove_taught(
+            &self,
+            number: u32,
+            _: &str,
+        ) -> CliResult<koteli_protocol::MemoryRemoveResult> {
+            Err(CliError::InvalidInput(format!("there is no item {number}")))
         }
     }
 

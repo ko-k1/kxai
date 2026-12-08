@@ -307,9 +307,14 @@ lines kept when longer, as untrusted data with the source `memory:user` or
 and `AGENTS.md` take precedence. They are read again for each turn and
 each attempt and never stored in the transcript, so an edit applies at
 once and a compaction cannot drop them; a missing or empty file adds
-nothing. A runtime with no koteli home, the in-process `koteli-cli chat`,
-keeps them in a temporary directory, as it keeps its other state. Not built
-yet: `/memory` and the taught items in `koteli-cli memory list` (I-093 S3).
+nothing. The in-process `koteli-cli chat` reads and writes the same files,
+though it keeps its other state in a temporary directory (I-093 D22); a
+runtime with no home at all (a test) keeps them there too. `/memory` in
+the TUI and in `koteli-cli chat` lists the items, numbered across both
+files with the user's first, and `/memory remove <n>` removes one through
+`memory.remove`, which refuses when the item's text changed since it was
+listed; `koteli-cli memory list` shows them after the project memory
+([interaction model](interaction-model.md), I-093 S3).
 
 ## Tool availability and authorization
 

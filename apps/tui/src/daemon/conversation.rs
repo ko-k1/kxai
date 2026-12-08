@@ -301,3 +301,64 @@ mod tests {
         }
     }
 }
+
+/// What `/memory` asks the daemon (I-093 S3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MemoryAsk {
+    /// Every taught item, numbered.
+    List,
+    /// Remove item n.
+    Remove(u32),
+}
+
+/// What the daemon answered `/memory`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum MemoryAnswer {
+    Listed(Vec<koteli_protocol::TaughtItemSummary>),
+    Removed(koteli_protocol::MemoryRemoveResult),
+    /// No item has that number.
+    NoSuchItem(u32),
+}
+
+/// Ask the daemon what `ask` names; a removal sends the text of the item
+/// `shown` holds under that number, the one the user saw.
+pub(crate) async fn taught_memory(
+    endpoint: DaemonEndpoint,
+    ask: MemoryAsk,
+    shown: Vec<koteli_protocol::TaughtItemSummary>,
+) -> Result<MemoryAnswer, String> {
+    let mut client = DaemonClient::connect_endpoint(endpoint)
+        .await
+        .map_err(|error| error.to_string())?;
+    let number = match ask {
+        MemoryAsk::List => {
+            let listed = client
+                .list_memory(None)
+                .await
+                .map_err(|error| error.to_string())?;
+            return Ok(MemoryAnswer::Listed(listed.taught));
+        }
+        MemoryAsk::Remove(number) => number,
+    };
+    let item = match shown.into_iter().find(|item| item.number == number) {
+        Some(item) => item,
+        // WHY listed first: a user may remove without listing, and then
+        // means the item there now.
+        None => match client
+            .list_memory(None)
+            .await
+            .map_err(|error| error.to_string())?
+            .taught
+            .into_iter()
+            .find(|item| item.number == number)
+        {
+            Some(item) => item,
+            None => return Ok(MemoryAnswer::NoSuchItem(number)),
+        },
+    };
+    client
+        .remove_memory(number, &item.text)
+        .await
+        .map(MemoryAnswer::Removed)
+        .map_err(|error| error.to_string())
+}

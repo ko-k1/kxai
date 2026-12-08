@@ -258,6 +258,9 @@ pub struct AgentWorkspaceSettings {
     /// turn are kept as checks of what it commits (I-081 S3); empty when
     /// the daemon validates nothing.
     pub validation_commands: Vec<(String, String)>,
+    /// The `~/.koteli` whose `MEMORY.md` files a turn reads and `remember`
+    /// writes (ADR-0019); `None` keeps them under [`Self::state`].
+    pub memory_home: Option<PathBuf>,
 }
 
 /// Resolve the workspace an agent turn asked for, refusing anything outside
@@ -580,10 +583,12 @@ impl ChatService {
     /// What the user taught koteli, here and in every project (ADR-0019),
     /// read again for each turn so an edit of the files applies at once.
     fn taught_memory(&self) -> crate::taught_memory::TaughtMemory {
-        crate::taught_memory::TaughtMemory::new(
-            self.workspace.state.root(),
-            &self.workspace.project_root,
-        )
+        let home = self
+            .workspace
+            .memory_home
+            .as_deref()
+            .unwrap_or_else(|| self.workspace.state.root());
+        crate::taught_memory::TaughtMemory::new(home, &self.workspace.project_root)
     }
 
     /// The compiled context about the files `params`' last user message

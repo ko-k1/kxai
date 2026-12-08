@@ -153,7 +153,8 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `cancel_task` | `task_id` | `cancelled` |
 | `retry_task` | `task_id` | `retried`, `new_task_id` |
 | `approve_task` | `task_id`, `deny?` | `task_id`, `approved`; answers the merge approval a task waits on with no chat turn to ask it ([execution runtime](../core/execution-runtime.md#resuming-at-start)); `NotFound` when none waits |
-| `memory.list` | `file?` | `items`: the [project memory](../semantic/semantic-memory.md#what-exists-today) newest first, each `id`, `kind`, `status`, `stale`, `statement`, `provenance`, `files`, `task_id`, `recorded_at`; empty when the daemon keeps no state |
+| `memory.list` | `file?` | `items`: the [project memory](../semantic/semantic-memory.md#what-exists-today) newest first, each `id`, `kind`, `status`, `stale`, `statement`, `provenance`, `files`, `task_id`, `recorded_at`; empty when the daemon keeps no state; and `taught`, what the user taught ([taught memory](conversational-agent.md#taught-memory)): each `number` (from 1, the user's items first, then the project's), `scope` (`user` or `project`), and `text`, absent when both files are empty or from an older daemon |
+| `memory.remove` | `number`, `text` | `scope`, `text` of the taught item removed; refused with `InvalidRequest` when item `number`'s text is no longer `text` (the file changed since it was listed) and `NotFound` when there is no item `number` (I-093 S3) |
 | `task.waits` | — | `waits`: each queued task's `task_id`, `waits_on`, and `kind` (`write`, `domain`, `dependency`), sorted ([scheduler](../core/scheduler.md#waits-and-the-deadlock-guard)) |
 | `grant.verify` | `token` | `valid`, `reason?`, `node`, `agent`, `task`, `grants`, `expires_at` of a `KOTELI_GRANT` token ([signed grants](../core/security-model.md#signed-grants)) |
 | `peer.delegate` | `peer`, `body` (`description`, `targets`, `criteria?`), `idempotency_key?` (fresh when absent; resent once with it when the connection drops) | `task_id?`, `succeeded`, `report`, `node`: asks the paired peer to run a coding task ([peers](../mcp/architecture.md#what-exists-today)) |
@@ -286,7 +287,8 @@ System:
   koteli-cli world why <definition|path|task-id> [--depth <n>]
                                        # the causes the world keeps behind it, as a tree
   koteli-cli memory list [--file <path>]
-                                       # what finished tasks taught (project memory), newest first
+                                       # what finished tasks taught (project memory), newest first,
+                                       # then what you taught koteli, numbered
   koteli-cli dashboard                 # login link for the web dashboard
   koteli-cli pair --name <name> [--expires <n>s|m|h|d]
                                        # a client token for another machine, printed once
@@ -657,8 +659,14 @@ narrows it, `Ctrl+R` or `↑` steps to an older match and `↓` to a newer one,
 composer unsent. `Ctrl+W`, `Ctrl+B`,
 `Ctrl+F`, and `Ctrl+H/J/K/L` keep their workspace meaning (close tab,
 sidebar, find, focus).
-Names for features koteli lacks (`/btw`, `/plugins`, `/mcp`, `/memory`)
+Names for features koteli lacks (`/btw`, `/plugins`, `/mcp`)
 answer with a notice naming koteli's way instead of an unknown command.
+`/memory` lists what the user taught koteli, numbered, one notice a line,
+and `/memory remove <n>` removes item n, sending the text `/memory`
+showed so an item edited since is refused rather than another removed
+([taught memory](conversational-agent.md#taught-memory), I-093 S3); so do
+`/memory` and `/memory remove <n>` in `koteli-cli chat`, in-process and
+with `--resume`.
 `/login` opens a pane (I-082 S8b): type to filter the provider presets
 (each marked when already logged in) or pick another OpenAI-compatible
 server, then give its API key (shown only as `•`), a local server's base URL

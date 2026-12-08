@@ -38,6 +38,11 @@ Highlights since 0.1.0:
   directory, both plain Markdown the user can edit. Every daemon turn and a task's code workers get
   both files after `AGENTS.md`, at most 8 KiB each, as untrusted guidance read again each time, so
   an edit applies at once and a compaction cannot drop them ([ADR-0019](docs/adr/0019-taught-memory.md)).
+- **`/memory` (I-093 S3)**: `/memory` in the TUI and `koteli-cli chat` lists what you taught koteli,
+  numbered, and `/memory remove <n>` removes an item, refused when its text changed since you
+  listed it; `koteli-cli memory list` shows the items too. The daemon gains `memory.remove`, and
+  `memory.list` its `taught` field. The in-process `koteli-cli chat` now reads and writes your
+  real memory files instead of a temporary copy.
 - **A parity runner (I-089 S1)**: nothing compared koteli with the harnesses it is measured
   against. `python scripts/parity/run.py --harness koteli,opencode` runs each scenario on each
   harness in a scratch home on one model (LM Studio by default) with the harness's own

@@ -105,6 +105,10 @@ async fn answer(
             let file = params.file.map(|file| file.replace('\\', "/"));
             reply(id, state.list_memory(file.as_deref()).await)
         }
+        RpcMethod::RemoveMemory => reply(
+            id,
+            state.remove_memory(parse_params_or_reply(request)?).await,
+        ),
         RpcMethod::PeerDelegate => reply(
             id,
             state.peer_delegate(parse_params_or_reply(request)?).await,
@@ -260,6 +264,7 @@ mod tests {
             (RpcMethod::WorldWhy.as_str(), json!({})),
             (RpcMethod::GraphNode.as_str(), json!({})),
             (RpcMethod::ListMemory.as_str(), json!({"file": 5})),
+            (RpcMethod::RemoveMemory.as_str(), json!({"number": 1})),
             (RpcMethod::ModelList.as_str(), json!(5)),
             (RpcMethod::ConversationCreate.as_str(), json!(5)),
             (RpcMethod::ConversationGet.as_str(), json!({})),
@@ -328,6 +333,7 @@ mod tests {
             "world.why {} => InvalidRequest: invalid world.why parameters: missing field `target`",
             "graph.node {} => InvalidRequest: invalid graph.node parameters: missing field `id`",
             "memory.list {\"file\":5} => InvalidRequest: invalid memory.list parameters: invalid type: integer `5`, expected a string",
+            "memory.remove {\"number\":1} => InvalidRequest: invalid memory.remove parameters: missing field `text`",
             "model.list 5 => InvalidRequest: invalid model.list parameters: invalid type: integer `5`, expected struct ModelListParams",
             "conversation.create 5 => InvalidRequest: invalid conversation.create parameters: invalid type: integer `5`, expected struct SessionCreateParams",
             "conversation.get {} => InvalidRequest: invalid conversation.get parameters: missing field `session_id`",

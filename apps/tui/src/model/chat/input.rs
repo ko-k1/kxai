@@ -147,6 +147,10 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     slash_command("/split", "Open a session in a split pane"),
     slash_command("/unsplit", "Collapse split panes"),
     slash_command("/tasks", "Show background tasks"),
+    slash_command(
+        "/memory",
+        "List what koteli was taught; /memory remove <n> removes one",
+    ),
     slash_command("/graph", "Show this session's agent graph"),
     slash_command("/exit", "Exit the app"),
     slash_command("/quit", "Exit the app (alias of /exit)"),
@@ -239,12 +243,6 @@ pub const SLASH_MIGRATION_HINTS: &[(&str, &[&str])] = &[
     ),
     ("/plugins", &["koteli has no plugins; ", OPERATOR_TOOLS]),
     ("/mcp", &["koteli has no MCP client yet; ", OPERATOR_TOOLS]),
-    (
-        "/memory",
-        &[
-            "koteli reads project instructions from AGENTS.md at the project root; /init writes a starting one.",
-        ],
-    ),
 ];
 
 fn slash_name(input: &str) -> &str {
@@ -1105,9 +1103,13 @@ mod tests {
 
     #[test]
     fn migration_hints_cover_names_without_a_koteli_command() {
-        for name in ["/btw", "/plugins", "/mcp", "/memory"] {
+        for name in ["/btw", "/plugins", "/mcp"] {
             assert!(slash_migration_hint(name).is_some(), "{name}");
         }
+        assert!(
+            slash_migration_hint("/memory").is_none(),
+            "/memory is a command now (I-093 S3)"
+        );
         assert!(
             slash_migration_hint("/btw what is this?")
                 .unwrap()

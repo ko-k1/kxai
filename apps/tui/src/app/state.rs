@@ -106,6 +106,11 @@ pub struct ChatWorkspaceState {
     pub(super) pending_daemon_edit: Option<chat::PendingDaemonEdit>,
     /// A `/permissions` read or revoke in flight.
     pub(super) pending_permissions: Option<chat::PendingPermissions>,
+    /// A `/memory` list or removal in flight (I-093 S3).
+    pub(super) pending_memory: Option<chat::PendingMemory>,
+    /// What `/memory` last listed, so `/memory remove <n>` removes the item
+    /// the user saw.
+    pub(super) memory_shown: Vec<koteli_protocol::TaughtItemSummary>,
     /// The daemon's model list for an open `/models` pane (I-082 S8).
     pub(super) pending_model_list: Option<chat::PendingModelList>,
 }

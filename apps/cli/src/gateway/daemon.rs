@@ -110,6 +110,21 @@ pub struct DaemonChatGateway {
 }
 
 #[async_trait]
+impl super::TaughtMemoryGateway for DaemonChatGateway {
+    async fn taught(&self) -> CliResult<Vec<koteli_protocol::TaughtItemSummary>> {
+        Ok(self.client.lock().await.list_memory(None).await?.taught)
+    }
+
+    async fn remove_taught(
+        &self,
+        number: u32,
+        text: &str,
+    ) -> CliResult<koteli_protocol::MemoryRemoveResult> {
+        Ok(self.client.lock().await.remove_memory(number, text).await?)
+    }
+}
+
+#[async_trait]
 impl ChatAgentGateway for DaemonChatGateway {
     async fn start_agent_turn(
         &self,

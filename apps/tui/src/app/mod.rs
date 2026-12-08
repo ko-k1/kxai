@@ -1,4 +1,6 @@
 mod chat;
+#[cfg(test)]
+pub(crate) use chat::memory_notices;
 mod chat_runtime;
 mod config;
 mod connection;

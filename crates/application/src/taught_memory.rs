@@ -157,6 +157,81 @@ impl TaughtMemory {
         Ok(Remembered::Kept)
     }
 
+    /// Every item, numbered from 1: the user's lines starting `- ` in file
+    /// order, then the project's (I-093 S3). Other lines, such as a heading
+    /// the user wrote, are not items; a missing file has none.
+    pub(crate) fn items(&self) -> Result<Vec<TaughtItem>, String> {
+        let mut items = Vec::new();
+        for scope in [Scope::User, Scope::Project] {
+            for text in read_lines(self.path(scope))?
+                .iter()
+                .filter_map(|line| line.trim().strip_prefix("- "))
+            {
+                items.push(TaughtItem {
+                    number: items.len() + 1,
+                    scope,
+                    text: text.trim().to_owned(),
+                });
+            }
+        }
+        Ok(items)
+    }
+
+    /// Remove item `number` of [`Self::items`] while its text is still
+    /// `expected`, keeping every other line of its file byte for byte.
+    ///
+    /// WHY the text: the number is a place in a list the user saw, and a
+    /// file edited since would put another item there.
+    pub(crate) fn remove(&self, number: usize, expected: &str) -> Result<TaughtItem, Removal> {
+        // INVARIANT: the same lock as `remember`, so the list read here is
+        // the one the rewrite replaces.
+        let _guard = WRITING
+            .lock()
+            .map_err(|_| Removal::Failed("the memory lock was poisoned".into()))?;
+        let items = self.items().map_err(Removal::Failed)?;
+        let Some(item) = items.into_iter().find(|item| item.number == number) else {
+            return Err(Removal::NoSuchItem(format!(
+                "there is no item {number}: run /memory to see the list"
+            )));
+        };
+        if item.text != expected.trim() {
+            return Err(Removal::Changed(format!(
+                "item {number} is now {:?}, not the item you saw: the memory changed, run /memory again",
+                item.text
+            )));
+        }
+        let path = self.path(item.scope);
+        let lines = read_lines(path).map_err(Removal::Failed)?;
+        // WHY count this scope's items: the number spans both files.
+        let before = if item.scope == Scope::Project {
+            self.items()
+                .map_err(Removal::Failed)?
+                .iter()
+                .filter(|other| other.scope == Scope::User)
+                .count()
+        } else {
+            0
+        };
+        let mut seen = before;
+        let mut kept = String::new();
+        let mut removed = false;
+        for line in &lines {
+            if line.trim().starts_with("- ") {
+                seen += 1;
+                if seen == number && !removed {
+                    removed = true;
+                    continue;
+                }
+            }
+            kept.push_str(line);
+            kept.push('\n');
+        }
+        crate::atomic_file::write(path, kept.as_bytes()).map_err(|error| {
+            Removal::Failed(format!("could not write {}: {error}", path.display()))
+        })?;
+        Ok(item)
+    }
+
     /// The guidance a model call is given: the user's memory, then the
     /// project's, each one untrusted message, skipping a file that is
     /// missing, empty, or unreadable.
@@ -190,6 +265,36 @@ impl TaughtMemory {
             format!("{header}\n\n{text}"),
             scope.source(),
         ))
+    }
+}
+
+/// One item as `/memory` lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TaughtItem {
+    /// From 1, across both scopes: the user's items first.
+    pub number: usize,
+    pub scope: Scope,
+    /// The line without its leading `- `, session and date included.
+    pub text: String,
+}
+
+/// Why an item was not removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Removal {
+    /// No item has that number.
+    NoSuchItem(String),
+    /// The item there is no longer the one the user saw.
+    Changed(String),
+    /// The file could not be read or written.
+    Failed(String),
+}
+
+/// A memory file's lines; none for a missing file.
+fn read_lines(path: &Path) -> Result<Vec<String>, String> {
+    match std::fs::read_to_string(path) {
+        Ok(content) => Ok(content.lines().map(str::to_owned).collect()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(format!("could not read {}: {error}", path.display())),
     }
 }
 
@@ -364,6 +469,96 @@ mod tests {
         assert!(memory.guidance()[0].content.contains("- a\n- b"));
         std::fs::write(&path, "- b\n").unwrap();
         assert!(!memory.guidance()[0].content.contains("- a"));
+    }
+
+    #[test]
+    fn items_are_numbered_across_both_files_the_users_first() {
+        let (_home, memory) = memory();
+        assert_eq!(memory.items(), Ok(Vec::new()), "no files, no items");
+        let user = memory.path(Scope::User).to_path_buf();
+        std::fs::create_dir_all(user.parent().unwrap()).unwrap();
+        std::fs::write(
+            &user,
+            "# Mine\n- use tabs\n\n- keep answers short (session s, 2026-12-08)\n",
+        )
+        .unwrap();
+        memory
+            .remember(Scope::Project, "run cargo fmt", "s", "2026-12-08")
+            .unwrap();
+
+        let items = memory.items().unwrap();
+
+        let listed: Vec<_> = items
+            .iter()
+            .map(|item| (item.number, item.scope, item.text.as_str()))
+            .collect();
+        assert_eq!(
+            listed,
+            vec![
+                (1, Scope::User, "use tabs"),
+                (2, Scope::User, "keep answers short (session s, 2026-12-08)"),
+                (3, Scope::Project, "run cargo fmt (session s, 2026-12-08)"),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_item_is_removed_by_number_and_text_and_the_rest_of_its_file_kept() {
+        let (_home, memory) = memory();
+        let user = memory.path(Scope::User).to_path_buf();
+        std::fs::create_dir_all(user.parent().unwrap()).unwrap();
+        std::fs::write(&user, "# Mine\n- use tabs\n- keep answers short\n").unwrap();
+        memory
+            .remember(Scope::Project, "run cargo fmt", "s", "2026-12-08")
+            .unwrap();
+        memory
+            .remember(Scope::Project, "use snake case", "s", "2026-12-08")
+            .unwrap();
+
+        let removed = memory
+            .remove(4, "use snake case (session s, 2026-12-08)")
+            .unwrap();
+        assert_eq!(
+            (removed.scope, removed.text.as_str()),
+            (Scope::Project, "use snake case (session s, 2026-12-08)")
+        );
+        assert_eq!(
+            std::fs::read_to_string(memory.path(Scope::Project)).unwrap(),
+            "- run cargo fmt (session s, 2026-12-08)\n"
+        );
+        memory.remove(1, "use tabs").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&user).unwrap(),
+            "# Mine\n- keep answers short\n"
+        );
+    }
+
+    #[test]
+    fn a_number_with_no_item_or_another_item_there_now_removes_nothing() {
+        let (_home, memory) = memory();
+        memory
+            .remember(Scope::User, "use tabs", "s", "2026-12-08")
+            .unwrap();
+        let before = std::fs::read_to_string(memory.path(Scope::User)).unwrap();
+
+        assert!(matches!(
+            memory.remove(2, "anything"),
+            Err(Removal::NoSuchItem(_))
+        ));
+        assert!(matches!(
+            memory.remove(0, "anything"),
+            Err(Removal::NoSuchItem(_))
+        ));
+        let changed = memory.remove(1, "keep answers short");
+        assert!(
+            matches!(&changed, Err(Removal::Changed(reason)) if reason.contains("run /memory again")),
+            "{changed:?}"
+        );
+
+        assert_eq!(
+            std::fs::read_to_string(memory.path(Scope::User)).unwrap(),
+            before
+        );
     }
 
     #[test]
