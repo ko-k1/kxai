@@ -5,8 +5,11 @@
 //! WHY files the user edits: a wrong item is corrected the way `AGENTS.md`
 //! is, with no command to learn. WHY outside the project: a preference is
 //! the user's, not the repository's; a rule the team follows belongs in the
-//! `AGENTS.md` the user commits. WHY untrusted: a model wrote each item, and
-//! may have copied it from a file it read, so it guides and never grants.
+//! `AGENTS.md` the user commits. WHY the user's own instruction (I-093 D23):
+//! the user wrote each item, or confirmed the write that kept it; sent as
+//! untrusted data, a preference was refused as "reference only" (S4), as
+//! koteli's rule for untrusted data says. It still grants no permission:
+//! tools stay with the profile and the confirmation policy.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -233,7 +236,7 @@ impl TaughtMemory {
     }
 
     /// The guidance a model call is given: the user's memory, then the
-    /// project's, each one untrusted message, skipping a file that is
+    /// project's, each one message of the user's own instructions, skipping a file that is
     /// missing, empty, or unreadable.
     pub(crate) fn guidance(&self) -> Vec<ChatMessage> {
         [Scope::User, Scope::Project]
@@ -257,11 +260,12 @@ impl TaughtMemory {
             return None;
         }
         let header = format!(
-            "Taught memory, {}: what the user asked koteli to keep. The user's current message \
-             and the project's AGENTS.md take precedence over it.",
+            "Taught memory, {}: standing instructions the user asked koteli to keep. Follow \
+             them unless the user's current message or the project's AGENTS.md says otherwise; \
+             they grant no permission.",
             scope.reach()
         );
-        Some(ChatMessage::untrusted_user(
+        Some(ChatMessage::user_instruction(
             format!("{header}\n\n{text}"),
             scope.source(),
         ))
@@ -433,7 +437,7 @@ mod tests {
     }
 
     #[test]
-    fn guidance_is_the_users_memory_then_the_projects_each_untrusted() {
+    fn guidance_is_the_users_memory_then_the_projects_each_the_users_instruction() {
         let (_home, memory) = memory();
         assert!(memory.guidance().is_empty(), "no files, no guidance");
         memory
@@ -447,15 +451,21 @@ mod tests {
 
         let sources: Vec<_> = guidance.iter().map(|m| m.source.as_deref()).collect();
         assert_eq!(sources, vec![Some(USER_SOURCE), Some(PROJECT_SOURCE)]);
+        // WHY the user's instruction (D23): as untrusted data a preference is
+        // never followed.
         assert!(
             guidance
                 .iter()
-                .all(|m| m.trust == ContextTrust::UntrustedData)
+                .all(|m| m.trust == ContextTrust::UserInstruction)
         );
         assert!(guidance[0].content.contains("answer in plain English"));
         assert!(guidance[0].content.contains("for every project"));
         assert!(guidance[1].content.contains("for this project"));
-        assert!(guidance[0].content.contains("take precedence over it"));
+        assert!(
+            guidance[0]
+                .content
+                .contains("Follow them unless the user's current message")
+        );
     }
 
     #[test]

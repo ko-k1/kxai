@@ -18,7 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-093: memory changes the next session
+
+#### T-388: I-093 S4 — taught memory live on LM Studio and Kilo nemotron
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: live evidence, docs (`docs/quality/parity-baseline.md`, ADR-0019), dev and plan records
+- **Desc**: S4 of [I-093](../.agents/plans/2026-12-06-agentic-core-reset.md#i-093-memory-changes-the-next-session), on koteli built from S2 and S3 with the runner recording tool calls and memory files (P78): P15 and P16 on LM Studio `qwen4-35b-a3b` and Kilo `nvidia/nemotron-3.5-super-vl:free`, compared with S1; P1–P12 once on LM Studio, compared with the baseline; the greenfield prompt (P12) judged by its rubric by hand on both; a client detached mid-turn re-attaching and following the turn to its end. Acceptance: each run judged by outcome and recorded in the parity page with where the preference was kept and whether `remember` was called; any loss with its cause.
 
 ## Backlog
 

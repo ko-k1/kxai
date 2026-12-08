@@ -224,6 +224,7 @@ approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were d
 | D20 | I-093: how it reaches the model | Both files go to every turn after `AGENTS.md`, each at most 8 KiB with the newest items kept, labelled untrusted data (`memory:user`, `memory:project`) and never stored in the transcript, as `AGENTS.md` is today; the turn's prompt ranks them below the user's current message and `AGENTS.md`, as Kilo ranks memory below policy. A delegated task's workers get them through the same loader, so a delegated change follows the same preferences. The alternative gives them to chat turns only. |
 | D21 | I-093 S3: how `/memory` removes an item | A new typed RPC, `memory.remove`, an additive wire change: it takes the item's number in `/memory`'s list (the user's items first, then the project's) and its text, and removes that line only while the text still matches, refusing with "run `/memory` again" when the file changed since; the line goes by the durable rewrite `remember` uses. Decided by the user on 2026-12-08 ("memory.remove, text-guarded"). The alternative listed only, the user editing the file to remove. |
 | D22 | I-093 S3: the in-process `koteli-cli chat`'s memory | It reads and writes the user's real memory files, as the daemon does, while its other state (sessions, undo) stays temporary: the chat command gives its runtime a memory home from the user's config directory. Decided by the user on 2026-12-08 ("Yes, memory files only"). The alternative kept taught memory to the daemon's turns. |
+| D23 | I-093 S4: how taught memory is presented | As the user's own instruction (user-instruction trust, still labelled `memory:user` or `memory:project`, bounded, ranked below the current message and `AGENTS.md`, granting no permission), amending D20's untrusted label: in S4 on Kilo nemotron P16's new session was given the preference and refused it as "memory-tagged content, which I treat as reference only", as koteli's rule for untrusted data (`UNTRUSTED_CONTEXT_RULE`) says. Decided by the user on 2026-12-09 ("As your own instruction"). The risk taken: an item a model saved from a file it read is followed; each save is confirmed as a write and listed by `/memory`. The alternatives: an exception in the untrusted rule, or memory kept reference-only. |
 
 ## I-087: the root does the work
 
@@ -1443,3 +1444,19 @@ minutes in the baseline).
   fixture model and seen on an 80x24 pty; each of four mutations fails its
   test. Full gate: 12 steps, 3,582 tests, 0 failed, 20 ignored, the GUI included. UNVERIFIED: the TUI's `/memory` on a screen.
   Next: S4, live.
+- 2026-12-08 — S4 starts (T-388) at the user's "yes, start S4", S3 merged
+  (#675) and the runner's P78 recording on its branch (#676): koteli's
+  P15, P16, and P1–P12 on LM Studio, P12, P15, and P16 on Kilo nemotron,
+  and a re-attach check.
+- 2026-12-09 — In S4, on Kilo nemotron with S2 and S3 built: P15 passed
+  (`remember` kept the rule in the project's `MEMORY.md`; PARTIAL in S1);
+  P16 read PARTIAL: `remember` kept the rule in `~/.koteli/MEMORY.md` and
+  the new session in `temps` was given it, then refused it as
+  "memory-tagged content, which I treat as reference only", which is what
+  `UNTRUSTED_CONTEXT_RULE` tells a model to do with untrusted data. The
+  user chose D23 ("As your own instruction"): memory is sent as the user's own
+  instruction. Built in S4 (the loader's trust, its test seen failing
+  against the untrusted label, the fixture reading memory by its header);
+  P15 and P16 are rerun on the new build. The re-attach check passed on
+  Kilo: a client killed 20 s into a turn, `chat --resume` followed it to
+  `done · 3 files changed`, and the flag worked when built by hand.

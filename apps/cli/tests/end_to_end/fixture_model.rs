@@ -199,9 +199,10 @@ impl FixtureModel {
         self.users.lock().expect("fixture user message log").clone()
     }
 
-    /// Each chat request's [`Self::seen`] line with the untrusted guidance it
-    /// carried, `(source, content)` in the order sent: what a turn's or a
-    /// worker's model was given beside the conversation (I-093 S2).
+    /// Each chat request's [`Self::seen`] line with the guidance it carried,
+    /// `(source, content)` in the order sent: untrusted data and taught
+    /// memory, what a turn's or a worker's model was given beside the
+    /// conversation (I-093 S2, D23).
     pub fn guidance(&self) -> Vec<(String, Guidance)> {
         self.guidance.lock().expect("fixture guidance log").clone()
     }
@@ -265,7 +266,18 @@ fn serve(stream: TcpStream, edit: WorkerEdit, logs: &Logs) {
         .flatten()
         .filter(|message| message["role"].as_str() == Some("user"))
         .filter_map(|message| {
-            let value: Value = serde_json::from_str(&text_of(message)).ok()?;
+            let text = text_of(message);
+            // WHY by its header: taught memory is the user's own instruction
+            // (I-093 D23), sent unwrapped, so its source is not on the wire.
+            for (header, source) in [
+                ("Taught memory, for every project:", "memory:user"),
+                ("Taught memory, for this project:", "memory:project"),
+            ] {
+                if text.starts_with(header) {
+                    return Some((source.to_owned(), text));
+                }
+            }
+            let value: Value = serde_json::from_str(&text).ok()?;
             let data = &value["koteli_untrusted_data"];
             Some((
                 data["source"].as_str()?.to_owned(),

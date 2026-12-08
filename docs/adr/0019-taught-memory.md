@@ -12,7 +12,13 @@ reading_order: 19
 Status: **Current — accepted decision; built: the files, `remember`, and the
 memory in every turn and in a task's code workers (I-093 S2; its reviewer and
 coordinator get none), and `/memory`, `memory.remove`, and the taught items in
-`koteli-cli memory list` (S3)** as of 2026-12-08. D18–D20 of the
+`koteli-cli memory list` (S3)** as of 2026-12-09.
+Amended 2026-12-09 (I-093 S4, D23): memory is sent as the user's own
+instruction, not as untrusted data as decision 4 says: labelled untrusted, a
+preference reached the next session and was refused as "reference only", which
+koteli's rule for untrusted data tells a model to do. It is still labelled
+`memory:user` or `memory:project`, bounded, ranked below the user's current
+message and `AGENTS.md`, and grants no permission. D18–D20 of the
 [agentic core reset](../../.agents/plans/2026-12-06-agentic-core-reset.md#decisions-for-the-user)
 were decided by the user on 2026-12-08, and at the S1 checkpoint the user
 chose to build it as designed. Built as decided, with one placement: the

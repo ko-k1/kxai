@@ -1,7 +1,7 @@
 //! Taught memory, linked (I-093 S2, [ADR-0019]): a turn's `remember` call
 //! writes its item to the user's or the project's `MEMORY.md`; a new session,
-//! after a daemon restart, and a delegated worker get both files as
-//! untrusted guidance after `AGENTS.md`; a line the user deletes is gone from
+//! after a daemon restart, and a delegated worker get both files after
+//! `AGENTS.md`, as the user's own instructions (D23); a line the user deletes is gone from
 //! the next turn; an unknown scope is refused and writes nothing
 //! ([testing strategy]).
 //!
