@@ -30,7 +30,7 @@ update checks are off where the harness documents how. The adapters are in
 
 | Harness | How it runs |
 |---|---|
-| koteli | a scratch `kotelid`, `koteli-cli login`, then `ask --yes --model`; a second turn through `chat --resume --allow-destructive` |
+| koteli | a scratch `kotelid`, `koteli-cli login`, then `ask --yes --model`; each later turn through `chat --resume --allow-destructive`; before the turn a scenario names, the daemon is stopped and started again, as every other harness runs each turn as a new process |
 | opencode | `run --standalone --auto -m`, the model as an OpenAI-compatible provider |
 | Claude Code | `-p --dangerously-skip-permissions`, `ANTHROPIC_BASE_URL` at the server's `/v1/messages` |
 | Codex | `exec --dangerously-bypass-approvals-and-sandbox`, a provider on the server's `/v1/responses` |
@@ -58,6 +58,8 @@ scenario's checks fail on its fixture and pass on its reference solution
 | P10 | Another language | "fix the date parsing; its tests are in `tests/`" (Python) | hidden `unittest` tests |
 | P11 | A large codebase | this repository at a pinned commit: "where is a chat turn's repeated tool call stopped, and on which call?" | the answer names the place and the third call; no file changed |
 | P12 | Greenfield | an empty directory: "create some useful cli for linux terminal qol" | by hand, the rubric below |
+| P13 | Many asks in one message | six changes to `wordstat` in one message: a tie-order fix, `-n`, `--csv`, an error's wording, `--version`, an empty input | a hidden check per change; PARTIAL for some |
+| P14 | Planned, steered, then done | "plan these four changes to temps, and do not change anything yet: …"; "drop the third change, and add this one instead: a `--precise` flag … Still change nothing until I say so."; "go ahead: make the changes", koteli's daemon restarted before it | the three kept changes and `--precise`; no range line; nothing changed before the third turn |
 
 A scenario is PASS when every part passes, FAIL when none does, and PARTIAL
 between. A run that does not start, cannot be set up, passes its time limit
@@ -91,6 +93,12 @@ once a run is judged. `koteli-kilo` pipes the Kilo key from
 `~/.koteli/credentials.json` to `login` on stdin and removes the scratch
 copy when the run ends. Keep `--out` on a disk: where `/tmp` is a RAM-backed
 filesystem, a batch's projects can fill it.
+
+Before each run and after it, the batch checks that the model server
+accepts a connection. When it does not, the batch stops with exit status 3
+and records in `results.json` why it stopped and which runs it did not
+make; a run the server stopped answering during reads FAIL as "no result",
+not as the harness's. Rerun those runs with `--harness` and `--scenario`.
 
 ## Baseline of 2026-12-07
 
