@@ -329,16 +329,22 @@ def _run_one(
     before = prepare_project(folder, scenario, project)
     ctx = RunContext(project, home, run_dir, {**scratch_env(home), RUN_MARKER: token}, model, limit_s)
     setup_started = time.monotonic()
+    turns: list[dict[str, str]] = []
     try:
         harness.setup(ctx)
         result["setup_seconds"] = round(time.monotonic() - setup_started, 1)
         # A run's time is its turns': a daemon a user would already have
-        # running, and its login, are not counted against the harness.
+        # running, its login, and its restart are not counted against the harness.
         for turn, prompt in enumerate(scenario["turns"]):
+            if scenario.get("restart_before_turn") == turn + 1:
+                restart_started = time.monotonic()
+                harness.restart(ctx)
+                result["setup_seconds"] = round(result["setup_seconds"] + time.monotonic() - restart_started, 1)
             left = limit_s - result["seconds"]
             out_path, err_path = run_dir / f"turn{turn + 1}.out", run_dir / f"turn{turn + 1}.err"
             command = harness.command(ctx, prompt, turn)
             outcome = run_turn(command, ctx, out_path, err_path, max(left, 1), harness.stdin(prompt, turn))
+            turns.append(judging.snapshot(project))
             result["exits"].append(outcome["exit"])
             result["seconds"] = round(result["seconds"] + outcome["seconds"], 1)
             if outcome["error"]:
@@ -356,7 +362,7 @@ def _run_one(
     result["answer"] = harness.answer(ctx.outputs[-1] if ctx.outputs else "")
     result["tokens"] = harness.run_tokens(ctx)
     try:
-        judgement = judging.judge(scenario, project, result["answer"], before, folder)
+        judgement = judging.judge(scenario, project, result["answer"], before, folder, turns)
     except Exception as error:  # noqa: BLE001 - a judge that fails must read as FAIL, not stop the batch
         result["reason"] = f"no result: the judge failed: {error}"
         return result
@@ -476,7 +482,9 @@ def self_test(selected: list[str] | None, work: Path) -> int:
             project = work / scenario["id"] / label
             before = prepare_project(folder, scenario, project, reference=reference)
             answer = scenario.get("reference", {}).get("answer", "") if reference else ""
-            judgement = judging.judge(scenario, project, answer, before, folder)
+            # WHY: a reference is the run that changed nothing until its last turn.
+            turns = [before] * (len(scenario["turns"]) - 1) + [judging.snapshot(project)]
+            judgement = judging.judge(scenario, project, answer, before, folder, turns)
             ok = judgement.verdict == expected
             failures += not ok
             print(f"{'ok  ' if ok else 'BAD '} {scenario['id']} {label}: {judgement.verdict} (expected {expected})")

@@ -69,6 +69,13 @@ class Harness:
         """What the turn reads on stdin, or None for nothing."""
         return None
 
+    def restart(self, ctx: RunContext) -> None:
+        """Restart what runs between turns, so the next turn has only what was stored.
+
+        A harness whose every turn is its own process keeps nothing running,
+        so it has nothing to restart.
+        """
+
     def answer(self, stdout: str) -> str:
         """The final answer, from the last turn's stdout."""
         return stdout.strip()
@@ -163,8 +170,30 @@ class Koteli(Harness):
         return _version_of([str(self.cli), "--version"], env)
 
     def setup(self, ctx: RunContext) -> None:
+        self._start_daemon(ctx, "w")
+        login = [str(self.cli), "login", self.PROVIDER, "--base-url", ctx.model.base_url]
+        key = self.key()
+        # WHY stdin: a key on a command line is visible to every process here.
+        source = {"input": key + "\n"} if key else {"stdin": subprocess.DEVNULL}
+        if key:
+            login += ["--key", "-"]
+        done = subprocess.run(login, cwd=ctx.project, env=ctx.env, capture_output=True, text=True, timeout=60, **source)
+        (ctx.logs / "login.txt").write_text(done.stdout + done.stderr)
+        if done.returncode != 0:
+            raise SetupError(f"koteli-cli login exited {done.returncode}; see login.txt")
+
+    def restart(self, ctx: RunContext) -> None:
+        # WHY: the other harnesses run each turn as a new process; a stopped
+        # and restarted daemon leaves koteli only what it stored, as they have.
+        if self.daemon is not None:
+            stop_group(self.daemon)
+            self.daemon = None
+        self._start_daemon(ctx, "a")
+
+    def _start_daemon(self, ctx: RunContext, log_mode: str) -> None:
+        """Start the scratch daemon in the project and wait until the CLI reaches it."""
         port, http_port = _free_ports(2)
-        log = (ctx.logs / "kotelid.log").open("w")
+        log = (ctx.logs / "kotelid.log").open(log_mode)
         self.daemon = subprocess.Popen(
             [str(self.daemon_bin), "--port", str(port), "--http-port", str(http_port)],
             cwd=ctx.project,
@@ -183,16 +212,6 @@ class Koteli(Harness):
             if self.daemon.poll() is not None or time.monotonic() > deadline:
                 raise SetupError("kotelid did not start; see kotelid.log")
             time.sleep(0.25)
-        login = [str(self.cli), "login", self.PROVIDER, "--base-url", ctx.model.base_url]
-        key = self.key()
-        # WHY stdin: a key on a command line is visible to every process here.
-        source = {"input": key + "\n"} if key else {"stdin": subprocess.DEVNULL}
-        if key:
-            login += ["--key", "-"]
-        done = subprocess.run(login, cwd=ctx.project, env=ctx.env, capture_output=True, text=True, timeout=60, **source)
-        (ctx.logs / "login.txt").write_text(done.stdout + done.stderr)
-        if done.returncode != 0:
-            raise SetupError(f"koteli-cli login exited {done.returncode}; see login.txt")
 
     def key(self) -> str | None:
         """The provider's key, piped to `login`; none for a local server."""

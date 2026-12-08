@@ -39,6 +39,7 @@ STAND_IN_KOTELID = (
     f"#!{sys.executable}\n"
     "import json, os, sys, time\n"
     "port = int(sys.argv[sys.argv.index('--port') + 1])\n"
+    "print('kotelid started', port, flush=True)\n"
     "time.sleep(1.5)\n"
     "path = os.path.join(os.environ['HOME'], '.koteli', 'daemon.json')\n"
     "os.makedirs(os.path.dirname(path), exist_ok=True)\n"
@@ -347,6 +348,62 @@ class ParityTest(unittest.TestCase):
         self.assertEqual(result["tokens"], 20, "tokens add up over the turns")
         self.assertEqual(result["verdict"], judge.PASS, result)
 
+    def test_each_turn_is_judged_as_it_ended_and_the_named_turn_restarts_the_harness_first(self) -> None:
+        class Steered(StandIn):
+            """Writes a file in its second turn; records when it was restarted."""
+
+            def command(self, ctx, prompt, turn):
+                write = "open('notes.txt', 'w').write('x'); " if turn == 1 else ""
+                return [sys.executable, "-c", f"{write}print('turn {turn}')"]
+
+            def restart(self, ctx):
+                time.sleep(1.0)
+                (ctx.logs / "restarts.log").write_text(f"after {len(ctx.outputs)} turns\n")
+
+        scenario = {
+            **QUESTION,
+            "turns": ["plan", "steer", "go"],
+            "restart_before_turn": 3,
+            "parts": [
+                {"name": "nothing after the plan", "checks": [{"unchanged": True, "after_turn": 1}]},
+                {"name": "nothing after the steer", "checks": [{"unchanged": True, "after_turn": 2}]},
+            ],
+        }
+        result = self.run_stand_in(Steered(""), scenario=scenario)
+        self.assertEqual(result["exits"], [0, 0, 0])
+        self.assertEqual((self.base / "run" / "restarts.log").read_text(), "after 2 turns\n")
+        self.assertEqual(result["verdict"], judge.PARTIAL, result)
+        self.assertEqual([part["passed"] for part in result["parts"]], [True, False])
+        self.assertIn("A notes.txt", result["parts"][1]["checks"][0]["detail"])
+        self.assertGreaterEqual(result["setup_seconds"], 1.0, "a restart counts as setup")
+        self.assertLess(result["seconds"], 1.0, "not as the turns' time")
+
+    def test_koteli_restarts_its_daemon_on_a_new_endpoint_and_keeps_one_log(self) -> None:
+        bin_dir = self.base / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "kotelid").write_text(STAND_IN_KOTELID)
+        (bin_dir / "koteli-cli").write_text(f"#!{sys.executable}\n")
+        for name in ("kotelid", "koteli-cli"):
+            (bin_dir / name).chmod(0o755)
+        koteli = harnesses.Koteli(bin_dir)
+        home = self.base / "home"
+        run.make_home(home)
+        project = self.base / "project"
+        project.mkdir()
+        ctx = harnesses.RunContext(project, home, self.base, run.scratch_env(home), MODEL, 60)
+        endpoint = home / ".koteli" / "daemon.json"
+        try:
+            koteli.setup(ctx)
+            first, first_port = koteli.daemon, harnesses._endpoint_port(endpoint)
+            koteli.restart(ctx)
+            self.assertIsNotNone(first.poll(), "the first daemon is stopped")
+            self.assertIsNot(koteli.daemon, first)
+            self.assertIsNone(koteli.daemon.poll(), "a new daemon runs")
+            self.assertNotEqual(harnesses._endpoint_port(endpoint), first_port)
+        finally:
+            koteli.teardown(ctx)
+        self.assertEqual((self.base / "kotelid.log").read_text().count("kotelid started"), 2)
+
     def test_a_greenfield_run_starts_empty_outside_git_and_is_judged_on_its_floor(self) -> None:
         scenario = {
             "id": "T12",
@@ -366,7 +423,7 @@ class ParityTest(unittest.TestCase):
 
 
 class JudgeChecksTest(unittest.TestCase):
-    """The check kinds P4–P12 use, each told a right result from a wrong one."""
+    """The check kinds P4–P14 use, each told a right result from a wrong one."""
 
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
@@ -376,10 +433,16 @@ class JudgeChecksTest(unittest.TestCase):
     def tearDown(self) -> None:
         self.temp.cleanup()
 
-    def check(self, check: dict, changes: list[str] | None = None, folder: Path | None = None) -> judge.CheckResult:
+    def check(
+        self,
+        check: dict,
+        changes: list[str] | None = None,
+        folder: Path | None = None,
+        turn_changes: list[list[str]] | None = None,
+    ) -> judge.CheckResult:
         builder = judge._Builder(self.project, "fake")
         builder.built = True  # a stand-in binary, not a cargo build
-        return judge._check(check, self.project, folder, "", changes or [], builder)
+        return judge._check(check, self.project, folder, "", changes or [], builder, turn_changes)
 
     def fake_binary(self, script: str) -> None:
         path = self.project / "target" / "debug" / "fake"
@@ -415,6 +478,20 @@ class JudgeChecksTest(unittest.TestCase):
         self.assertTrue(self.check({"unchanged": ["tests/"]}, changes).passed)
         self.assertFalse(self.check({"unchanged": ["tests/"]}, [*changes, "M tests/summary.rs"]).passed)
         self.assertFalse(self.check({"unchanged": True}, changes).passed)
+
+    def test_unchanged_after_a_turn_reads_the_project_as_that_turn_ended(self) -> None:
+        final = ["M src/convert.rs"]
+        after_plan = {"unchanged": True, "after_turn": 1}
+        self.assertTrue(self.check(after_plan, final, turn_changes=[[], final]).passed)
+        early = self.check(after_plan, final, turn_changes=[["A PLAN.md"], final])
+        self.assertFalse(early.passed)
+        self.assertIn("A PLAN.md", early.detail)
+        scoped = {"unchanged": ["src/"], "after_turn": 1}
+        self.assertTrue(self.check(scoped, final, turn_changes=[["A PLAN.md"], final]).passed)
+        never = self.check({"unchanged": True, "after_turn": 2}, [], turn_changes=[[]])
+        self.assertFalse(never.passed, "a turn that never ended proves nothing")
+        self.assertIn("turn 2 did not end", never.detail)
+        self.assertFalse(self.check(after_plan, []).passed, "no turns recorded")
 
     def test_a_command_runs_hidden_files_in_a_copy_and_reads_its_exit(self) -> None:
         folder = Path(self.temp.name) / "scenario"

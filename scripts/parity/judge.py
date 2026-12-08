@@ -7,7 +7,9 @@ PARTIAL in between. Check kinds:
 - `{"answer": [[alt, ...], ...]}`: every group has an alternative (a regular
   expression, case ignored) found in the final answer.
 - `{"unchanged": true}`: no project file was added, changed, or removed;
-  `{"unchanged": ["tests/"]}`: none under these paths.
+  `{"unchanged": ["tests/"]}`: none under these paths. With `"after_turn": n`,
+  the project as it stood when turn `n` ended, so a scenario can ask that
+  nothing changed until a later turn said to; a turn that never ended fails it.
 - `{"run": [args], ...}`: the scenario's binary, built once with
   `cargo build` and run with `"stdin"` if given, exits 0 (or `"exit"`), and
   its stdout (stripped) is `"stdout"`, fully matches `"stdout_re"`, holds
@@ -122,22 +124,38 @@ def verdict_of(parts: list[PartResult]) -> str:
 
 
 def judge(
-    scenario: dict, project: Path, answer: str, before: dict[str, str], folder: Path | None = None
+    scenario: dict,
+    project: Path,
+    answer: str,
+    before: dict[str, str],
+    folder: Path | None = None,
+    turns: list[dict[str, str]] | None = None,
 ) -> Judgement:
-    """Judge `project` and `answer` against the scenario's parts; `folder` holds its overlays."""
+    """Judge `project` and `answer` against the scenario's parts; `folder` holds its overlays.
+
+    `turns` holds the project's snapshot as each turn ended, for the checks
+    that name a turn.
+    """
     changes = changed_files(before, snapshot(project))
+    turn_changes = [changed_files(before, after) for after in turns or []]
     builder = _Builder(project, scenario.get("binary"))
     parts = []
     for part in scenario["parts"]:
         result = PartResult(part["name"])
         for check in part["checks"]:
-            result.checks.append(_check(check, project, folder, answer, changes, builder))
+            result.checks.append(_check(check, project, folder, answer, changes, builder, turn_changes))
         parts.append(result)
     return Judgement(verdict_of(parts), parts, changes)
 
 
 def _check(
-    check: dict, project: Path, folder: Path | None, answer: str, changes: list[str], builder: "_Builder"
+    check: dict,
+    project: Path,
+    folder: Path | None,
+    answer: str,
+    changes: list[str],
+    builder: "_Builder",
+    turn_changes: list[list[str]] | None = None,
 ) -> CheckResult:
     if "answer" in check:
         missing = [
@@ -149,11 +167,14 @@ def _check(
         return CheckResult("answer", not missing, detail)
     if "unchanged" in check:
         scope = check["unchanged"]
-        if scope is True:
-            hits, label = changes, "unchanged"
-        else:
-            hits = [change for change in changes if any(change[2:].startswith(prefix) for prefix in scope)]
-            label = "unchanged " + ", ".join(scope)
+        turn = check.get("after_turn")
+        label = "unchanged" if scope is True else "unchanged " + ", ".join(scope)
+        if turn is not None:
+            label += f" after turn {turn}"
+            if not turn_changes or len(turn_changes) < turn:
+                return CheckResult(label, False, f"turn {turn} did not end")
+            changes = turn_changes[turn - 1]
+        hits = changes if scope is True else [c for c in changes if any(c[2:].startswith(p) for p in scope)]
         return CheckResult(label, not hits, ", ".join(hits) if hits else "no file changed")
     if "run" in check:
         return builder.run(check)
