@@ -14,6 +14,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from support import ROOT
 
@@ -31,6 +32,19 @@ QUESTION = {
     "turns": ["How is a rectangle's area computed?"],
     "parts": [{"name": "answers", "checks": [{"answer": [["area\\.rs"]]}, {"unchanged": True}]}],
 }
+
+
+# A `kotelid` that records its endpoint after a delay, as a real one does once listening.
+STAND_IN_KOTELID = (
+    f"#!{sys.executable}\n"
+    "import json, os, sys, time\n"
+    "port = int(sys.argv[sys.argv.index('--port') + 1])\n"
+    "time.sleep(1.5)\n"
+    "path = os.path.join(os.environ['HOME'], '.koteli', 'daemon.json')\n"
+    "os.makedirs(os.path.dirname(path), exist_ok=True)\n"
+    "open(path, 'w').write(json.dumps({'port': port, 'pid': os.getpid()}))\n"
+    "time.sleep(60)\n"
+)
 
 
 class StandIn(harnesses.Harness):
@@ -77,7 +91,7 @@ class ParityTest(unittest.TestCase):
             self.assertTrue(Path(env[key]).is_relative_to(home), f"{key}={env[key]}")
         self.assertEqual(env["RUSTUP_HOME"], "/home/someone/.rustup")
         self.assertEqual(env["CARGO_HOME"], "/home/someone/.cargo")
-        self.assertEqual(env["PATH"], "/usr/bin")
+        self.assertEqual(env["PATH"].split(os.pathsep), [str(home / ".local" / "bin"), "/usr/bin"])
         self.assertNotIn("OPENAI_API_KEY", env)
         self.assertNotIn("KILO_API_KEY", env)
 
@@ -87,6 +101,45 @@ class ParityTest(unittest.TestCase):
         self.assertEqual(result["answer"], "see src/area.rs")
         self.assertEqual(result["exits"], [0])
         self.assertEqual(result["files_changed"], [])
+
+    def test_what_a_run_leaves_running_is_stopped_and_recorded(self) -> None:
+        # As pi's P12 run left `nohup python3 -m http.server` serving after it ended.
+        script = (
+            "import subprocess, sys\n"
+            "child = subprocess.Popen(['sleep', '120'], start_new_session=True)\n"
+            "open('child.pid', 'w').write(str(child.pid))\n"
+            "print('see src/area.rs')\n"
+        )
+        result = self.run_stand_in(StandIn(script))
+        pid = int((self.base / "run" / "project" / "child.pid").read_text())
+        self.assertFalse(run._alive(pid), "the leftover is still running")
+        self.assertEqual(result["left_running"], ["sleep 120"])
+        self.assertIn("left running, stopped: sleep 120", run.table([result]))
+
+    def test_a_file_a_run_installs_where_the_users_path_points_is_recorded(self) -> None:
+        # As Kilo's P12 run copied its tools into the user's own ~/.local/bin.
+        user_home = self.base / "user"
+        user_bin = user_home / ".local" / "bin"
+        user_bin.mkdir(parents=True)
+        (user_bin / "kept").write_text("the user's own\n")
+        script = f"open({str(user_bin / 'serve')!r}, 'w').write('#!/bin/sh\\n'); print('see src/area.rs')\n"
+        path = os.pathsep.join([str(user_bin), os.environ.get("PATH", os.defpath)])
+        with mock.patch.object(run, "real_home", return_value=user_home), mock.patch.dict(os.environ, {"PATH": path}):
+            result = self.run_stand_in(StandIn(script))
+        self.assertEqual(result["outside_writes"], [f"added {user_bin / 'serve'}"])
+        self.assertIn("wrote outside its run", run.table([result]))
+        quiet = run.run_one(StandIn("print('see src/area.rs')"), run.SCENARIOS, QUESTION, self.base / "run2", MODEL, 60)
+        self.assertEqual(quiet["outside_writes"], [])
+        self.assertEqual(quiet["left_running"], [])
+
+    def test_a_run_records_the_tokens_its_harness_counts(self) -> None:
+        class Counting(StandIn):
+            def run_tokens(self, ctx: harnesses.RunContext) -> int | None:
+                return 1234
+
+        self.assertEqual(self.run_stand_in(Counting("print('see src/area.rs')"))["tokens"], 1234)
+        silent = run.run_one(StandIn("print('see src/area.rs')"), run.SCENARIOS, QUESTION, self.base / "run2", MODEL, 60)
+        self.assertIsNone(silent["tokens"])
 
     def test_a_runs_time_counts_its_turns_not_its_setup(self) -> None:
         result = self.run_stand_in(StandIn("print('see src/area.rs')", setup_s=2.0))
@@ -169,22 +222,31 @@ class ParityTest(unittest.TestCase):
         self.assertTrue((dest / "Cargo.toml").is_file())
         self.assertFalse((dest / "Cargo.toml.fixture").exists())
 
+    def test_a_runs_build_output_is_removed_once_judged_and_its_sources_kept(self) -> None:
+        script = (
+            "import os\n"
+            "os.makedirs('target/debug', exist_ok=True)\n"
+            "open('target/CACHEDIR.TAG', 'w').write('Signature: 8a477f597d28d172789f06886806bc55')\n"
+            "open('target/debug/shapes', 'w').write('build output')\n"
+            "os.makedirs('src/target', exist_ok=True)\n"
+            "open('src/target/notes.txt', 'w').write('a folder that only shares the name')\n"
+            "print('In src/area.rs: width times height.')\n"
+        )
+        result = self.run_stand_in(StandIn(script))
+        project = self.base / "run" / "project"
+        self.assertEqual(result["verdict"], judge.PASS, result)
+        self.assertFalse((project / "target").exists())
+        self.assertTrue((project / "src" / "target" / "notes.txt").is_file())
+        self.assertTrue((project / "src" / "area.rs").is_file())
+        self.assertTrue((self.base / "run" / "turn1.out").is_file())
+
     def test_koteli_calls_its_cli_only_once_its_scratch_daemon_records_its_endpoint(self) -> None:
         # Until then the CLI falls back to the default port, where the user's
         # own daemon may listen: stand-in binaries log each CLI call and
         # whether the scratch daemon's endpoint record existed at the time.
         bin_dir = self.base / "bin"
         bin_dir.mkdir()
-        (bin_dir / "kotelid").write_text(
-            f"#!{sys.executable}\n"
-            "import json, os, sys, time\n"
-            "port = int(sys.argv[sys.argv.index('--port') + 1])\n"
-            "time.sleep(1.5)\n"
-            "path = os.path.join(os.environ['HOME'], '.koteli', 'daemon.json')\n"
-            "os.makedirs(os.path.dirname(path), exist_ok=True)\n"
-            "open(path, 'w').write(json.dumps({'port': port, 'pid': os.getpid()}))\n"
-            "time.sleep(60)\n"
-        )
+        (bin_dir / "kotelid").write_text(STAND_IN_KOTELID)
         (bin_dir / "koteli-cli").write_text(
             f"#!{sys.executable}\n"
             "import os, sys\n"
@@ -207,6 +269,46 @@ class ParityTest(unittest.TestCase):
         calls = (home / "cli-calls.log").read_text().split()
         self.assertEqual(calls[-2:], ["login", "True"])
         self.assertNotIn("False", calls, calls)
+
+    def test_koteli_on_kilo_pipes_the_users_key_to_login_and_keeps_no_copy(self) -> None:
+        bin_dir = self.base / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "kotelid").write_text(STAND_IN_KOTELID)
+        (bin_dir / "koteli-cli").write_text(
+            f"#!{sys.executable}\n"
+            "import os, sys\n"
+            "if sys.argv[1] == 'login':\n"
+            "    home = os.environ['HOME']\n"
+            "    piped = sys.stdin.read()\n"
+            "    open(os.path.join(home, 'login.log'), 'w').write(repr(sys.argv[1:]) + '\\n' + piped)\n"
+            "    os.makedirs(os.path.join(home, '.koteli'), exist_ok=True)\n"
+            "    open(os.path.join(home, '.koteli', 'credentials.json'), 'w').write(piped)\n"
+        )
+        for name in ("kotelid", "koteli-cli"):
+            (bin_dir / name).chmod(0o755)
+        credentials = self.base / "user-credentials.json"
+        credentials.write_text(json.dumps({"version": 1, "providers": {"kilo": {"api_key": "kilo-test-key"}}}))
+        koteli = harnesses.KoteliKilo(bin_dir, credentials)
+        self.assertIsNone(koteli.missing())
+        home = self.base / "home"
+        run.make_home(home)
+        project = self.base / "project"
+        project.mkdir()
+        ctx = harnesses.RunContext(project, home, self.base, run.scratch_env(home), MODEL, 60)
+        try:
+            koteli.setup(ctx)
+            self.assertTrue((home / ".koteli" / "credentials.json").is_file())
+        finally:
+            koteli.teardown(ctx)
+        argv, piped = (home / "login.log").read_text().split("\n", 1)
+        self.assertNotIn("kilo-test-key", argv)
+        self.assertIn("'kilo'", argv)
+        self.assertIn("'--key', '-'", argv)
+        self.assertEqual(piped.strip(), "kilo-test-key")
+        self.assertFalse((home / ".koteli" / "credentials.json").exists())
+        self.assertIn("kilo/stand-in-model", " ".join(koteli.command(ctx, "a question", 0)))
+        absent = harnesses.KoteliKilo(bin_dir, self.base / "absent.json").missing()
+        self.assertIn("no Kilo key", absent or "")
 
     def test_the_adapters_read_the_final_answer(self) -> None:
         koteli = harnesses.Koteli(self.base)
@@ -349,6 +451,20 @@ class JudgeChecksTest(unittest.TestCase):
         (self.project / "tool.py").write_text("print('ok')\n")
         self.assertTrue(self.check({"builds": True}).passed)
 
+    def test_the_greenfield_floor_reads_a_script_with_no_suffix_by_its_shebang(self) -> None:
+        (self.project / "bin").mkdir()
+        (self.project / "LICENSE").write_text("MIT\n")
+        self.assertIn("nothing that builds", self.check({"builds": True}).detail)
+        tool = self.project / "bin" / "tool"
+        tool.write_text("#!/usr/bin/env bash\nif then\n")
+        broken = self.check({"builds": True})
+        self.assertFalse(broken.passed)
+        self.assertIn("bash -n", broken.check)
+        tool.write_text("#!/usr/bin/env bash\necho ok\n")
+        self.assertTrue(self.check({"builds": True}).passed)
+        (self.project / "bin" / "other").write_text("#!/usr/bin/python3\ndef broken(:\n")
+        self.assertFalse(self.check({"builds": True}).passed)
+
 
 class AdapterTest(unittest.TestCase):
     """Each adapter points its harness at the model from the scratch home, and reads its answer."""
@@ -455,6 +571,23 @@ class AdapterTest(unittest.TestCase):
         )
         self.assertEqual(pi.answer(events), "final")
         self.assertEqual(pi.tokens(events), 100)
+
+    def test_koteli_counts_each_chat_model_calls_tokens_from_its_daemons_log(self) -> None:
+        koteli = harnesses.Koteli(self.home)
+        self.assertIsNone(koteli.run_tokens(self.ctx))
+
+        def call(turn: int, sent: int, received: int) -> str:
+            # The daemon's log line, colors and all.
+            fields = {"turn": turn, "elapsed_ms": 900, "tool_calls": 1, "input_tokens": sent,
+                      "output_tokens": received, "reasoning_tokens": 7}
+            values = " ".join(f"\x1b[3m{key}\x1b[0m\x1b[2m=\x1b[0m{value}" for key, value in fields.items())
+            return f"\x1b[2m2026-12-07T08:36:47Z\x1b[0m \x1b[32m INFO\x1b[0m koteli_core::chat: chat model turn done {values}"
+
+        tool = "2026-12-07T08:36:48Z  INFO koteli_core::chat: chat tool call done tool=read_file ok=true elapsed_ms=0"
+        (self.ctx.logs / "kotelid.log").write_text("\n".join([call(0, 3921, 52), tool, call(1, 4240, 29)]) + "\n")
+        self.assertEqual(koteli.run_tokens(self.ctx), 3921 + 52 + 4240 + 29)
+        (self.ctx.logs / "kotelid.log").write_text(tool + "\n")
+        self.assertIsNone(koteli.run_tokens(self.ctx))
 
 
 if __name__ == "__main__":

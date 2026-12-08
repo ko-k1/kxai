@@ -219,6 +219,10 @@ missed critical errors, wrong mode selections, verification reliability,
 cost, completion time, communication volume, and how often work is retried
 or replanned.
 
+The [parity baseline](../quality/parity-baseline.md) measures koteli
+against other coding harnesses rather than against itself: the same twelve
+scenarios on each, on one model, each run judged by what it produced.
+
 The first benchmark task set (AO8a) is offline: fifteen scripted scenarios
 run end to end through the real chat delegation, policy, coordinator,
 runtime, workflow, independent review, completion gate, and re-plan —

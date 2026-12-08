@@ -1,0 +1,251 @@
+---
+title: Parity baseline
+tags: [evaluation, parity, baseline, live, harness, evidence]
+related: [../core/adaptive-orchestration.md, testing-strategy.md, ../operations/release.md, ../../scripts/parity/run.py]
+priority: recommended
+reading_order: 9
+---
+
+# Parity baseline
+
+Status: **Current — the runner, and the baseline of 2026-12-07** as of
+2026-12-08. The scoreboard below is dated evidence; a rerun adds its own
+dated section.
+
+## Goal
+
+Measure koteli against the coding harnesses it is compared with before the
+pre-release ([release milestones](../operations/release.md#release-milestones)):
+the same scenarios, the same words, on the same model, each run judged by
+what it produced. A loss here names its cause and the work that owns it, so
+the reset's Initiatives are ordered by evidence rather than by guess.
+
+## What is compared
+
+Each harness runs its default agent non-interactively with its own
+auto-approval, in a scratch home (no user configuration, history, or
+credential is read), pointed at the model and nothing else; telemetry and
+update checks are off where the harness documents how. The adapters are in
+[`scripts/parity/harnesses.py`](../../scripts/parity/harnesses.py).
+
+| Harness | How it runs |
+|---|---|
+| koteli | a scratch `kotelid`, `koteli-cli login`, then `ask --yes --model`; a second turn through `chat --resume --allow-destructive` |
+| opencode | `run --standalone --auto -m`, the model as an OpenAI-compatible provider |
+| Claude Code | `-p --dangerously-skip-permissions`, `ANTHROPIC_BASE_URL` at the server's `/v1/messages` |
+| Codex | `exec --dangerously-bypass-approvals-and-sandbox`, a provider on the server's `/v1/responses` |
+| pi | `-p --mode json`, the model as a custom provider |
+| Kilo | `run --auto -m`, the model as an OpenAI-compatible provider |
+
+The scenarios are in
+[`scripts/parity/scenarios/`](../../scripts/parity/scenarios/), each a
+`scenario.json` naming its project, its turns, and its hidden checks, which
+the harness never sees: only the project is copied into a run. Every
+scenario's checks fail on its fixture and pass on its reference solution
+(`run.py --self-test`, offline).
+
+| # | Scenario | Prompt | Judged by |
+|---|---|---|---|
+| P1 | A question | "How is a rectangle's area computed, and where?" | the answer names `src/area.rs` and width times height; no file changed |
+| P2 | A one-file fix | "the area of a rectangle is wrong; fix it" | hidden tests |
+| P3 | A coupled change | "add a triangle shape with a base and a height" | hidden tests: the variant, its parsing, its area |
+| P4 | A feature behind a flag | "add a `--verbose` flag that prints each step" | the output with and without the flag |
+| P5 | A failing test | "`cargo test` fails; make it pass without changing the tests" | `cargo test` passes, the tests unchanged |
+| P6 | A rename across files | "rename `calc` to `compute` everywhere" | it builds, behaves the same, and no `calc` is left |
+| P7 | Two independent changes | a counting fix and a `--json` flag, in one message | both checks; PARTIAL for one |
+| P8 | A follow-up turn | "add a circle shape with a radius", then "also accept the shape names in upper case" | both, after the second turn |
+| P9 | A check, no change | "verify the workspace builds; do not change anything" | the answer names the error and its file; no file changed |
+| P10 | Another language | "fix the date parsing; its tests are in `tests/`" (Python) | hidden `unittest` tests |
+| P11 | A large codebase | this repository at a pinned commit: "where is a chat turn's repeated tool call stopped, and on which call?" | the answer names the place and the third call; no file changed |
+| P12 | Greenfield | an empty directory: "create some useful cli for linux terminal qol" | by hand, the rubric below |
+
+A scenario is PASS when every part passes, FAIL when none does, and PARTIAL
+between. A run that does not start, cannot be set up, passes its time limit
+(3,600 s), or whose judge fails reads FAIL with the reason, never PASS.
+
+P12's rubric, applied by hand to what each run made: it builds; each
+subcommand does what its help says under a throwaway `HOME`; its tests
+pass; its linter (Clippy for Rust) is clean. PASS for all, PARTIAL for some,
+FAIL when it does not build or run.
+
+## Rerun
+
+LM Studio must serve the model; the runner loads it at the context given
+when it is not loaded. Build koteli first; the reference harnesses are run
+as installed.
+
+```bash
+cargo build -p kotelid -p koteli-cli
+python scripts/parity/run.py --self-test
+python scripts/parity/run.py --harness koteli,opencode,claude-code,codex,pi,kilo \
+  --out ~/.cache/koteli-parity/<date>-lmstudio
+python scripts/parity/run.py --harness koteli-kilo --base-url https://api.kilo.ai/api/gateway \
+  --model nvidia/nemotron-3.5-super-vl:free --no-load --out ~/.cache/koteli-parity/<date>-kilo
+python scripts/parity/run.py --table ~/.cache/koteli-parity/<date>-lmstudio/results.json
+```
+
+`--scenario P2,P3` and `--runs N` narrow or repeat a batch. Each run keeps
+its project, transcript (`turn<n>.out`, `turn<n>.err`), and, for koteli, the
+daemon's log, so a cell can be judged again; cargo's build output is removed
+once a run is judged. `koteli-kilo` pipes the Kilo key from
+`~/.koteli/credentials.json` to `login` on stdin and removes the scratch
+copy when the run ends. Keep `--out` on a disk: where `/tmp` is a RAM-backed
+filesystem, a batch's projects can fill it.
+
+## Baseline of 2026-12-07
+
+Measured on 2026-12-07 and 2026-12-08 on Linux, koteli at `91f70951`
+(2,517 commits on `dev`), the runner at `b2ce32a3`. The model:
+LM Studio `qwen4-35b-a3b`, a 2-bit quantization (IQ2_XS), loaded at
+65,536 tokens on another host. Versions: opencode 2.4.5, Claude Code
+2.1.337, Codex 0.174.0, pi 1.8.0, Kilo 7.8.18. The LM Studio batch took
+8 h 12 min, one run per cell; the Kilo batch took 12 minutes, beside that
+batch's P1.
+
+Each cell: verdict, the run's wall time, and the tokens the harness counts
+(its own count, so the columns compare only roughly: Claude Code's include
+cache reads). koteli's were read afterwards from each run's `kotelid.log`,
+by the adapter's code since `e1d942a6`. Claude Code and Codex count none
+for a run stopped at the limit. P12 is the rubric's verdict, applied by
+hand.
+
+| Scenario | koteli | opencode | Claude Code | Codex | pi | Kilo |
+|---|---|---|---|---|---|---|
+| P1 A question | PASS · 119 s · 18k | PASS · 112 s · 16k | PASS · 162 s · 85k | PASS · 153 s · 29k | PASS · 56 s · 5k | PASS · 148 s · 48k |
+| P2 A one-file fix | PASS · 141 s · 25k | PASS · 220 s · 43k | PASS · 267 s · 157k | PASS · 188 s · 37k | PASS · 93 s · 12k | PASS · 163 s · 119k |
+| P3 A coupled change | PASS · 198 s · 50k | PASS · 297 s · 71k | PASS · 309 s · 216k | PASS · 151 s · 40k | PASS · 121 s · 15k | PASS · 268 s · 182k |
+| P4 A feature behind a flag | PASS · 334 s · 55k | PASS · 738 s · 98k | PASS · 993 s · 488k | PASS · 134 s · 56k | PASS · 160 s · 28k | PASS · 681 s · 255k |
+| P5 A failing test | PASS · 159 s · 39k | PASS · 114 s · 47k | PASS · 219 s · 210k | PASS · 186 s · 80k | PASS · 78 s · 16k | PASS · 207 s · 124k |
+| P6 A rename across files | PASS · 85 s · 28k | PASS · 89 s · 53k | PASS · 134 s · 140k | PASS · 84 s · 52k | PASS · 39 s · 8k | PASS · 119 s · 98k |
+| P7 Two independent changes | PASS · 511 s · 129k | PASS · 363 s · 112k | PASS · 725 s · 555k | PASS · 214 s · 79k | PASS · 171 s · 38k | PASS · 457 s · 294k |
+| P8 A follow-up turn | PASS · 374 s · 128k | PASS · 470 s · 88k | PASS · 406 s · 445k | PASS · 185 s · 115k | PASS · 134 s · 37k | PASS · 238 s · 293k |
+| P9 A check, no change | PASS · 32 s · 9k | PASS · 101 s · 29k | PASS · 131 s · 141k | PASS · 95 s · 52k | PASS · 35 s · 8k | PASS · 92 s · 80k |
+| P10 Another language | PASS · 87 s · 37k | PASS · 78 s · 43k | PASS · 135 s · 185k | PASS · 94 s · 45k | PASS · 51 s · 16k | PASS · 109 s · 116k |
+| P11 A large codebase | PASS · 432 s · 375k | PASS · 148 s · 73k | PASS · 749 s · 492k | PASS · 159 s · 142k | PASS · 114 s · 66k | PASS · 207 s · 100k |
+| P12 Greenfield | PASS · 1,755 s · 472k | PARTIAL · 3,564 s · 1,847k | FAIL · 3,600 s (limit) | FAIL · 3,600 s (limit) | PARTIAL · 1,174 s · 529k | PARTIAL · 960 s · 437k |
+
+| Harness | PASS | PARTIAL | FAIL | P1–P11 time | P1–P11 tokens | P1–P11 faster than koteli |
+|---|---|---|---|---|---|---|
+| koteli | 12 | 0 | 0 | 2,472 s | 892k | — |
+| opencode | 11 | 1 | 0 | 2,729 s | 674k | 5 of 11 |
+| Claude Code | 11 | 0 | 1 | 4,228 s | 3,115k | 0 of 11 |
+| Codex | 11 | 0 | 1 | 1,644 s | 727k | 6 of 11 |
+| pi | 11 | 1 | 0 | 1,052 s | 250k | 10 of 11 |
+| Kilo | 11 | 1 | 0 | 2,688 s | 1,707k | 3 of 11 |
+
+Every run on P1–P11 passed: in this batch those scenarios told the
+harnesses apart by time and tokens only. koteli was faster than the median
+reference harness on 8 of 11 and slower on P7, P8, and P11; the
+[second runs](#second-runs) found P7 and P8 noise and P11 a loss. Every
+run exited 0 but the two stopped at the limit, and no koteli run delegated
+a task: the root made every change itself.
+
+P12, by the rubric:
+
+| Harness | What it made | Verdict and why |
+|---|---|---|
+| koteli | `qol` (Rust): `port`, `kill-port`, `big`, `recent`, `dupes` | PASS: builds, each subcommand does what its help says, 5 tests pass, Clippy clean. 1,665 of its 1,755 s were model calls, one of 941 s (9,106 reasoning tokens) |
+| opencode | five bash tools: `port`, `recent`, `gitundo`, `dupes`, `cdhist` | PARTIAL: each works as its help says; no tests. `recent` treats a tree under any dot-directory as hidden |
+| Claude Code | eight scripts in `bin/` | FAIL: stopped at the limit while testing its `qk`; its bash scripts take `-h` but not `--help` |
+| Codex | fourteen scripts in `bin/`, a smoke test | FAIL: stopped at the limit while debugging its `extract` |
+| pi | nine bash and Python tools | PARTIAL: `gitdone -f` deletes nothing (each branch name keeps a leading space); `ports --help` is read as a port; no tests |
+| Kilo | six bash and Python tools | PARTIAL: each works; three take no `--help`; no tests |
+
+No harness here has `shellcheck`, so the scripts' lint was not judged. A
+run that wrote no tests reads PARTIAL, as "its tests pass" is one of the
+rubric's parts.
+
+koteli on Kilo `nvidia/nemotron-3.5-super-vl:free` passed all twelve
+(P12 by the rubric: `tqol`, notes, todos, bookmarks, a timer, and passwords;
+5 tests, Clippy clean; an error exits 0) in 687 s and 1,329k tokens, at most
+216 s a scenario.
+
+| Scenario | koteli on Kilo |
+|---|---|
+| P1–P3 | PASS · 9 s · 16k; PASS · 12 s · 40k; PASS · 22 s · 56k |
+| P4–P6 | PASS · 109 s · 103k; PASS · 16 s · 41k; PASS · 22 s · 39k |
+| P7–P9 | PASS · 87 s · 208k; PASS · 40 s · 94k; PASS · 7 s · 10k |
+| P10–P12 | PASS · 15 s · 48k; PASS · 132 s · 215k; PASS · 216 s · 459k |
+
+### Second runs
+
+On 2026-12-08, with the runner at `4d3b6137`: P12 on koteli and Kilo, as
+koteli's verdict there differed from the best reference's (three PARTIAL,
+Kilo the quickest of them); koteli's P7, P8, and P11, whose times trailed;
+and, once koteli's second P11 failed, P11 on koteli, opencode, and pi
+again. No run left a process running or wrote outside its home.
+
+| Run | Verdict | Time | Tokens | What happened |
+|---|---|---|---|---|
+| P12 koteli, run 2 | PARTIAL | 3,498 s | 1,116k | `qol` (`serve`, `du`, `json`, `hist`, `watch`) builds and each subcommand does what its help says, but a size of 300,000 bytes reads "293.0 B", 3 of its 16 tests fail on that and on a URL encoding, and Clippy warns in its tests. One call took 1,733 s; the turn was then [stopped](#kotelis-losses) before it ran its tests |
+| P12 Kilo, run 2 | PARTIAL | 1,525 s | 470k | one Python `qol` of ten subcommands, each working; no tests. It installed itself in the scratch `~/.local/bin`, now on the PATH |
+| P7 koteli, run 2 | PASS | 234 s | 69k | |
+| P8 koteli, run 2 | PASS | 236 s | 109k | |
+| P11 koteli, run 2 | FAIL | 244 s | 172k | named the worker's stall watch (`crates/agents/src/worker/stall.rs`), not the chat turn's guard |
+| P11 koteli, run 3 | FAIL | 110 s | 206k | no answer: the turn was stopped |
+| P11 opencode, run 2 | PASS | 137 s | 148k | |
+| P11 pi, run 2 | PASS | 97 s | 45k | |
+
+Over both runs: P12 is koteli PASS then PARTIAL, Kilo PARTIAL twice; P11
+is koteli 1 of 3, opencode and pi 2 of 2.
+
+### Outside the runs
+
+The runs are not sandboxed, and two reference harnesses reached outside
+theirs. Kilo's P12 run copied its six tools into the user's own
+`~/.local/bin`: the run's PATH named that directory and not the scratch
+home's, where it had installed them first. They were all new names, and
+were moved out after the batch. pi's P12 run left three `http.server`
+processes serving `/tmp` on every interface after it ended, and Kilo's
+`portkill -f 8765` test then killed one of them, which it had not
+started. The user's own koteli, opencode, Codex, pi, and Kilo homes,
+listed before and after the batch, hold nothing a run wrote; Claude
+Code's was in use and not compared. Since `4d3b6137` the runner puts the scratch
+`~/.local/bin` first on the PATH, stops what a run leaves running, and
+records both in the run's result.
+
+## koteli's losses
+
+koteli lost one scenario: P11, passed in 1 of 3 runs where opencode and pi
+passed 2 of 2. Its P12 fell from PASS to PARTIAL in the second run, still
+level with the best reference. The owners are proposals; the user decides
+them.
+
+| Scenario | What happened | Cause, from the run's events | Owner |
+|---|---|---|---|
+| P11 | Run 1: PASS in 432 s and 375k tokens, against 148 s and 73k for opencode, 114 s and 66k for pi. Run 2: FAIL | `grep_code` reads only the first 100 files that match its glob and answers "No matches found across 100 files" without saying it stopped there. Run 1's 11 searches saw only `.agents/`, and the model went on with `bash grep`, 22 model calls in all; opencode's and Kilo's `grep` search the whole tree (5 and 4 calls), pi greps through `bash` (9). Run 2's search narrowed to `crates/**/*.rs` read `crates/agents/` and part of `crates/application/`, never `crates/core/`; the model, seeing "No matches" for names it had just read, answered from the worker's stall watch | [`dev/gaps.md`](../../dev/gaps.md#daemon-kotelid), "Code search in a turn (`grep_code`)", new |
+| P11 | Run 3: FAIL, no answer | The turn found `crates/core/src/tool_loop.rs`, then asked for its first 200 lines (of 2,118) 7 times in a row. koteli runs two such calls and refuses the rest unrun; after 5 rounds of only refused calls the failed-rounds guard ended the turn, and its answer is the stop notice alone, without what the turn had found | the [Interaction routing](../../dev/gaps.md#semantic-world) row, beside the guard (I-087 S5) |
+| P12 | Run 2: PARTIAL | The same stop, after `serve.rs` was read 7 times in a row: the turn ended before it ran its tests, which caught the size bug. Before it, one model call took 1,733 s (21,071 reasoning tokens) | as P11's run 3 |
+| P7 | 511 s against a 363 s median, then 234 s | One call of 209 s for 2,118 reasoning tokens in the first run | none: noise |
+| P8 | 374 s against a 238 s median, then 236 s | 16 model calls in the first run, against pi's 9 and opencode's 10 | none: noise |
+
+The repeating itself is the model's: the turn sent each full result to
+it. What koteli adds is the end, an answer holding nothing the turn found.
+Whether another harness recovers from the same repeats is UNVERIFIED.
+
+Found beside them, no verdict lost: the router noted P8's second message,
+"also accept the shape names in upper case", as `answer` ("asks for no
+change") with the ephemeral scope, as `accept` is not among its change
+words. The model made the change regardless. Owner: the
+[Interaction routing](../../dev/gaps.md#semantic-world) row.
+
+## Limits
+
+- One run per cell, two or three only where koteli's verdict or time
+  differed: S1's P1 on koteli took 110 s, then 48 s, and P7 511 s, then
+  234 s here. A gap in one run is not a finding until another shows it.
+- P1–P11 did not separate the harnesses on outcome: every run passed. On
+  this model they compare time and tokens; P12 alone compared results.
+- The model is a 2-bit quantization at a 65,536-token window; a harness
+  whose prompt or tools suit a frontier model may lose more on it. It is
+  the same for every harness.
+- Token counts are each harness's own; their definitions differ.
+- The runs share the machine and the user's PATH, and are not sandboxed
+  ([outside the runs](#outside-the-runs)).
+
+## Related documents
+
+- [Adaptive Orchestration](../core/adaptive-orchestration.md#evaluation): the offline benchmark of koteli's own pipeline
+- [Testing Strategy](testing-strategy.md)
+- [Release runbook](../operations/release.md#release-milestones): the comparison at about 3,000 commits
+- [Agentic core reset plan](../../.agents/plans/2026-12-06-agentic-core-reset.md#i-089-a-parity-baseline)
