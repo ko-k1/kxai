@@ -817,3 +817,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-08 | task | I-090 drafted in the reset plan with evidence from the parity runs: no reference harness called a list tool in 60 runs | used: select-work | helped: select-work | misled: - | changed: -
 - 2026-12-08 | task | I-090 S1: P13 and P14 on six harnesses, no list-tool call in 14 runs; runner stops on a lost model server; ADR-0018 | used: plan-change, select-work, update-docs, verify-change | helped: plan-change | misled: - | changed: -
 - 2026-12-08 | task | I-090 closed after S1 at the user's checkpoint: build deferred, no measured need; LM Studio model unloaded | used: select-work | helped: - | misled: - | changed: -
+- 2026-12-08 | task | I-093 proposed: memory that changes the next session, measured first on P15 and P16 | used: select-work | helped: select-work | misled: - | changed: -

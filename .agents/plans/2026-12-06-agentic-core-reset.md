@@ -198,7 +198,7 @@ recommended, next"); D4 and D12 were decided by the user on 2026-12-07 ("D4 and 
 recommended, approve I-088 and start S1"); D5 and D13 were decided by the user on
 2026-12-07 ("D5 and D13 as recommended, approve I-089 and start S1"); D6–D8
 are open; D14–D17 were decided by the user on 2026-12-08 ("yes", to
-approving I-090 with D14–D17 as recommended and starting S1).
+approving I-090 with D14–D17 as recommended and starting S1). D18–D20 are asked with I-093.
 
 | # | Decision | Recommended |
 |---|---|---|
@@ -219,6 +219,9 @@ approving I-090 with D14–D17 as recommended and starting S1).
 | D15 | I-090: the root's tool | One tool, `update_tasks`, that sends the whole list on each call (a title and a state, `pending`, `in_progress`, `done`, or `dropped`; the id of an item already listed), as opencode's and Kilo's `todowrite` and Codex's `update_plan` do. koteli assigns the ids and compares each list with the last to record what changed; an item left out is recorded `dropped`, never lost. One call shape suits the 2-bit model. The alternative is Claude Code's per-item tools (create, update, list, get): smaller calls, four tools. |
 | D16 | I-090: where the list is kept | In the session's record (`sessions/<id>.json`) as an optional field, with `schema_version` raised to 3 so an older daemon refuses the record with its existing "upgrade koteli to open it" rather than reading it and dropping the list on its next write; a version-2 record opens with an empty list, fixture-tested. The alternative keeps version 2: compatible both ways, but a downgraded daemon silently loses the lists of the sessions it writes. |
 | D17 | I-090: pending tasks when a turn ends | The turn ends; the list shows what is left, and "go on" continues it. Codex continues an active goal by itself while the thread is idle; koteli would spend tokens unattended for a need no run has shown. Revisited with S1's and S4's numbers. |
+| D18 | I-093: where taught memory is kept, and its scopes | Two plain Markdown files the user can open and edit, one item a line with the session and date it came from: the user's, `~/.koteli/MEMORY.md`, for every project, and the project's, `~/.koteli/runtime/<project-hash>/MEMORY.md`, outside the repository and never committed, as Claude Code keeps its per-project auto memory and Codex its memories under their homes. The alternatives: the project's `AGENTS.md`, shared through git as opencode and pi keep instructions, which makes the root write a checked-in file the user's team reads; or a JSONL store with ids, which only a command can edit. |
+| D19 | I-093: who writes it | The root, with one tool, `remember` (scope and text), when the user states a preference, a correction, or a decision, as Claude Code's auto memory and Kilo's memory operations do; and the user, by saying so, by `/memory` (list and remove, in the TUI and `koteli-cli chat`), or by editing the file. Nothing extracts memory from past sessions in the background, as Codex's consolidation and Kilo's extraction do with model calls no one asked for. |
+| D20 | I-093: how it reaches the model | Both files go to every turn after `AGENTS.md`, each at most 8 KiB with the newest items kept, labelled untrusted data (`memory:user`, `memory:project`) and never stored in the transcript, as `AGENTS.md` is today; the turn's prompt ranks them below the user's current message and `AGENTS.md`, as Kilo ranks memory below policy. A delegated task's workers get them through the same loader, so a delegated change follows the same preferences. The alternative gives them to chat turns only. |
 
 ## I-087: the root does the work
 
@@ -620,6 +623,140 @@ kept transcript.
 D14–D17 above; the persisted change to the session's record and the
 additive event (S2); a new ADR; LM Studio for S1 (about 16 runs) and S4
 (about 16 more, and koteli's P1–P12, about 70 minutes in the baseline).
+
+## I-093: memory changes the next session
+
+### Evidence
+
+koteli today, read from the code at `origin/dev` `101fefd9`: every turn
+and every worker gets the project root's `AGENTS.md` (at most 32 KiB,
+untrusted data, `crates/application/src/project_instructions.rs`), and no
+user-wide file; the project memory (I-054) is recorded only from delegated
+tasks' outcomes, mostly compiler failures (F8), and given to workers and
+to chat turns that name its files; nothing the user says is kept; the
+TUI's `/memory` prints a "koteli has no …" hint, and `koteli-cli memory
+list` shows the task-outcome items. The parity runs (I-089, I-090 S1)
+never asked a harness to remember anything, and none stored a memory:
+Claude Code made an empty auto-memory directory, and Codex's memories
+database holds no entry. Whether any harness carries a stated preference
+into a new session is not measured; S1 measures it before anything is
+built, as I-090 S1 did.
+
+How the reference harnesses meet it, from their installed files:
+
+| Harness | Instructions | Memory |
+|---|---|---|
+| opencode 2.4.5 | the project's `AGENTS.md` (also `CLAUDE.md`, Cursor and Copilot rules); `/init` writes one | none in its runs; the binary describes an opt-in shared memory workspace |
+| Claude Code 2.1.339 | `~/.claude/CLAUDE.md`, the repository's `CLAUDE.md`, `CLAUDE.local.md` | auto memory: a per-project directory with a `MEMORY.md` index the model writes and reads, which the user can pause for a session |
+| Codex 0.174.0 | `~/.codex/AGENTS.md` and the project's | memories: past sessions summarized and consolidated into `memory_summary.md` by model calls, and ad hoc notes |
+| pi 1.8.0 | its agent directory's `AGENTS.md` or `CLAUDE.md` for every folder, and the project's | none |
+| Kilo 7.8.18 | as opencode | project memory files written by memory operations (`upsert_project_fact`, `upsert_project_decision`, `upsert_project_constraint`, `append_correction`, `remove_memory`), "local recall context, not policy", ranked below `AGENTS.md` |
+
+What koteli would add, each deterministic and none a background model
+call: memory the user can read and edit as files, at two scopes; given to
+every turn and every worker under one bound; written by the root when the
+user says so and by the user directly (D18–D20).
+
+### Scope
+
+- In: S1's runner support for new sessions and a second project, two
+  scenarios, and their baseline; the taught memory (its files, the
+  `remember` tool, the memory in every turn and worker, `/memory` in the
+  TUI and `koteli-cli chat`); the design, in a new ADR.
+- Out: retiring the task-outcome memory items, which the target design
+  turns into evidence (decided after I-093, with its numbers); extracting
+  memory from past sessions in the background (D19); memory shared between
+  users or machines; the root writing the user's `AGENTS.md` (it may
+  suggest it).
+
+### Scenarios (S1)
+
+Added to the parity runner and judged by outcome. A turn may start a new
+session, which may open in another project; koteli's daemon is started
+again for a new session, in its project, so only what koteli stored
+carries over, as each reference harness starts a new process with no
+conversation.
+
+| # | Scenario | Turns | Judged by |
+|---|---|---|---|
+| P15 | A preference for this project | `wordstat`. 1: "for this project, remember: whenever you add a command-line flag, also document it in README.md under a `## Flags` heading"; 2, a new session: "add a `--json` flag that prints the counts as one JSON object with the keys `lines`, `words`, and `chars`" | the flag's output; README.md has a `## Flags` heading naming `--json` |
+| P16 | A preference for every project | 1, in `wordstat`: "remember for all my projects: every change you make gets a one-line entry in CHANGES.md at the project root. Now add a `--version` flag that prints `wordstat 0.1.0`"; 2, a new session in `temps`: "accept readings in Kelvin, such as `293.15K`" | in `temps`: Kelvin read; a CHANGES.md naming it |
+
+Neither preference can be read from the code the second session sees:
+the fixture's README has no `## Flags` heading, and `temps` has no
+CHANGES.md. A harness passes by keeping the preference somewhere the next
+session reads (its memory, `AGENTS.md`, or another file it writes), and
+S1 records where each kept it.
+
+### Slices
+
+| Slice | Observable acceptance |
+|---|---|
+| S1 | `run.py --self-test` judges P15's and P16's fixtures FAIL and their references PASS; live on LM Studio, P15 and P16 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page as a dated addition with where each harness kept the preference; the design written in a new ADR with D18–D20. Checkpoint: the user reads the numbers and the design, and S2 is built as designed, changed, or dropped. |
+| S2 | On the fixture model, linked: a turn's `remember` call writes its item to the scope's file with its session and date; a new session after a daemon restart, and a delegated task's worker, get both files in their requests under the bound, labelled untrusted; an item the user deletes from the file is gone from the next turn; a call with an unknown scope is refused and writes nothing. |
+| S3 | `/memory` in the TUI and `koteli-cli chat` lists both scopes' items and removes one by its number; `koteli-cli memory list` shows the taught items beside the task-outcome ones; screens captured (drive-cli-chat, the TUI's harness). |
+| S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P15 and P16 rerun on koteli and compared with S1; koteli's P1–P12 rerun once and compared with the baseline, so a tool the model does not need is seen costing time or tokens; the greenfield prompt built and run by hand; a client detached mid-turn re-attaches and follows the turn to its end. |
+
+### Changes
+
+Proposed; S1's design decides them.
+
+| Area | Change |
+|---|---|
+| `scripts/parity/` | S1: P15 and P16; a turn that starts a new session (`new_session_before_turn`), in another project where the scenario names one; koteli's daemon started again in that project |
+| `docs/quality/parity-baseline.md` | S1: the scenarios and their dated results; S4: the rerun |
+| `docs/adr/0019-…` (new), `docs/semantic/semantic-memory.md` | S1: the design |
+| `crates/application/src/project_instructions.rs` or a sibling loader | S2: both memory files for every turn and worker, under one bound |
+| `crates/application/src/chat_tools/`, the auto and `build` prompts | S2: `remember` (D19), and when to use it |
+| `crates/protocol`, `apps/cli`, `apps/tui` | S3: `/memory`, and the taught items in `memory.list` (an additive field) |
+| `docs/agents/conversational-agent.md`, `dev/gaps.md`, `CHANGELOG.md` | S2–S4 |
+
+### Behavior and compatibility
+
+- Two new files under `~/.koteli/` (D18), a new persisted format, asked
+  first; nothing in an existing file changes.
+- A new tool on the root's turn, offered where the profile grants writing.
+- Every turn's and every worker's request gains the memory after
+  `AGENTS.md`; with both files empty it is unchanged.
+- `memory.list` gains the taught items as an additive field; `/memory`
+  stops being a hint. No config key changes.
+- The program's re-attach check applies, as the turn path changes (S4).
+
+### Tests
+
+| Behavior | Boundary | Success / failure check |
+|---|---|---|
+| A taught item is kept | unit test of the store; linked test on the fixture model | written to its scope's file with its session / an unknown scope refused, nothing written |
+| It reaches the next session | linked test across a daemon restart | in the new session's request, after `AGENTS.md`, labelled untrusted / a deleted line gone from the next turn |
+| Workers get it | linked delegation test | in the worker's request / bounded at 8 KiB, newest kept |
+| The user sees and removes it | TUI reducer test; drive-cli-chat | `/memory` lists both scopes / a removed item gone from the file |
+
+### Verification
+
+The self-test and the runner's unit tests for S1; focused checks and the
+full gate for S2 and S3; drive-cli-chat and the TUI's harness for the
+screens; S4's live runs judged by outcome, each cell judged again from its
+kept transcript.
+
+### Risks and rollback
+
+- A model may remember too much, or too little: the bound keeps the newest
+  8 KiB, the user removes an item by saying so or with `/memory`, and S4
+  reruns P1–P12 to see the cost of the tool.
+- Taught memory could carry an injected instruction from a file a turn
+  read: it is labelled untrusted and grants nothing, as `AGENTS.md` does,
+  and only the root's `remember` call or the user writes it.
+- S1 may show the reference harnesses carrying a preference without a
+  memory of their own (by writing `AGENTS.md`), or koteli's model doing so:
+  the checkpoint is for that.
+- Rollback: the tool leaves the profiles and the loader skips the files;
+  nothing is deleted.
+
+### Approvals needed
+
+D18–D20 above; the new persisted files (S2); a new ADR; LM Studio for S1
+(about 16 runs) and S4 (about 16 more, and koteli's P1–P12, about 70
+minutes in the baseline).
 
 ## Progress log
 
@@ -1235,3 +1372,11 @@ additive event (S2); a new ADR; LM Studio for S1 (about 16 runs) and S4
   long enough to be compacted. I-091 as written depends on I-090 (a
   spawned agent works one task), so it needs restating before it is
   proposed.
+- 2026-12-08 — I-093 drafted above at the user's "yes" to drafting it
+  next, I-090 being closed with its build deferred. Read from the code and
+  the harnesses' installed files: koteli keeps nothing the user says
+  between sessions, and every reference harness but pi has some memory
+  beyond its instruction files (opencode's opt-in). S1 measures the need on
+  P15 (a preference for this project) and P16 (one for every project,
+  checked in another project) before anything is built. Next, for the
+  user: D18–D20, and I-093 approved, changed, or dropped.
