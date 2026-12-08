@@ -320,6 +320,23 @@ impl DaemonClient {
         .await
     }
 
+    /// Remove item `number` of the taught memory, which must still read
+    /// `text` (I-093 S3).
+    pub async fn remove_memory(
+        &mut self,
+        number: u32,
+        text: &str,
+    ) -> Result<koteli_protocol::MemoryRemoveResult, ClientError> {
+        self.call(
+            RpcMethod::RemoveMemory,
+            koteli_protocol::MemoryRemoveParams {
+                number,
+                text: text.to_owned(),
+            },
+        )
+        .await
+    }
+
     /// Run the coding task a peer signed `request` for (I-059 S2); answers
     /// when the task ends.
     pub async fn peer_run_task(

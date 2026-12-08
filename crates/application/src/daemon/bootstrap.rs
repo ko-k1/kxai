@@ -783,6 +783,7 @@ pub async fn bootstrap_daemon_runtime(
                 super::RepositoryMode::Project => ValidationConfig::default().commands(),
                 _ => Vec::new(),
             },
+            memory_home: memory_home(config),
         },
         coding_tasks,
         code_graph,
@@ -855,6 +856,13 @@ pub async fn bootstrap_daemon_runtime(
         .with_model_catalog(model_catalog);
     let application = match memory {
         Some(memory) => application.with_memory(memory),
+        None => application,
+    };
+    let application = match memory_home(config) {
+        Some(home) => application.with_taught_memory(crate::taught_memory::TaughtMemory::new(
+            &home,
+            &config.project_root,
+        )),
         None => application,
     };
     let application = match world {
@@ -1082,13 +1090,23 @@ fn create_behavior_factory(
     }
     // WHY the daemon's project, not the task repository: the memory is what
     // the user taught in this project's chat (ADR-0019).
-    if let Some(home) = &config.execution_home {
-        factory = factory.with_taught_memory(home, &config.project_root);
+    if let Some(home) = memory_home(config) {
+        factory = factory.with_taught_memory(&home, &config.project_root);
     }
     Arc::new(match code_graph {
         Some(code_graph) => factory.with_code_graph(code_graph),
         None => factory,
     })
+}
+
+/// The `~/.koteli` holding what the user taught (ADR-0019): the one named
+/// for it, else the daemon's own home; `None` for a runtime that keeps
+/// nothing between runs.
+fn memory_home(config: &ResolvedDaemonConfig) -> Option<std::path::PathBuf> {
+    config
+        .memory_home
+        .clone()
+        .or_else(|| config.execution_home.clone())
 }
 
 /// The code graph task workers read: the chat turns' own when tasks commit to

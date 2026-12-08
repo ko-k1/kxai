@@ -20,6 +20,8 @@ pub enum RpcMethod {
     ApproveTask,
     /// List the project memory (I-054).
     ListMemory,
+    /// Remove one item the user taught (I-093 S3).
+    RemoveMemory,
     /// List who each queued task waits on (I-057 S4).
     TaskWaits,
     /// Check a signed capability grant (I-058 S2).
@@ -165,6 +167,7 @@ impl RpcMethod {
             Self::RetryTask => "retry_task",
             Self::ApproveTask => "approve_task",
             Self::ListMemory => "memory.list",
+            Self::RemoveMemory => "memory.remove",
             Self::TaskWaits => "task.waits",
             Self::GrantVerify => "grant.verify",
             Self::PeerRunTask => "peer.run_task",
@@ -270,6 +273,7 @@ impl FromStr for RpcMethod {
             "retry_task" => Ok(Self::RetryTask),
             "approve_task" => Ok(Self::ApproveTask),
             "memory.list" => Ok(Self::ListMemory),
+            "memory.remove" => Ok(Self::RemoveMemory),
             "task.waits" => Ok(Self::TaskWaits),
             "grant.verify" => Ok(Self::GrantVerify),
             "peer.run_task" => Ok(Self::PeerRunTask),
@@ -351,6 +355,7 @@ mod tests {
             RpcMethod::RetryTask,
             RpcMethod::ApproveTask,
             RpcMethod::ListMemory,
+            RpcMethod::RemoveMemory,
             RpcMethod::TaskWaits,
             RpcMethod::GrantVerify,
             RpcMethod::PeerRunTask,

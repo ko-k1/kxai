@@ -823,3 +823,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-08 | curate | curation: status showed no lesson, revision, promotion, retirement, or overlap; P78 proposes recording each parity run's tool calls and memory files | used: - | helped: - | misled: - | changed: P78
 - 2026-12-08 | review | approve change P78, applied by hand | used: - | helped: - | misled: - | changed: P78
 - 2026-12-08 | task | P78 applied: parity results record tool calls by name and memory files | used: improve-agents | helped: - | misled: - | changed: P78
+- 2026-12-08 | task | I-093 S3: /memory and memory.remove in the TUI and koteli-cli chat; memory list shows taught items; gate green | used: drive-cli-chat, plan-change, update-docs, verify-change | helped: drive-cli-chat, verify-change | misled: - | changed: -

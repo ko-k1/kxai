@@ -53,6 +53,8 @@ pub struct DaemonApplication {
     trace_export: Option<super::TraceExport>,
     /// The project memory (I-054); `None` when state is not kept.
     memory: Option<Arc<dyn koteli_core::memory::MemoryStore>>,
+    /// What the user taught (ADR-0019); `None` when no home holds it.
+    taught: Option<crate::taught_memory::TaughtMemory>,
     /// The Semantic World (I-055); `None` when state is not kept.
     world: Option<crate::world::WorldService>,
     /// This daemon's node identity (I-058 S2).
@@ -110,6 +112,7 @@ impl DaemonApplication {
             event_journal: None,
             trace_export: None,
             memory: None,
+            taught: None,
             world: None,
             node: None,
             peers: None,
@@ -120,6 +123,12 @@ impl DaemonApplication {
     /// List the project memory kept in `memory`.
     pub(crate) fn with_memory(mut self, memory: Arc<dyn koteli_core::memory::MemoryStore>) -> Self {
         self.memory = Some(memory);
+        self
+    }
+
+    /// List and remove what the user taught, kept in `taught`'s files.
+    pub(crate) fn with_taught_memory(mut self, taught: crate::taught_memory::TaughtMemory) -> Self {
+        self.taught = Some(taught);
         self
     }
 
@@ -380,8 +389,12 @@ impl DaemonApplication {
         &self,
         file: Option<&str>,
     ) -> Result<koteli_protocol::MemoryListResult, DaemonApplicationError> {
+        let taught = self.taught_items().await?;
         let Some(memory) = &self.memory else {
-            return Ok(koteli_protocol::MemoryListResult::default());
+            return Ok(koteli_protocol::MemoryListResult {
+                items: Vec::new(),
+                taught,
+            });
         };
         let base = self.workspaces.base();
         let listed = crate::memory::list_memory(memory.as_ref(), base.as_ref(), file)
@@ -389,6 +402,52 @@ impl DaemonApplication {
             .map_err(|error| DaemonApplicationError::Internal(error.to_string()))?;
         Ok(koteli_protocol::MemoryListResult {
             items: listed.into_iter().map(crate::memory::summary).collect(),
+            taught,
+        })
+    }
+
+    /// What the user taught, numbered as `/memory` shows it; none when no
+    /// home holds it.
+    async fn taught_items(
+        &self,
+    ) -> Result<Vec<koteli_protocol::TaughtItemSummary>, DaemonApplicationError> {
+        let Some(taught) = self.taught.clone() else {
+            return Ok(Vec::new());
+        };
+        // WHY blocking: the files are read under the lock writers take.
+        let items = tokio::task::spawn_blocking(move || taught.items())
+            .await
+            .map_err(|error| DaemonApplicationError::Internal(error.to_string()))?
+            .map_err(DaemonApplicationError::Internal)?;
+        Ok(items.into_iter().map(taught_summary).collect())
+    }
+
+    /// Remove item `number` of the taught memory while its text is still
+    /// `text` (I-093 D21).
+    pub async fn remove_memory(
+        &self,
+        params: koteli_protocol::MemoryRemoveParams,
+    ) -> Result<koteli_protocol::MemoryRemoveResult, DaemonApplicationError> {
+        use crate::taught_memory::Removal;
+        let Some(taught) = self.taught.clone() else {
+            return Err(DaemonApplicationError::NotFound(
+                "this runtime keeps no taught memory".into(),
+            ));
+        };
+        let number = usize::try_from(params.number)
+            .map_err(|_| DaemonApplicationError::InvalidInput("the number is too large".into()))?;
+        let removed = tokio::task::spawn_blocking(move || taught.remove(number, &params.text))
+            .await
+            .map_err(|error| DaemonApplicationError::Internal(error.to_string()))?
+            .map_err(|refusal| match refusal {
+                Removal::NoSuchItem(reason) => DaemonApplicationError::NotFound(reason),
+                Removal::Changed(reason) => DaemonApplicationError::InvalidInput(reason),
+                Removal::Failed(reason) => DaemonApplicationError::Internal(reason),
+            })?;
+        let summary = taught_summary(removed);
+        Ok(koteli_protocol::MemoryRemoveResult {
+            scope: summary.scope,
+            text: summary.text,
         })
     }
 
@@ -573,5 +632,18 @@ impl DaemonApplication {
         // the graph keeps them settled.
         self.graph.save().await;
         Ok(())
+    }
+}
+
+/// A taught item as clients read it.
+fn taught_summary(item: crate::taught_memory::TaughtItem) -> koteli_protocol::TaughtItemSummary {
+    koteli_protocol::TaughtItemSummary {
+        number: u32::try_from(item.number).unwrap_or(u32::MAX),
+        scope: match item.scope {
+            crate::taught_memory::Scope::User => "user",
+            crate::taught_memory::Scope::Project => "project",
+        }
+        .into(),
+        text: item.text,
     }
 }

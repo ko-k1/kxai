@@ -197,9 +197,9 @@ user can edit (theirs, for every project, and the project's), written by
 the root's `remember` tool, and given to every turn and worker after
 `AGENTS.md`. Designed and accepted in
 [ADR-0019](../adr/0019-taught-memory.md); the files, `remember`, and the
-memory in every turn and worker are built (I-093 S2,
-[conversational agent](../agents/conversational-agent.md#taught-memory)),
-and `/memory` is not (S3).
+memory in every turn and worker (I-093 S2), and `/memory` with its
+removal (S3) are built
+([conversational agent](../agents/conversational-agent.md#taught-memory)).
 
 ## What exists today
 

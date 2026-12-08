@@ -225,6 +225,23 @@ pub trait ModelGateway: Send {
     ) -> CliResult<koteli_protocol::ModelListResult>;
 }
 
+/// What the user taught koteli, for `/memory` in a chat (I-093 S3).
+///
+/// WHY its own trait, by shared reference: a chat holds its gateway shared
+/// while a turn streams, as it does for every other chat call.
+#[async_trait]
+pub trait TaughtMemoryGateway: Send + Sync {
+    /// Every taught item, numbered as `memory.list` gives them.
+    async fn taught(&self) -> CliResult<Vec<koteli_protocol::TaughtItemSummary>>;
+
+    /// Remove item `number`, which must still read `text`.
+    async fn remove_taught(
+        &self,
+        number: u32,
+        text: &str,
+    ) -> CliResult<koteli_protocol::MemoryRemoveResult>;
+}
+
 /// Reads the project memory (I-054).
 #[async_trait]
 pub trait MemoryGateway: Send {

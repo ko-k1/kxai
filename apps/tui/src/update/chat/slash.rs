@@ -75,6 +75,27 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
 
     let current_dir = app.session.current_dir.clone();
 
+    if input == "/memory" || input.starts_with("/memory ") {
+        let words: Vec<&str> = input["/memory".len()..].split_whitespace().collect();
+        let ask = match words.as_slice() {
+            [] => Some(crate::daemon::MemoryAsk::List),
+            ["remove", number] => number.parse().ok().map(crate::daemon::MemoryAsk::Remove),
+            _ => None,
+        };
+        if let Some(chat) = app.chat_model_mut() {
+            chat.clear_input();
+        }
+        match ask {
+            Some(ask) => app.request_memory(ask),
+            None => {
+                if let Some(chat) = app.chat_model_mut() {
+                    chat.notify_warn("Usage: /memory, or /memory remove <n>");
+                }
+            }
+        }
+        return false;
+    }
+
     if input == "/permissions" || input.starts_with("/permissions ") {
         let revoke = match input["/permissions".len()..].trim() {
             "" => false,
@@ -1589,6 +1610,85 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn memory_asks_the_daemon_and_other_words_get_the_usage() {
+        let root = test_root("memory-command");
+        let mut app = test_app(&root);
+
+        assert!(!run_slash(&mut app, "/memory"));
+        assert_eq!(app.chat_model().unwrap().input, "");
+        let shown = notices(&app);
+        assert!(
+            shown
+                .last()
+                .is_some_and(|text| text.contains("not connected to the daemon")),
+            "with no daemon it says so: {shown:?}"
+        );
+        assert!(
+            !shown.iter().any(|text| text.contains("AGENTS.md")),
+            "no migration hint: {shown:?}"
+        );
+
+        for input in ["/memory forget 1", "/memory remove one", "/memory remove"] {
+            assert!(!run_slash(&mut app, input));
+            let shown = notices(&app);
+            assert_eq!(
+                shown.last().map(String::as_str),
+                Some("Usage: /memory, or /memory remove <n>"),
+                "{input}: {shown:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn memory_answers_show_one_notice_a_line() {
+        use crate::app::memory_notices;
+        use crate::daemon::{MemoryAnswer, MemoryAsk};
+        use koteli_protocol::{MemoryRemoveResult, TaughtItemSummary};
+
+        let listed = Ok(MemoryAnswer::Listed(vec![
+            TaughtItemSummary {
+                number: 1,
+                scope: "user".into(),
+                text: "use tabs".into(),
+            },
+            TaughtItemSummary {
+                number: 2,
+                scope: "project".into(),
+                text: "run cargo fmt".into(),
+            },
+        ]));
+        assert_eq!(
+            memory_notices(MemoryAsk::List, &listed),
+            vec![
+                "Taught memory (/memory remove <n> removes one):",
+                "1. [user] use tabs",
+                "2. [project] run cargo fmt",
+            ]
+        );
+        assert!(
+            memory_notices(MemoryAsk::List, &Ok(MemoryAnswer::Listed(Vec::new())))[0]
+                .starts_with("Nothing taught yet")
+        );
+        let removed = Ok(MemoryAnswer::Removed(MemoryRemoveResult {
+            scope: "user".into(),
+            text: "use tabs".into(),
+        }));
+        assert_eq!(
+            memory_notices(MemoryAsk::Remove(1), &removed),
+            vec!["Removed [user] use tabs"]
+        );
+        assert_eq!(
+            memory_notices(MemoryAsk::Remove(9), &Ok(MemoryAnswer::NoSuchItem(9))),
+            vec!["There is no item 9: /memory lists them."]
+        );
+        assert_eq!(
+            memory_notices(MemoryAsk::Remove(1), &Err("the memory changed".into())),
+            vec!["Not removed: the memory changed"]
+        );
     }
 
     #[test]

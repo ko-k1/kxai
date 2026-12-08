@@ -1,9 +1,10 @@
-//! `koteli-cli memory`: the project memory (I-054).
+//! `koteli-cli memory`: the project memory (I-054) and what the user taught
+//! (I-093 S3).
 
 use std::io::Write;
 
 use clap::{Args, Subcommand};
-use koteli_protocol::{MemoryItemSummary, MemoryListResult};
+use koteli_protocol::{MemoryItemSummary, MemoryListResult, TaughtItemSummary};
 
 use crate::error::{CliError, CliResult};
 use crate::gateway::{DaemonGateway, MemoryGateway};
@@ -11,7 +12,7 @@ use crate::output::format::{OutputFormat, write_json_line};
 
 #[derive(Subcommand)]
 pub enum MemoryCommand {
-    /// List what finished tasks taught, newest first
+    /// List what finished tasks taught, newest first, then what you taught koteli
     List(MemoryListArgs),
 }
 
@@ -38,11 +39,16 @@ async fn print_memory(
     output_format: OutputFormat,
     output: &mut impl Write,
 ) -> CliResult<()> {
-    let MemoryListResult { items } = gateway.list_memory(file).await?;
+    let MemoryListResult { items, taught } = gateway.list_memory(file).await?;
     match output_format {
         OutputFormat::Json => {
             for item in &items {
                 write_json_line(output, item)?;
+            }
+            // WHY `kind`: a script reading these lines already tells items
+            // apart by it; a taught item is one more kind, not a new shape.
+            for item in &taught {
+                write_json_line(output, &TaughtLine::from(item))?;
             }
         }
         OutputFormat::Text => {
@@ -53,9 +59,41 @@ async fn print_memory(
             for item in &items {
                 writeln!(output, "  {}", line(item)).map_err(CliError::internal)?;
             }
+            writeln!(
+                output,
+                "Taught memory (remove one with /memory remove <n> in a chat):"
+            )
+            .map_err(CliError::internal)?;
+            if taught.is_empty() {
+                writeln!(output, "  (none)").map_err(CliError::internal)?;
+            }
+            for item in &taught {
+                writeln!(output, "  {}. [{}] {}", item.number, item.scope, item.text)
+                    .map_err(CliError::internal)?;
+            }
         }
     }
     Ok(())
+}
+
+/// A taught item as one JSON line.
+#[derive(serde::Serialize)]
+struct TaughtLine<'a> {
+    kind: &'static str,
+    number: u32,
+    scope: &'a str,
+    text: &'a str,
+}
+
+impl<'a> From<&'a TaughtItemSummary> for TaughtLine<'a> {
+    fn from(item: &'a TaughtItemSummary) -> Self {
+        Self {
+            kind: "taught",
+            number: item.number,
+            scope: &item.scope,
+            text: &item.text,
+        }
+    }
 }
 
 /// `[failure · unverified · 2026-11-25 · task-…] statement — src/a.rs`,
@@ -99,7 +137,11 @@ mod tests {
 
     use super::*;
 
-    struct Remembered(Vec<MemoryItemSummary>, Option<String>);
+    struct Remembered(
+        Vec<MemoryItemSummary>,
+        Option<String>,
+        Vec<TaughtItemSummary>,
+    );
 
     #[async_trait]
     impl MemoryGateway for Remembered {
@@ -107,8 +149,53 @@ mod tests {
             self.1 = file.map(str::to_owned);
             Ok(MemoryListResult {
                 items: self.0.clone(),
+                taught: self.2.clone(),
             })
         }
+    }
+
+    fn taught(number: u32, scope: &str, text: &str) -> TaughtItemSummary {
+        TaughtItemSummary {
+            number,
+            scope: scope.into(),
+            text: text.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_taught_items_follow_the_project_memory_in_text_and_json() {
+        let mut gateway = Remembered(
+            Vec::new(),
+            None,
+            vec![
+                taught(1, "user", "use tabs"),
+                taught(2, "project", "run cargo fmt"),
+            ],
+        );
+        let mut text = Vec::new();
+        print_memory(&mut gateway, None, OutputFormat::Text, &mut text)
+            .await
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(text).unwrap(),
+            "Project memory:\n  (none)\nTaught memory (remove one with /memory remove <n> in a chat):\n  1. [user] use tabs\n  2. [project] run cargo fmt\n"
+        );
+        let mut json = Vec::new();
+        print_memory(&mut gateway, None, OutputFormat::Json, &mut json)
+            .await
+            .unwrap();
+        let lines: Vec<serde_json::Value> = String::from_utf8(json)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(
+            lines,
+            vec![
+                serde_json::json!({"kind": "taught", "number": 1, "scope": "user", "text": "use tabs"}),
+                serde_json::json!({"kind": "taught", "number": 2, "scope": "project", "text": "run cargo fmt"}),
+            ]
+        );
     }
 
     fn item(status: &str, stale: bool, provenance: &str) -> MemoryItemSummary {
@@ -135,6 +222,7 @@ mod tests {
                 about
             }],
             None,
+            Vec::new(),
         );
         let mut out = Vec::new();
 
@@ -157,13 +245,14 @@ mod tests {
             text,
             "Project memory:\n  [failure · unverified, stale · 2026-11-26 · task-01a212e9-82e2-7cd1] Tests \
              failed: sub(5, 3) was 8 — src/lib.rs\n  [failure · superseded · 2026-11-26 · \
-             task-01a212e9-82e2-7cd1] Tests failed: sub(5, 3) was 8 (model:reviewer) — src/lib.rs · about add\n"
+             task-01a212e9-82e2-7cd1] Tests failed: sub(5, 3) was 8 (model:reviewer) — src/lib.rs · about add\n\
+             Taught memory (remove one with /memory remove <n> in a chat):\n  (none)\n"
         );
     }
 
     #[tokio::test]
     async fn json_is_one_item_per_line_and_an_empty_memory_says_none() {
-        let mut gateway = Remembered(vec![item("verified", false, "system")], None);
+        let mut gateway = Remembered(vec![item("verified", false, "system")], None, Vec::new());
         let mut out = Vec::new();
         print_memory(&mut gateway, None, OutputFormat::Json, &mut out)
             .await
@@ -172,14 +261,14 @@ mod tests {
             serde_json::from_str(String::from_utf8(out).unwrap().trim()).unwrap();
         assert_eq!(parsed.status, "verified");
 
-        let mut empty = Remembered(Vec::new(), None);
+        let mut empty = Remembered(Vec::new(), None, Vec::new());
         let mut out = Vec::new();
         print_memory(&mut empty, None, OutputFormat::Text, &mut out)
             .await
             .unwrap();
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "Project memory:\n  (none)\n"
+            "Project memory:\n  (none)\nTaught memory (remove one with /memory remove <n> in a chat):\n  (none)\n"
         );
     }
 }

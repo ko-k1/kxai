@@ -40,7 +40,11 @@ pub async fn initialize_runtime_at(
     config: CliConfig,
     project_root: impl Into<PathBuf>,
 ) -> CliResult<DaemonRuntime> {
-    let resolved = resolve_runtime_config(config, project_root)?;
+    let mut resolved = resolve_runtime_config(config, project_root)?;
+    // WHY the user's own memory (I-093 D22): this runtime keeps nothing else
+    // between runs, but what the user taught koteli is theirs, so the chat's
+    // turns read and `remember` writes the files the daemon's do.
+    resolved.memory_home = koteli_shared::config_dir::home();
     bootstrap_daemon_runtime(&resolved)
         .await
         .map_err(CliError::internal)
