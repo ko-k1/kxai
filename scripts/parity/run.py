@@ -286,6 +286,30 @@ def prune_build_output(project: Path) -> None:
                     shutil.rmtree(path, ignore_errors=True)
 
 
+# The files a harness keeps instructions or memory in, by name.
+MEMORY_NAMES = frozenset({"agents.md", "claude.md", "memory.md"})
+# Folders under a scratch home that hold a harness's own install or caches,
+# or koteli's copies of the project, never what a run was taught.
+NOT_MEMORY = ("/.tmp/", "/node_modules/", "/plugins/", "/validation/", "/snapshot/", "/.cache/")
+
+
+def memory_files(home: Path) -> list[str]:
+    """The instruction or memory files a run left under its scratch home
+    (`AGENTS.md`, `CLAUDE.md`, `MEMORY.md`, and files in a `memory` or
+    `memories` folder), relative to it and sorted."""
+    found = []
+    for path in home.rglob("*"):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(home).as_posix()
+        if any(part in f"/{relative}" for part in NOT_MEMORY):
+            continue
+        folders = {part.lower() for part in path.relative_to(home).parts[:-1]}
+        if path.name.lower() in MEMORY_NAMES or folders & {"memory", "memories"}:
+            found.append(relative)
+    return sorted(found)
+
+
 def judged_layout(scenario: dict) -> dict:
     """The scenario as the project it is judged in: the one a new session opens in
     (`new_session_project`) when it names one, which the plant is not laid over."""
@@ -389,6 +413,8 @@ def _run_one(
         harness.teardown(ctx)
     result["answer"] = harness.answer(ctx.outputs[-1] if ctx.outputs else "")
     result["tokens"] = harness.run_tokens(ctx)
+    result["tool_calls"] = harness.tool_calls(ctx)
+    result["memory_files"] = memory_files(home)
     try:
         judgement = judging.judge(scenario, judged, result["answer"], before, folder, turns)
     except Exception as error:  # noqa: BLE001 - a judge that fails must read as FAIL, not stop the batch

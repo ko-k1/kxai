@@ -499,6 +499,94 @@ class ParityTest(unittest.TestCase):
         self.assertTrue(result["reason"].startswith("the floor only"), result["reason"])
 
 
+class ToolCallsTest(unittest.TestCase):
+    """Each run's tool calls and memory files, read from what its harness kept (P78)."""
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.base = Path(self.temp.name)
+        self.home = self.base / "home"
+        self.home.mkdir()
+        self.ctx = harnesses.RunContext(self.base / "project", self.home, self.base, {}, MODEL, 60)
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def write(self, relative: str, text: str) -> Path:
+        path = self.home / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def test_koteli_counts_each_tool_call_its_daemon_logged(self) -> None:
+        koteli = harnesses.Koteli(self.base / "bin")
+        self.assertIsNone(koteli.tool_calls(self.ctx), "no log, nothing read")
+        (self.base / "kotelid.log").write_text(
+            "\x1b[2mT\x1b[0m INFO koteli_core::chat: chat tool call done tool=read_file ok=true elapsed_ms=1\n"
+            "INFO koteli_core::chat: chat tool call done tool=bash ok=true elapsed_ms=3\n"
+            "INFO koteli_core::chat: chat tool call done tool=read_file ok=false elapsed_ms=0\n"
+            "INFO koteli_core::chat: chat model turn done turn=0 input_tokens=5 output_tokens=1\n"
+        )
+        self.assertEqual(koteli.tool_calls(self.ctx), {"read_file": 2, "bash": 1})
+
+    def test_opencode_and_kilo_read_their_databases_by_either_key(self) -> None:
+        import sqlite3
+
+        self.assertIsNone(harnesses.Opencode().tool_calls(self.ctx))
+        for binary, table, key in (("opencode", "session_part", "name"), ("kilo", "part", "tool")):
+            database = self.home / ".local" / "share" / binary / f"{binary}.db"
+            database.parent.mkdir(parents=True)
+            connection = sqlite3.connect(database)
+            connection.execute(f"create table {table} (data text)")
+            for data in ({"type": "tool", key: "read"}, {"type": "tool", key: "read"}, {"type": "text"}):
+                connection.execute(f"insert into {table} values (?)", (json.dumps(data),))
+            connection.execute(f"insert into {table} values ('not json')")
+            connection.commit()
+            connection.close()
+        self.assertEqual(harnesses.Opencode().tool_calls(self.ctx), {"read": 2})
+        self.assertEqual(harnesses.Kilo().tool_calls(self.ctx), {"read": 2})
+
+    def test_claude_code_pi_and_codex_read_their_jsonl_sessions(self) -> None:
+        for harness in (harnesses.ClaudeCode(), harnesses.Pi(), harnesses.Codex()):
+            self.assertIsNone(harness.tool_calls(self.ctx), harness.name)
+        tool_use = {"message": {"content": [{"type": "tool_use", "name": "Bash"}, {"type": "text"}]}}
+        self.write(".claude/projects/p/s.jsonl", json.dumps(tool_use) + "\nnot json\n" + json.dumps(tool_use) + "\n")
+        self.write(".pi/agent/sessions/p/s.jsonl", json.dumps({"message": {"content": [{"type": "toolCall", "name": "edit"}]}}) + "\n")
+        self.write(
+            ".codex/sessions/2026/12/08/r.jsonl",
+            json.dumps({"payload": {"type": "function_call", "name": "exec_command"}}) + "\n"
+            + json.dumps({"payload": {"type": "message"}}) + "\n",
+        )
+        self.assertEqual(harnesses.ClaudeCode().tool_calls(self.ctx), {"Bash": 2})
+        self.assertEqual(harnesses.Pi().tool_calls(self.ctx), {"edit": 1})
+        self.assertEqual(harnesses.Codex().tool_calls(self.ctx), {"exec_command": 1})
+
+    def test_memory_files_are_instruction_and_memory_files_outside_caches(self) -> None:
+        for kept in (".codex/AGENTS.md", ".koteli/MEMORY.md", ".claude/projects/p/memory/note.md", ".claude/CLAUDE.md"):
+            self.write(kept, "x")
+        for skipped in (
+            ".codex/.tmp/plugins/p/AGENTS.md",
+            ".koteli/runtime/h/validation/slot-0/checkout/AGENTS.md",
+            ".config/opencode/opencode.json",
+            ".koteli/preferences.md",
+        ):
+            self.write(skipped, "x")
+
+        self.assertEqual(
+            run.memory_files(self.home),
+            [".claude/CLAUDE.md", ".claude/projects/p/memory/note.md", ".codex/AGENTS.md", ".koteli/MEMORY.md"],
+        )
+
+    def test_a_run_records_its_tool_calls_and_memory_files(self) -> None:
+        script = (
+            "import os; p = os.path.join(os.environ['HOME'], '.codex', 'AGENTS.md'); "
+            "os.makedirs(os.path.dirname(p), exist_ok=True); open(p, 'w').write('x'); print('see src/area.rs')"
+        )
+        result = run.run_one(StandIn(script), run.SCENARIOS, QUESTION, self.base / "run", MODEL, 60)
+        self.assertIsNone(result["tool_calls"], "a harness with no record reads none")
+        self.assertEqual(result["memory_files"], [".codex/AGENTS.md"])
+
+
 class JudgeChecksTest(unittest.TestCase):
     """The check kinds P4–P14 use, each told a right result from a wrong one."""
 

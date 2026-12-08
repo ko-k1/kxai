@@ -102,6 +102,8 @@ and records in `results.json` why it stopped and which runs it did not
 make; a run the server stopped answering during reads FAIL as "no result",
 not as the harness's. Rerun those runs with `--harness` and `--scenario`.
 
+Each result also records `tool_calls`, the run's tool calls by name read from the harness's own session record (koteli's daemon log, opencode's and Kilo's SQLite parts, Claude Code's, pi's, and Codex's JSONL sessions), and `memory_files`, the `AGENTS.md`, `CLAUDE.md`, `MEMORY.md`, and memory-folder files the run left under its scratch home, so how a harness did a scenario (a list tool, a memory it kept) is read from `results.json`.
+
 ## Baseline of 2026-12-07
 
 Measured on 2026-12-07 and 2026-12-08 on Linux, koteli at `91f70951`
