@@ -1,6 +1,6 @@
 ---
 title: Project Tasks
-last_updated: 2026-12-07
+last_updated: 2026-12-08
 ---
 
 # Project Tasks
@@ -18,7 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-090: tasks are the session's work list
+
+#### T-384: I-090 S1 — P13 and P14 on all six harnesses, and the design of the session's task list
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: scripts (`scripts/parity/`, `scripts/tests/test_parity.py`), live evidence, docs (`docs/quality/parity-baseline.md`, a new ADR, `docs/INDEX.md`), dev and plan records
+- **Desc**: S1 of [I-090](../.agents/plans/2026-12-06-agentic-core-reset.md#i-090-tasks-are-the-sessions-work-list), D14–D17 as recommended: scenarios P13 (many asks in one message: six small, independent changes to one fixture, a hidden check each, PARTIAL for some) and P14 (planned, steered, then done: "plan these four changes; do not change anything yet", then "drop the third, and add a fifth instead", then "go", koteli's daemon restarted before the third turn), each with hidden checks and a reference; the runner's third turn and koteli's restart between turns where it lacks them. Acceptance: offline, `run.py --self-test` judges P13's and P14's fixtures FAIL and their references PASS; live on LM Studio `qwen4-35b-a3b`, P13 and P14 on koteli, opencode, Claude Code, Codex, pi, and Kilo, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo nemotron, recorded in the parity page as a dated addition, each koteli loss with its cause; the design of the session's task list in a new ADR (record, tool, evidence of done, what each client shows); the runner's unit tests pass in the gate.
 
 ## Backlog
 

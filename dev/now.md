@@ -15,29 +15,50 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-089
-- **Status**: approved (2026-12-07, the user: "D5 and D13 as recommended, approve I-089 and start S1")
-- **Outcome**: **a parity baseline**: the same twelve scenarios run on koteli and on opencode, Claude Code, Codex, pi, and Kilo, all on LM Studio `qwen4-35b-a3b`, each run judged by what it produced (hidden tests, or building and running it), recorded as a scoreboard with each koteli loss's cause and owner, and rerunnable with one command. The third Initiative of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#i-089-a-parity-baseline).
-- **Why now**: [override](../docs/quality/agent-development-flow.md#overrides) 4 (below): next in the reset program. The alpha line waits on koteli being comparable to those harnesses at about 3,000 commits (2,505 now), and nothing measures that: I-087 and I-088 compared koteli with the harnesses' docs, never with a run of them. All five are installed here, and LM Studio serves the API each needs, so the model is the same and only the harness differs. The losses it finds order I-090 to I-096 by evidence.
-- **Source gaps**: Evaluation (AO8), Partial: an offline benchmark of koteli's own pipeline and no comparison with another harness. Owning page: [adaptive orchestration](../docs/core/adaptive-orchestration.md); S3 adds `docs/quality/parity-baseline.md`.
-- **Scope**: S1, the runner and scenarios P1–P3 on koteli and opencode; S2, P4–P12 and the adapters for Claude Code, Codex, pi, and Kilo; S3, the whole baseline recorded.
-- **Non-goals**: fixing the losses (each goes to its Initiative or a gaps row, as the user decides); the reference harnesses on their vendors' models; tuning any harness beyond pointing it at the model and approving its actions; comparing the interfaces beyond notes; parity runs in CI; interrupted links (I-092).
+- **ID**: I-090
+- **Status**: approved (2026-12-08, the user: "yes", to approving I-090 with D14–D17 as recommended and starting S1)
+- **Outcome**: **tasks are the session's work list**: the root writes and updates a list of tasks (several per session), the user reads it and steers it by talking, it persists with the session through restarts, resumes, and compaction, and a task marked done shows the files it changed and the last check on them, recorded by the system. The fourth Initiative of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#i-090-tasks-are-the-sessions-work-list).
+- **Why now**: [override](../docs/quality/agent-development-flow.md#overrides) 4 (below): next in the reset program, and the user's third point ("Task should be what other harnesses call a goal, done better"). A session has no list the root and the user keep together (plan, F9). The I-089 baseline found no need for one where one request is the whole work: no reference harness called its list tool in 60 runs. So S1 measures the need on scenarios with several tasks per session before anything is built.
+- **Source gaps**: Sessions and Task Ownership ([ADR-0012](../docs/adr/0012-sessions-own-orchestration.md), [ADR-0015](../docs/adr/0015-daemon-owned-conversations.md)), every row Done, none for a work list. S1 writes its design in a new ADR.
+- **Scope**: S1, scenarios P13 and P14 on all six harnesses and the design; S2, the list kept with the session and the root's `update_tasks` tool; S3, done evidenced by the system and the clients showing the list; S4, live on both models, P1–P12 rerun on koteli.
+- **Non-goals**: a task carried out by a spawned agent, and a delegated job linked to its task (I-091); pending tasks continued without a user message (D17); any way to edit the list but talking; a budget per task; renaming `koteli-cli task` and the delegated records (I-091).
 - **First Vertical Slice**: S1.
-- **Dependencies**: decisions D5 and D13 in the plan; LM Studio at `192.168.0.200:1234` with `qwen4-35b-a3b` loaded at 65536 (several hours for S3, about 75 runs); the Kilo gateway for koteli's second column; the harnesses as installed (opencode 2.4.5, Claude Code 2.1.337, Codex 0.174.0, pi 1.8.0, Kilo 7.8.18).
-- **Verification**: `run.py --self-test` offline (every reference PASS, every fixture FAIL); the runner's unit tests in the gate; the live runs, each cell judged again from its kept transcript and judge output; `check_docs.py` and the link check for the page.
-- **Feedback checkpoint**: after S1, the user reads koteli against opencode on P1–P3 and confirms the scenario style and judging before nine more are written.
-- **Exit criteria**: S1–S3 done: every cell judged by outcome and recorded with the commit and versions; each koteli loss has a named cause and an owner (a reset Initiative or a `dev/gaps.md` row); one command reruns the baseline; or each blocker is named and deferred by the user.
-- **Deferred**: see the plan's I-089 Out list.
+- **Dependencies**: D14–D17 in the plan, decided as recommended; the ask-first items there (the session record's `schema_version` 3, an additive event, a new ADR); LM Studio at `192.168.0.200:1234` with `qwen4-35b-a3b` at 65536 (about 16 runs for S1, more for S4); the Kilo gateway; the harnesses as installed for I-089.
+- **Verification**: `run.py --self-test` and the runner's unit tests (S1); linked tests on the fixture model, each seen failing first, and the gate (S2, S3); drive-cli-chat and the TUI's harness for the screens; live runs judged by outcome (S1, S4), with the greenfield prompt and a re-attach (S4).
+- **Feedback checkpoint**: after S1, the user reads P13 and P14's numbers and the design, and S2 is built as designed, changed, or dropped.
+- **Exit criteria**: S1–S4 done: the list persists with the session and every client shows it; a task marked done shows its evidence; on both models P13 and P14 are no worse than S1 measured, and koteli's P1–P12 are no worse than the baseline; or each blocker is named and deferred by the user.
+- **Deferred**: see the plan's I-090 Out list.
 
 ## Queue
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | Offline, `run.py --self-test` judges P1–P3's fixtures FAIL and their reference solutions PASS; live on LM Studio, `run.py --harness koteli,opencode --scenario P1,P2,P3` makes six scratch-home runs and prints verdict, wall time, tokens where reported, and files changed per cell, each backed by its transcript and judge output; the user's own `~/.koteli` and opencode homes keep their modification times; the runner's unit tests pass in the gate. | T-381 | done |
-| S2 | The self-test judges all twelve fixtures FAIL and references PASS; Claude Code, Codex, pi, and Kilo each run P1 on LM Studio with the answer judged, or the reason one cannot run is recorded. | T-382 | done |
-| S3 | P1–P12 on all five harnesses on LM Studio and koteli's twelve on Kilo nemotron, a second run where koteli differs from the best reference; `docs/quality/parity-baseline.md` records the scoreboard, commit, versions, model, and each koteli loss with its cause and owner. | T-383 | done |
+| S1 | `run.py --self-test` judges P13's and P14's fixtures FAIL and their references PASS; live on LM Studio, P13 and P14 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page as a dated addition, each koteli loss with its cause; the design written in a new ADR with D14–D17. | T-384 | in_progress |
+| S2 | On the fixture model, linked: a turn's `update_tasks` call shows as the list in `koteli-cli chat`'s transcript and `ask`'s output, is kept in the session's record, survives a daemon restart, and is in the next turn's request after compaction; a call naming an unknown id is refused and changes nothing; a version-2 session record opens with an empty list. | to create | pending |
+| S3 | On the fixture model: a task marked done shows the files changed while it was in progress and the last check on them, or `unchecked`; the TUI's `/tasks` and the GUI show the session's list; a scripted update after the user's steering words shows in two clients following the session. | to create | pending |
+| S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P13 and P14 rerun on koteli and compared with S1; koteli's P1–P12 rerun once and compared with the baseline; the greenfield prompt built and run by hand; a client detached mid-turn re-attaches and follows the turn to its end. | to create | pending |
 
 ## Last closed
+
+I-089 (a parity baseline) closed 2026-12-08 by the user ("yes", to
+closing it with the owners proposed) on its exit criteria: twelve
+scenarios, each judged FAIL on its fixture and PASS on its reference
+offline, and a runner that drives koteli, opencode, Claude Code, Codex,
+pi, and Kilo, each in a scratch home on one model (S1, T-381; S2, T-382);
+the [parity baseline](../docs/quality/parity-baseline.md) of 2026-12-07,
+P1–P12 on all six on LM Studio `qwen4-35b-a3b` and on koteli on Kilo
+nemotron, every cell judged by outcome and recorded with the commit and
+versions, rerun with one command (S3, T-383). Every run passed P1–P11, so
+those compared time and tokens: koteli faster than the median reference
+on 8 of 11. P12 by its rubric: koteli PASS then PARTIAL, three others
+PARTIAL, two at the hour limit. koteli's one loss, P11 (1 of 3 runs,
+opencode and pi 2 of 2), went to its owners: `grep_code` reading only the
+first 100 files its glob matches, to the new "Code search in a turn" row,
+and a turn the failed-rounds guard stops answering with the stop notice
+alone, to the Interaction routing row, beside the router noting "accept"
+as no change. Left as found: two reference runs reached outside their
+scratch homes, since contained by the runner; Claude Code's own home was
+in use and not compared.
 
 I-088 (real models by default) closed 2026-12-07 by the user ("and
 close") on its exit criteria: a daemon with no model named or picked

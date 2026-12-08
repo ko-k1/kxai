@@ -208,8 +208,8 @@ records both in the run's result.
 
 koteli lost one scenario: P11, passed in 1 of 3 runs where opencode and pi
 passed 2 of 2. Its P12 fell from PASS to PARTIAL in the second run, still
-level with the best reference. The owners are proposals; the user decides
-them.
+level with the best reference. The user agreed the owners below on
+2026-12-08, closing I-089.
 
 | Scenario | What happened | Cause, from the run's events | Owner |
 |---|---|---|---|
