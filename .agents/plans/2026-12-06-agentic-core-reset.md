@@ -1199,3 +1199,7 @@ additive event (S2); a new ADR; LM Studio for S1 (about 16 runs) and S4
   user: the owners of koteli's losses in the parity page, closing I-089,
   and D14–D17 with I-090 approved, changed, or dropped; once approved,
   I-090 is proposed in `dev/now.md` and S1 starts.
+- 2026-12-08 — I-089 closed by the user ("yes", to closing it with the
+  owners proposed) on its exit criteria: `grep_code`'s 100-file cap goes
+  to the "Code search in a turn" row in `dev/gaps.md`, the stopped turn's
+  answer and the router's "accept" to the Interaction routing row.
