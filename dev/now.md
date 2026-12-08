@@ -35,7 +35,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | `run.py --self-test` judges P15's and P16's fixtures FAIL and their references PASS; live on LM Studio, P15 and P16 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page with where each harness kept the preference; the design in a new ADR with D18–D20. | T-385 | done |
 | S2 | On the fixture model, linked: `remember` writes its item to the scope's file; a new session after a daemon restart, and a delegated worker, get both files under the bound, labelled untrusted; a deleted line is gone from the next turn; an unknown scope is refused. | T-386 | done |
-| S3 | `/memory` in the TUI and `koteli-cli chat` lists both scopes and removes an item; `koteli-cli memory list` shows the taught items; screens captured. | T-387 | in_progress |
+| S3 | `/memory` in the TUI and `koteli-cli chat` lists both scopes and removes an item; `koteli-cli memory list` shows the taught items; screens captured. | T-387 | done |
 | S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P15 and P16 rerun on koteli and compared with S1; koteli's P1–P12 rerun once and compared with the baseline; the greenfield prompt built and run by hand; a client detached mid-turn re-attaches and follows the turn to its end. | to create | pending |
 
 ## Last closed

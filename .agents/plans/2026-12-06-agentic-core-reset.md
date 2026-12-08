@@ -1434,3 +1434,12 @@ minutes in the baseline).
   (D22), found while planning: it runs with no koteli home, so its turns
   never read `~/.koteli/MEMORY.md` and `remember` there wrote to a
   temporary directory.
+- 2026-12-08 — I-093 S3 done (T-387). `memory.list` gains `taught`,
+  numbered across both files with the user's first; `memory.remove`
+  removes item n while its text still matches (D21); `/memory` and
+  `/memory remove <n>` in the TUI and `koteli-cli chat` (in-process and
+  `--resume`); `koteli-cli memory list` shows the items; the in-process
+  chat reads and writes the user's real files (D22). Linked on the
+  fixture model and seen on an 80x24 pty; each of four mutations fails its
+  test. Full gate: 12 steps, 3,582 tests, 0 failed, 20 ignored, the GUI included. UNVERIFIED: the TUI's `/memory` on a screen.
+  Next: S4, live.
