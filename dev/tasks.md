@@ -18,9 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-396: I-096 S4 — the MCP client live on LM Studio and Kilo nemotron
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: live evidence, scripts (`scripts/parity/`, `scripts/tests/test_parity.py`), docs (`docs/quality/parity-baseline.md`, ADR-0021), `dev/gaps.md`, dev and plan records
-- **Desc**: S4 of [I-096](../.agents/plans/2026-12-06-agentic-core-reset.md#i-096-extensions-and-plugins): the runner's `--mcp-from` gives every run other scenarios' MCP servers and records their calls. Acceptance: live on LM Studio `unsloth/qwen4-35b-a3b` and Kilo nemotron, P19 rerun on koteli and compared with S1; koteli's P1–P12 rerun once with `release-info` configured and compared with the baseline, recording any call where it does not apply; the greenfield prompt (P12) judged by its rubric on both models; a client detached mid-turn re-attaches and follows the turn to its end; recorded in the parity page, each loss with its cause.
+None.
 
 ## Backlog
 
@@ -29,6 +27,11 @@ None.
 ## Completed
 
 ### I-096: extensions and plugins
+
+#### T-396: I-096 S4 — the MCP client live on LM Studio and Kilo nemotron
+- **Status**: ✅ done | **Priority**: high | **Area**: live evidence, scripts (`scripts/parity/`, `scripts/tests/test_parity.py`), docs (`docs/quality/parity-baseline.md`, ADR-0021), `dev/gaps.md`, dev and plan records
+- **Desc**: S4 of [I-096](../.agents/plans/2026-12-06-agentic-core-reset.md#i-096-extensions-and-plugins): the runner's `--mcp-from` gives every run other scenarios' MCP servers and records their calls. Acceptance: live on LM Studio `unsloth/qwen4-35b-a3b` and Kilo nemotron, P19 rerun on koteli and compared with S1; koteli's P1–P12 rerun once with `release-info` configured and compared with the baseline, recording any call where it does not apply; the greenfield prompt (P12) judged by its rubric on both models; a client detached mid-turn re-attaches and follows the turn to its end; recorded in the parity page, each loss with its cause.
+- **Live** (2026-12-10): P19 PASS on LM Studio (43 s) and Kilo nemotron (82 s), the server's tool called once each (S1: FAIL in 3 of 3); P1–P10 PASS with `release-info` configured, 1,540 s and 458k tokens against the baseline's 2,040 s and 518k, each call about 108 tokens larger, the server never called; P11 FAIL then FAIL again (an alternating pair of grep_code calls ran to the turn limit) (the baseline's guard cause); P12 on LM Studio FAIL at the hour limit (I-092's cause, not rerun), on Kilo PARTIAL by the rubric (`recent`'s help example wrong); a client killed mid-turn re-attached and followed a turn that called the server's tool to its end. Recorded in the [parity baseline](../docs/quality/parity-baseline.md#mcp-live-2026-12-10).
 
 #### T-395: I-096 S3 — `/mcp` and `koteli-cli mcp list`
 - **Status**: ✅ done | **Priority**: high | **Area**: `crates/infrastructure` (the servers' state), `crates/protocol`, `apps/kotelid`, `crates/client`, `crates/application`, `apps/cli`, `apps/tui`, docs (ADR-0021, `docs/agents/interaction-model.md`, `docs/agents/conversational-agent.md`), `dev/gaps.md`, `CHANGELOG.md`, dev and plan records
