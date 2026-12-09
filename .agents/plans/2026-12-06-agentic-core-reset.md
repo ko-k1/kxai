@@ -1862,3 +1862,5 @@ koteli's P1–P12, about 70 minutes, and the greenfield prompt).
   it read FAIL before (31 minutes of searching). A server's annotations in
   the confirmation are not built. Next: S3, `/mcp` and `koteli-cli mcp
   list`.
+- 2026-12-09 — S3 starts (T-395), the user saying "continue": `mcp.list`,
+  `/mcp` in the TUI and `koteli-cli chat`, and `koteli-cli mcp list`.
