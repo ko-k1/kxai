@@ -225,6 +225,13 @@ pub trait ModelGateway: Send {
     ) -> CliResult<koteli_protocol::ModelListResult>;
 }
 
+/// The skills a turn would find, for `/skills` in a chat and
+/// `koteli-cli skills list` (I-095 S3).
+#[async_trait]
+pub trait SkillsGateway: Send + Sync {
+    async fn skills(&self) -> CliResult<koteli_protocol::SkillsListResult>;
+}
+
 /// What the user taught koteli, for `/memory` in a chat (I-093 S3).
 ///
 /// WHY its own trait, by shared reference: a chat holds its gateway shared

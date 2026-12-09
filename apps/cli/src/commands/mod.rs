@@ -14,6 +14,7 @@ pub mod models;
 pub mod peer;
 pub mod remote;
 pub mod session;
+pub mod skills;
 pub mod start;
 pub mod status;
 pub mod task;

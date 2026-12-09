@@ -13,7 +13,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 
 use crate::error::CliResult;
-use crate::gateway::{ChatAgentGateway, ConversationGateway, TaughtMemoryGateway};
+use crate::gateway::{ChatAgentGateway, ConversationGateway, SkillsGateway, TaughtMemoryGateway};
 
 use super::render::ForwardedLines;
 use super::session::render_deltas;
@@ -39,7 +39,7 @@ pub(super) struct ResumeOptions {
 /// While waiting for input, a turn another client sends on the
 /// conversation is shown, who sent it included, running or just finished.
 pub(super) async fn run_resumed_chat<W: std::io::Write>(
-    gateway: &(impl ChatAgentGateway + ConversationGateway + TaughtMemoryGateway),
+    gateway: &(impl ChatAgentGateway + ConversationGateway + TaughtMemoryGateway + SkillsGateway),
     conversation_id: &str,
     options: &ResumeOptions,
     lines: &mut ForwardedLines,
@@ -87,6 +87,10 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
                     println!("{reply}");
                     continue;
                 }
+                if input == "/skills" {
+                    println!("{}", super::session::skills_reply(gateway).await);
+                    continue;
+                }
                 match input {
                     "" => continue,
                     "/exit" | "/quit" => break,
@@ -104,8 +108,10 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
                     }
                     _ => {}
                 }
+                let skill = crate::commands::skills::skill_of(input, crate::commands::skills::CHAT_COMMANDS);
                 let started = gateway
                     .send_to_conversation(SessionSendParams {
+                        skill: skill.clone(),
                         session_id: conversation_id.to_owned(),
                         root: options.root.clone(),
                         messages: vec![ChatMessage::user(input)],
@@ -113,7 +119,14 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
                         allow_destructive: options.allow_destructive,
                         ..SessionSendParams::default()
                     })
-                    .await?;
+                    .await;
+                let started = match started {
+                    Err(error) if skill.is_some() => {
+                        println!("{error}");
+                        continue;
+                    }
+                    started => started?,
+                };
                 // WHY no follow: the message joined a running task and
                 // started no turn of its own (I-063 S2).
                 if let Some(task) = &started.joined_task {
@@ -447,6 +460,14 @@ mod tests {
             content: String::new(),
             retry: None,
             event: Some(Box::new(event)),
+        }
+    }
+
+    /// A daemon with no skill, for the tests that never type `/skills`.
+    #[async_trait]
+    impl SkillsGateway for FakeDaemon {
+        async fn skills(&self) -> CliResult<koteli_protocol::SkillsListResult> {
+            Ok(koteli_protocol::SkillsListResult::default())
         }
     }
 

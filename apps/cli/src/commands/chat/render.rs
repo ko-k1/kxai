@@ -37,7 +37,8 @@ pub(super) fn help_text(resumed: bool) -> String {
     format!(
         "/exit        {exit}\n/undo        {undo}\n/thinking    Show the model's thinking in \
          full, or fold it to one row\n/memory      List what koteli was taught; /memory remove <n> \
-         removes item n\n/help        Show this message"
+         removes item n\n\
+         /skills      List the skills; /<name> <request> runs one\n/help        Show this message"
     )
 }
 

@@ -110,6 +110,13 @@ pub struct DaemonChatGateway {
 }
 
 #[async_trait]
+impl super::SkillsGateway for DaemonChatGateway {
+    async fn skills(&self) -> CliResult<koteli_protocol::SkillsListResult> {
+        Ok(self.client.lock().await.list_skills().await?)
+    }
+}
+
+#[async_trait]
 impl super::TaughtMemoryGateway for DaemonChatGateway {
     async fn taught(&self) -> CliResult<Vec<koteli_protocol::TaughtItemSummary>> {
         Ok(self.client.lock().await.list_memory(None).await?.taught)
