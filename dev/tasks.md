@@ -18,9 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-392: I-095 S4 — skills live on LM Studio and Kilo nemotron
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: live evidence, scripts (`scripts/parity/`, `scripts/tests/test_parity.py`), docs (`docs/quality/parity-baseline.md`, ADR-0020), `dev/gaps.md`, dev and plan records
-- **Desc**: S4 of [I-095](../.agents/plans/2026-12-06-agentic-core-reset.md#i-095-skills): the runner's `--user-skills` gives every run other scenarios' skills as the user's. Acceptance: live on LM Studio `qwen4-35b-a3b` and Kilo nemotron, P17 and P18 rerun on koteli and compared with S1; koteli's P1–P12 rerun once with P17's and P18's skills installed for the user and compared with the baseline, recording any skill loaded where none applies; the greenfield prompt (P12) judged by its rubric on both models; a client detached mid-turn re-attaches with `chat --resume` and follows the turn to its end; recorded in the parity page, each loss with its cause.
+None.
 
 ## Backlog
 
@@ -29,6 +27,11 @@ None.
 ## Completed
 
 ### I-095: skills
+
+#### T-392: I-095 S4 — skills live on LM Studio and Kilo nemotron
+- **Status**: ✅ done | **Priority**: high | **Area**: live evidence, scripts (`scripts/parity/`, `scripts/tests/test_parity.py`), docs (`docs/quality/parity-baseline.md`, ADR-0020), `dev/gaps.md`, dev and plan records
+- **Desc**: S4 of [I-095](../.agents/plans/2026-12-06-agentic-core-reset.md#i-095-skills): the runner's `--user-skills` gives every run other scenarios' skills as the user's. Acceptance: live on LM Studio `qwen4-35b-a3b` and Kilo nemotron, P17 and P18 rerun on koteli and compared with S1; koteli's P1–P12 rerun once with P17's and P18's skills installed for the user and compared with the baseline, recording any skill loaded where none applies; the greenfield prompt (P12) judged by its rubric on both models; a client detached mid-turn re-attaches with `chat --resume` and follows the turn to its end; recorded in the parity page, each loss with its cause.
+- **Live** (2026-12-09): P17 and P18 PASS on LM Studio and Kilo nemotron (S1: PARTIAL in 3 of 3 each); P1–P10 PASS with three unrelated skills installed for the user, 1,741 s and 484k tokens against the baseline's 2,040 s and 518k, each call 322 tokens larger, no skill loaded; P11 1 of 2 (the baseline's guard cause in run 1); P12 on LM Studio FAIL at the hour limit in 2 of 2, each after one model call of about 34 minutes, the cut-off turn's staged writes lost (as I-093 S4's run 1, with no skills), and on Kilo PARTIAL by the rubric (no tests); a client killed mid-turn re-attached and followed a turn that loaded the user's skill to its end. Recorded in the [parity baseline](../docs/quality/parity-baseline.md#skills-live-2026-12-09).
 
 #### T-391: I-095 S3 — `/skills`, `/<name>`, and `koteli-cli skills list`
 - **Status**: ✅ done | **Priority**: high | **Area**: `crates/protocol`, `apps/kotelid`, `crates/client`, `crates/application`, `apps/cli`, `apps/tui`, docs (ADR-0020, `docs/agents/conversational-agent.md`, `docs/agents/interaction-model.md`), `dev/gaps.md`, `CHANGELOG.md`, dev and plan records
