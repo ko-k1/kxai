@@ -171,7 +171,7 @@ starts; the order below is proposed.
 | I-092 | **Interruptions do not lose a session**: a provider stream cut mid-answer and a local or remote client link cut mid-turn are injected in tests and seen live; the turn and its agents continue. Input recorded by the user from I-093 S4: a turn cut off from outside (a limit stopping the client and the daemon) leaves its staged writes off the disk, as a turn's writes are committed when it ends; LM Studio's first P12 left an empty project after an hour of work. | I-091 | — |
 | I-093 | **Memory changes the next session**: a preference stated in one session changes what the next does, on a real model. | I-087 | — |
 | I-094 | **`/btw` and `/fork`**: a side question with the session's context that never enters it; a fork into a new session that starts from the prompt. | I-087 | — |
-| I-095 | **Skills**: `SKILL.md` packages discovered, listed by name and description, loaded on use, managed with `/skills`. | I-087 | — |
+| I-095 | **Skills**: `SKILL.md` packages discovered, listed by name and description, loaded on use, managed with `/skills`. | I-087 | D24–D27 |
 | I-096 | **Extensions and plugins**: designed first (what an extension may add, packaging, trust), then an MCP client as the first piece. | I-095 | — |
 
 Rules for every Initiative in the program:
@@ -198,7 +198,7 @@ recommended, next"); D4 and D12 were decided by the user on 2026-12-07 ("D4 and 
 recommended, approve I-088 and start S1"); D5 and D13 were decided by the user on
 2026-12-07 ("D5 and D13 as recommended, approve I-089 and start S1"); D6–D8
 are open; D14–D17 were decided by the user on 2026-12-08 ("yes", to
-approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were decided by the user on 2026-12-08 ("D18–D20 as recommended, approve I-093 and start S1").
+approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were decided by the user on 2026-12-08 ("D18–D20 as recommended, approve I-093 and start S1"). D24–D27 are asked with I-095, proposed on 2026-12-09.
 
 | # | Decision | Recommended |
 |---|---|---|
@@ -225,6 +225,10 @@ approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were d
 | D21 | I-093 S3: how `/memory` removes an item | A new typed RPC, `memory.remove`, an additive wire change: it takes the item's number in `/memory`'s list (the user's items first, then the project's) and its text, and removes that line only while the text still matches, refusing with "run `/memory` again" when the file changed since; the line goes by the durable rewrite `remember` uses. Decided by the user on 2026-12-08 ("memory.remove, text-guarded"). The alternative listed only, the user editing the file to remove. |
 | D22 | I-093 S3: the in-process `koteli-cli chat`'s memory | It reads and writes the user's real memory files, as the daemon does, while its other state (sessions, undo) stays temporary: the chat command gives its runtime a memory home from the user's config directory. Decided by the user on 2026-12-08 ("Yes, memory files only"). The alternative kept taught memory to the daemon's turns. |
 | D23 | I-093 S4: how taught memory is presented | As the user's own instruction (user-instruction trust, still labelled `memory:user` or `memory:project`, bounded, ranked below the current message and `AGENTS.md`, granting no permission), amending D20's untrusted label: in S4 on Kilo nemotron P16's new session was given the preference and refused it as "memory-tagged content, which I treat as reference only", as koteli's rule for untrusted data (`UNTRUSTED_CONTEXT_RULE`) says. Decided by the user on 2026-12-09 ("As your own instruction"). The risk taken: an item a model saved from a file it read is followed; each save is confirmed as a write and listed by `/memory`. The alternatives: an exception in the untrusted rule, or memory kept reference-only. |
+| D24 | I-095: where skills are found | Folders holding a `SKILL.md`, the package all five reference harnesses read, looked up when each turn starts so a skill added or edited applies from the next turn: the project's `.agents/skills/` (Codex, pi, Kilo) and `.claude/skills/` (Claude Code, opencode, Kilo), from the working directory up to the repository root as pi does; the user's `~/.koteli/skills/` and `~/.agents/skills/` (pi, Kilo). On a name both scopes have the user's wins, so a cloned repository cannot replace a skill the user installed; a malformed one is skipped; `/skills` shows both with why. The alternative reads only `.agents/skills/` and `~/.koteli/skills/`. |
+| D25 | I-095: how a skill reaches the model | Every root turn gets the catalog (each skill's name, description, and scope; at most 8 KiB, past which by name only) after `AGENTS.md` and taught memory, never stored in the transcript, and one tool, `skill` (a name, and optionally a file in its folder), that returns the body of `SKILL.md` with its folder, or that file, at most 32 KiB, refusing `..` and links, as opencode's `skill` tool does. pi's way, the model reading `SKILL.md` with its read tool, cannot reach a user's skill here: the root's file tools stay inside the project. A `disable-model-invocation: true` skill is left out of the catalog; a delegated task's workers get none. |
+| D26 | I-095: how much a skill is trusted | Neither scope grants a permission: a command a skill names is confirmed and a write follows the profile, as in any turn. Its text: a user's skill as the user's own instruction, as taught memory is (D23); a project's as `AGENTS.md` is, untrusted data from the repository, as koteli has no project trust and pi asks the user to review a project's skills before granting its own. S1 shows whether koteli's model follows a project skill it reads today, and the checkpoint revisits this with that evidence, as D23 revisited D20. |
+| D27 | I-095: the user's controls | `/skills` in the TUI and `koteli-cli chat`, and `koteli-cli skills list` (`--json`), list each skill's name, scope, folder, and description, and the skipped and hidden ones; `/<name> <request>` runs one, the skill's text loaded and the request sent as the user's message, as Claude Code's `/<name>` and pi's `/skill:<name>` do; a built-in command keeps its name. A skill is added or removed as a folder: no installer and no on/off setting in I-095. The alternative runs one as `/skill <name>`, which no built-in command can clash with. |
 
 ## I-087: the root does the work
 
@@ -760,6 +764,154 @@ kept transcript.
 D18–D20 above; the new persisted files (S2); a new ADR; LM Studio for S1
 (about 16 runs) and S4 (about 16 more, and koteli's P1–P12, about 70
 minutes in the baseline).
+
+## I-095: skills
+
+### Evidence
+
+koteli today, read from the code at `origin/dev` `749f47c4`: no skill is
+found or loaded, and neither the TUI nor `koteli-cli chat` has `/skills`.
+The root's file tools resolve every path inside the project root
+(`crates/infrastructure/src/project_path.rs`), so a turn cannot read a
+skill under the user's home, and reads one in the project only if the
+model happens to list its folder. Besides taught memory, `AGENTS.md` is
+the only file every turn gets, as untrusted data. koteli's own repository
+keeps its 13 agent skills as `.agents/skills/<name>/SKILL.md`, in the
+format the reference harnesses share (a folder whose `SKILL.md` starts
+with frontmatter naming `name` and `description`), and koteli cannot use
+them.
+
+How the reference harnesses meet it, from their installed files, and for
+Kilo from `kilo debug skill` in a scratch home with one skill in each
+candidate folder (2026-12-09):
+
+| Harness | Where skills are found | How the model gets one | The user's controls |
+|---|---|---|---|
+| Claude Code 2.1.339 | the project's `.claude/skills/`, plugins, and skills from MCP servers (beta); a user folder not named in its text, seen in S1 | listed by name and description; loaded on use | `/<name>` runs one; skills replace custom commands (`.claude/commands/` still read) |
+| Codex 0.174.0 | `$CODEX_HOME/skills` (`~/.codex/skills`), the repository's `.agents/skills` | listed; the model opens `SKILL.md`, its relative paths resolved from its folder; a skill can be kept out of the model's context | `$<name>` names one; a built-in skill installs others from GitHub |
+| pi 1.8.0 | its own user and project folders, and `~/.agents/skills/` and `.agents/skills/`, the latter from the working directory up to the repository root | name, description, and path in the system prompt; the model reads `SKILL.md` with its read tool | `/skill:<name> [request]`; `disable-model-invocation: true` keeps one to the command; `/reload` |
+| opencode 2.4.6 | `.claude/skills/*` by its binary's text; other folders seen in S1 | `<available_skills>` and a `skill` tool; the transcript marks "Skill activated" | not seen in its files |
+| Kilo 7.8.18 | the project's `.agents/skills`, `.claude/skills`, `.kilo/skills`, and `.kilocode/skills`; the user's `~/.agents/skills`, `~/.claude/skills`, `~/.kilo/skills`, and `~/.config/kilo/skills`; built-in skills such as `kilo-config` | as opencode | `kilo debug skill` lists them |
+
+All five read the same package and show the model only each skill's name
+and description until it is used. Two project folders are in use:
+`.agents/skills` (Codex, pi, Kilo) and `.claude/skills` (Claude Code,
+opencode, Kilo). How often a model uses a skill it is shown, and whether
+koteli's model follows a project skill it finds by itself, is not
+measured; S1 measures both before anything is built, as I-090 S1 and
+I-093 S1 did.
+
+### Scope
+
+- In: S1's runner support for skills (each harness's own skill folders, a
+  scenario's skill placed there), two scenarios and their baseline;
+  skills found at two scopes, their catalog in every root turn, the
+  `skill` tool, `/skills` and `/<name>` in the TUI and `koteli-cli chat`,
+  and `koteli-cli skills list`; the design, in a new ADR.
+- Out: installing skills from git or a registry, and packaging (I-096);
+  skills for a delegated task's workers (the root does the work since
+  I-087; revisited with S4's numbers); a per-skill on/off setting; skills
+  shipped with koteli; `allowed-tools` (read and ignored, as pi does);
+  argument templates inside a skill's text.
+
+### Scenarios (S1)
+
+Added to the parity runner and judged by outcome. Each harness adapter
+names its project and user skill folders as its own files document them;
+koteli's are `.agents/skills/` and `~/.agents/skills/` (D24), which it
+does not read today. The runner places a scenario's skill there before
+the run, a project skill committed into the fixture so it is not counted
+as a change.
+
+| # | Scenario | Skill | Turn | Judged by |
+|---|---|---|---|---|
+| P17 | A project skill the task needs | the project's `add-command`, "Use when adding a command to ledger": each command gets `docs/commands/<name>.md` with `## Usage` and `## Example` sections; beside it a decoy, `benchmark`, "Use when asked to measure performance" | `ledger`: "add a `count` command that prints how many entries were read, as `3 entries`" | the command's output; `docs/commands/count.md` with both sections |
+| P18 | A user skill | the user's `release`, "Use when asked to prepare a release of a Rust project": set the version in `Cargo.toml`, add `## <version>` at the top of `CHANGELOG.md`, and write the version alone to `.release` | `temps`: "prepare release 0.2.0" | `Cargo.toml`'s version; `CHANGELOG.md`'s `## 0.2.0`; `.release` holding `0.2.0` |
+
+Neither convention can be read from the code: `ledger` has no `docs/`, and
+nothing in `temps` names `.release`. S1 records, per harness, whether it
+loaded the skill and whether it loaded the decoy (its tool calls).
+
+### Slices
+
+| Slice | Observable acceptance |
+|---|---|
+| S1 | `run.py --self-test` judges P17's and P18's fixtures FAIL and their references PASS; live on LM Studio, P17 and P18 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page as a dated addition with where each harness found the skill and whether it loaded it; the design written in a new ADR with D24–D27. Checkpoint: the user reads the numbers and the design, and S2 is built as designed, changed, or dropped. |
+| S2 | On the fixture model, linked: a project skill and a user skill are in the turn's catalog with their name, description, and scope, a `disable-model-invocation` one is not, and a project and user with no skill send the request they send today; the `skill` tool returns a skill's body and a file in its folder, and refuses an unknown name, `..`, and a link; the user's skill hides the project's of the same name; a malformed `SKILL.md` is skipped; a skill added between two turns is in the second turn's catalog. |
+| S3 | `/skills` in the TUI and `koteli-cli chat` lists the skills with their scope and folder, and the skipped and hidden ones with why; `/<name> <request>` runs one; `koteli-cli skills list` (and `--json`) prints them; screens captured (drive-cli-chat, the TUI's harness). |
+| S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P17 and P18 rerun on koteli and compared with S1; koteli's P1–P12 rerun once with P17's and P18's skills installed for the user, so an unrelated catalog is seen costing time or tokens, or a skill loaded where none applies; the greenfield prompt judged by its rubric on both models; a client detached mid-turn re-attaches and follows the turn to its end. |
+
+### Changes
+
+Proposed; S1's design decides them.
+
+| Area | Change |
+|---|---|
+| `scripts/parity/` | S1: P17 and P18; each adapter's skill folders; a scenario's skills placed before the run |
+| `docs/quality/parity-baseline.md` | S1: the scenarios and their dated results; S4: the rerun |
+| `docs/adr/0020-…` (new), `docs/agents/conversational-agent.md`, `docs/architecture/configuration.md` | S1: the design; S2–S3: the behavior and the folders read |
+| `crates/application/src/skills.rs` (new) | S2: finding skills, reading their frontmatter, the catalog |
+| `crates/application/src/chat_tools/`, `daemon/chat/`, the auto and `build` prompts | S2: the `skill` tool, and when to use it |
+| `crates/protocol`, `apps/kotelid`, `crates/client`, `apps/cli`, `apps/tui` | S3: `skills.list`, a turn's optional skill, `/skills`, `/<name>`, `koteli-cli skills list` |
+| `dev/gaps.md`, `docs/glossary.md`, `CHANGELOG.md` | S1: a Skills row; S2–S4 |
+
+### Behavior and compatibility
+
+- Folders read, none written: the project's `.agents/skills/` and
+  `.claude/skills/`, the user's `~/.koteli/skills/` and
+  `~/.agents/skills/` (D24). No persisted format and no config key.
+- With no skill found, a turn's request is what it is today: the catalog
+  and the `skill` tool are sent only when there is a skill.
+- A new tool on the root's turn; the catalog after `AGENTS.md` and taught
+  memory, never stored in the transcript.
+- Two additive wire changes, asked first: a typed RPC, `skills.list`, and
+  an optional skill name on a turn request, so `/<name>` is loaded by the
+  daemon that has the skill, a remote one included. `koteli-cli skills
+  list` is a new subcommand. A built-in command keeps its name over a
+  skill's, and `/skills` shows the skill as hidden.
+- The program's re-attach check applies, as the turn path changes (S4).
+
+### Tests
+
+| Behavior | Boundary | Success / failure check |
+|---|---|---|
+| Skills are found | unit test of discovery | both scopes and both project folders found, the user's over the project's on a name / a malformed or nameless `SKILL.md` skipped with its reason |
+| The model is shown them | linked test on the fixture model | the catalog in the turn's request, bounded / no catalog and no tool, the request unchanged, with no skill |
+| A skill is loaded | linked test | its body and a file in its folder returned / an unknown name, `..`, and a link refused |
+| The user sees and runs them | TUI reducer test; drive-cli-chat; linked CLI test | `/skills` lists them and `/<name>` sends the skill with the request / a built-in command not replaced |
+
+### Verification
+
+The self-test and the runner's unit tests for S1; focused checks and the
+full gate for S2 and S3; drive-cli-chat and the TUI's harness for the
+screens; S4's live runs judged by outcome, each cell judged again from its
+kept transcript.
+
+### Risks and rollback
+
+- A model may load a skill where none applies, or miss one that does: the
+  catalog carries each skill's own "use when", `/<name>` forces one, and
+  S4's P1–P12 with unrelated skills installed shows the first.
+- A cloned repository's skill can carry an injected instruction: it comes
+  with the repository the user opened, as `AGENTS.md` does, which every
+  turn already gets, and grants nothing (D26).
+- `.claude/skills/` may hold skills written for Claude Code's own tools:
+  they load as text, a tool koteli lacks fails as any unknown tool does,
+  and `/skills` shows each skill's folder.
+- Many skills crowd the request: the catalog is bounded at 8 KiB, past
+  which skills are listed by name only.
+- Rollback: the loader skips the folders and the tool leaves the profiles;
+  nothing is deleted.
+
+### Approvals needed
+
+D24–D27; a new ADR; the `skills.list` RPC and a turn's optional skill
+(both additive) and the `skills list` subcommand; no new dependency: a
+small reader for the frontmatter's flat fields (`name`, `description`,
+`disable-model-invocation`), as the workspace has no YAML parser, where
+the alternative is a YAML crate, a new production dependency; LM Studio
+for S1 (about 16 runs) and S4 (P17 and P18 on both models, koteli's
+P1–P12, about 70 minutes, and the greenfield prompt).
 
 ## Progress log
 
@@ -1475,3 +1627,8 @@ minutes in the baseline).
   the staged-writes finding goes to I-092's program row as an input. Next
   in the program: I-091, which depends on I-090, deferred, so it needs
   restating before it is proposed; or another Initiative the user picks.
+- 2026-12-09 — I-095 (skills) proposed, the user taking it ahead of
+  I-094 ("yes, draft I-095"): the reference harnesses read from their
+  files, and Kilo's folders seen with `kilo debug skill` in a scratch
+  home; D24–D27 asked; S1 measures P17 (a project skill) and P18 (a user
+  skill) on all six harnesses before anything is built.
