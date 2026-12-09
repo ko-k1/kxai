@@ -170,7 +170,7 @@ Architecture Decision Records (immutable once accepted)
 | [ADR-0017: Interrupted Work Resumes on Its Own](adr/0017-interrupted-work-resumes.md) | Current | 2026-11-25 | required | 17 | adr, decision, runtime, lifecycle, recovery, snapshots, suspension |
 | [ADR-0018: The Session's Task List](adr/0018-session-task-list.md) | Future | 2026-12-08 | recommended | 18 | adr, decision, sessions, tasks, conversation, work-list, evidence |
 | [ADR-0019: Taught Memory](adr/0019-taught-memory.md) | Current | 2026-12-09 | recommended | 19 | adr, decision, memory, sessions, preferences, instructions |
-| [ADR-0020: Skills](adr/0020-skills.md) | Partial | 2026-12-09 | recommended | 20 | adr, decision, skills, instructions, tools, commands |
+| [ADR-0020: Skills](adr/0020-skills.md) | Current | 2026-12-09 | recommended | 20 | adr, decision, skills, instructions, tools, commands |
 
 ### migrations/
 

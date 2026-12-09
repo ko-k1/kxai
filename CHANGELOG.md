@@ -47,6 +47,13 @@ Highlights since 0.1.0:
   model, and loads one with the new `skill` tool when the task matches; your skill wins a name over
   a project's, comes back as your own instruction where a project's is untrusted data, and neither
   grants a permission. With no skill a turn is unchanged ([ADR-0020](docs/adr/0020-skills.md)).
+- **`/skills` and `/<name>` (I-095 S3)**: `/skills` in the TUI and `koteli-cli chat`, and
+  `koteli-cli skills list`, list the skills a turn finds with their scope and folder, and the
+  skipped and hidden ones with why; `/<name> <request>` runs a skill, your line sent as your
+  message with the skill's instructions given to the turn. A name with no skill is answered as
+  an unknown command, and in `koteli-cli chat` an unknown `/word` now is too, where it used to
+  be sent as a message. The daemon gains `skills.list`, and `chat_agent.start` and
+  `session.send` an optional `skill` (additive; an older daemon ignores it).
 - **`/memory` (I-093 S3)**: `/memory` in the TUI and `koteli-cli chat` lists what you taught koteli,
   numbered, and `/memory remove <n>` removes an item, refused when its text changed since you
   listed it; `koteli-cli memory list` shows the items too. The daemon gains `memory.remove`, and

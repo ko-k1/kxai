@@ -347,8 +347,22 @@ labelled `skill:user:<name>` or `skill:project:<name>`: a user's skill comes
 back as the user's own instruction, a project's as untrusted data, as every
 other tool result does (D26); neither grants a permission, so a command a
 skill names is confirmed and a write follows the profile. A delegated
-task's workers get no skill. `/skills` and running a skill by `/<name>` are
-I-095 S3.
+task's workers get no skill.
+
+The user lists the skills with `/skills` in the TUI and `koteli-cli chat`,
+and with `koteli-cli skills list`, over `skills.list`, and runs one with
+`/<name> <request>` (I-095 S3, [interaction model](interaction-model.md)).
+The client first asks which skills the daemon has: a listed skill runs, any
+other name is answered as an unknown command. The line as typed is the
+user's message and the turn names the skill (`skill` on `chat_agent.start`
+and `session.send`); the daemon gives the turn the skill's instructions as
+the last of its guidance, headed "The user ran the skill `<name>` (<scope>)
+for this request: follow it.", a user's skill as the user's own instruction
+and a project's as untrusted data, never stored in the transcript, so a
+later turn has it only by loading it with `skill`. A skill kept to the
+user's command runs this way too. A name the daemon has no skill for is
+refused before any model call, the router's included. A built-in command
+keeps its name, and `/skills` marks the skill it hides.
 
 ## Tool availability and authorization
 
