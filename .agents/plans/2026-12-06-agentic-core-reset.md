@@ -1661,3 +1661,7 @@ P1–P12, about 70 minutes, and the greenfield prompt).
   reading the project's `SKILL.md` with `read_file` and following it as
   untrusted data, the first evidence on D26. Next: S3, `/skills`, `/<name>`,
   and `koteli-cli skills list`, with the two additive wire changes.
+- 2026-12-09 — S3 starts (T-391), the user saying "start S3": `skills.list`
+  and a turn's optional skill (the two additive wire changes approved with
+  I-095), `/skills` and `/<name>` in the TUI and `koteli-cli chat`, and
+  `koteli-cli skills list`.

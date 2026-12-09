@@ -18,7 +18,9 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-391: I-095 S3 — `/skills`, `/<name>`, and `koteli-cli skills list`
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `crates/protocol`, `apps/kotelid`, `crates/client`, `crates/application`, `apps/cli`, `apps/tui`, docs (ADR-0020, `docs/agents/conversational-agent.md`, `docs/agents/interaction-model.md`), `dev/gaps.md`, `CHANGELOG.md`, dev and plan records
+- **Desc**: S3 of [I-095](../.agents/plans/2026-12-06-agentic-core-reset.md#i-095-skills), as [ADR-0020](../docs/adr/0020-skills.md) decision 5 (D27) says: a typed RPC `skills.list` and an optional skill name on a turn request, both additive; the daemon runs a turn naming a skill with its text as the turn's guidance (a user's skill as the user's instruction, a project's as untrusted data) and refuses an unknown name before any model call; `/skills` in the TUI and `koteli-cli chat` lists each skill's name, scope, folder, and description, and the skipped and hidden ones with why; `/<name> <request>` runs a skill, a built-in command keeping its name; `koteli-cli skills list` (and `--json`) prints them. Acceptance: protocol fixtures pin both additions and an old payload; linked tests show `skills list`, a turn run by its skill on the fixture model, and an unknown name refused; TUI reducer tests; `/skills` and `/<name>` drawn on a real terminal (drive-cli-chat); the gate passes.
 
 ## Backlog
 
