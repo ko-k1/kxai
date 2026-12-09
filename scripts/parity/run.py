@@ -111,13 +111,20 @@ def place_skills(folder: Path, scenario: dict, scope: str, dest: Path) -> None:
             copy_tree(folder / skill["folder"], dest / Path(skill["folder"]).name)
 
 
+def installed_skills(ids: list[str]) -> list[tuple[Path, dict]]:
+    """Every skill of the scenarios `ids`, with its scenario's folder, for runs
+    that get them as the user's (`--user-skills`)."""
+    return [(folder, skill) for folder, scenario in load_scenarios(ids) for skill in scenario.get("skills", [])]
+
+
 def skill_names(scenario: dict) -> list[str]:
     return [Path(skill["folder"]).name for skill in scenario.get("skills", [])]
 
 
-def skills_read(scenario: dict, transcripts: list[Path]) -> list[str]:
-    """The scenario's skills whose body reached the harness's conversation records."""
-    names = skill_names(scenario)
+def skills_read(scenario: dict, transcripts: list[Path], installed: list[str] | None = None) -> list[str]:
+    """The scenario's skills, and the `installed` ones, whose body reached the
+    harness's conversation records."""
+    names = skill_names(scenario) + [name for name in installed or [] if name not in skill_names(scenario)]
     if not names:
         return []
     kept = b"".join(path.read_bytes() for path in transcripts if path.is_file())
@@ -349,7 +356,15 @@ def judged_layout(scenario: dict) -> dict:
     return {**scenario, "project": second, "plant": None}
 
 
-def run_one(harness: Harness, folder: Path, scenario: dict, run_dir: Path, model: Model, limit_s: int) -> dict:
+def run_one(
+    harness: Harness,
+    folder: Path,
+    scenario: dict,
+    run_dir: Path,
+    model: Model,
+    limit_s: int,
+    installed: list[tuple[Path, dict]] | None = None,
+) -> dict:
     """One scenario on one harness; never raises, and never reports PASS without a judgement.
 
     The runs are not sandboxed: a harness approving its own actions can write
@@ -362,7 +377,7 @@ def run_one(harness: Harness, folder: Path, scenario: dict, run_dir: Path, model
     before = listing(watched)
     result: dict = {}
     try:
-        result = _run_one(harness, folder, scenario, run_dir, model, limit_s, token)
+        result = _run_one(harness, folder, scenario, run_dir, model, limit_s, token, installed or [])
         return result
     finally:
         result["left_running"] = stop_leftovers(token)
@@ -372,7 +387,14 @@ def run_one(harness: Harness, folder: Path, scenario: dict, run_dir: Path, model
 
 
 def _run_one(
-    harness: Harness, folder: Path, scenario: dict, run_dir: Path, model: Model, limit_s: int, token: str = ""
+    harness: Harness,
+    folder: Path,
+    scenario: dict,
+    run_dir: Path,
+    model: Model,
+    limit_s: int,
+    token: str = "",
+    installed: list[tuple[Path, dict]] | None = None,
 ) -> dict:
     result = {
         "scenario": scenario["id"],
@@ -392,6 +414,10 @@ def _run_one(
     home = run_dir / "home"
     make_home(home)
     place_skills(folder, scenario, "user", home / harness.user_skills)
+    # WHY as the user's: skills a user installed apply in every project,
+    # whatever the task (I-095 S4: an unrelated catalog's cost).
+    for source, skill in installed or []:
+        copy_tree(source / skill["folder"], home / harness.user_skills / Path(skill["folder"]).name)
     project = run_dir / "project"
     judged_spec = judged_layout(scenario)
     if judged_spec is scenario:
@@ -446,7 +472,9 @@ def _run_one(
     result["tokens"] = harness.run_tokens(ctx)
     result["tool_calls"] = harness.tool_calls(ctx)
     result["memory_files"] = memory_files(home)
-    result["skills_read"] = skills_read(scenario, harness.transcripts(ctx))
+    result["skills_read"] = skills_read(
+        scenario, harness.transcripts(ctx), [Path(skill["folder"]).name for _, skill in installed or []]
+    )
     try:
         judgement = judging.judge(scenario, judged, result["answer"], before, folder, turns)
     except Exception as error:  # noqa: BLE001 - a judge that fails must read as FAIL, not stop the batch
@@ -616,7 +644,9 @@ def run_batch(args: argparse.Namespace, out: Path) -> int:
         },
         "limit_s": args.limit,
         "versions": versions_of(chosen, out / "version-home"),
+        "user_skills": getattr(args, "user_skills", None).split(",") if getattr(args, "user_skills", None) else [],
     }
+    installed = installed_skills(meta["user_skills"]) if meta["user_skills"] else []
     results: list[dict] = []
     print(f"results in {out}", flush=True)
     planned = [
@@ -636,7 +666,7 @@ def run_batch(args: argparse.Namespace, out: Path) -> int:
                 break
             run_dir = out / "runs" / f"{scenario['id']}-{harness.name}-{attempt}"
             print(f"{scenario['id']} on {harness.name} (run {attempt}) ...", flush=True)
-            result = run_one(harness, folder, scenario, run_dir, model, args.limit)
+            result = run_one(harness, folder, scenario, run_dir, model, args.limit, installed)
             result["attempt"] = attempt
             if not server_answers(model.base_url):
                 result["verdict"] = judging.FAIL
@@ -694,6 +724,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--koteli-bin", default=str(ROOT / "target" / "debug"), help="where kotelid and koteli-cli are")
     parser.add_argument("--out", help="results directory (default: a new one under the system temp directory)")
     parser.add_argument("--no-load", action="store_true", help="never load or unload the model in LM Studio")
+    parser.add_argument(
+        "--user-skills",
+        help="comma-separated scenario ids whose skills every run gets as the user's",
+    )
     parser.add_argument("--keep-loaded", action="store_true", help="leave a model this run loaded")
     args = parser.parse_args(argv)
 

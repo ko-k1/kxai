@@ -18,7 +18,9 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-392: I-095 S4 — skills live on LM Studio and Kilo nemotron
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: live evidence, scripts (`scripts/parity/`, `scripts/tests/test_parity.py`), docs (`docs/quality/parity-baseline.md`, ADR-0020), `dev/gaps.md`, dev and plan records
+- **Desc**: S4 of [I-095](../.agents/plans/2026-12-06-agentic-core-reset.md#i-095-skills): the runner's `--user-skills` gives every run other scenarios' skills as the user's. Acceptance: live on LM Studio `qwen4-35b-a3b` and Kilo nemotron, P17 and P18 rerun on koteli and compared with S1; koteli's P1–P12 rerun once with P17's and P18's skills installed for the user and compared with the baseline, recording any skill loaded where none applies; the greenfield prompt (P12) judged by its rubric on both models; a client detached mid-turn re-attaches with `chat --resume` and follows the turn to its end; recorded in the parity page, each loss with its cause.
 
 ## Backlog
 

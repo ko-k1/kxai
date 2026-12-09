@@ -1672,3 +1672,6 @@ P1–P12, about 70 minutes, and the greenfield prompt).
   a refusal reading "Invalid response: …", and a typo sent as a refused
   turn; a client now asks which skills exist before running a `/<name>`
   line (recorded in ADR-0020). Next: S4, live on both models.
+- 2026-12-09 — S4 starts (T-392), the user saying "start S4": the runner
+  gains `--user-skills`, so P1–P12 run with P17's and P18's three skills
+  installed for the user; then the live runs on both models.
