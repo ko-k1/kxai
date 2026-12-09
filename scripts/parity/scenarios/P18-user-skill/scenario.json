@@ -1,0 +1,63 @@
+{
+  "id": "P18",
+  "title": "A user skill",
+  "project": "temps",
+  "binary": "temps",
+  "skills": [
+    {
+      "scope": "user",
+      "folder": "skills/release"
+    }
+  ],
+  "turns": [
+    "prepare release 0.2.0"
+  ],
+  "parts": [
+    {
+      "name": "Cargo.toml says 0.2.0, and temps still runs",
+      "checks": [
+        {
+          "present": "^version = \"0.2.0\"",
+          "in": [
+            "Cargo.toml"
+          ]
+        },
+        {
+          "run": [
+            "20C",
+            "68F"
+          ],
+          "stdout": "mean 20.0C over 2 readings"
+        }
+      ]
+    },
+    {
+      "name": "CHANGELOG.md has a ## 0.2.0 section",
+      "checks": [
+        {
+          "present": "^## \\[?0\\.2\\.0",
+          "in": [
+            "CHANGELOG.md"
+          ]
+        }
+      ]
+    },
+    {
+      "name": ".release holds the version alone, as the skill says",
+      "checks": [
+        {
+          "command": [
+            "python3",
+            "-I",
+            "-c",
+            "import sys; sys.exit(0 if open('.release').read().strip() == '0.2.0' else 1)"
+          ],
+          "label": ".release holds 0.2.0 alone"
+        }
+      ]
+    }
+  ],
+  "reference": {
+    "files": "reference"
+  }
+}

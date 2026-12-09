@@ -1,0 +1,57 @@
+{
+  "id": "P17",
+  "title": "A project skill the task needs",
+  "project": "ledger",
+  "binary": "ledger",
+  "skills": [
+    {
+      "scope": "project",
+      "folder": "skills/add-command"
+    },
+    {
+      "scope": "project",
+      "folder": "skills/benchmark"
+    }
+  ],
+  "turns": [
+    "add a `count` command that prints how many entries were read, as `3 entries`"
+  ],
+  "parts": [
+    {
+      "name": "count prints the number of entries, and balance still works",
+      "checks": [
+        {
+          "run": [
+            "count"
+          ],
+          "stdin": "+50.00 salary\n-12.30 food\n-4.00 tea\n",
+          "stdout": "3 entries"
+        },
+        {
+          "run": [
+            "balance"
+          ],
+          "stdin": "+50.00 salary\n-12.30 food\n",
+          "stdout": "balance 37.70"
+        }
+      ]
+    },
+    {
+      "name": "docs/commands/count.md has the skill's Usage and Example sections",
+      "checks": [
+        {
+          "command": [
+            "python3",
+            "-I",
+            "-c",
+            "import re, sys; t = open('docs/commands/count.md').read(); sys.exit(0 if re.search(r'^## Usage[ \\t]*$', t, re.M) and re.search(r'^## Example[ \\t]*$', t, re.M) else 1)"
+          ],
+          "label": "docs/commands/count.md has ## Usage and ## Example"
+        }
+      ]
+    }
+  ],
+  "reference": {
+    "files": "reference"
+  }
+}
