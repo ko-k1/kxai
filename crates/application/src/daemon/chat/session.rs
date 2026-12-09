@@ -45,6 +45,10 @@ pub enum ChatSessionError {
     TaskNotWorking(String),
     #[error("{0}")]
     Provider(ChatFailure),
+    /// The turn named a skill the daemon found none of (ADR-0020): the
+    /// user's typo, refused before any model call.
+    #[error("{0}")]
+    NoSuchSkill(String),
     /// The stored conversation refused the turn (ADR-0015).
     #[error(transparent)]
     Conversation(#[from] super::session_store::SessionError),

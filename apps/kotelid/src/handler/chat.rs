@@ -223,7 +223,9 @@ pub(super) fn session_error_response(request_id: u64, error: ChatSessionError) -
         ChatSessionError::Conversation(error) => {
             return super::conversation::conversation_error_response(request_id, &error);
         }
-        ChatSessionError::NotFound => ProtocolErrorCode::NotFound,
+        ChatSessionError::NotFound | ChatSessionError::NoSuchSkill(_) => {
+            ProtocolErrorCode::NotFound
+        }
         ChatSessionError::CursorAhead { .. } => ProtocolErrorCode::InvalidRequest,
         ChatSessionError::Detached => ProtocolErrorCode::Internal,
         ChatSessionError::ReplayGap { .. }

@@ -603,7 +603,9 @@ impl ChatService {
             .unwrap_or_else(|| self.workspace.state.root());
         let skills = crate::skills::SkillFolders::new(home, &self.workspace.project_root).find();
         for skipped in &skills.skipped {
-            tracing::warn!(path = %skipped.path.display(), reason = %skipped.reason, "skill skipped");
+            // WHY info: `/skills` shows it; a warning would print into the
+            // in-process chat on every turn.
+            tracing::info!(path = %skipped.path.display(), reason = %skipped.reason, "skill skipped");
         }
         for hidden in &skills.hidden {
             tracing::info!(
@@ -1116,9 +1118,7 @@ impl ChatService {
             .as_deref()
             .map(|name| skills.run(name))
             .transpose()
-            .map_err(|message| {
-                ChatSessionError::Provider(koteli_protocol::ChatFailure::invalid(message))
-            })?;
+            .map_err(ChatSessionError::NoSuchSkill)?;
         let role = turn_role(params.profile.as_deref(), &self.default_agent).map(str::to_owned);
         // WHY: with no agent named, the turn runs on koteli's own prompt and
         // tools, and the router decides which changes are delegated.

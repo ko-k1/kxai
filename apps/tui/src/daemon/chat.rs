@@ -234,6 +234,7 @@ async fn start_turn(
             allow_destructive: params.allow_destructive,
             interactive_input: params.interactive_input,
             unattended: params.unattended,
+            skill: params.skill.clone(),
         };
         match client.session_send(send).await {
             Err(ClientError::Daemon {
