@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-096
-- **Status**: proposed (2026-12-09)
+- **Status**: approved (2026-12-09, the user: "approve", to approving I-096 with D28–D32 as recommended and starting S1)
 - **Outcome**: **extensions, MCP first**: the user configures a Model Context Protocol server once and its tools reach koteli's turns, confirmed and labelled, listed with `/mcp`; on a real model a task that needs a server's tool uses it; how extensions and plugins add skills, servers, and tools, how they are packaged, and how far they are trusted is designed for a later Initiative. The seventh Initiative of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#i-096-extensions-and-plugins).
 - **Why now**: [override](../docs/quality/agent-development-flow.md#overrides) 4 (below): next in the reset program, built on I-095 as its row says, and in the user's addendum ("plugins and extensions"; the plan's F11, "`/plugins` and `/mcp` print koteli has no … hints"). All five reference harnesses reach tools through MCP and koteli has no client. S1 measures how each harness uses a configured server before anything is built, as I-090, I-093, and I-095 did.
 - **Source gaps**: none yet; S1 adds an Extensions row to `dev/gaps.md` with the design. Owning pages: a new ADR and the [conversational agent](../docs/agents/conversational-agent.md).
@@ -33,7 +33,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | `run.py --self-test` judges P19's fixture FAIL and its reference PASS; live on LM Studio, P19 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page with whether each harness called the tool; the design in a new ADR with D28–D32, extensions and plugins included. | to create | pending |
+| S1 | `run.py --self-test` judges P19's fixture FAIL and its reference PASS; live on LM Studio, P19 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page with whether each harness called the tool; the design in a new ADR with D28–D32, extensions and plugins included. | T-393 | in_progress |
 | S2 | On the fixture model with a fixture stdio server, linked: a configured server's tools offered as `mcp__<server>__<tool>`; a call confirmed and its result untrusted data; a server that exits restarted and one that fails reported without failing the turn; none without `bash`; with no server a turn unchanged. | to create | pending |
 | S3 | `/mcp` in the TUI and `koteli-cli chat` lists each server with its state and tools; `koteli-cli mcp list` prints them; screens captured. | to create | pending |
 | S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P19 rerun on koteli and compared with S1; koteli's P1–P12 rerun once with a server configured and compared with the baseline; the greenfield prompt judged by its rubric; a client detached mid-turn re-attaches and follows the turn to its end. | to create | pending |

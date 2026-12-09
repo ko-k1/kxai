@@ -198,7 +198,7 @@ recommended, next"); D4 and D12 were decided by the user on 2026-12-07 ("D4 and 
 recommended, approve I-088 and start S1"); D5 and D13 were decided by the user on
 2026-12-07 ("D5 and D13 as recommended, approve I-089 and start S1"); D6–D8
 are open; D14–D17 were decided by the user on 2026-12-08 ("yes", to
-approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were decided by the user on 2026-12-08 ("D18–D20 as recommended, approve I-093 and start S1"). D24–D27 were decided by the user on 2026-12-09 ("approve", to approving I-095 with D24–D27 as recommended and starting S1). D28–D32 are asked with I-096, proposed on 2026-12-09.
+approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were decided by the user on 2026-12-08 ("D18–D20 as recommended, approve I-093 and start S1"). D24–D27 were decided by the user on 2026-12-09 ("approve", to approving I-095 with D24–D27 as recommended and starting S1). D28–D32 were decided by the user on 2026-12-09 ("approve", to approving I-096 with D28–D32 as recommended and starting S1).
 
 | # | Decision | Recommended |
 |---|---|---|
@@ -1838,3 +1838,7 @@ koteli's P1–P12, about 70 minutes, and the greenfield prompt).
   commands read from their own help and docs in a scratch home; D28–D32
   asked; S1 measures P19 (an MCP tool the task needs) on all six harnesses
   before anything is built.
+- 2026-12-09 — I-096 approved by the user with D28–D32 as recommended
+  ("approve"). S1 starts (T-393): the `release-info` server, each harness's
+  MCP configuration, P19 live on all six harnesses, then the design in a
+  new ADR.
