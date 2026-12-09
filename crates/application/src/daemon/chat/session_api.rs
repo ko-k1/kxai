@@ -295,6 +295,7 @@ impl ChatService {
             None
         });
         let start = ChatAgentStartParams {
+            skill: params.skill,
             conversation_id: params.session_id,
             root: params.root,
             history: record.messages,

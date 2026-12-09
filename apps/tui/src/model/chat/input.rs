@@ -51,6 +51,8 @@ struct AttachmentFallback {
 pub struct PreparedChatTurn {
     pub visible_prompt: String,
     pub messages: Vec<ChatMessage>,
+    /// The skill `/<name>` ran (ADR-0020).
+    pub skill: Option<String>,
     attachment_fallbacks: Vec<AttachmentFallback>,
 }
 
@@ -60,8 +62,15 @@ impl PreparedChatTurn {
         Self {
             visible_prompt: input.clone(),
             messages: vec![ChatMessage::user(input)],
+            skill: None,
             attachment_fallbacks: Vec::new(),
         }
+    }
+
+    /// This turn, run by `skill`.
+    pub fn with_skill(mut self, skill: String) -> Self {
+        self.skill = Some(skill);
+        self
     }
 
     pub(crate) fn with_attachment_fallbacks(
@@ -72,6 +81,7 @@ impl PreparedChatTurn {
         Self {
             visible_prompt,
             messages,
+            skill: None,
             attachment_fallbacks: attachment_fallbacks
                 .into_iter()
                 .map(|(message_index, metadata)| AttachmentFallback {
@@ -147,6 +157,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     slash_command("/split", "Open a session in a split pane"),
     slash_command("/unsplit", "Collapse split panes"),
     slash_command("/tasks", "Show background tasks"),
+    slash_command("/skills", "List the skills; /<name> <request> runs one"),
     slash_command(
         "/memory",
         "List what koteli was taught; /memory remove <n> removes one",
@@ -264,6 +275,30 @@ pub fn resolve_slash_alias(input: &str) -> String {
         Some(command) => format!("{command}{}", &input[name.len()..]),
         None => input.to_string(),
     }
+}
+
+/// The skill `input` runs: `/<name>` or `/<name> <request>`, with a name a
+/// skill can have that no command, alias, or migration hint has (ADR-0020).
+///
+/// WHY the name's own rule: a message such as `/etc/hosts is wrong` is not
+/// taken for a skill.
+pub fn skill_line(input: &str) -> Option<String> {
+    let word = slash_name(input);
+    let name = word.strip_prefix('/')?;
+    let valid = !name.is_empty()
+        && name.chars().count() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && !name.contains("--");
+    let taken = SLASH_COMMANDS
+        .iter()
+        .any(|command| slash_name(command.name) == word)
+        || alias_target(word).is_some()
+        || SLASH_MIGRATION_HINTS.iter().any(|(hint, _)| *hint == word);
+    (valid && !taken).then(|| name.to_owned())
 }
 
 /// The migration hint for a command name koteli does not have.

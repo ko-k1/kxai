@@ -561,6 +561,7 @@ fn a_delegated_change_runs_on_the_profile_its_turn_answered_on() {
     let scenario = Scenario::profile_with_no_model(append_marker);
 
     scenario.start_turn(koteli_protocol::ChatAgentStartParams {
+        skill: None,
         conversation_id: "01a23100-0000-7000-8000-000000000083".into(),
         root: String::new(),
         history: Vec::new(),
@@ -913,6 +914,7 @@ fn turn(
     message: &str,
 ) -> koteli_protocol::ChatAgentStartParams {
     koteli_protocol::ChatAgentStartParams {
+        skill: None,
         conversation_id: conversation.into(),
         root: String::new(),
         history,

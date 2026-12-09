@@ -469,6 +469,7 @@ impl Thread {
         Effect::StartAgentTurn {
             thread_id: self.id.clone(),
             params: Box::new(ChatAgentStartParams {
+                skill: None,
                 conversation_id: self.id.clone(),
                 // WHY: a relative root resolves against the daemon's project
                 // root, so the GUI never needs to know the absolute path.

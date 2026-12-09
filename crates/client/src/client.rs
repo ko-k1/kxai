@@ -320,6 +320,13 @@ impl DaemonClient {
         .await
     }
 
+    /// The skills a turn here would find, and the ones skipped or hidden
+    /// (`skills.list`, I-095 S3).
+    pub async fn list_skills(&mut self) -> Result<koteli_protocol::SkillsListResult, ClientError> {
+        self.call(RpcMethod::ListSkills, serde_json::Value::Null)
+            .await
+    }
+
     /// Remove item `number` of the taught memory, which must still read
     /// `text` (I-093 S3).
     pub async fn remove_memory(

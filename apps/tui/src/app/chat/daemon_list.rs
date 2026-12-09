@@ -28,6 +28,60 @@ pub(in crate::app) struct PendingMemory {
     _task: OwnedTask,
 }
 
+/// A `/skills` listing in flight (I-095 S3).
+pub(in crate::app) struct PendingSkills {
+    rx: tokio::sync::oneshot::Receiver<Result<koteli_protocol::SkillsListResult, String>>,
+    /// The line and the skill it runs, when the listing decides whether a
+    /// `/<name>` line is a skill; none for `/skills`.
+    run: Option<(String, String)>,
+    _task: OwnedTask,
+}
+
+/// The notices `/skills`' answer shows, one per line; a skill whose name a
+/// command has is marked as kept by the command.
+pub(crate) fn skills_notices(
+    answer: &Result<koteli_protocol::SkillsListResult, String>,
+) -> Vec<String> {
+    let listing = match answer {
+        Ok(listing) => listing,
+        Err(error) => return vec![format!("Cannot list the skills: {error}")],
+    };
+    if listing.skills.is_empty() && listing.skipped.is_empty() && listing.hidden.is_empty() {
+        return vec![
+            "No skills. Add a folder holding a SKILL.md to ~/.koteli/skills/, ~/.agents/skills/, \
+             or the project's .agents/skills/."
+                .to_owned(),
+        ];
+    }
+    let mut lines = vec!["Skills (run one with /<name> <request>):".to_owned()];
+    for skill in &listing.skills {
+        let mut about = skill.scope.clone();
+        if !skill.model_invocable {
+            about.push_str(&format!(", only by /{}", skill.name));
+        }
+        let kept = if crate::model::chat::skill_line(&format!("/{}", skill.name)).is_none() {
+            format!(" (the command /{} keeps the name)", skill.name)
+        } else {
+            String::new()
+        };
+        lines.push(format!(
+            "  {} ({about}): {}{kept}",
+            skill.name, skill.description
+        ));
+        lines.push(format!("    {}", skill.folder));
+    }
+    for skipped in &listing.skipped {
+        lines.push(format!("Skipped {}: {}", skipped.path, skipped.reason));
+    }
+    for hidden in &listing.hidden {
+        lines.push(format!(
+            "Hidden: {} ({}) at {}, by {}",
+            hidden.name, hidden.scope, hidden.folder, hidden.by
+        ));
+    }
+    lines
+}
+
 /// The notices `/memory`'s answer shows, one per line, so each renders as a
 /// row of its own.
 pub(crate) fn memory_notices(
@@ -311,10 +365,91 @@ impl App {
         true
     }
 
+    /// Ask the daemon for the skills: for `/skills` to list them, or with
+    /// `run` to run the line's skill if it is one (I-095 S3).
+    pub(crate) fn request_skills(&mut self, run: Option<(String, String)>) {
+        let Some(endpoint) = self.connection.chat_daemon_endpoint.current() else {
+            self.notify_focused_chat("Cannot list them: not connected to the daemon.");
+            return;
+        };
+        if self.chat.pending_skills.is_some() {
+            self.notify_focused_chat("Wait for the last /skills to finish.");
+            return;
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            let _ = tx.send(crate::daemon::list_skills(endpoint).await);
+        });
+        self.chat.pending_skills = Some(PendingSkills {
+            rx,
+            run,
+            _task: OwnedTask::new(task),
+        });
+    }
+
+    /// Run `line` by its skill if the daemon has it; otherwise the line is
+    /// an unknown command, as before skills.
+    ///
+    /// WHY ask first: a typo is answered as one, not sent as a turn the
+    /// daemon refuses.
+    pub(crate) fn skill_run_answered(
+        &mut self,
+        (line, skill): (String, String),
+        answer: &Result<koteli_protocol::SkillsListResult, String>,
+    ) {
+        let notice = match answer {
+            Ok(listing) if listing.skills.iter().any(|found| found.name == skill) => {
+                if self.chat_model().is_some_and(|chat| chat.agent_busy) {
+                    Some("Wait for the turn to finish to run a skill.".to_owned())
+                } else {
+                    let turn = self.prepare_chat_turn(line, &[]).with_skill(skill);
+                    self.send_prepared_chat_turn(turn);
+                    None
+                }
+            }
+            Ok(_) => Some(format!("Unknown command: {line}. Try /help.")),
+            Err(error) => Some(format!("Cannot run a skill: {error}")),
+        };
+        if let (Some(notice), Some(chat)) = (notice, self.chat_model_mut()) {
+            chat.notify_warn(notice);
+        }
+    }
+
+    /// Show what the daemon answered to `/skills`.
+    fn poll_skills(&mut self) -> bool {
+        let answer = match self
+            .chat
+            .pending_skills
+            .as_mut()
+            .map(|pending| pending.rx.try_recv())
+        {
+            None | Some(Err(tokio::sync::oneshot::error::TryRecvError::Empty)) => return false,
+            Some(answer) => answer,
+        };
+        let Some(pending) = self.chat.pending_skills.take() else {
+            return false;
+        };
+        let Ok(answer) = answer else {
+            return true;
+        };
+        if let Some(run) = pending.run {
+            self.skill_run_answered(run, &answer);
+            return true;
+        }
+        let notices = skills_notices(&answer);
+        if let Some(chat) = self.chat_model_mut() {
+            for notice in notices {
+                chat.notify_info(notice);
+            }
+        }
+        true
+    }
+
     pub(crate) fn poll_daemon_conversations(&mut self) -> bool {
         let mut changed = self.poll_daemon_edit();
         changed |= self.poll_permissions();
         changed |= self.poll_memory();
+        changed |= self.poll_skills();
         if let Some(pending) = self.chat.pending_daemon_list.as_mut() {
             match pending.rx.try_recv() {
                 Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {}

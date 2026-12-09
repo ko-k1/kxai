@@ -9,16 +9,22 @@ reading_order: 20
 
 # ADR-0020: Skills
 
-Status: **Partial — accepted decision; built: finding skills, the catalog,
-and the `skill` tool (I-095 S2,
-[conversational agent](../agents/conversational-agent.md#skills)); `/skills`,
-`/<name>`, and `koteli-cli skills list` are S3** as of 2026-12-09. D24–D27 of the
+Status: **Current — accepted decision; built: finding skills, the catalog,
+and the `skill` tool (I-095 S2), and `skills.list`, a turn's skill,
+`/skills`, `/<name>`, and `koteli-cli skills list` (S3,
+[conversational agent](../agents/conversational-agent.md#skills)); live
+runs on both models are S4** as of 2026-12-09. D24–D27 of the
 [agentic core reset](../../.agents/plans/2026-12-06-agentic-core-reset.md#decisions-for-the-user) were decided by the
 user on 2026-12-09, and at S1's checkpoint the user chose to build S2 as
 designed. Built as decided, with one mechanism: the tool trait gained a
 default method saying how a call's result is presented, which only the
 `skill` tool overrides, so every other tool's result is untrusted output as
-before.
+before. S3 built decision 5 with two placements: `koteli-cli skills list`
+takes the global `--output json`, as every command does, rather than a
+`--json` of its own; and a client asks the daemon which skills it has
+before running a `/<name>` line, answering any other name as an unknown
+command rather than sending a turn the daemon refuses, which a pty run of
+`koteli-cli chat` showed reading as a refused turn for a typo.
 
 **Date:** 2026-12-09
 

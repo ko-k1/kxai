@@ -348,6 +348,15 @@ pub struct ChatAgentStartParams {
     /// daemon ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unattended: Option<crate::UnattendedMode>,
+    /// A skill the user ran with `/<name>` (ADR-0020): the daemon gives
+    /// the turn its text, and refuses a name it has no skill for before
+    /// any model call.
+    ///
+    /// WHY the name and not the text: the daemon reads its own skill
+    /// folders, a remote one included, and labels the text by whose skill
+    /// it is. An older daemon ignores it and runs the message as typed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<String>,
 }
 
 /// Parameters answering one parked confirmation request.
@@ -592,6 +601,7 @@ mod tests {
     #[test]
     fn start_params_omit_absent_optional_fields() {
         let params = ChatAgentStartParams {
+            skill: None,
             conversation_id: "conv".into(),
             root: ".".into(),
             history: Vec::new(),
@@ -620,6 +630,7 @@ mod tests {
             "reasoning_effort",
             "system_prompt",
             "unattended",
+            "skill",
         ] {
             assert!(json.get(absent).is_none(), "{absent} must be omitted");
         }
@@ -630,6 +641,19 @@ mod tests {
         assert!(decoded.history.is_empty() && decoded.retry.is_none());
         assert!(decoded.model_profile.is_none() && decoded.reasoning_effort.is_none());
         assert!(decoded.unattended.is_none());
+        assert!(decoded.skill.is_none());
+    }
+
+    #[test]
+    fn start_params_carry_the_skill_the_user_ran() {
+        let decoded: ChatAgentStartParams = serde_json::from_value(serde_json::json!({
+            "conversation_id": "c",
+            "root": ".",
+            "skill": "release",
+        }))
+        .unwrap();
+        assert_eq!(decoded.skill.as_deref(), Some("release"));
+        assert_eq!(serde_json::to_value(&decoded).unwrap()["skill"], "release");
     }
 
     #[test]

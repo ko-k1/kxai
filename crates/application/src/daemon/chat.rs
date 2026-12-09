@@ -603,7 +603,9 @@ impl ChatService {
             .unwrap_or_else(|| self.workspace.state.root());
         let skills = crate::skills::SkillFolders::new(home, &self.workspace.project_root).find();
         for skipped in &skills.skipped {
-            tracing::warn!(path = %skipped.path.display(), reason = %skipped.reason, "skill skipped");
+            // WHY info: `/skills` shows it; a warning would print into the
+            // in-process chat on every turn.
+            tracing::info!(path = %skipped.path.display(), reason = %skipped.reason, "skill skipped");
         }
         for hidden in &skills.hidden {
             tracing::info!(
@@ -1108,6 +1110,15 @@ impl ChatService {
         source: TurnSource,
         client: &str,
     ) -> Result<ChatSessionStartResult, ChatSessionError> {
+        // WHY first: a turn naming a skill there is none of is refused
+        // before any model call, the router's included (ADR-0020).
+        let skills = Arc::new(self.skills());
+        let ran_skill = params
+            .skill
+            .as_deref()
+            .map(|name| skills.run(name))
+            .transpose()
+            .map_err(ChatSessionError::NoSuchSkill)?;
         let role = turn_role(params.profile.as_deref(), &self.default_agent).map(str::to_owned);
         // WHY: with no agent named, the turn runs on koteli's own prompt and
         // tools, and the router decides which changes are delegated.
@@ -1248,7 +1259,6 @@ impl ChatService {
         });
         // WHY only when the model may load one, and with `read`: with no
         // skill the request is what it was, and loading is reading (ADR-0020).
-        let skills = Arc::new(self.skills());
         let offers_skills = workspace_permissions.read && skills.offered().next().is_some();
         let skill_tool = offers_skills.then(|| {
             Arc::new(skill::SkillTool::new(skills.clone())) as Arc<dyn koteli_core::tool::Tool>
@@ -1372,6 +1382,9 @@ impl ChatService {
                 // WHY after memory: what to load is reference data, below
                 // what the user taught (ADR-0020).
                 .chain(offers_skills.then(|| skills.catalog()).flatten())
+                // WHY last of the guidance before routing: the skill the user
+                // ran is this request's own instruction (ADR-0020).
+                .chain(ran_skill)
                 .chain(routing)
                 .chain(context)
                 .collect(),
@@ -2053,6 +2066,7 @@ mod tests {
 
     pub(super) fn start_params(root: &Path) -> ChatAgentStartParams {
         ChatAgentStartParams {
+            skill: None,
             conversation_id: "conversation".into(),
             root: root.to_string_lossy().into_owned(),
             history: Vec::new(),
@@ -2561,6 +2575,7 @@ mod tests {
         std::fs::create_dir_all(&residue).unwrap();
         let refused = chat
             .start_agent_turn(ChatAgentStartParams {
+                skill: None,
                 conversation_id: "another".into(),
                 ..start_params(&sub)
             })

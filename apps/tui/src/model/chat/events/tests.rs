@@ -2090,6 +2090,43 @@ impl crate::model::chat::TurnLauncher for RecordsUnattended {
     }
 }
 
+/// Records each turn's skill, as the daemon's launcher would send it.
+#[derive(Default)]
+struct RecordsSkill(std::sync::Mutex<Vec<Option<String>>>);
+
+impl crate::model::chat::TurnLauncher for RecordsSkill {
+    fn launch(&self, request: crate::model::chat::TurnRequest) -> crate::model::chat::TurnStream {
+        self.0.lock().unwrap().push(request.skill);
+        let (_events_tx, events) = mpsc::channel(1);
+        let (_result_tx, result) = tokio::sync::oneshot::channel();
+        crate::model::chat::TurnStream {
+            events,
+            result,
+            task: tokio::spawn(async {}),
+        }
+    }
+}
+
+/// A `/<name>` line's skill goes with its own turn, and the next turn has none.
+#[tokio::test]
+async fn a_skill_goes_with_its_own_turn_only() {
+    let launcher = Arc::new(RecordsSkill::default());
+    let mut chat = ChatModel::with_launcher(launcher.clone(), Vec::new(), ChatConfig::default());
+
+    assert!(chat.send_prepared(
+        PreparedChatTurn::text("/release 0.2.0".into()).with_skill("release".into())
+    ));
+    chat.poll_events();
+    chat.agent_busy = false;
+    assert!(chat.send_prepared(PreparedChatTurn::text("thanks".into())));
+    chat.poll_events();
+
+    assert_eq!(
+        *launcher.0.lock().unwrap(),
+        [Some("release".to_owned()), None]
+    );
+}
+
 /// `/unattended automate` is sent with the next turn only, and shown;
 /// an unknown mode and an in-process tab are refused.
 #[tokio::test]

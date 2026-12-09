@@ -100,6 +100,10 @@ pub enum Command {
     #[command(subcommand)]
     Memory(commands::memory::MemoryCommand),
 
+    /// List the skills (SKILL.md packages) a turn here finds
+    #[command(subcommand)]
+    Skills(commands::skills::SkillsCommand),
+
     /// List recorded security decisions (the audit trail)
     Audit(commands::audit::AuditCommand),
 
@@ -156,6 +160,7 @@ pub async fn run(cli: Cli) -> CliResult<()> {
         Some(Command::Grant(command)) => commands::grant::handle_grant(command, output).await,
         Some(Command::World(command)) => commands::world::handle_world(command, output).await,
         Some(Command::Memory(command)) => commands::memory::handle_memory(command, output).await,
+        Some(Command::Skills(command)) => commands::skills::handle_skills(command, output).await,
         Some(Command::Audit(command)) => commands::audit::handle_audit(command, output).await,
         Some(Command::Pair(command)) => commands::clients::handle_pair(command, output).await,
         Some(Command::Clients(command)) => commands::clients::handle_clients(command, output).await,
@@ -297,6 +302,7 @@ mod tests {
                 "grant",
                 "world",
                 "memory",
+                "skills",
                 "audit",
                 "pair",
                 "clients",

@@ -111,6 +111,8 @@ pub struct ChatWorkspaceState {
     /// What `/memory` last listed, so `/memory remove <n>` removes the item
     /// the user saw.
     pub(super) memory_shown: Vec<koteli_protocol::TaughtItemSummary>,
+    /// A `/skills` listing in flight (I-095 S3).
+    pub(super) pending_skills: Option<chat::PendingSkills>,
     /// The daemon's model list for an open `/models` pane (I-082 S8).
     pub(super) pending_model_list: Option<chat::PendingModelList>,
 }

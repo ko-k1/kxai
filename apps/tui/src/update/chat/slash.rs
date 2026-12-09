@@ -75,6 +75,14 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
 
     let current_dir = app.session.current_dir.clone();
 
+    if input == "/skills" {
+        if let Some(chat) = app.chat_model_mut() {
+            chat.clear_input();
+        }
+        app.request_skills(None);
+        return false;
+    }
+
     if input == "/memory" || input.starts_with("/memory ") {
         let words: Vec<&str> = input["/memory".len()..].split_whitespace().collect();
         let ask = match words.as_slice() {
@@ -363,6 +371,18 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
 
     if input == "/split" {
         app.show_chat_session_picker(true);
+        return false;
+    }
+
+    // `/<name> <request>`: a skill, when no command has the name and the
+    // daemon lists it (ADR-0020); offline it is an unknown command.
+    if let Some(skill) = crate::model::chat::skill_line(input)
+        && app.connection.chat_daemon_endpoint.current().is_some()
+    {
+        if let Some(chat) = app.chat_model_mut() {
+            chat.clear_input();
+        }
+        app.request_skills(Some((input.to_owned(), skill)));
         return false;
     }
 
@@ -1641,6 +1661,162 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn skills_asks_the_daemon_and_offline_a_skill_line_is_an_unknown_command() {
+        let root = test_root("skills-command");
+        let mut app = test_app(&root);
+
+        assert!(!run_slash(&mut app, "/skills"));
+        assert_eq!(app.chat_model().unwrap().input, "");
+        assert!(
+            notices(&app)
+                .last()
+                .is_some_and(|text| text.contains("not connected to the daemon")),
+            "{:?}",
+            notices(&app)
+        );
+        for line in ["/release 0.2.0", "/etc/hosts"] {
+            assert!(!run_slash(&mut app, line));
+            assert_eq!(
+                notices(&app).last().map(String::as_str),
+                Some(format!("Unknown command: {line}. Try /help.").as_str())
+            );
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_skill_line_runs_when_the_daemon_lists_its_skill_and_is_unknown_otherwise() {
+        use koteli_protocol::{SkillSummary, SkillsListResult};
+        let root = test_root("skills-run");
+        let mut app = test_app(&root);
+        let listing = SkillsListResult {
+            skills: vec![SkillSummary {
+                name: "release".into(),
+                scope: "user".into(),
+                folder: "/u/.agents/skills/release".into(),
+                description: "Prepares a release.".into(),
+                model_invocable: false,
+            }],
+            ..SkillsListResult::default()
+        };
+
+        app.skill_run_answered(
+            ("/deploy now".into(), "deploy".into()),
+            &Ok(listing.clone()),
+        );
+        assert_eq!(
+            notices(&app).last().map(String::as_str),
+            Some("Unknown command: /deploy now. Try /help.")
+        );
+        app.skill_run_answered(
+            ("/release 1".into(), "release".into()),
+            &Err("refused".into()),
+        );
+        assert_eq!(
+            notices(&app).last().map(String::as_str),
+            Some("Cannot run a skill: refused")
+        );
+        assert_eq!(
+            app.chat_model().unwrap().skill_next,
+            None,
+            "nothing was sent"
+        );
+
+        app.skill_run_answered(("/release 0.2.0".into(), "release".into()), &Ok(listing));
+        let chat = app.chat_model().unwrap();
+        assert_eq!(
+            chat.skill_next.as_deref(),
+            Some("release"),
+            "a skill kept to the user runs by its command"
+        );
+        assert!(
+            chat.entries.iter().any(|entry| entry.kind
+                == crate::model::chat::ChatEntryKind::UserMessage
+                && entry.text == "/release 0.2.0"),
+            "the line is the user's message"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_line_runs_a_skill_only_by_a_name_no_command_has() {
+        use crate::model::chat::skill_line;
+        for (line, skill) in [
+            ("/release 0.2.0", Some("release")),
+            ("/add-command", Some("add-command")),
+            ("/help", None),
+            ("/memory remove 1", None),
+            ("/skills", None),
+            ("/tab", None),
+            ("/q", None),
+            ("/btw why", None),
+            ("/etc/hosts", None),
+            ("/Release", None),
+            ("/re--lease", None),
+            ("release", None),
+        ] {
+            assert_eq!(skill_line(line).as_deref(), skill, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn skills_answers_show_one_notice_a_line() {
+        use crate::app::skills_notices;
+        use koteli_protocol::{
+            HiddenSkillSummary, SkillSummary, SkillsListResult, SkippedSkillSummary,
+        };
+        let listing = SkillsListResult {
+            skills: vec![
+                SkillSummary {
+                    name: "release".into(),
+                    scope: "user".into(),
+                    folder: "/u/.agents/skills/release".into(),
+                    description: "Prepares a release.".into(),
+                    model_invocable: true,
+                },
+                SkillSummary {
+                    name: "memory".into(),
+                    scope: "project".into(),
+                    folder: "/p/.agents/skills/memory".into(),
+                    description: "Notes.".into(),
+                    model_invocable: false,
+                },
+            ],
+            skipped: vec![SkippedSkillSummary {
+                path: "/p/.agents/skills/broken/SKILL.md".into(),
+                reason: "no `description` in its frontmatter".into(),
+            }],
+            hidden: vec![HiddenSkillSummary {
+                name: "release".into(),
+                scope: "project".into(),
+                folder: "/p/.agents/skills/release".into(),
+                by: "/u/.agents/skills/release".into(),
+            }],
+        };
+
+        assert_eq!(
+            skills_notices(&Ok(listing)),
+            [
+                "Skills (run one with /<name> <request>):",
+                "  release (user): Prepares a release.",
+                "    /u/.agents/skills/release",
+                "  memory (project, only by /memory): Notes. (the command /memory keeps the name)",
+                "    /p/.agents/skills/memory",
+                "Skipped /p/.agents/skills/broken/SKILL.md: no `description` in its frontmatter",
+                "Hidden: release (project) at /p/.agents/skills/release, by /u/.agents/skills/release",
+            ]
+        );
+        assert!(
+            skills_notices(&Ok(SkillsListResult::default()))[0]
+                .starts_with("No skills. Add a folder")
+        );
+        assert_eq!(
+            skills_notices(&Err("refused".into())),
+            ["Cannot list the skills: refused"]
+        );
     }
 
     #[test]

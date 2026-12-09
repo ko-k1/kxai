@@ -48,6 +48,16 @@ impl StatusGateway for LocalGateway {
 }
 
 #[async_trait]
+impl super::SkillsGateway for LocalGateway {
+    async fn skills(&self) -> CliResult<koteli_protocol::SkillsListResult> {
+        self.application
+            .list_skills()
+            .await
+            .map_err(map_application_error)
+    }
+}
+
+#[async_trait]
 impl TaughtMemoryGateway for LocalGateway {
     async fn taught(&self) -> CliResult<Vec<koteli_protocol::TaughtItemSummary>> {
         Ok(self
@@ -153,6 +163,7 @@ impl ChatAgentGateway for LocalGateway {
 fn map_chat_session_error(error: ChatSessionError) -> CliError {
     match error {
         ChatSessionError::NotFound => CliError::Unavailable(error.to_string()),
+        ChatSessionError::NoSuchSkill(_) => CliError::InvalidInput(error.to_string()),
         ChatSessionError::ReplayGap { .. } | ChatSessionError::CursorAhead { .. } => {
             CliError::internal(anyhow::anyhow!(error.to_string()))
         }

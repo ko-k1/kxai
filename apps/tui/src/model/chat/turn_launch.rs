@@ -41,6 +41,9 @@ pub(crate) struct TurnRequest {
     /// The conversation's unattended mode from this turn on (`/unattended`);
     /// absent, the daemon keeps the stored one.
     pub(crate) unattended: Option<koteli_protocol::UnattendedMode>,
+    /// A skill the user ran with `/<name>` (ADR-0020), whose text the
+    /// daemon gives the turn.
+    pub(crate) skill: Option<String>,
 }
 
 /// A running turn.

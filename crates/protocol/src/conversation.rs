@@ -195,6 +195,10 @@ pub struct SessionSendParams {
     /// Sets the conversation's unattended mode from this turn on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unattended: Option<UnattendedMode>,
+    /// A skill the user ran with `/<name>`, as on a started turn
+    /// (ADR-0020). An older daemon ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<String>,
 }
 
 /// `conversation.compact` parameters: replace a stored conversation's older
@@ -379,8 +383,22 @@ mod tests {
         assert!(!params.retry);
         assert!(params.profile.is_none());
         assert!(params.unattended.is_none());
+        assert!(params.skill.is_none());
         let encoded = serde_json::to_value(&params).unwrap();
         assert!(encoded.get("history").is_none(), "{encoded}");
+        assert!(encoded.get("skill").is_none(), "{encoded}");
+    }
+
+    #[test]
+    fn a_send_carries_the_skill_the_user_ran() {
+        let params: SessionSendParams = serde_json::from_value(serde_json::json!({
+            "session_id": "c1",
+            "root": ".",
+            "skill": "release",
+        }))
+        .unwrap();
+        assert_eq!(params.skill.as_deref(), Some("release"));
+        assert_eq!(serde_json::to_value(&params).unwrap()["skill"], "release");
     }
 
     #[test]

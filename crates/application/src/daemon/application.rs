@@ -55,6 +55,8 @@ pub struct DaemonApplication {
     memory: Option<Arc<dyn koteli_core::memory::MemoryStore>>,
     /// What the user taught (ADR-0019); `None` when no home holds it.
     taught: Option<crate::taught_memory::TaughtMemory>,
+    /// The koteli home and project root skills are found from (ADR-0020).
+    skill_folders: Option<(std::path::PathBuf, std::path::PathBuf)>,
     /// The Semantic World (I-055); `None` when state is not kept.
     world: Option<crate::world::WorldService>,
     /// This daemon's node identity (I-058 S2).
@@ -113,6 +115,7 @@ impl DaemonApplication {
             trace_export: None,
             memory: None,
             taught: None,
+            skill_folders: None,
             world: None,
             node: None,
             peers: None,
@@ -129,6 +132,17 @@ impl DaemonApplication {
     /// List and remove what the user taught, kept in `taught`'s files.
     pub(crate) fn with_taught_memory(mut self, taught: crate::taught_memory::TaughtMemory) -> Self {
         self.taught = Some(taught);
+        self
+    }
+
+    /// List the skills found from `koteli_home` and `project_root`, as a
+    /// turn here finds them.
+    pub(crate) fn with_skill_folders(
+        mut self,
+        koteli_home: &std::path::Path,
+        project_root: &std::path::Path,
+    ) -> Self {
+        self.skill_folders = Some((koteli_home.to_path_buf(), project_root.to_path_buf()));
         self
     }
 
@@ -449,6 +463,23 @@ impl DaemonApplication {
             scope: summary.scope,
             text: summary.text,
         })
+    }
+
+    /// The skills a turn here would find, and those skipped or hidden;
+    /// none for a runtime with no home (I-095 S3).
+    pub async fn list_skills(
+        &self,
+    ) -> Result<koteli_protocol::SkillsListResult, DaemonApplicationError> {
+        let Some((home, project)) = self.skill_folders.clone() else {
+            return Ok(koteli_protocol::SkillsListResult::default());
+        };
+        // WHY blocking: it reads the skill folders.
+        let skills = tokio::task::spawn_blocking(move || {
+            crate::skills::SkillFolders::new(&home, &project).find()
+        })
+        .await
+        .map_err(|error| DaemonApplicationError::Internal(error.to_string()))?;
+        Ok(crate::skills::summary(&skills))
     }
 
     /// Report `journal`'s failed appends ([`Self::journal_failed_appends`]).

@@ -169,6 +169,7 @@ fn agent_start_params(
         ),
     };
     ChatAgentStartParams {
+        skill: request.skill,
         conversation_id: request.conversation_id,
         root,
         history: request
@@ -233,6 +234,7 @@ async fn start_turn(
             allow_destructive: params.allow_destructive,
             interactive_input: params.interactive_input,
             unattended: params.unattended,
+            skill: params.skill.clone(),
         };
         match client.session_send(send).await {
             Err(ClientError::Daemon {
@@ -742,6 +744,7 @@ mod tests {
 
     fn turn_request(input: TurnInput) -> TurnRequest {
         TurnRequest {
+            skill: None,
             history: vec![ChatMessage::user("earlier")],
             input,
             config: ChatConfig {
@@ -983,6 +986,7 @@ mod tests {
         });
         let mut client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
         let request = TurnRequest {
+            skill: None,
             unattended,
             ..turn_request(input)
         };
@@ -1634,6 +1638,7 @@ mod tests {
             result,
             task,
         } = launcher.launch(TurnRequest {
+            skill: None,
             conversation_id: "conversation".into(),
             ..turn_request(TurnInput::Fresh(vec![ChatMessage::user("write it")]))
         });

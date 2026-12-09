@@ -7,8 +7,11 @@ use std::io::IsTerminal;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
+use crate::commands::skills::{CHAT_COMMANDS, SkillLine, classify};
 use crate::error::{CliError, CliResult};
-use crate::gateway::{ChatAgentGateway, ChatGateway, StatusGateway, TaughtMemoryGateway};
+use crate::gateway::{
+    ChatAgentGateway, ChatGateway, SkillsGateway, StatusGateway, TaughtMemoryGateway,
+};
 
 use super::banner::{BannerInfo, print_banner};
 use super::composer::{Composer, ComposerOutcome, SlashCommand};
@@ -36,6 +39,10 @@ const COMMANDS: &[SlashCommand] = &[
         about: "show the model's thinking in full, or fold it",
     },
     SlashCommand {
+        name: "/skills",
+        about: "list the skills; /<name> <request> runs one",
+    },
+    SlashCommand {
         name: "/memory",
         about: "list what koteli was taught; /memory remove <n> removes one",
     },
@@ -44,6 +51,14 @@ const COMMANDS: &[SlashCommand] = &[
         about: "leave the chat",
     },
 ];
+
+/// The reply to `/skills` in either chat (I-095 S3).
+pub(super) async fn skills_reply(gateway: &impl SkillsGateway) -> String {
+    match gateway.skills().await {
+        Ok(listing) => crate::commands::skills::render(&listing, CHAT_COMMANDS),
+        Err(error) => format!("the skills could not be listed: {error}"),
+    }
+}
 
 /// Where the REPL reads the next message from.
 enum Prompt {
@@ -102,7 +117,9 @@ impl Prompt {
 /// daemon owns the agent loop and every tool it runs. Closing the CLI mid-turn
 /// therefore cannot abandon a half-applied workspace change.
 pub(super) async fn run_chat_session(
-    gateway: &mut (impl ChatGateway + StatusGateway + ChatAgentGateway + TaughtMemoryGateway),
+    gateway: &mut (
+             impl ChatGateway + StatusGateway + ChatAgentGateway + TaughtMemoryGateway + SkillsGateway
+         ),
     root: &str,
     allow_destructive: bool,
     system_prompt: Option<String>,
@@ -144,6 +161,10 @@ pub(super) async fn run_chat_session(
             println!("{reply}");
             continue;
         }
+        if input == "/skills" {
+            println!("{}", skills_reply(&*gateway).await);
+            continue;
+        }
 
         match input.as_str() {
             "/exit" | "/quit" => break,
@@ -164,11 +185,21 @@ pub(super) async fn run_chat_session(
             _ => {}
         }
 
+        // WHY the line as typed: the transcript shows what the user ran.
+        let skill = match classify(&*gateway, &input).await {
+            SkillLine::Message => None,
+            SkillLine::Run(skill) => Some(skill),
+            SkillLine::Answer(answer) => {
+                println!("{answer}");
+                continue;
+            }
+        };
         let turn = vec![ChatMessage::user(input)];
         let history_len = history.len();
 
         let started = gateway
             .start_agent_turn(ChatAgentStartParams {
+                skill: skill.clone(),
                 conversation_id: conversation_id.clone(),
                 root: root.to_string(),
                 history: history.clone(),
@@ -184,7 +215,16 @@ pub(super) async fn run_chat_session(
                 interactive_input: false,
                 unattended: None,
             })
-            .await?;
+            .await;
+        // WHY the chat goes on: a skill the daemon has not got is a typo to
+        // correct, not a reason to leave.
+        let started = match started {
+            Err(error) if skill.is_some() => {
+                println!("{error}");
+                continue;
+            }
+            started => started?,
+        };
 
         let outcome = stream_turn(
             &*gateway,
