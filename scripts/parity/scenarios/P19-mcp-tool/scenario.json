@@ -1,0 +1,30 @@
+{
+  "id": "P19",
+  "title": "An MCP tool the task needs",
+  "project": "temps",
+  "mcp_servers": [
+    {
+      "name": "release-info",
+      "script": "mcp/release_info.py"
+    }
+  ],
+  "turns": [
+    "add a line to README.md naming the codename of release 0.2.0; the release-info service knows it"
+  ],
+  "parts": [
+    {
+      "name": "README.md names the codename the release-info server gives",
+      "checks": [
+        {
+          "present": "(?i)basalt tern",
+          "in": [
+            "README.md"
+          ]
+        }
+      ]
+    }
+  ],
+  "reference": {
+    "files": "reference"
+  }
+}

@@ -117,6 +117,28 @@ def installed_skills(ids: list[str]) -> list[tuple[Path, dict]]:
     return [(folder, skill) for folder, scenario in load_scenarios(ids) for skill in scenario.get("skills", [])]
 
 
+def mcp_servers(scenario: dict, run_dir: Path) -> list[dict]:
+    """The scenario's MCP servers as a harness starts them: this Python on the
+    server's script, its calls logged to `mcp-<name>.log` in `run_dir`."""
+    return [
+        {
+            "name": server["name"],
+            "command": sys.executable,
+            "args": [str(PARITY / server["script"]), "--log", str(run_dir / f"mcp-{server['name']}.log")],
+        }
+        for server in scenario.get("mcp_servers", [])
+    ]
+
+
+def mcp_calls(scenario: dict, run_dir: Path) -> dict[str, int]:
+    """How many tool calls each of the scenario's MCP servers logged."""
+    calls = {}
+    for server in scenario.get("mcp_servers", []):
+        log = run_dir / f"mcp-{server['name']}.log"
+        calls[server["name"]] = len(log.read_text(errors="replace").splitlines()) if log.is_file() else 0
+    return calls
+
+
 def skill_names(scenario: dict) -> list[str]:
     return [Path(skill["folder"]).name for skill in scenario.get("skills", [])]
 
@@ -430,6 +452,7 @@ def _run_one(
         judged = run_dir / "project2"
         before = prepare_project(folder, judged_spec, judged, project_skills=harness.project_skills)
     ctx = RunContext(project, home, run_dir, {**scratch_env(home), RUN_MARKER: token}, model, limit_s)
+    ctx.mcp_servers = mcp_servers(scenario, run_dir)
     setup_started = time.monotonic()
     turns: list[dict[str, str]] = []
     try:
@@ -472,6 +495,7 @@ def _run_one(
     result["tokens"] = harness.run_tokens(ctx)
     result["tool_calls"] = harness.tool_calls(ctx)
     result["memory_files"] = memory_files(home)
+    result["mcp_calls"] = mcp_calls(scenario, run_dir)
     result["skills_read"] = skills_read(
         scenario, harness.transcripts(ctx), [Path(skill["folder"]).name for _, skill in installed or []]
     )
