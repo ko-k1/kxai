@@ -49,7 +49,10 @@ FIXTURE_SUFFIX = ".fixture"
 # shows the skill was loaded, not only listed.
 SKILL_MARKER = "parity-skill:"
 DEFAULT_BASE_URL = os.environ.get("KOTELI_LIVE_BASE_URL", "http://192.168.0.200:1234/v1")
-DEFAULT_MODEL = "qwen4-35b-a3b"
+# WHY namespaced: LM Studio names a model by its publisher once two of the
+# same name are installed (a Q4_K_M copy appeared on 2026-12-09); this is
+# the baseline's IQ2_XS model.
+DEFAULT_MODEL = "unsloth/qwen4-35b-a3b"
 DEFAULT_CONTEXT = 65536
 DEFAULT_LIMIT_S = 3600
 # What a harness inherits from the runner's environment; everything else,

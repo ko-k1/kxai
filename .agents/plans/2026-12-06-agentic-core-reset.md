@@ -1842,3 +1842,12 @@ koteli's P1–P12, about 70 minutes, and the greenfield prompt).
   ("approve"). S1 starts (T-393): the `release-info` server, each harness's
   MCP configuration, P19 live on all six harnesses, then the design in a
   new ADR.
+- 2026-12-09 — S1 done (T-393). The runner gives each harness the
+  `release-info` server in its own MCP configuration and records its calls.
+  On LM Studio the five reference harnesses passed P19, each calling the
+  tool once; koteli, with no client, read FAIL in 3 of 3, declining to
+  invent a codename (on Kilo after 31 minutes of searching). LM Studio now
+  names the baseline's model `unsloth/qwen4-35b-a3b`; the runner's default
+  follows. The design is ADR-0021 (D28–D32, extensions and a project's
+  servers designed). Checkpoint: the user reads the numbers and the
+  design, and S2 is built as designed, changed, or dropped.

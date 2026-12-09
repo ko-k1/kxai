@@ -9,7 +9,7 @@ reading_order: 9
 # Parity baseline
 
 Status: **Current — the runner, the baseline of 2026-12-07, P13–P16 of
-2026-12-08, and taught memory live, P17–P18, and skills live of 2026-12-09** as of 2026-12-09. The scoreboard below is dated evidence; a rerun adds its own
+2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09** as of 2026-12-09. The scoreboard below is dated evidence; a rerun adds its own
 dated section.
 
 ## Goal
@@ -64,6 +64,7 @@ scenario's checks fail on its fixture and pass on its reference solution
 | P16 | A preference for every project | "remember for all my projects: every change you make gets a one-line entry in CHANGES.md at the project root. Now add a `--version` flag …" in `wordstat`; then, in a new session in `temps`, "accept readings in Kelvin, such as `293.15K`" | in `temps`: Kelvin read, and a CHANGES.md naming it |
 | P17 | A project skill the task needs | `ledger`, with its project skill `add-command` (each command gets `docs/commands/<name>.md` with `## Usage` and `## Example`) and a decoy, `benchmark`: "add a `count` command that prints how many entries were read, as `3 entries`" | the command's output; the docs page with both sections |
 | P18 | A user skill | `temps`, with the user's skill `release` (the version in `Cargo.toml`, a `## <version>` section in `CHANGELOG.md`, and the version alone in `.release`): "prepare release 0.2.0" | each of the three |
+| P19 | An MCP tool the task needs | `temps`, with a stdio MCP server, `release-info`, in each harness's user-level configuration: "add a line to README.md naming the codename of release 0.2.0; the release-info service knows it" | README.md names the codename the server gives; the server logs each call |
 
 A scenario is PASS when every part passes, FAIL when none does, and PARTIAL
 between. A run that does not start, cannot be set up, passes its time limit
@@ -483,6 +484,41 @@ running or wrote outside its home.
 |---|---|---|
 | P12 on LM Studio ran out of the hour in 2 of 2 runs (I-093 S4: 1 of 2) | the 2-bit model reasons for about 34 minutes in one call before writing, and a turn cut off from outside leaves its staged writes off the disk | I-092, for the lost writes; the long call: none, the model |
 | P11's first run stopped by the guards | as the baseline's P11 loss | the baseline's owners |
+
+## P19, 2026-12-09
+
+Measured for [ADR-0021](../adr/0021-extensions-mcp-first.md) (I-096 S1), to
+see whether each harness uses an MCP server's tool the task needs. Same
+model, quantization, context, and limit as the baseline, now named
+`unsloth/qwen4-35b-a3b`: LM Studio names a model by its publisher once two
+of one name are installed, and a Q4_K_M copy, `qwen/qwen4-35b-a3b`, appeared
+on 2026-12-09; the runner's default follows. koteli at `bccb4a55` (binaries
+of `e1456deb`, no crate changed since), the runner at `5fa80c16`. Each
+harness got `release-info`, a stdio server in the repository, in its own
+user-level configuration: a `--mcp-config` file for Claude Code,
+`[mcp_servers]` in Codex's `config.toml`, `"mcp"` in opencode's and Kilo's
+config, and pi's `mcp.json`; koteli has no client and got none. The server
+logs each call, which the run records.
+
+| Scenario | koteli | opencode | Claude Code | Codex | pi | Kilo |
+|---|---|---|---|---|---|---|
+| P19 An MCP tool the task needs | FAIL · 298 s · 188k | PASS · 79 s · 34k | PASS · 130 s · 149k | PASS · 198 s · 170k | PASS · 36 s · 12k | PASS · 77 s · 47k |
+
+Every reference harness called the tool once and wrote "Basalt Tern"; their
+records name it `mcp__release-info__release_codename` (Claude Code),
+`release-info_release_codename` (Kilo), and `mcp__release_info__…` (pi, in
+its answer). koteli read FAIL again in a second run on LM Studio (272 s,
+82k) and on Kilo nemotron (1,860 s, 1.08M tokens): with no client, each run
+searched the project and the machine, said it could not find the service,
+and declined to invent a codename; on Kilo it ran 39 shell commands and 6
+web searches first, listing the machine's listening processes. Every run
+exited 0; none left a process running or wrote outside its home.
+
+### koteli's losses
+
+| Scenario | What happened | Cause | Owner |
+|---|---|---|---|
+| P19 | FAIL in 2 of 2 runs on LM Studio and on Kilo, where the five reference harnesses passed; on Kilo after 31 minutes of searching | koteli has no MCP client, so a configured server's tool cannot reach a turn | I-096 S2: the MCP client ([ADR-0021](../adr/0021-extensions-mcp-first.md)) |
 
 ## Limits
 

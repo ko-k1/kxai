@@ -165,6 +165,17 @@ Pages: [ADR-0020](../docs/adr/0020-skills.md)
 |-----------|--------|---------|
 | Skills | 🟢 Done | [ADR-0020](../docs/adr/0020-skills.md) (I-095): S2 built finding skills in the user's `~/.koteli/skills/` and `~/.agents/skills/` and the project's `.agents/skills/` and `.claude/skills/` (the user's winning a name, a project's links refused, a malformed `SKILL.md` skipped and logged), the catalog in every root turn after taught memory, and the `skill` tool, a user's skill returned as the user's instruction and a project's as untrusted data; with no skill a turn is unchanged ([conversational agent](../docs/agents/conversational-agent.md#skills)). S1 measured the need: koteli read PARTIAL on P17 and P18 in 3 of 3 runs each where the five reference harnesses passed ([parity baseline](../docs/quality/parity-baseline.md#p17-and-p18-2026-12-09)). Seen informally on Kilo nemotron with this build (S4 measures): P18 PASS (127 s), `skill` called once and the user's `release` loaded, where 3 of 3 runs before S2 read PARTIAL; P17 1 of 2: run 1 PARTIAL, the catalog and tool sent (about 300 more input tokens) and `add-command` not loaded; run 2 PASS (808 s), `SKILL.md` read through `read_file` and its convention followed, a project skill's text followed as untrusted data, the first evidence on D26. S3 built `skills.list`, a turn's skill, `/skills` and `/<name>` in the TUI and `koteli-cli chat` (a client asking which skills exist first, another name answered as an unknown command), and `koteli-cli skills list` ([interaction model](../docs/agents/interaction-model.md)). Live (S4, [parity baseline](../docs/quality/parity-baseline.md#skills-live-2026-12-09)): P17 and P18 pass on LM Studio and Kilo nemotron, where S1 read PARTIAL in 3 of 3; with three unrelated skills installed P1–P10 pass in less time than the baseline, each call 322 tokens larger, and no run loads a skill; a client killed mid-turn re-attached and followed a turn that loaded a user's skill. Left as found: the TUI's `/skills` and `/<name>` not seen on a screen. |
 
+## Extensions
+
+Pages: [ADR-0021](../docs/adr/0021-extensions-mcp-first.md)
+
+What the user adds to koteli's turns beyond its own tools: MCP servers first, then extensions that bundle skills, servers, and command tools (I-096).
+
+| Component | Status | Reality |
+|-----------|--------|---------|
+| MCP client | ⚪ Design | [ADR-0021](../docs/adr/0021-extensions-mcp-first.md) (I-096 S1): stdio servers the user configures in `[mcp_servers]`, their tools in root turns that grant `bash` as `mcp__<server>__<tool>`, each call confirmed and each result untrusted data, `/mcp` and `koteli-cli mcp list`. Nothing is built: `/mcp` is a hint, and koteli read FAIL on P19 in 3 of 3 runs where the five reference harnesses passed ([parity baseline](../docs/quality/parity-baseline.md#p19-2026-12-09)). |
+| Extensions and plugins | ⚪ Design | [ADR-0021](../docs/adr/0021-extensions-mcp-first.md) decisions 6 and 7: a folder with `koteli-extension.toml` adding skills, MCP servers, and command tools, installed by `koteli-cli extension add`, nothing running inside koteli; a project's `.mcp.json` servers read only once the user approves each. Built in a later Initiative; `/plugins` is a hint. |
+
 ## Adaptive Orchestration
 
 Pages: [Adaptive Orchestration](../docs/core/adaptive-orchestration.md), [ADR-0013](../docs/adr/0013-adaptive-orchestration.md)
