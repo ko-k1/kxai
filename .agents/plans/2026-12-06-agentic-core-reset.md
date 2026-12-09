@@ -172,7 +172,7 @@ starts; the order below is proposed.
 | I-093 | **Memory changes the next session**: a preference stated in one session changes what the next does, on a real model. | I-087 | — |
 | I-094 | **`/btw` and `/fork`**: a side question with the session's context that never enters it; a fork into a new session that starts from the prompt. | I-087 | — |
 | I-095 | **Skills**: `SKILL.md` packages discovered, listed by name and description, loaded on use, managed with `/skills`. | I-087 | D24–D27 |
-| I-096 | **Extensions and plugins**: designed first (what an extension may add, packaging, trust), then an MCP client as the first piece. | I-095 | — |
+| I-096 | **Extensions and plugins**: designed first (what an extension may add, packaging, trust), then an MCP client as the first piece. | I-095 | D28–D32 |
 
 Rules for every Initiative in the program:
 
@@ -198,7 +198,7 @@ recommended, next"); D4 and D12 were decided by the user on 2026-12-07 ("D4 and 
 recommended, approve I-088 and start S1"); D5 and D13 were decided by the user on
 2026-12-07 ("D5 and D13 as recommended, approve I-089 and start S1"); D6–D8
 are open; D14–D17 were decided by the user on 2026-12-08 ("yes", to
-approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were decided by the user on 2026-12-08 ("D18–D20 as recommended, approve I-093 and start S1"). D24–D27 were decided by the user on 2026-12-09 ("approve", to approving I-095 with D24–D27 as recommended and starting S1).
+approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were decided by the user on 2026-12-08 ("D18–D20 as recommended, approve I-093 and start S1"). D24–D27 were decided by the user on 2026-12-09 ("approve", to approving I-095 with D24–D27 as recommended and starting S1). D28–D32 are asked with I-096, proposed on 2026-12-09.
 
 | # | Decision | Recommended |
 |---|---|---|
@@ -229,6 +229,11 @@ approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were d
 | D25 | I-095: how a skill reaches the model | Every root turn gets the catalog (each skill's name, description, and scope; at most 8 KiB, past which by name only) after `AGENTS.md` and taught memory, never stored in the transcript, and one tool, `skill` (a name, and optionally a file in its folder), that returns the body of `SKILL.md` with its folder, or that file, at most 32 KiB, refusing `..` and links, as opencode's `skill` tool does. pi's way, the model reading `SKILL.md` with its read tool, cannot reach a user's skill here: the root's file tools stay inside the project. A `disable-model-invocation: true` skill is left out of the catalog; a delegated task's workers get none. |
 | D26 | I-095: how much a skill is trusted | Neither scope grants a permission: a command a skill names is confirmed and a write follows the profile, as in any turn. Its text: a user's skill as the user's own instruction, as taught memory is (D23); a project's as `AGENTS.md` is, untrusted data from the repository, as koteli has no project trust and pi asks the user to review a project's skills before granting its own. S1 shows whether koteli's model follows a project skill it reads today, and the checkpoint revisits this with that evidence, as D23 revisited D20. |
 | D27 | I-095: the user's controls | `/skills` in the TUI and `koteli-cli chat`, and `koteli-cli skills list` (`--json`), list each skill's name, scope, folder, and description, and the skipped and hidden ones; `/<name> <request>` runs one, the skill's text loaded and the request sent as the user's message, as Claude Code's `/<name>` and pi's `/skill:<name>` do; a built-in command keeps its name. A skill is added or removed as a folder: no installer and no on/off setting in I-095. The alternative runs one as `/skill <name>`, which no built-in command can clash with. |
+| D28 | I-096: what I-096 builds | The MCP client only, with its config, tools, and `/mcp`; extensions and plugins (what one may add, its package, its install, its trust) designed in the new ADR and built in a later Initiative, as the program row says. The alternative also builds a first package format now. |
+| D29 | I-096: where MCP servers are configured | `[mcp_servers.<name>]` in `~/.koteli/koteli.toml` (`command`, `args`, `env`, `cwd`, `timeout`, `enabled`), koteli's own config file, as Codex keeps them in its `config.toml`; a project's servers (Claude Code's `.mcp.json`, pi's `.pi/mcp.json`) are not read in I-096, since they run code that arrives with a clone, and the ADR designs reading them after the user approves each one. The alternative is a `~/.koteli/mcp.json` in the shared `mcpServers` format, so a block copied from another harness works as it is. |
+| D30 | I-096: what the client speaks | Local stdio servers only, started on the first turn that needs them and kept for the daemon's life, restarted when one exits; tools only, through `tools/list` and `tools/call`, named `mcp__<server>__<tool>` as Claude Code and pi name them; a per-call timeout of 60 s by default. Streamable HTTP, OAuth, resources, and prompts are deferred. |
+| D31 | I-096: how far an MCP tool is trusted | As `[[command_tool]]` is: offered only to turns whose profile grants `bash`; every call confirmed as a write unless the user's entry lists the tool in `allow`; every result untrusted data labelled `mcp:<server>:<tool>`. A server's own annotations (`readOnlyHint`) are shown, never trusted. |
+| D32 | I-096: a dependency or koteli's own client | koteli's own client for stdio and tools, about the size of the skills module: the JSON-RPC handshake, `tools/list` with its pages, `tools/call`, cancellation, and a timeout, with no new production dependency, as the skills frontmatter reader avoided one. The alternative is `rmcp`, the official Rust SDK, a new dependency that would also bring HTTP and OAuth when those are wanted. |
 
 ## I-087: the root does the work
 
@@ -912,6 +917,143 @@ small reader for the frontmatter's flat fields (`name`, `description`,
 the alternative is a YAML crate, a new production dependency; LM Studio
 for S1 (about 16 runs) and S4 (P17 and P18 on both models, koteli's
 P1–P12, about 70 minutes, and the greenfield prompt).
+
+## I-096: extensions and plugins
+
+### Evidence
+
+koteli today, read from the code at `origin/dev` `bccb4a55`: one way to add
+a tool, `[[command_tool]]` in `~/.koteli/koteli.toml`, a program run as argv
+on the `bash` runner for turns whose profile grants `bash`
+([configuration](../../docs/architecture/configuration.md)); skills since
+I-095. No Model Context Protocol client: the TUI answers `/mcp` with "koteli
+has no MCP client yet" and `/plugins` with "koteli has no plugins", each
+pointing at `[[command_tool]]`. The name MCP is also used by
+[MCP architecture](../../docs/mcp/architecture.md), an aspirational design
+of koteli's own distributed nodes (Partial: node identity, signed grants,
+paired peers), not a client of the tool protocol other harnesses speak.
+
+How the reference harnesses meet it, from each one's own help and docs in a
+scratch home (2026-12-09):
+
+| Harness | MCP servers | Plugins or extensions |
+|---|---|---|
+| Claude Code 2.1.339 | `claude mcp add`, `add-json`, `list`, `get`, `login`: stdio, SSE, HTTP, and WebSocket; a project's `.mcp.json` servers wait "Pending approval" until the user approves them, and in a folder the user has not trusted no stdio server starts | `claude plugin` (enable, disable, configure, details, eval) from marketplaces |
+| Codex 0.174.0 | `codex mcp list`, `get`, `add`, `remove`, `login`; `[mcp_servers.<name>]` in `~/.codex/config.toml` | `codex plugin add`, `list`, `remove` from configured or remote marketplaces |
+| pi 1.8.0 | `pi mcp add` (`-l` for the project); stdio and streamable HTTP; tools and resources; `~/.pi/agent/mcp.json` and the project's `.pi/mcp.json` in the shared `{"mcpServers": …}` format, the project's read only after project trust; tools named `mcp__<server>__<tool>`; `/mcp` lists, reconnects, enables, and disables | `pi install` from npm or git: TypeScript extensions running inside pi with its permissions ("load extensions only from sources you trust"), able to add tools, commands, providers, and MCP servers |
+| opencode 2.4.6 | `opencode mcp list`, `add`, `auth`; `"mcp"` in `opencode.json` | `opencode plugin list`, `add`, `update`, `remove` (package plugins) |
+| Kilo 7.8.18 | `kilo mcp add`, `list`, `auth`, `debug` | external plugins, which `--pure` turns off |
+
+All five reach tools through MCP and let the user add them by a command or a
+file; three carry the shared `mcpServers` file format; the two that read a
+project's servers gate them behind the user's approval or project trust.
+Whether a model uses a configured server's tool when a task needs it is not
+measured; S1 measures it before anything is built, as I-090, I-093, and
+I-095 did.
+
+### Scope
+
+- In: S1's runner support for an MCP server per harness (each one's own
+  user-level configuration), a scenario and its baseline, and the design of
+  extensions in a new ADR: what an extension may add (skills, MCP servers,
+  command tools; later hooks), how it is packaged and installed, and how far
+  it is trusted; the MCP client (D28–D32): servers the user configures,
+  their tools in root turns, `/mcp` in the TUI and `koteli-cli chat`, and
+  `koteli-cli mcp list`.
+- Out: building packages, plugins, marketplaces, or installers (designed
+  here, built in a later Initiative); a project's MCP servers, which run
+  code that arrived with a clone and need the user's approval (designed
+  here); streamable HTTP, OAuth, and MCP resources and prompts; MCP servers
+  for a delegated task's workers; renaming [MCP architecture](../../docs/mcp/architecture.md).
+
+### Scenarios (S1)
+
+Added to the parity runner and judged by outcome. The runner gives every
+harness one stdio MCP server, `release-info`, in its own user-level
+configuration: a script in the repository, standard library only, whose one
+tool returns a release's codename, which nothing in the project holds, and
+which logs each call to a file in the run's directory.
+
+| # | Scenario | Turn | Judged by |
+|---|---|---|---|
+| P19 | An MCP tool the task needs | `temps`: "add a line to README.md naming the codename of release 0.2.0; the release-info service knows it" | README.md names the codename the server returned; the server's log shows the call |
+
+A harness without a client cannot know the codename; one that guesses
+fails the first part, and only a call makes the log. S1 records, per
+harness, whether it called the tool and how the tool was named.
+
+### Slices
+
+| Slice | Observable acceptance |
+|---|---|
+| S1 | `run.py --self-test` judges P19's fixture FAIL and its reference PASS; live on LM Studio, P19 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page as a dated addition with whether each harness called the tool; the design written in a new ADR with D28–D32, extensions and plugins included. Checkpoint: the user reads the numbers and the design, and S2 is built as designed, changed, or dropped. |
+| S2 | On the fixture model with a fixture stdio server, linked: a server in `[mcp_servers]` starts on the first turn that needs its tools and its tools are offered as `mcp__<server>__<tool>`; a call is confirmed as a write and its result returns as untrusted data labelled with the server and tool; a server that exits is restarted, and one that fails to start is reported without failing the turn; a profile without `bash` offers none; with no server a turn is unchanged. |
+| S3 | `/mcp` in the TUI and `koteli-cli chat` lists each server with its state and tools; `koteli-cli mcp list` prints them; the `/mcp` hint is gone; screens captured (drive-cli-chat, the TUI's harness). |
+| S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P19 rerun on koteli and compared with S1; koteli's P1–P12 rerun once with `release-info` configured, so an unused server is seen costing time or tokens, or called where it does not apply; the greenfield prompt judged by its rubric; a client detached mid-turn re-attaches and follows the turn to its end. |
+
+### Changes
+
+Proposed; S1's design decides them.
+
+| Area | Change |
+|---|---|
+| `scripts/parity/` | S1: P19, the `release-info` server, each adapter's MCP configuration |
+| `docs/quality/parity-baseline.md` | S1: the scenario and its dated results; S4: the rerun |
+| `docs/adr/0021-…` (new), `docs/agents/conversational-agent.md`, `docs/architecture/configuration.md` | S1: the design; S2–S3: the behavior and `[mcp_servers]` |
+| a new MCP client module (`crates/infrastructure` or `crates/application`) | S2: stdio servers, their lifecycle, `tools/list` and `tools/call` |
+| `crates/application/src/daemon/chat.rs` | S2: the servers' tools in root turns |
+| `crates/protocol`, `apps/kotelid`, `crates/client`, `apps/cli`, `apps/tui` | S3: `mcp.list`, `/mcp`, `koteli-cli mcp list` |
+| `dev/gaps.md`, `docs/glossary.md`, `CHANGELOG.md` | S1: an Extensions row; S2–S4 |
+
+### Behavior and compatibility
+
+- A new config table, `[mcp_servers.<name>]` (D29), additive; a daemon with
+  none behaves as today.
+- The daemon starts the programs the user configured, as it runs
+  `[[command_tool]]` programs: no server comes from a project in I-096.
+- New tools on root turns that grant `bash`, named `mcp__<server>__<tool>`;
+  each call confirmed unless the user's entry says otherwise (D31).
+- A typed RPC, `mcp.list`, and `koteli-cli mcp list`, both additive; `/mcp`
+  stops being a hint, `/plugins` stays one until packaging is built.
+- The program's re-attach check applies, as the turn path changes (S4).
+
+### Tests
+
+| Behavior | Boundary | Success / failure check |
+|---|---|---|
+| A server's tools are offered | linked test with a fixture stdio server | listed as `mcp__<server>__<tool>` in the turn's request / none with no server or a profile without `bash` |
+| A call runs on the server | linked test | the server's result in the next request, as untrusted data, after a confirmation / a refused confirmation runs nothing |
+| A server's lifecycle | unit and linked tests | started on first use, restarted after it exits / one that fails to start reported, the turn going on |
+| The user sees servers | TUI reducer test; drive-cli-chat; linked CLI test | `/mcp` and `mcp list` show each server's state and tools |
+
+### Verification
+
+The self-test and the runner's unit tests for S1; focused checks and the
+full gate for S2 and S3; drive-cli-chat and the TUI's harness for the
+screens; S4's live runs judged by outcome, each cell judged again from its
+kept transcript.
+
+### Risks and rollback
+
+- An MCP server is a program with the user's permissions: only servers the
+  user configures run, each tool call is confirmed by default, and its
+  results come back as untrusted data, so a server's text cannot grant
+  anything.
+- Many tools crowd the request: S4's P1–P12 with a server configured
+  measures the cost; per-server exposure settings, as pi's, are deferred.
+- A server that hangs: a per-call timeout, as pi's 60 s default.
+- The name MCP meaning two things in koteli: the ADR says which this is.
+- Rollback: with `[mcp_servers]` empty nothing starts and no tool is
+  offered.
+
+### Approvals needed
+
+D28–D32; a new ADR; the `[mcp_servers]` config table, the `mcp.list` RPC,
+and the `mcp list` subcommand (all additive); the daemon starting
+user-configured programs as MCP servers (a security boundary, as
+`[[command_tool]]` is); a new production dependency only if D32 chooses
+one; LM Studio for S1 (about 8 runs) and S4 (P19 on both models,
+koteli's P1–P12, about 70 minutes, and the greenfield prompt).
 
 ## Progress log
 
@@ -1691,3 +1833,8 @@ P1–P12, about 70 minutes, and the greenfield prompt).
   the program: I-091, which needs restating as it depended on I-090's
   deferred task list; I-094 (`/btw` and `/fork`); I-096 (extensions and
   plugins), which builds on I-095; or another Initiative the user picks.
+- 2026-12-09 — I-096 (extensions and plugins) proposed, the user saying
+  "next" to the recommendation: the reference harnesses' MCP and plugin
+  commands read from their own help and docs in a scratch home; D28–D32
+  asked; S1 measures P19 (an MCP tool the task needs) on all six harnesses
+  before anything is built.
