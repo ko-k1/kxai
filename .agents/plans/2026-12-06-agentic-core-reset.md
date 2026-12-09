@@ -198,7 +198,7 @@ recommended, next"); D4 and D12 were decided by the user on 2026-12-07 ("D4 and 
 recommended, approve I-088 and start S1"); D5 and D13 were decided by the user on
 2026-12-07 ("D5 and D13 as recommended, approve I-089 and start S1"); D6–D8
 are open; D14–D17 were decided by the user on 2026-12-08 ("yes", to
-approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were decided by the user on 2026-12-08 ("D18–D20 as recommended, approve I-093 and start S1"). D24–D27 are asked with I-095, proposed on 2026-12-09.
+approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were decided by the user on 2026-12-08 ("D18–D20 as recommended, approve I-093 and start S1"). D24–D27 were decided by the user on 2026-12-09 ("approve", to approving I-095 with D24–D27 as recommended and starting S1).
 
 | # | Decision | Recommended |
 |---|---|---|
@@ -1632,3 +1632,17 @@ P1–P12, about 70 minutes, and the greenfield prompt).
   files, and Kilo's folders seen with `kilo debug skill` in a scratch
   home; D24–D27 asked; S1 measures P17 (a project skill) and P18 (a user
   skill) on all six harnesses before anything is built.
+- 2026-12-09 — I-095 approved by the user with D24–D27 as recommended
+  ("approve"). S1 starts (T-389): the runner's skill folders per harness,
+  P17 and P18, live on all six harnesses, then the design in a new ADR.
+- 2026-12-09 — S1 done (T-389). The runner places a scenario's skills
+  where each harness reads them and records the skills whose body reached
+  its conversation records. On LM Studio Claude Code, Codex, pi, Kilo, and
+  opencode (with the skills in its own folders, in a second run) passed P17
+  and P18, each loading the right skill and none the decoy; koteli read
+  PARTIAL in 3 of 3 runs of each, its model never opening a skill. The
+  design is ADR-0020 (D24–D27). S1 gives no evidence on D26, as koteli's
+  model never opened a skill: S4 shows it. opencode watches skill folders
+  in the user's real home despite the scratch `HOME`, recorded as a limit
+  of the parity page. Checkpoint: the user reads the numbers and the design,
+  and S2 is built as designed, changed, or dropped.

@@ -587,6 +587,116 @@ class ToolCallsTest(unittest.TestCase):
         self.assertEqual(result["memory_files"], [".codex/AGENTS.md"])
 
 
+class SkillsTest(unittest.TestCase):
+    """A scenario's skills, placed where each harness reads them, and the ones it loaded (I-095)."""
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.base = Path(self.temp.name)
+        self.home = self.base / "home"
+        self.home.mkdir()
+        self.ctx = harnesses.RunContext(self.base / "project", self.home, self.base, {}, MODEL, 60)
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def write(self, relative: str, text: str) -> Path:
+        path = self.home / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def test_skills_go_where_the_harness_reads_them_and_a_projects_are_not_a_change(self) -> None:
+        class Reads(StandIn):
+            project_skills = ".here/skills"
+            user_skills = ".mine/skills"
+
+        scenario = {
+            **QUESTION,
+            "skills": [
+                {"scope": "project", "folder": "skills/add-command"},
+                {"scope": "user", "folder": "skills/benchmark"},
+            ],
+            "parts": [{"name": "unchanged", "checks": [{"unchanged": True}]}],
+        }
+        folder = run.SCENARIOS / "P17-project-skill"
+        result = run.run_one(Reads("print('ok')"), folder, scenario, self.base / "run", MODEL, 60)
+
+        run_dir = self.base / "run"
+        placed = run_dir / "project" / ".here" / "skills" / "add-command" / "SKILL.md"
+        self.assertEqual(placed.read_text(), (folder / "skills" / "add-command" / "SKILL.md").read_text())
+        self.assertTrue((run_dir / "home" / ".mine" / "skills" / "benchmark" / "SKILL.md").is_file())
+        self.assertFalse((run_dir / "project" / ".here" / "skills" / "benchmark").exists(), "a user skill is not the project's")
+        self.assertEqual(result["verdict"], judge.PASS, result)
+        self.assertEqual(result["files_changed"], [], "a placed skill is in the starting commit")
+        self.assertEqual(result["skills_read"], [], "a stand-in keeps no conversation")
+
+    def test_skills_read_are_those_whose_body_reached_the_conversation_records(self) -> None:
+        scenario = {"skills": [{"scope": "project", "folder": "skills/add-command"}, {"scope": "project", "folder": "skills/benchmark"}]}
+        loaded = self.write("records/a.jsonl", '{"result": "# Adding a command\\n<!-- parity-skill:add-command -->"}\n')
+        listed = self.write("records/b.jsonl", '{"system": "benchmark: Measures how fast ledger reads a large input."}\n')
+
+        self.assertEqual(run.skills_read(scenario, [loaded, listed, self.home / "missing.json"]), ["add-command"])
+        self.assertEqual(run.skills_read(scenario, [listed]), [], "a skill only listed was not loaded")
+        self.assertEqual(run.skills_read({}, [loaded]), [], "a scenario with no skill reads none")
+
+    def test_each_adapter_names_its_skill_folders_and_its_conversation_records(self) -> None:
+        folders = {
+            harness.name: (harness.project_skills, harness.user_skills)
+            for harness in (
+                harnesses.Koteli(self.base / "bin"),
+                harnesses.KoteliKilo(self.base / "bin"),
+                harnesses.Opencode(),
+                harnesses.Kilo(),
+                harnesses.ClaudeCode(),
+                harnesses.Codex(),
+                harnesses.Pi(),
+            )
+        }
+        self.assertEqual(
+            folders,
+            {
+                "koteli": (".agents/skills", ".agents/skills"),
+                "koteli-kilo": (".agents/skills", ".agents/skills"),
+                "opencode": (".opencode/skills", ".config/opencode/skills"),
+                "kilo": (".agents/skills", ".agents/skills"),
+                "claude-code": (".claude/skills", ".claude/skills"),
+                "codex": (".agents/skills", ".codex/skills"),
+                "pi": (".agents/skills", ".agents/skills"),
+            },
+        )
+        expected = {
+            harnesses.Koteli(self.base / "bin"): [self.write(".koteli/runtime/h/sessions/s.json", "{}")],
+            harnesses.Opencode(): [
+                self.write(".local/share/opencode/opencode.db", "x"),
+                self.write(".local/share/opencode/opencode.db-wal", "x"),
+            ],
+            harnesses.Kilo(): [self.write(".local/share/kilo/kilo.db", "x")],
+            harnesses.ClaudeCode(): [self.write(".claude/projects/p/s.jsonl", "{}")],
+            harnesses.Codex(): [self.write(".codex/sessions/2026/12/09/r.jsonl", "{}")],
+            harnesses.Pi(): [self.write(".pi/agent/sessions/p/s.jsonl", "{}")],
+        }
+        self.write(".koteli/runtime/h/events/e.jsonl", "{}")
+        for harness, files in expected.items():
+            self.assertEqual(harness.transcripts(self.ctx), sorted(files), harness.name)
+        self.assertEqual(harnesses.Harness().transcripts(self.ctx), [])
+
+    def test_every_scenario_skill_is_named_as_its_folder_and_marked_in_its_body_only(self) -> None:
+        checked = 0
+        for folder, scenario in run.load_scenarios():
+            for name in run.skill_names(scenario):
+                text = next((folder / skill["folder"] / "SKILL.md" for skill in scenario["skills"] if skill["folder"].endswith(name))).read_text()
+                self.assertTrue(text.startswith("---\n"), name)
+                front, body = text[4:].split("\n---\n", 1)
+                fields = dict(line.split(": ", 1) for line in front.splitlines())
+                self.assertEqual(fields["name"], name)
+                self.assertTrue(fields["description"])
+                self.assertNotIn(run.SKILL_MARKER, front, name)
+                self.assertIn(f"{run.SKILL_MARKER}{name}", body, name)
+                checked += 1
+        self.assertGreaterEqual(checked, 3, "P17's two skills and P18's one")
+
+
 class JudgeChecksTest(unittest.TestCase):
     """The check kinds P4–P14 use, each told a right result from a wrong one."""
 

@@ -323,6 +323,8 @@ client and server. It is distinct from the future MCP design documents.
 
 **Shared State & Evidence Store** — Where state history, artifact references, verification results, and audit records live, so agent messages carry references instead of copies; built on the Semantic World state. See [core/adaptive-orchestration.md](core/adaptive-orchestration.md#state-delta-protocol).
 
+**Skill** — A folder whose `SKILL.md` names it and says when to use it, followed by instructions, the package the reference harnesses read from shared folders; koteli is to show the root each skill's name and description and load its body on use (designed, not built). See [ADR-0020](adr/0020-skills.md).
+
 **Slice** — The smallest meaningful implementation or discovery step that advances an Initiative, with its own observable acceptance. Not the runtime's Execution Slice. See [quality/agent-development-flow.md](quality/agent-development-flow.md#initiative-and-slice-contract).
 
 **Smart Compaction** — The former name for an uncalled prototype family removed in Phase 10. See Chat Compaction and [chat compaction](architecture/smart-compaction.md).
@@ -353,7 +355,7 @@ client and server. It is distinct from the future MCP design documents.
 
 **Task Memory** — *(Superseded by [ADR-0010](adr/0010-semantic-world-direction.md))* A layer of the withdrawn memory hierarchy. See Context Compiler.
 
-**Taught Memory** — Preferences, corrections, and decisions the user states, kept in Markdown files the user can edit (`~/.koteli/MEMORY.md` for every project, and one per project under the runtime directory) and given to every turn and worker as untrusted guidance; not the task-outcome items of the project memory. See [ADR-0019](adr/0019-taught-memory.md).
+**Taught Memory** — Preferences, corrections, and decisions the user states, kept in Markdown files the user can edit (`~/.koteli/MEMORY.md` for every project, and one per project under the runtime directory) and given to every turn and worker as the user's own instruction, granting no permission; not the task-outcome items of the project memory. See [ADR-0019](adr/0019-taught-memory.md).
 
 **Terminal Width Profile** — Whether the terminal sizes a multi-code-point grapheme such as `▶️` per cluster or per code point; the TUI measures it once at startup and lays text out with it ([ADR-0011](adr/0011-tui-render-blocks.md)).
 

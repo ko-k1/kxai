@@ -53,6 +53,11 @@ class RunContext:
 
 class Harness:
     name = ""
+    # Where the harness reads skills, as its own files document them: the
+    # project's folder, under the project root, and the user's, under the
+    # home. `.agents/skills` is the folder koteli (D24), pi, and Kilo read.
+    project_skills = ".agents/skills"
+    user_skills = ".agents/skills"
 
     def missing(self) -> str | None:
         """Why the harness cannot run here, or None."""
@@ -100,6 +105,12 @@ class Harness:
         harness's own session record in the scratch home; None when there is
         none this reads."""
         return None
+
+    def transcripts(self, ctx: RunContext) -> list[Path]:
+        """The files in the scratch home holding the run's conversation as the
+        harness kept it, where a skill's body appears once the harness loaded
+        it into the conversation; empty when it keeps none."""
+        return []
 
     def teardown(self, ctx: RunContext) -> None:
         """Stop what setup started."""
@@ -218,6 +229,11 @@ class Koteli(Harness):
         except OSError:
             return None
         return _counted(KOTELI_TOOL_CALL.findall(ANSI.sub("", log)))
+
+    def transcripts(self, ctx: RunContext) -> list[Path]:
+        # WHY the session records: they hold each tool result, a file read
+        # included; the daemon's log names the tool only.
+        return sorted(ctx.home.glob(".koteli/runtime/*/sessions/*.json"))
     PROVIDER = "lm-studio"
 
     def __init__(self, bin_dir: Path) -> None:
@@ -374,6 +390,11 @@ class Opencode(Harness):
     """opencode: `run` with a private server and the model as an OpenAI-compatible provider."""
 
     name = "opencode"
+    # WHY these: 2.4.6 has no command that lists its skills, as Kilo's `debug
+    # skill` does; its log watches `skill` and `skills` under its config folder
+    # (2026-12-09), and a first run with `.claude/skills` loaded no skill.
+    project_skills = ".opencode/skills"
+    user_skills = ".config/opencode/skills"
 
     def tool_calls(self, ctx: RunContext) -> dict[str, int] | None:
         # WHY both keys: opencode names a tool part's tool `name`, Kilo `tool`.
@@ -399,6 +420,10 @@ class Opencode(Harness):
             if isinstance(part, dict) and part.get("type") == "tool":
                 names.append(str(part.get("tool") or part.get("name") or "?"))
         return _counted(names)
+
+    def transcripts(self, ctx: RunContext) -> list[Path]:
+        # WHY the write-ahead log too: recent pages may not be in the database yet.
+        return sorted((ctx.home / ".local" / "share" / self.binary).glob(f"{self.binary}.db*"))
     binary = "opencode"
     PROVIDER = "parity"
 
@@ -466,6 +491,9 @@ class Kilo(Opencode):
 
     name = "kilo"
     binary = "kilo"
+    # As `kilo debug skill` listed them in a scratch home (2026-12-09).
+    project_skills = ".agents/skills"
+    user_skills = ".agents/skills"
     SCHEMA = "https://app.kilo.ai/config.json"
 
     def setup(self, ctx: RunContext) -> None:
@@ -486,9 +514,14 @@ class ClaudeCode(Harness):
     """Claude Code: `-p` on the server's Anthropic-compatible `/v1/messages`."""
 
     name = "claude-code"
+    project_skills = ".claude/skills"
+    user_skills = ".claude/skills"  # its scratch `CLAUDE_CONFIG_DIR` is `~/.claude`
 
     def tool_calls(self, ctx: RunContext) -> dict[str, int] | None:
         return _jsonl_tool_calls(ctx.home / ".claude" / "projects", lambda r: _message_blocks(r, ("tool_use",)))
+
+    def transcripts(self, ctx: RunContext) -> list[Path]:
+        return sorted((ctx.home / ".claude" / "projects").rglob("*.jsonl"))
     binary = "claude"
 
     def missing(self) -> str | None:
@@ -544,9 +577,14 @@ class Codex(Harness):
     """Codex: `exec`, the server as a Responses provider in a scratch `CODEX_HOME`."""
 
     name = "codex"
+    project_skills = ".agents/skills"
+    user_skills = ".codex/skills"  # `$CODEX_HOME/skills`, its scratch `CODEX_HOME` being `~/.codex`
 
     def tool_calls(self, ctx: RunContext) -> dict[str, int] | None:
         return _jsonl_tool_calls(ctx.home / ".codex" / "sessions", _codex_calls)
+
+    def transcripts(self, ctx: RunContext) -> list[Path]:
+        return sorted((ctx.home / ".codex" / "sessions").rglob("*.jsonl"))
     binary = "codex"
     PROVIDER = "parity"
     FLAGS = ["--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox"]
@@ -615,6 +653,9 @@ class Pi(Harness):
     """pi: `-p --mode json`, the server as a custom provider in its `models.json`."""
 
     name = "pi"
+
+    def transcripts(self, ctx: RunContext) -> list[Path]:
+        return sorted((ctx.home / ".pi" / "agent" / "sessions").rglob("*.jsonl"))
 
     def tool_calls(self, ctx: RunContext) -> dict[str, int] | None:
         return _jsonl_tool_calls(

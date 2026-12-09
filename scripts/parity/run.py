@@ -44,6 +44,10 @@ ROOT = PARITY.parents[1]
 SCENARIOS = PARITY / "scenarios"
 PROJECTS = PARITY / "projects"
 FIXTURE_SUFFIX = ".fixture"
+# Each scenario skill's `SKILL.md` carries `parity-skill:<name>` in its body and
+# not in its description, so the marker in a harness's conversation records
+# shows the skill was loaded, not only listed.
+SKILL_MARKER = "parity-skill:"
 DEFAULT_BASE_URL = os.environ.get("KOTELI_LIVE_BASE_URL", "http://192.168.0.200:1234/v1")
 DEFAULT_MODEL = "qwen4-35b-a3b"
 DEFAULT_CONTEXT = 65536
@@ -99,11 +103,36 @@ def export_commit(commit: str, dest: Path) -> None:
         tar.extractall(dest, filter="data")
 
 
-def prepare_project(folder: Path, scenario: dict, dest: Path, reference: bool = False) -> dict[str, str]:
+def place_skills(folder: Path, scenario: dict, scope: str, dest: Path) -> None:
+    """Copy the scenario's skills of `scope` (`project` or `user`) into `dest`, each
+    in a folder named as its folder in the scenario."""
+    for skill in scenario.get("skills", []):
+        if skill["scope"] == scope:
+            copy_tree(folder / skill["folder"], dest / Path(skill["folder"]).name)
+
+
+def skill_names(scenario: dict) -> list[str]:
+    return [Path(skill["folder"]).name for skill in scenario.get("skills", [])]
+
+
+def skills_read(scenario: dict, transcripts: list[Path]) -> list[str]:
+    """The scenario's skills whose body reached the harness's conversation records."""
+    names = skill_names(scenario)
+    if not names:
+        return []
+    kept = b"".join(path.read_bytes() for path in transcripts if path.is_file())
+    return sorted(name for name in names if f"{SKILL_MARKER}{name}".encode() in kept)
+
+
+def prepare_project(
+    folder: Path, scenario: dict, dest: Path, reference: bool = False, project_skills: str = ".agents/skills"
+) -> dict[str, str]:
     """Lay out the scenario's project in `dest`, a git repository unless `"git": false`.
 
     The project is a folder under `projects/`, `{"commit": sha}` for this
-    repository at that commit, or none for an empty directory. With
+    repository at that commit, or none for an empty directory. The
+    scenario's project skills go in its `project_skills` folder before the
+    snapshot, so they are not counted as changes. With
     `reference`, the reference solution's files are laid over it after the
     snapshot, as a harness's edits would be.
     """
@@ -116,6 +145,7 @@ def prepare_project(folder: Path, scenario: dict, dest: Path, reference: bool = 
     plant = scenario.get("plant")
     if plant:
         copy_tree(folder / plant, dest)
+    place_skills(folder, scenario, "project", dest / project_skills)
     if scenario.get("git", True):
         git_env = {**os.environ, **GIT_IDENTITY, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
         for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "--no-verify", "--allow-empty", "-m", "start"]):
@@ -361,17 +391,18 @@ def _run_one(
     }
     home = run_dir / "home"
     make_home(home)
+    place_skills(folder, scenario, "user", home / harness.user_skills)
     project = run_dir / "project"
     judged_spec = judged_layout(scenario)
     if judged_spec is scenario:
         judged = project
-        before = prepare_project(folder, scenario, project)
+        before = prepare_project(folder, scenario, project, project_skills=harness.project_skills)
     else:
         # WHY both now: the judged project's snapshot must be taken before
         # any turn, as nothing but the run may change it.
-        prepare_project(folder, scenario, project)
+        prepare_project(folder, scenario, project, project_skills=harness.project_skills)
         judged = run_dir / "project2"
-        before = prepare_project(folder, judged_spec, judged)
+        before = prepare_project(folder, judged_spec, judged, project_skills=harness.project_skills)
     ctx = RunContext(project, home, run_dir, {**scratch_env(home), RUN_MARKER: token}, model, limit_s)
     setup_started = time.monotonic()
     turns: list[dict[str, str]] = []
@@ -415,6 +446,7 @@ def _run_one(
     result["tokens"] = harness.run_tokens(ctx)
     result["tool_calls"] = harness.tool_calls(ctx)
     result["memory_files"] = memory_files(home)
+    result["skills_read"] = skills_read(scenario, harness.transcripts(ctx))
     try:
         judgement = judging.judge(scenario, judged, result["answer"], before, folder, turns)
     except Exception as error:  # noqa: BLE001 - a judge that fails must read as FAIL, not stop the batch

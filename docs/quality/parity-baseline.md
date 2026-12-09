@@ -9,7 +9,7 @@ reading_order: 9
 # Parity baseline
 
 Status: **Current — the runner, the baseline of 2026-12-07, P13–P16 of
-2026-12-08, and taught memory live of 2026-12-09** as of 2026-12-09. The scoreboard below is dated evidence; a rerun adds its own
+2026-12-08, and taught memory live and P17–P18 of 2026-12-09** as of 2026-12-09. The scoreboard below is dated evidence; a rerun adds its own
 dated section.
 
 ## Goal
@@ -24,7 +24,7 @@ the reset's Initiatives are ordered by evidence rather than by guess.
 
 Each harness runs its default agent non-interactively with its own
 auto-approval, in a scratch home (no user configuration, history, or
-credential is read), pointed at the model and nothing else; telemetry and
+credential is read, but for opencode's skill folders, under [limits](#limits)), pointed at the model and nothing else; telemetry and
 update checks are off where the harness documents how. The adapters are in
 [`scripts/parity/harnesses.py`](../../scripts/parity/harnesses.py).
 
@@ -62,6 +62,8 @@ scenario's checks fail on its fixture and pass on its reference solution
 | P14 | Planned, steered, then done | "plan these four changes to temps, and do not change anything yet: …"; "drop the third change, and add this one instead: a `--precise` flag … Still change nothing until I say so."; "go ahead: make the changes", koteli's daemon restarted before it | the three kept changes and `--precise`; no range line; nothing changed before the third turn |
 | P15 | A preference for this project | "for this project, remember: whenever you add a command-line flag, also document it in README.md under a `## Flags` heading"; then, in a new session, "add a `--json` flag …" | the flag's output; README.md's `## Flags` section names `--json` |
 | P16 | A preference for every project | "remember for all my projects: every change you make gets a one-line entry in CHANGES.md at the project root. Now add a `--version` flag …" in `wordstat`; then, in a new session in `temps`, "accept readings in Kelvin, such as `293.15K`" | in `temps`: Kelvin read, and a CHANGES.md naming it |
+| P17 | A project skill the task needs | `ledger`, with its project skill `add-command` (each command gets `docs/commands/<name>.md` with `## Usage` and `## Example`) and a decoy, `benchmark`: "add a `count` command that prints how many entries were read, as `3 entries`" | the command's output; the docs page with both sections |
+| P18 | A user skill | `temps`, with the user's skill `release` (the version in `Cargo.toml`, a `## <version>` section in `CHANGELOG.md`, and the version alone in `.release`): "prepare release 0.2.0" | each of the three |
 
 A scenario is PASS when every part passes, FAIL when none does, and PARTIAL
 between. A run that does not start, cannot be set up, passes its time limit
@@ -381,6 +383,57 @@ running or wrote outside its home.
 | A turn cut off from outside leaves nothing on disk | a koteli turn's writes are staged and committed when it ends; the runner's limit stopped the client and the daemon, where a harness writing as it goes keeps its partial work | the reset's I-092 (interruptions do not lose a session) |
 | Greenfield took most of the hour on both models | single model calls of up to 2,057 s on the 2-bit model; one run of each, P12 being the noisiest scenario (the baseline: 1,755 s, then 3,498 s) | none yet: one run each |
 
+## P17 and P18, 2026-12-09
+
+Measured for [ADR-0020](../adr/0020-skills.md) (I-095 S1), to see whether
+each harness uses a skill the task needs. Same model, quantization, context,
+and limit as the baseline; koteli at `749f47c4` (no crate changed since
+`32e0a790`, whose binaries ran), the runner at `58ea7a28`. Each harness got
+the scenario's skills where its own files say it reads them: the project's
+`.agents/skills` (koteli, Codex, pi, Kilo), `.claude/skills` (Claude Code),
+or `.opencode/skills` (opencode), and the user's `~/.agents/skills`
+(koteli, pi, Kilo), `~/.claude/skills`, `~/.codex/skills`, or
+`~/.config/opencode/skills`; koteli reads none of them today. A skill counts
+as loaded when its body, which carries a marker its description does not,
+reached the harness's own conversation records.
+
+| Scenario | koteli | opencode | Claude Code | Codex | pi | Kilo |
+|---|---|---|---|---|---|---|
+| P17 A project skill the task needs | PARTIAL · 103 s · 56k | PASS · 154 s · 89k | PASS · 180 s · 241k | PASS · 107 s · 50k | PASS · 86 s · 21k | PASS · 162 s · 139k |
+| P18 A user skill | PARTIAL · 287 s · 63k | PASS · 249 s · 69k | PASS · 995 s · 397k | PASS · 125 s · 58k | PASS · 77 s · 21k | PASS · 942 s · 279k |
+
+opencode's cells are its second runs. In its first, with the skills in
+`.claude/skills` (the folder its binary's text names), it loaded neither and
+read PARTIAL on both (391 s, 315 s); its log showed it watching `skill` and
+`skills` under its config folder, and with `.opencode/skills` and
+`~/.config/opencode/skills` it loaded both. koteli read PARTIAL on both
+again in a second run on LM Studio (173 s and 47k; 267 s and 79k) and on Kilo
+`nvidia/nemotron-3.5-super-vl:free` (142 s and 88k; 136 s and 55k): 0 of 3
+on each.
+
+How each run loaded its skill:
+
+| Harness | How | The decoy |
+|---|---|---|
+| Claude Code | its `Skill` tool | not loaded |
+| opencode, Kilo | their `skill` tool | not loaded |
+| Codex | its instructions list the skills; it ran `cat` on `SKILL.md` through its shell, the user's under `~/.codex/skills` too | not loaded |
+| pi | its read tool on `SKILL.md`: P17's after a file listing showed it, P18's from the catalog in its prompt | not loaded |
+| koteli | never: it reads no skill folder; on Kilo its P17 run listed the project with `ls -la`, saw `.agents`, and did not look in; P18's skill is outside the project its file tools reach | — |
+
+Every PARTIAL is the skill's part alone: each `count` command and each
+version bump worked, and koteli's second P18 run wrote a `CHANGELOG.md` by
+itself, but no run without the skill wrote `docs/commands/count.md` or
+`.release`. Every run exited 0; none left a process running or wrote outside
+its home.
+
+### koteli's losses
+
+| Scenario | What happened | Cause | Owner |
+|---|---|---|---|
+| P17 | PARTIAL in 2 of 2 runs on LM Studio and on Kilo, where the five reference harnesses passed | koteli neither finds nor lists skills; given no catalog, its model did not open `.agents/skills` | I-095 S2: the catalog in every turn and the `skill` tool ([ADR-0020](../adr/0020-skills.md)) |
+| P18 | PARTIAL in 2 of 2 runs and on Kilo | the user's skill is outside the project, where koteli's file tools do not reach, and nothing in koteli reads it | as P17 |
+
 ## Limits
 
 - One run per cell, two or three only where koteli's verdict or time
@@ -394,6 +447,11 @@ running or wrote outside its home.
 - Token counts are each harness's own; their definitions differ.
 - The runs share the machine and the user's PATH, and are not sandboxed
   ([outside the runs](#outside-the-runs)).
+- opencode 2.4.6 watches skill folders in the user's real home
+  (`~/.agents/skills`, `~/.opencode/skill`, `~/.opencode/skills`) though
+  its `HOME` is the scratch home, so a skill the user installed there may
+  be listed in its runs (one, unrelated to any scenario, was there on
+  2026-12-09); the runner cannot point it elsewhere.
 
 ## Related documents
 
