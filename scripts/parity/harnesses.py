@@ -258,7 +258,22 @@ class Koteli(Harness):
     def version(self, env: dict[str, str]) -> str:
         return _version_of([str(self.cli), "--version"], env)
 
+    def write_mcp_servers(self, ctx: RunContext) -> None:
+        """The run's MCP servers as `[mcp_servers.<name>]` in the scratch
+        `~/.koteli/koteli.toml` (ADR-0021), before the daemon reads it."""
+        if not ctx.mcp_servers:
+            return
+        config = ctx.home / ".koteli" / "koteli.toml"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        tables = "".join(
+            f"\n[mcp_servers.{server['name']}]\ncommand = {json.dumps(server['command'])}\nargs = {json.dumps(server['args'])}\n"
+            for server in ctx.mcp_servers
+        )
+        with config.open("a", encoding="utf-8") as file:
+            file.write(tables)
+
     def setup(self, ctx: RunContext) -> None:
+        self.write_mcp_servers(ctx)
         self._start_daemon(ctx, "w")
         login = [str(self.cli), "login", self.PROVIDER, "--base-url", ctx.model.base_url]
         key = self.key()
