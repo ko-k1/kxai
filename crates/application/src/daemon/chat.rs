@@ -12,6 +12,7 @@ mod scopes;
 mod session;
 mod session_api;
 mod session_store;
+mod skill;
 mod unattended;
 mod usage;
 mod world_why;
@@ -589,6 +590,30 @@ impl ChatService {
             .as_deref()
             .unwrap_or_else(|| self.workspace.state.root());
         crate::taught_memory::TaughtMemory::new(home, &self.workspace.project_root)
+    }
+
+    /// The skills for a turn here (ADR-0020), found again for each turn so a
+    /// skill added or edited applies at once; each skipped or hidden one is
+    /// logged with why.
+    fn skills(&self) -> crate::skills::Skills {
+        let home = self
+            .workspace
+            .memory_home
+            .as_deref()
+            .unwrap_or_else(|| self.workspace.state.root());
+        let skills = crate::skills::SkillFolders::new(home, &self.workspace.project_root).find();
+        for skipped in &skills.skipped {
+            tracing::warn!(path = %skipped.path.display(), reason = %skipped.reason, "skill skipped");
+        }
+        for hidden in &skills.hidden {
+            tracing::info!(
+                skill = %hidden.skill.name,
+                folder = %hidden.skill.folder.display(),
+                by = %hidden.by.display(),
+                "skill hidden by another of the same name"
+            );
+        }
+        skills
     }
 
     /// The compiled context about the files `params`' last user message
@@ -1221,12 +1246,20 @@ impl ChatService {
                 params.conversation_id.clone(),
             )) as Arc<dyn koteli_core::tool::Tool>
         });
+        // WHY only when the model may load one, and with `read`: with no
+        // skill the request is what it was, and loading is reading (ADR-0020).
+        let skills = Arc::new(self.skills());
+        let offers_skills = workspace_permissions.read && skills.offered().next().is_some();
+        let skill_tool = offers_skills.then(|| {
+            Arc::new(skill::SkillTool::new(skills.clone())) as Arc<dyn koteli_core::tool::Tool>
+        });
         let workspace = image_tool
             .into_iter()
             .chain(create_tool)
             .chain(command_tools)
             .chain(why_tool)
             .chain(remember_tool)
+            .chain(skill_tool)
             .fold(workspace, TurnWorkspace::with_tool);
         let delegated = coding_task::DelegatedWork::default();
         let progress = coding_task::ProgressSink::default();
@@ -1336,6 +1369,9 @@ impl ChatService {
                 // WHY after the instructions: what the user taught ranks
                 // below them, and above the turn's routing note (ADR-0019).
                 .chain(self.taught_memory().guidance())
+                // WHY after memory: what to load is reference data, below
+                // what the user taught (ADR-0020).
+                .chain(offers_skills.then(|| skills.catalog()).flatten())
                 .chain(routing)
                 .chain(context)
                 .collect(),

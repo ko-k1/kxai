@@ -323,7 +323,7 @@ client and server. It is distinct from the future MCP design documents.
 
 **Shared State & Evidence Store** — Where state history, artifact references, verification results, and audit records live, so agent messages carry references instead of copies; built on the Semantic World state. See [core/adaptive-orchestration.md](core/adaptive-orchestration.md#state-delta-protocol).
 
-**Skill** — A folder whose `SKILL.md` names it and says when to use it, followed by instructions, the package the reference harnesses read from shared folders; koteli is to show the root each skill's name and description and load its body on use (designed, not built). See [ADR-0020](adr/0020-skills.md).
+**Skill** — A folder whose `SKILL.md` names it and says when to use it, followed by instructions, the package the reference harnesses read from shared folders; koteli lists each skill's name and description to the root and loads one with the `skill` tool. See [ADR-0020](adr/0020-skills.md).
 
 **Slice** — The smallest meaningful implementation or discovery step that advances an Initiative, with its own observable acceptance. Not the runtime's Execution Slice. See [quality/agent-development-flow.md](quality/agent-development-flow.md#initiative-and-slice-contract).
 

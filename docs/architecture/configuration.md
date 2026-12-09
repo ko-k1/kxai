@@ -45,6 +45,15 @@ The layout is the same on every platform — `~/.koteli` on Linux and macOS,
 variables are not read, so there is one path to document and one place to look
 when a setting does not take effect.
 
+A turn also reads guidance that is not configuration, as no key is read from
+it: the project's root `AGENTS.md`
+([project instructions](../agents/conversational-agent.md#project-instructions)),
+taught memory under `~/.koteli`
+([taught memory](../agents/conversational-agent.md#taught-memory)), and skills
+in the user's `~/.koteli/skills/` and `~/.agents/skills/` and the project's
+`.agents/skills/` and `.claude/skills/`, the folders other agent harnesses
+read them from ([skills](../agents/conversational-agent.md#skills)).
+
 Where both levels do apply — the TUI's chat settings, today the one key
 `allow_destructive` — the files apply in this order, each over the one
 before: `~/.koteli/koteli.toml`, the project's shared `.koteli/koteli.toml`,

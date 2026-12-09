@@ -8,7 +8,7 @@ reading_order: 4
 
 # Conversational Agent
 
-Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-12-08.
+Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-12-09.
 
 ## Current implementation
 
@@ -318,10 +318,42 @@ files with the user's first, and `/memory remove <n>` removes one through
 listed; `koteli-cli memory list` shows them after the project memory
 ([interaction model](interaction-model.md), I-093 S3).
 
+## Skills
+
+A skill is a folder whose `SKILL.md` names it and says when to use it,
+followed by its instructions ([ADR-0020](../adr/0020-skills.md), I-095 S2).
+A daemon turn finds skills when it starts, in the user's `~/.koteli/skills/`
+and `~/.agents/skills/` (the user's home being the folder holding
+`~/.koteli`) and in the project's `.agents/skills/` and `.claude/skills/`,
+from the project root up to the repository root, nearest first. On a name
+found more than once the user's skill wins, then the nearer folder, then
+`.agents` over `.claude`. A project's skill folder, skill, or `SKILL.md`
+that is a link is skipped; the user's may link anywhere. Only three
+frontmatter fields are read: `name` (lowercase letters, digits, and single
+hyphens, at most 64 characters), `description` (cut at 1,024 characters),
+and `disable-model-invocation`. A `SKILL.md` with no frontmatter, name, or
+description is skipped, and the daemon logs each skipped or hidden skill
+with why.
+
+When the turn's profile may read and a skill the model may use exists,
+every model call of the turn gets the catalog right after `AGENTS.md` and
+taught memory, and the turn has `skill`
+([contract](#built-in-tool-contracts)); with none, the request is what it
+was. The catalog lists each skill's name, scope, and description, at most
+8 KiB, past which skills are listed by name only, as untrusted data with the
+source `skills`, and is never stored in the transcript. A skill with
+`disable-model-invocation: true` is in neither. What `skill` returns is
+labelled `skill:user:<name>` or `skill:project:<name>`: a user's skill comes
+back as the user's own instruction, a project's as untrusted data, as every
+other tool result does (D26); neither grants a permission, so a command a
+skill names is confirmed and a write follows the profile. A delegated
+task's workers get no skill. `/skills` and running a skill by `/<name>` are
+I-095 S3.
+
 ## Tool availability and authorization
 
 Presence is authorization; confirmation is a separate step:
-`read = false` omits search/grep/read/data_analyze, `describe_image`, the code-graph tools, and `world_why`; `write = false` omits edit/write-file and `remember`;
+`read = false` omits search/grep/read/data_analyze, `describe_image`, the code-graph tools, `world_why`, and `skill`; `write = false` omits edit/write-file and `remember`;
 `bash = false` omits the shell tool and every `[[command_tool]]`; `create_image` needs both `write` and
 `web`, and a daemon `[image]` section; `run_coding_task` and `run_checks`
 need both `write` and `bash`, because validating a delegated change, or
@@ -368,6 +400,7 @@ The shell itself follows the daemon's configured `[agent_shell].mode`.
 | `[[command_tool]]` entries | the declared parameters, all strings | Daemon turns with `bash` only; run like `bash` (on the host or in the OCI sandbox, in the turn's materialized workspace, changes staged into the overlay) but as the declared program with argv, never a shell; a value starting with `-` or `@`, naming an absolute or parent path, holding NUL, or over 4,096 characters is refused; confirmed unless the entry sets `destructive = false`; output like `bash` |
 | `run_checks` | `{ directory? }` | Destructive, offered wherever `run_coding_task` is; runs validation's enabled Cargo checks (`TypeCheck`, `Lint`, `Tests`, the [current checks](../core/workflow.md#current-checks)' command lines) on the project's files with the turn's uncommitted ones, in validation's warm slot or sandbox, with no task, no worker, and no commit; `directory`, inside the turn root, names the crate to build when the project root has no `Cargo.toml` (a turn rooted below the repository defaults to its own root), and with none found the crates below the root are named; returns each check's outcome, time, command, and up to 40 lines of its output; a failed check is the result, not an error (I-085 S3) |
 | `remember` | `{ scope, text }` | Daemon turns only; destructive, so confirmed as a write; `scope` is `user` (`~/.koteli/MEMORY.md`, every project) or `project` (the project's `MEMORY.md` under its runtime directory), anything else refused; `text` is one line of at most 500 characters; appended as `- <text> (session <id>, <date>)`, an item the file already holds not written twice ([taught memory](#taught-memory)) |
+| `skill` | `{ name, file? }` | Daemon turns with a skill the model may use and `read`; reads only, so it is not confirmed and may run beside other reading calls; returns the named skill's `SKILL.md` without its frontmatter, headed by its name, scope, and folder, or with `file` that file in the skill's folder, each at most 32 KiB and cut with a note past it; refuses an unknown name, a skill kept to the user's command, an empty or absolute path, `..`, a link, and a file that is not text; a user's skill returns as the user's own instruction, a project's as untrusted data ([skills](#skills)) |
 | `run_coding_task` | `{ description, targets, kind?, acceptance_criteria?, constraints? }` | Destructive; 1–8 targets relative to the turn root, never a path the turn already changed, and from a chat turn never one file or one coupled group ([delegating](#delegating-coding-tasks), I-087 S3); up to 8 criteria and 8 constraints of at most 512 bytes each, listed in the worker's instruction; a high-risk task ([risk](../core/task-system.md#task-contract)) without acceptance criteria is refused before it starts; submits one task and waits for its outcome, which names an elevated or high risk and its factors |
 
 `describe_image` never puts the image in the conversation: history, the

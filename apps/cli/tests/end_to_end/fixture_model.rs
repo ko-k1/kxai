@@ -87,6 +87,24 @@ pub const REMEMBERED_PREFIX: &str = "remembered: ";
 /// How a worker rewrites a target: `(path, content) -> new content`.
 pub type WorkerEdit = fn(&str, &str) -> String;
 
+/// `SKILL <name> [file]`: a chat turn offered `skill` calls it with that
+/// name and file, then answers [`SKILLED_PREFIX`] once the result is back
+/// (I-095 S2); [`FixtureModel::requests`] holds the result as sent.
+pub const SKILL_PROMPT: &str = "SKILL ";
+
+/// The start of the answer after a `skill` call.
+pub const SKILLED_PREFIX: &str = "skill loaded";
+
+/// One chat request as the fixture saw it: its [`FixtureModel::seen`]
+/// line, the tools it offered, and its tool results as sent, untrusted
+/// ones still wrapped.
+#[derive(Debug, Clone)]
+pub struct SeenRequest {
+    pub line: String,
+    pub tools: Vec<String>,
+    pub tool_results: Vec<String>,
+}
+
 /// The file a worker shown only a directory scope (`.`, `src/`) writes in
 /// it, through the scenario's [`WorkerEdit`].
 pub const SCOPE_FILE: &str = "NOTES.md";
@@ -107,6 +125,7 @@ pub struct FixtureModel {
     routing: Arc<Mutex<Vec<String>>>,
     users: Arc<Mutex<Vec<Vec<String>>>>,
     guidance: GuidanceLog,
+    requests: Arc<Mutex<Vec<SeenRequest>>>,
     stop: Arc<AtomicBool>,
     accept: Option<JoinHandle<()>>,
 }
@@ -120,6 +139,7 @@ struct Logs {
     routing: Arc<Mutex<Vec<String>>>,
     users: Arc<Mutex<Vec<Vec<String>>>>,
     guidance: GuidanceLog,
+    requests: Arc<Mutex<Vec<SeenRequest>>>,
 }
 
 impl FixtureModel {
@@ -134,6 +154,7 @@ impl FixtureModel {
             routing: Arc::new(Mutex::new(Vec::new())),
             users: Arc::new(Mutex::new(Vec::new())),
             guidance: Arc::new(Mutex::new(Vec::new())),
+            requests: Arc::new(Mutex::new(Vec::new())),
         };
         let stop = Arc::new(AtomicBool::new(false));
         let accept = {
@@ -160,6 +181,7 @@ impl FixtureModel {
             routing: logs.routing,
             users: logs.users,
             guidance: logs.guidance,
+            requests: logs.requests,
             stop,
             accept: Some(accept),
         }
@@ -205,6 +227,11 @@ impl FixtureModel {
     /// conversation (I-093 S2, D23).
     pub fn guidance(&self) -> Vec<(String, Guidance)> {
         self.guidance.lock().expect("fixture guidance log").clone()
+    }
+
+    /// Each chat request's line, tools, and tool results, in arrival order.
+    pub fn requests(&self) -> Vec<SeenRequest> {
+        self.requests.lock().expect("fixture request log").clone()
     }
 }
 
@@ -285,6 +312,21 @@ fn serve(stream: TcpStream, edit: WorkerEdit, logs: &Logs) {
             ))
         })
         .collect();
+    let messages = request["messages"].as_array().cloned().unwrap_or_default();
+    let seen = SeenRequest {
+        line: String::new(),
+        tools: request["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|tool| tool["function"]["name"].as_str().map(str::to_owned))
+            .collect(),
+        tool_results: messages
+            .iter()
+            .filter(|message| message["role"].as_str() == Some("tool"))
+            .map(text_of)
+            .collect(),
+    };
     let (answer, line) = decide(&request, edit);
     // WHY one entry with its line: requests are served on their own threads,
     // so two logs pushed apart could pair one request's guidance with
@@ -293,6 +335,13 @@ fn serve(stream: TcpStream, edit: WorkerEdit, logs: &Logs) {
         .lock()
         .expect("fixture guidance log")
         .push((line.clone(), guidance));
+    logs.requests
+        .lock()
+        .expect("fixture request log")
+        .push(SeenRequest {
+            line: line.clone(),
+            ..seen
+        });
     logs.seen.lock().expect("fixture log").push(line);
     // A broken pipe only means the daemon gave up on this call; the test's
     // own assertions report what that caused.
@@ -461,8 +510,27 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
         );
         return (text(answer), "remember result".into());
     }
+    let skilling = asked.trim().strip_prefix(SKILL_PROMPT);
+    if skilling.is_some() && messages.iter().any(|m| role(m, "tool")) {
+        return (text(SKILLED_PREFIX.into()), "chat skill result".into());
+    }
     if messages.iter().any(|m| role(m, "tool")) {
         return (text("done".into()), "tool result".into());
+    }
+    if let (true, Some(rest)) = (tools.contains(&"skill"), skilling) {
+        let mut words = rest.split_whitespace();
+        let name = words.next().unwrap_or_default();
+        let mut args = json!({"name": name});
+        if let Some(file) = words.next() {
+            args["file"] = json!(file);
+        }
+        return (
+            Answer {
+                content: String::new(),
+                calls: vec![("skill", args)],
+            },
+            format!("chat loads skill {name:?}"),
+        );
     }
     if let (true, Some(rest)) = (tools.contains(&"remember"), remembering) {
         let (scope, item) = rest.split_once(':').unwrap_or((rest, ""));

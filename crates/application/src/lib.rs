@@ -19,6 +19,7 @@ pub mod protocol_conversion;
 pub mod provider_login;
 pub mod recent_events;
 pub mod router;
+mod skills;
 mod taught_memory;
 #[cfg(test)]
 mod test_support;

@@ -15,6 +15,7 @@ mod live_model;
 mod loop_guards;
 mod project_checks;
 mod semantic_world;
+mod skills;
 mod status_words;
 mod taught_memory;
 

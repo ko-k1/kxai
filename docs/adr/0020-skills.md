@@ -9,12 +9,16 @@ reading_order: 20
 
 # ADR-0020: Skills
 
-Status: **Future — accepted decision; nothing built: I-095 S2 builds finding
-skills, the catalog, and the `skill` tool, and S3 `/skills`, `/<name>`, and
-`koteli-cli skills list`** as of 2026-12-09. D24–D27 of the
+Status: **Partial — accepted decision; built: finding skills, the catalog,
+and the `skill` tool (I-095 S2,
+[conversational agent](../agents/conversational-agent.md#skills)); `/skills`,
+`/<name>`, and `koteli-cli skills list` are S3** as of 2026-12-09. D24–D27 of the
 [agentic core reset](../../.agents/plans/2026-12-06-agentic-core-reset.md#decisions-for-the-user) were decided by the
-user on 2026-12-09; whether S2 is built as designed is the user's, at S1's
-checkpoint.
+user on 2026-12-09, and at S1's checkpoint the user chose to build S2 as
+designed. Built as decided, with one mechanism: the tool trait gained a
+default method saying how a call's result is presented, which only the
+`skill` tool overrides, so every other tool's result is untrusted output as
+before.
 
 **Date:** 2026-12-09
 

@@ -41,6 +41,12 @@ Highlights since 0.1.0:
   each time, so an edit applies at once and a compaction cannot drop them; they rank below your
   current message and `AGENTS.md` and grant no permission ([ADR-0019](docs/adr/0019-taught-memory.md)).
   Sent as untrusted data at first, a preference was refused as "reference only" (I-093 S4, D23).
+- **Skills (I-095 S2)**: koteli read no skill, though the other harnesses share one package. A daemon
+  turn now finds `SKILL.md` skills in your `~/.koteli/skills/` and `~/.agents/skills/` and the
+  project's `.agents/skills/` and `.claude/skills/`, lists each one's name and description to the
+  model, and loads one with the new `skill` tool when the task matches; your skill wins a name over
+  a project's, comes back as your own instruction where a project's is untrusted data, and neither
+  grants a permission. With no skill a turn is unchanged ([ADR-0020](docs/adr/0020-skills.md)).
 - **`/memory` (I-093 S3)**: `/memory` in the TUI and `koteli-cli chat` lists what you taught koteli,
   numbered, and `/memory remove <n>` removes an item, refused when its text changed since you
   listed it; `koteli-cli memory list` shows the items too. The daemon gains `memory.remove`, and
