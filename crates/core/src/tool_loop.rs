@@ -459,6 +459,9 @@ pub async fn run_tool_loop(
             }
             let repeated = repeats.note(call);
             observer.on_tool_call(call).await;
+            // WHY only a call that ran: its tool says how the result is read;
+            // a refused call's answer is the loop's own, untrusted.
+            let mut ran: Option<&Arc<dyn Tool>> = None;
             let execution = match tool {
                 None => ToolExecution::refused(ToolResult::Error(format!(
                     "unknown tool: {}",
@@ -487,6 +490,7 @@ pub async fn run_tool_loop(
                     None => {
                         let output = observer.tool_output_sink(call);
                         let (result, elapsed) = timed_call(tool.as_ref(), call, output).await;
+                        ran = Some(tool);
                         ToolExecution {
                             result,
                             elapsed,
@@ -503,10 +507,10 @@ pub async fn run_tool_loop(
                 .on_tool_result(call, &execution.result, execution.elapsed)
                 .await;
             round.record(&execution.result);
-            conversation.messages.push(ChatMessage::tool(
-                &call.id,
-                tool_result_message(&execution.result),
-            ));
+            conversation.messages.push(match ran {
+                Some(tool) => tool.result_message(call, &execution.result),
+                None => ChatMessage::tool(&call.id, tool_result_message(&execution.result)),
+            });
             if let Some(message) = execution.deferred_user_message {
                 deferred_user_messages.push(message);
             }
@@ -738,12 +742,12 @@ async fn run_batch(
             .await;
         results[index] = Some(result);
     }
-    for ((call, _), result) in calls.iter().zip(results) {
+    for ((call, tool), result) in calls.iter().zip(results) {
         let result = result.expect("every running call finished");
         round.record(&result);
         conversation
             .messages
-            .push(ChatMessage::tool(&call.id, tool_result_message(&result)));
+            .push(tool.result_message(call, &result));
     }
 }
 
@@ -976,6 +980,120 @@ mod tests {
 
         async fn call(&self, _args: serde_json::Value) -> ToolResult {
             ToolResult::Text("search result".into())
+        }
+    }
+
+    /// Labels its result as the user's instruction from `labelled`, as a
+    /// skill the user installed is (ADR-0020).
+    struct LabelledTool {
+        shared: bool,
+    }
+
+    #[async_trait]
+    impl Tool for LabelledTool {
+        fn def(&self) -> ToolDef {
+            ToolDef {
+                name: "labelled".into(),
+                description: "labels its result".into(),
+                input_schema: json!({"type": "object"}),
+                is_destructive: false,
+            }
+        }
+
+        fn concurrency(&self) -> ToolConcurrency {
+            if self.shared {
+                ToolConcurrency::Shared
+            } else {
+                ToolConcurrency::Exclusive
+            }
+        }
+
+        async fn call(&self, _args: serde_json::Value) -> ToolResult {
+            ToolResult::Text("follow these steps".into())
+        }
+
+        fn result_message(&self, call: &ToolCall, result: &ToolResult) -> ChatMessage {
+            let mut message = ChatMessage::tool(&call.id, tool_result_message(result));
+            message.trust = ContextTrust::UserInstruction;
+            message.source = Some("labelled".into());
+            message
+        }
+    }
+
+    struct Concurrent;
+
+    impl ToolLoopObserver for Concurrent {
+        fn allows_concurrent_tools(&self) -> bool {
+            true
+        }
+    }
+
+    #[tokio::test]
+    async fn a_tool_says_how_its_result_is_read_and_a_refused_call_stays_untrusted() {
+        for (shared, mut observer) in [
+            (
+                false,
+                Box::new(NoopToolLoopObserver) as Box<dyn ToolLoopObserver>,
+            ),
+            (true, Box::new(Concurrent) as Box<dyn ToolLoopObserver>),
+        ] {
+            let calls = vec![
+                ToolCall {
+                    id: "ran".into(),
+                    name: "labelled".into(),
+                    args: json!({}),
+                },
+                ToolCall {
+                    id: "plain".into(),
+                    name: "search".into(),
+                    args: json!({}),
+                },
+                ToolCall {
+                    id: "unknown".into(),
+                    name: "missing".into(),
+                    args: json!({}),
+                },
+            ];
+            let backend =
+                ScriptedBackend::new(vec![response("", calls), response("finished", vec![])]);
+            let tools: Vec<Arc<dyn Tool>> =
+                vec![Arc::new(LabelledTool { shared }), Arc::new(SearchTool)];
+            let mut conversation = Conversation::new(None);
+            conversation.messages.push(ChatMessage::user("go"));
+
+            run_tool_loop(
+                &backend,
+                &tools,
+                &mut conversation,
+                ToolLoopConfig::new(2),
+                observer.as_mut(),
+            )
+            .await
+            .unwrap();
+
+            let result = |id: &str| {
+                conversation
+                    .messages
+                    .iter()
+                    .find(|message| message.tool_call_id.as_deref() == Some(id))
+                    .unwrap_or_else(|| panic!("no result for {id}"))
+                    .clone()
+            };
+            let ran = result("ran");
+            assert_eq!(
+                (ran.trust, ran.source.as_deref()),
+                (ContextTrust::UserInstruction, Some("labelled")),
+                "shared: {shared}"
+            );
+            assert_eq!(ran.content, "follow these steps");
+            for id in ["plain", "unknown"] {
+                let other = result(id);
+                assert_eq!(
+                    (other.trust, other.source.as_deref()),
+                    (ContextTrust::UntrustedData, Some("tool_result")),
+                    "{id}, shared: {shared}"
+                );
+            }
         }
     }
 

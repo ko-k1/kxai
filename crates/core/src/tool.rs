@@ -62,6 +62,17 @@ pub trait Tool: Send + Sync {
 
     async fn call(&self, args: Value) -> ToolResult;
 
+    /// The message the model reads for `call`'s result: untrusted tool
+    /// output unless the tool says what else it is.
+    ///
+    /// WHY a tool may say: a skill the user installed comes back as the
+    /// user's own instruction, and a project's as data labelled with its
+    /// source (ADR-0020); every other tool keeps this default. Only a call
+    /// the loop ran reaches this: a refused one is always untrusted output.
+    fn result_message(&self, call: &ToolCall, result: &ToolResult) -> ChatMessage {
+        ChatMessage::tool(&call.id, crate::tool_loop::tool_result_message(result))
+    }
+
     /// Run `call`. The tool loop calls this; a tool that reports progress
     /// per call overrides it to learn the call's id.
     async fn invoke(&self, call: &ToolCall) -> ToolResult {

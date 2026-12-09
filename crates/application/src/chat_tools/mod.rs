@@ -5,6 +5,7 @@ pub mod image;
 pub(crate) mod paths;
 pub(crate) mod remember;
 pub(crate) mod run_checks;
+pub(crate) mod skill;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
