@@ -168,7 +168,7 @@ starts; the order below is proposed.
 | I-089 | **A parity baseline**: the same 10–15 scenarios, judged by outcome, on koteli and the reference harnesses on the same local model. | I-087 | D5 |
 | I-090 | **Tasks are the session's work list**: the root writes and updates them, the user reads and steers them by talking, and they persist with the session. | I-087 | — |
 | I-091 | **The system weighs the work and splits it across peer agents**: independent groups only, each agent with a compiled brief, sibling changes delivered as they happen, one integration check. | I-090 | D6 |
-| I-092 | **Interruptions do not lose a session**: a provider stream cut mid-answer and a local or remote client link cut mid-turn are injected in tests and seen live; the turn and its agents continue. Input recorded by the user from I-093 S4: a turn cut off from outside (a limit stopping the client and the daemon) leaves its staged writes off the disk, as a turn's writes are committed when it ends; LM Studio's first P12 left an empty project after an hour of work. | I-091 | — |
+| I-092 | **Interruptions do not lose a session**: a provider stream cut mid-answer and a local or remote client link cut mid-turn are injected in tests and seen live; the turn and its agents continue. Input recorded by the user from I-093 S4: a turn cut off from outside (a limit stopping the client and the daemon) leaves its staged writes off the disk, as a turn's writes are committed when it ends; LM Studio's first P12 left an empty project after an hour of work, and in I-095 S4 both LM Studio P12 runs did again, each after one model call of about 34 minutes. | I-091 | — |
 | I-093 | **Memory changes the next session**: a preference stated in one session changes what the next does, on a real model. | I-087 | — |
 | I-094 | **`/btw` and `/fork`**: a side question with the session's context that never enters it; a fork into a new session that starts from the prompt. | I-087 | — |
 | I-095 | **Skills**: `SKILL.md` packages discovered, listed by name and description, loaded on use, managed with `/skills`. | I-087 | D24–D27 |
@@ -1686,3 +1686,8 @@ P1–P12, about 70 minutes, and the greenfield prompt).
   Studio, whose cause is the model's long call and the lost writes, not
   skills (I-093 S4's run with no skills failed the same way). Closing, or
   deferring P12, is the user's.
+- 2026-12-09 — I-095 closed by the user ("yes") on its exit criteria, P12's
+  loss on LM Studio left with I-092 (its row records both runs). Next in
+  the program: I-091, which needs restating as it depended on I-090's
+  deferred task list; I-094 (`/btw` and `/fork`); I-096 (extensions and
+  plugins), which builds on I-095; or another Initiative the user picks.

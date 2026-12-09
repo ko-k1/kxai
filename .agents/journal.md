@@ -831,3 +831,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-09 | task | I-095 S2: skills found, catalog, skill tool with trust by scope; linked tests, mutations, gate; P18 PASS live on Kilo | used: live-check-real-model, plan-change, verify-change | helped: verify-change | misled: - | changed: -
 - 2026-12-09 | task | I-095 S3: skills.list, a turn's skill, /skills and /<name> in TUI and CLI chat, skills list; pty found 3 issues, fixed | used: drive-cli-chat, plan-change, verify-change | helped: drive-cli-chat | misled: - | changed: -
 - 2026-12-09 | task | I-095 S4: skills live; P17/P18 pass on both models, P1-P10 no worse with unrelated skills, re-attach passes; P12 limit on LM Studio | used: live-check-real-model, verify-change | helped: live-check-real-model | misled: - | changed: -
+- 2026-12-09 | task | I-095 closed by the user; P12's loss on LM Studio left with I-092 | used: select-work | helped: - | misled: - | changed: -
