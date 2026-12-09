@@ -1851,3 +1851,6 @@ koteli's P1–P12, about 70 minutes, and the greenfield prompt).
   follows. The design is ADR-0021 (D28–D32, extensions and a project's
   servers designed). Checkpoint: the user reads the numbers and the
   design, and S2 is built as designed, changed, or dropped.
+- 2026-12-09 — S1 checkpoint: the user chose S2 as designed ("yes"). S2
+  starts (T-394): `[mcp_servers]`, koteli's own stdio client, and the
+  servers' tools in root turns that grant `bash`.

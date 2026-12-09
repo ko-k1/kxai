@@ -18,7 +18,9 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-394: I-096 S2 — the MCP client: `[mcp_servers]` and their tools in root turns
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `crates/infrastructure` (the MCP client), `crates/application` (the daemon's config, the servers' lifecycle, the turn's tools), `apps/cli/tests/end_to_end`, docs (ADR-0021, `docs/agents/conversational-agent.md`, `docs/architecture/configuration.md`), `dev/gaps.md`, `CHANGELOG.md`, dev and plan records
+- **Desc**: S2 of [I-096](../.agents/plans/2026-12-06-agentic-core-reset.md#i-096-extensions-and-plugins), as [ADR-0021](../docs/adr/0021-extensions-mcp-first.md) decides (D29–D32): `[mcp_servers.<name>]` in `~/.koteli/koteli.toml` (`command`, `args`, `env`, `cwd`, `timeout`, `enabled`, `allow`), validated at start; koteli's own stdio client (initialize, `tools/list` through its pages, `tools/call`, cancellation, a timeout), no new dependency; a server started on the first turn that offers its tools and kept, started again after it exits, and one that fails to start reported while the turn goes on; its tools offered as `mcp__<server>__<tool>` to root turns whose profile grants `bash`, each call confirmed unless `allow` lists it, each result untrusted data labelled `mcp:<server>:<tool>`; a server given `PATH`, `HOME`, the locale, and its entry's `env` only. Acceptance: on the fixture model with a fixture stdio server, linked: a configured server's tools offered as `mcp__<server>__<tool>`; a call confirmed (denied without `--yes`, run with it) and its result untrusted data; a server that exits restarted and one that fails reported without failing the turn; none without `bash`; with no server a turn unchanged; each test seen failing first; the gate passes.
 
 ## Backlog
 
