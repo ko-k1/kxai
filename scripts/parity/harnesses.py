@@ -390,10 +390,11 @@ class Opencode(Harness):
     """opencode: `run` with a private server and the model as an OpenAI-compatible provider."""
 
     name = "opencode"
-    # WHY `.claude/skills`: the folder its binary's text names; it has no
-    # command that lists the skills it found, as Kilo's `debug skill` does.
-    project_skills = ".claude/skills"
-    user_skills = ".claude/skills"
+    # WHY these: 2.4.6 has no command that lists its skills, as Kilo's `debug
+    # skill` does; its log watches `skill` and `skills` under its config folder
+    # (2026-12-09), and a first run with `.claude/skills` loaded no skill.
+    project_skills = ".opencode/skills"
+    user_skills = ".config/opencode/skills"
 
     def tool_calls(self, ctx: RunContext) -> dict[str, int] | None:
         # WHY both keys: opencode names a tool part's tool `name`, Kilo `tool`.

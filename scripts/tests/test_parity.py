@@ -658,7 +658,7 @@ class SkillsTest(unittest.TestCase):
             {
                 "koteli": (".agents/skills", ".agents/skills"),
                 "koteli-kilo": (".agents/skills", ".agents/skills"),
-                "opencode": (".claude/skills", ".claude/skills"),
+                "opencode": (".opencode/skills", ".config/opencode/skills"),
                 "kilo": (".agents/skills", ".agents/skills"),
                 "claude-code": (".claude/skills", ".claude/skills"),
                 "codex": (".agents/skills", ".codex/skills"),

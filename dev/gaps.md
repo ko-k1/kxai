@@ -155,6 +155,16 @@ The session's own list of work, which its root writes and its user steers by tal
 |-----------|--------|---------|
 | Session task list | ⚪ Design | [ADR-0018](../docs/adr/0018-session-task-list.md) (I-090 S1): the root writes a list of tasks with one `update_tasks` tool, kept in the session's record (`schema_version` 3) and given to every turn, done evidenced by the files it committed and the last check on them, shown by every client and steered by talking. Nothing is built: the user deferred the build (I-090 S2–S4) on 2026-12-08, after S1. Measured in S1 (2026-12-08, [parity baseline](../docs/quality/parity-baseline.md#p13-and-p14-2026-12-08)): on P13 (six asks in one message) and P14 (planned, steered, then done) no harness called a list tool in 14 runs; koteli passed both on LM Studio and Kilo, opencode, Claude Code, and pi passed both, and Codex (the hour limit) and Kilo (its model's output limit) failed P14 for reasons a list does not touch. |
 
+## Skills
+
+Pages: [ADR-0020](../docs/adr/0020-skills.md)
+
+`SKILL.md` packages in the project's and the user's skill folders, which the root is shown by name and description and loads on use (I-095).
+
+| Component | Status | Reality |
+|-----------|--------|---------|
+| Skills | ⚪ Design | [ADR-0020](../docs/adr/0020-skills.md) (I-095 S1): the project's `.agents/skills/` and `.claude/skills/` and the user's `~/.koteli/skills/` and `~/.agents/skills/`, a catalog in every root turn and a `skill` tool, `/skills` and `/<name>`, a user's skill as the user's instruction and a project's as untrusted data. Nothing is built: koteli reads no skill, and read PARTIAL on P17 and P18 in 3 of 3 runs each where the five reference harnesses passed ([parity baseline](../docs/quality/parity-baseline.md#p17-and-p18-2026-12-09)). |
+
 ## Adaptive Orchestration
 
 Pages: [Adaptive Orchestration](../docs/core/adaptive-orchestration.md), [ADR-0013](../docs/adr/0013-adaptive-orchestration.md)
