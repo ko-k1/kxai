@@ -231,7 +231,7 @@ not depend on live event delivery.
 
 **MCP (Model Context Protocol)** — A protocol layer for AI tools, the basis of the distributed design in [MCP architecture](mcp/architecture.md). The daemon's own protocol is TCP IPC (length-prefixed JSON, [interaction model](agents/interaction-model.md#tcp-ipc-protocol)), and model calls go through `SamplingBackend`.
 
-**MCP Server** — A program that offers tools over the Model Context Protocol; koteli is to start the ones the user configures in `[mcp_servers]` and offer their tools to its turns, each call confirmed (designed, not built). See [ADR-0021](adr/0021-extensions-mcp-first.md).
+**MCP Server** — A program that offers tools over the Model Context Protocol; koteli starts the ones the user configures in `[mcp_servers]` and offers their tools to turns that grant `bash`, each call confirmed. See [ADR-0021](adr/0021-extensions-mcp-first.md).
 
 **Memory Hierarchy** — *(Superseded by [ADR-0010](adr/0010-semantic-world-direction.md))* The earlier four-layer memory design, of which the `MemoryStore` trait is the remnant. See Semantic Memory.
 

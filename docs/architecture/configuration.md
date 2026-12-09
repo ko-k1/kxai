@@ -210,6 +210,17 @@ auto_compact_threshold = 80
 # value = "The quantity, such as 12kg"
 # unit = "The unit to convert to"
 
+# MCP servers the user runs, whose tools go to turns whose profile grants
+# bash (ADR-0021). Each call is confirmed unless `allow` names the tool.
+# [mcp_servers.release-info]
+# command = "python3"                # found on PATH, or an absolute path
+# args = ["/home/me/tools/release_info.py"]
+# env = { RELEASE_TOKEN = "…" }      # beside PATH, HOME, and the locale
+# cwd = "tools"                      # absolute, or under the project root
+# timeout = 60                       # seconds a call may take, at most 600
+# enabled = true
+# allow = ["release_codename"]      # tools that run unconfirmed
+
 # How far implementers may hand files to sub-agents with spawn_subtask.
 # [orchestration]
 # max_depth = 3               # tasks in one chain, 2..=5
@@ -307,7 +318,7 @@ The accepted top-level fields are exactly:
 ```text
 port, http_port, workers, repository_mode, repo_path,
 llm_temperature, context_window, auto_compact, auto_compact_threshold, default_agent,
-sandbox, agent_shell, agent_sandbox, image, command_tool, orchestration,
+sandbox, agent_shell, agent_sandbox, image, command_tool, mcp_servers, orchestration,
 allow_destructive, validation, tester, consistency, router, scheduler, node, firecracker, events, prices, telemetry, sessions, conversations, remote
 ```
 
@@ -333,6 +344,23 @@ refuses to start, naming the tool, on any mistake: a malformed, repeated, or
 built-in name; an empty description; a program with a path; a timeout of 0 or
 over 120; a placeholder with no parameter, or a parameter never used; or a
 fixed argument that is an absolute or parent path.
+
+Each `[mcp_servers.<name>]` table names a Model Context Protocol server the
+daemon runs ([ADR-0021](../adr/0021-extensions-mcp-first.md), I-096 S2). `name`
+is letters, digits, `_`, and `-`, at most 48 characters; `command` (a
+program found on `PATH`, or an absolute path) is required; `args`, `env`,
+`cwd` (absolute, or under the project root, which is the default),
+`timeout` (seconds a call may take, default 60, at most 600), `enabled`
+(default true), and `allow` (tools, by the server's names, that run
+without a confirmation) are optional. The daemon refuses to start, naming
+the entry, on a malformed name or command, a timeout of 0 or over 600, a
+relative `cwd` leaving the project root, or an empty or malformed `env`
+name or `allow` item. A server starts on the first turn that offers its
+tools, with `PATH`, `HOME`, the locale, and its `env` and nothing else of
+the daemon's environment, and runs for the daemon's life; one that exits is
+started again on the next turn, and one that fails to start is logged and
+tried again a minute later ([conversational agent](../agents/conversational-agent.md#mcp-servers)).
+A project's own servers (`.mcp.json`) are not read.
 
 `[orchestration]` bounds sub-agents (Roadmap 4.1). `max_depth` (default 3,
 `2..=5`) is the most tasks one chain of parents and children may hold,

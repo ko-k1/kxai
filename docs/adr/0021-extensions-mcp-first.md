@@ -9,14 +9,16 @@ reading_order: 21
 
 # ADR-0021: Extensions, MCP First
 
-Status: **Future — accepted decision; nothing built: I-096 S2 builds the MCP
-client (servers in `[mcp_servers]`, their tools in root turns), and S3
-`/mcp` and `koteli-cli mcp list`; extensions and a project's servers
-(decisions 6 and 7) are designed for a later Initiative** as of 2026-12-09.
+Status: **Partial — accepted decision; built: the MCP client, servers in
+`[mcp_servers]` and their tools in root turns (I-096 S2,
+[conversational agent](../agents/conversational-agent.md#mcp-servers)), but
+for showing a server's annotations in the confirmation; `/mcp` and
+`koteli-cli mcp list` are S3; extensions and a project's servers (decisions
+6 and 7) are designed for a later Initiative** as of 2026-12-09.
 D28–D32 of the
 [agentic core reset](../../.agents/plans/2026-12-06-agentic-core-reset.md#decisions-for-the-user)
 were decided by the user on 2026-12-09; whether S2 is built as designed is
-the user's, at S1's checkpoint.
+the user's, at S1's checkpoint, and the user chose to build it as designed.
 
 **Date:** 2026-12-09
 
