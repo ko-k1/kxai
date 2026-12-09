@@ -95,7 +95,9 @@ impl McpServers {
                     }
                 }
                 Err(reason) => {
-                    tracing::warn!(server = %entry.name, %reason, "mcp server unavailable; its tools are not offered");
+                    // WHY info: `/mcp` shows it; a warning would print into the
+                    // in-process chat on every turn.
+                    tracing::info!(server = %entry.name, %reason, "mcp server unavailable; its tools are not offered");
                 }
             }
         }
@@ -147,7 +149,7 @@ impl McpServers {
                 Ok((client, tools))
             }
             Err(reason) => {
-                tracing::warn!(server = %entry.name, %reason, "mcp server failed to start");
+                tracing::info!(server = %entry.name, %reason, "mcp server failed to start");
                 slots.insert(
                     entry.name.clone(),
                     Slot::Failed {
