@@ -1646,3 +1646,9 @@ P1–P12, about 70 minutes, and the greenfield prompt).
   in the user's real home despite the scratch `HOME`, recorded as a limit
   of the parity page. Checkpoint: the user reads the numbers and the design,
   and S2 is built as designed, changed, or dropped.
+- 2026-12-09 — S1 checkpoint: the user chose S2 as designed ("yes, build S2 as designed");
+  D26 stands, as S1 showed nothing on it. S2 starts (T-390): skills found
+  in the four folders, the catalog in every root turn, and the `skill`
+  tool; a user skill's result is labelled the user's instruction and a
+  project's untrusted data through one default method on the tool trait,
+  so every other tool's result is labelled as before.

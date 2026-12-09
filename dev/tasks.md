@@ -18,7 +18,9 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-390: I-095 S2 — skills found, their catalog in every root turn, and the `skill` tool
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `crates/core` (the tool trait and loop), `crates/application` (a new skills module, the `skill` tool, the daemon's chat turn), `apps/cli/tests/end_to_end`, docs (ADR-0020, `docs/agents/conversational-agent.md`, `docs/architecture/configuration.md`, `docs/glossary.md`), `dev/gaps.md`, `CHANGELOG.md`, dev and plan records
+- **Desc**: S2 of [I-095](../.agents/plans/2026-12-06-agentic-core-reset.md#i-095-skills), as [ADR-0020](../docs/adr/0020-skills.md) decides (D24–D26): skills found when each turn starts in the project's `.agents/skills/` and `.claude/skills/` (from the project root up to the repository root, nearest first) and the user's `~/.koteli/skills/` and `~/.agents/skills/`, the user's winning on a name; the frontmatter read without a new dependency, a malformed `SKILL.md` skipped with its reason; the catalog (name, scope, description, at most 8 KiB) after `AGENTS.md` and taught memory, and the `skill` tool (a name, optionally a file in the skill's folder, at most 32 KiB, refusing an unknown name, an absolute path, `..`, and a link), both only when a skill the model may use exists; a user skill's result as the user's instruction, a project's as untrusted data. Acceptance: on the fixture model, linked: project and user skills in the turn's catalog, a `disable-model-invocation` one not, and no catalog or tool with no skill; the `skill` tool returns a body and a file in its folder, refusing an unknown name, `..`, and a link; the user's skill hides the project's of the same name; a malformed `SKILL.md` skipped; a skill added between turns in the next catalog; each test seen failing first; the gate passes.
 
 ## Backlog
 
