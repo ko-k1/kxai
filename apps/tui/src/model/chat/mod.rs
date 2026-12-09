@@ -30,8 +30,8 @@ pub use self::events::PendingConfirmation;
 pub(crate) use self::in_process::InProcessTurns;
 pub use self::input::{
     InputMention, MentionCandidate, MentionKind, PreparedChatTurn, SLASH_COMMANDS,
-    displayed_slash_commands, matching_slash_commands, resolve_slash_alias, slash_command_to_run,
-    slash_migration_hint,
+    displayed_slash_commands, matching_slash_commands, resolve_slash_alias, skill_line,
+    slash_command_to_run, slash_migration_hint,
 };
 #[cfg(test)]
 pub use self::layout::DEFAULT_TERMINAL_ROWS;
@@ -185,6 +185,8 @@ pub struct ChatModel {
     pub unattended: Option<koteli_protocol::UnattendedMode>,
     /// A mode `/unattended` chose, sent with the next turn.
     pub unattended_next: Option<koteli_protocol::UnattendedMode>,
+    /// The skill `/<name>` ran, sent with the next turn (I-095 S3).
+    pub skill_next: Option<String>,
     /// The user was told this tab's window is too small for automatic
     /// compaction to help; told once, not before every turn.
     unhelpful_auto_compaction_reported: bool,
@@ -618,6 +620,7 @@ impl ChatModel {
             login_pane: None,
             unattended: None,
             unattended_next: None,
+            skill_next: None,
             unhelpful_auto_compaction_reported: false,
             last_seen_token_usage: 0,
             session_synced_len: 0,

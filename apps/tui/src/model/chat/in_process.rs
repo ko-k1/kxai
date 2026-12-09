@@ -36,6 +36,7 @@ impl TurnLauncher for InProcessTurns {
         let (done_tx, result) = oneshot::channel::<AgentTurnResult>();
         let task = tokio::spawn(async move {
             let TurnRequest {
+                skill: _,
                 history,
                 input,
                 config,

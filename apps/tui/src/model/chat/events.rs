@@ -106,6 +106,7 @@ impl ChatModel {
         }
 
         let input = turn.visible_prompt;
+        self.skill_next = turn.skill;
 
         let sent_at = chrono::Utc::now();
         self.push_prompt_separator(sent_at.with_timezone(&Local));
@@ -1019,6 +1020,8 @@ impl ChatModel {
             result,
             task,
         } = self.launcher.launch(TurnRequest {
+            // WHY taken: a skill runs with the turn it was typed for.
+            skill: self.skill_next.take(),
             history: messages.clone(),
             input,
             // WHY from the choice: the config is rebuilt on an agent switch,

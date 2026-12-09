@@ -13,7 +13,7 @@ pub(crate) use chat::{
 };
 pub(crate) use conversation::{
     ConversationEdit, MemoryAnswer, MemoryAsk, edit_daemon_conversation, list_daemon_conversations,
-    list_daemon_models, read_stored_conversation, session_permissions, taught_memory,
+    list_daemon_models, list_skills, read_stored_conversation, session_permissions, taught_memory,
 };
 pub use endpoint::SharedDaemonEndpoint;
 pub use ledger::ChatSessionLedger;

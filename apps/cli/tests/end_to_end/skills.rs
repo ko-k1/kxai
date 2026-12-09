@@ -522,7 +522,7 @@ fn skills_list_prints_each_skill_and_each_skipped_or_hidden_one() {
 }
 
 #[test]
-fn the_in_process_chat_lists_skills_runs_one_and_goes_on_after_an_unknown_name() {
+fn the_in_process_chat_lists_skills_runs_one_and_answers_an_unknown_name_as_a_command() {
     let scenario = Scenario::start(append_marker);
     installed(&scenario);
     let base_url = scenario.model.base_url();
@@ -551,7 +551,7 @@ fn the_in_process_chat_lists_skills_runs_one_and_goes_on_after_an_unknown_name()
     );
     assert!(
         run.stdout
-            .contains("no skill named `deploy`; the skills are: release, add-command"),
+            .contains("Unknown command: /deploy now. Try /help."),
         "{run}"
     );
     let users = scenario.model.user_messages();

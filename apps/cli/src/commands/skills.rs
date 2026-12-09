@@ -119,6 +119,32 @@ pub(crate) fn render(listing: &SkillsListResult, commands: &[&str]) -> String {
     lines.join("\n")
 }
 
+/// What a chat does with a line (I-095 S3).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum SkillLine {
+    /// Not a skill's line: a message, or a command handled elsewhere.
+    Message,
+    /// Run this skill, which the daemon lists.
+    Run(String),
+    /// Print this instead: an unknown command, or the listing's failure.
+    Answer(String),
+}
+
+/// Whether `line` runs a skill, asking the daemon which it has.
+///
+/// WHY ask first: a typo is answered as one, not sent as a turn the
+/// daemon refuses.
+pub(crate) async fn classify(gateway: &impl SkillsGateway, line: &str) -> SkillLine {
+    let Some(skill) = skill_of(line, CHAT_COMMANDS) else {
+        return SkillLine::Message;
+    };
+    match gateway.skills().await {
+        Ok(listing) if listing.skills.iter().any(|found| found.name == skill) => SkillLine::Run(skill),
+        Ok(_) => SkillLine::Answer(format!("Unknown command: {line}. Try /help.")),
+        Err(error) => SkillLine::Answer(format!("Cannot run a skill: {error}")),
+    }
+}
+
 /// The skill `line` runs: `/<name>` or `/<name> <request>`, with a name a
 /// skill can have that no command in `commands` has.
 ///
@@ -224,6 +250,18 @@ mod tests {
             render(&SkillsListResult::default(), CHAT_COMMANDS)
                 .starts_with("No skills. Add a folder")
         );
+    }
+
+    #[tokio::test]
+    async fn a_line_runs_a_listed_skill_and_another_name_is_an_unknown_command() {
+        let gateway = Listing(listing());
+        assert_eq!(classify(&gateway, "/release 0.2.0").await, SkillLine::Run("release".into()));
+        assert_eq!(
+            classify(&gateway, "/deploy now").await,
+            SkillLine::Answer("Unknown command: /deploy now. Try /help.".into())
+        );
+        assert_eq!(classify(&gateway, "fix the parser").await, SkillLine::Message);
+        assert_eq!(classify(&gateway, "/etc/hosts is wrong").await, SkillLine::Message);
     }
 
     #[tokio::test]

@@ -7,7 +7,7 @@ use std::io::IsTerminal;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
-use crate::commands::skills::{CHAT_COMMANDS, skill_of};
+use crate::commands::skills::{CHAT_COMMANDS, SkillLine, classify};
 use crate::error::{CliError, CliResult};
 use crate::gateway::{
     ChatAgentGateway, ChatGateway, SkillsGateway, StatusGateway, TaughtMemoryGateway,
@@ -186,7 +186,14 @@ pub(super) async fn run_chat_session(
         }
 
         // WHY the line as typed: the transcript shows what the user ran.
-        let skill = skill_of(&input, CHAT_COMMANDS);
+        let skill = match classify(&*gateway, &input).await {
+            SkillLine::Message => None,
+            SkillLine::Run(skill) => Some(skill),
+            SkillLine::Answer(answer) => {
+                println!("{answer}");
+                continue;
+            }
+        };
         let turn = vec![ChatMessage::user(input)];
         let history_len = history.len();
 

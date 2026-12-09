@@ -18,6 +18,7 @@ Commands:
   grant      Check a signed capability grant (KOTELI_GRANT)
   world      Read the Semantic World: its version and the entities of a file
   memory     Read the project memory: what finished tasks taught koteli
+  skills     List the skills (SKILL.md packages) a turn here finds
   audit      List recorded security decisions (the audit trail)
   pair       Issue a client token another machine connects to this daemon with
   clients    List or revoke client tokens

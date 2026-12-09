@@ -108,7 +108,14 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
                     }
                     _ => {}
                 }
-                let skill = crate::commands::skills::skill_of(input, crate::commands::skills::CHAT_COMMANDS);
+                let skill = match crate::commands::skills::classify(gateway, input).await {
+                    crate::commands::skills::SkillLine::Message => None,
+                    crate::commands::skills::SkillLine::Run(skill) => Some(skill),
+                    crate::commands::skills::SkillLine::Answer(answer) => {
+                        println!("{answer}");
+                        continue;
+                    }
+                };
                 let started = gateway
                     .send_to_conversation(SessionSendParams {
                         skill: skill.clone(),

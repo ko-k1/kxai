@@ -302,6 +302,7 @@ mod tests {
                 "grant",
                 "world",
                 "memory",
+                "skills",
                 "audit",
                 "pair",
                 "clients",
