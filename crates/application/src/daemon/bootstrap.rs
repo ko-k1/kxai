@@ -762,6 +762,11 @@ pub async fn bootstrap_daemon_runtime(
     // peer's request runs through the same one (I-059 S2).
     let coding_tasks_for_peers = coding_tasks.clone();
     let peer_base = workspaces.base();
+    // WHY one: `mcp.list` shows the servers the turns run, not a second set.
+    let mcp = Arc::new(koteli_infrastructure::mcp::McpServers::new(
+        config.mcp_servers.clone(),
+        config.project_root.clone(),
+    ));
     let chat = ChatService::new(
         behaviors.clone(),
         AgentWorkspaceSettings {
@@ -777,10 +782,7 @@ pub async fn bootstrap_daemon_runtime(
             auto_compact_threshold: config.auto_compact_threshold,
             image_generation,
             command_tools: config.command_tools.clone(),
-            mcp: Arc::new(koteli_infrastructure::mcp::McpServers::new(
-                config.mcp_servers.clone(),
-                config.project_root.clone(),
-            )),
+            mcp: mcp.clone(),
             // WHY the pipeline's own configuration: a turn's run counts only
             // when it is the command validation runs (I-081 S3).
             validation_commands: match config.repository_mode {
@@ -857,7 +859,8 @@ pub async fn bootstrap_daemon_runtime(
     );
     let application = application
         .with_event_journal(event_journal.clone())
-        .with_model_catalog(model_catalog);
+        .with_model_catalog(model_catalog)
+        .with_mcp(mcp);
     let application = match memory {
         Some(memory) => application.with_memory(memory),
         None => application,

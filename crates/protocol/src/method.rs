@@ -24,6 +24,8 @@ pub enum RpcMethod {
     RemoveMemory,
     /// List the skills a turn would find (I-095 S3).
     ListSkills,
+    /// List the MCP servers and their tools (I-096 S3).
+    ListMcp,
     /// List who each queued task waits on (I-057 S4).
     TaskWaits,
     /// Check a signed capability grant (I-058 S2).
@@ -171,6 +173,7 @@ impl RpcMethod {
             Self::ListMemory => "memory.list",
             Self::RemoveMemory => "memory.remove",
             Self::ListSkills => "skills.list",
+            Self::ListMcp => "mcp.list",
             Self::TaskWaits => "task.waits",
             Self::GrantVerify => "grant.verify",
             Self::PeerRunTask => "peer.run_task",
@@ -278,6 +281,7 @@ impl FromStr for RpcMethod {
             "memory.list" => Ok(Self::ListMemory),
             "memory.remove" => Ok(Self::RemoveMemory),
             "skills.list" => Ok(Self::ListSkills),
+            "mcp.list" => Ok(Self::ListMcp),
             "task.waits" => Ok(Self::TaskWaits),
             "grant.verify" => Ok(Self::GrantVerify),
             "peer.run_task" => Ok(Self::PeerRunTask),
@@ -361,6 +365,7 @@ mod tests {
             RpcMethod::ListMemory,
             RpcMethod::RemoveMemory,
             RpcMethod::ListSkills,
+            RpcMethod::ListMcp,
             RpcMethod::TaskWaits,
             RpcMethod::GrantVerify,
             RpcMethod::PeerRunTask,

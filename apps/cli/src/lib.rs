@@ -100,6 +100,10 @@ pub enum Command {
     #[command(subcommand)]
     Memory(commands::memory::MemoryCommand),
 
+    /// List the MCP servers the daemon runs, with their tools
+    #[command(subcommand)]
+    Mcp(commands::mcp::McpCommand),
+
     /// List the skills (SKILL.md packages) a turn here finds
     #[command(subcommand)]
     Skills(commands::skills::SkillsCommand),
@@ -160,6 +164,7 @@ pub async fn run(cli: Cli) -> CliResult<()> {
         Some(Command::Grant(command)) => commands::grant::handle_grant(command, output).await,
         Some(Command::World(command)) => commands::world::handle_world(command, output).await,
         Some(Command::Memory(command)) => commands::memory::handle_memory(command, output).await,
+        Some(Command::Mcp(command)) => commands::mcp::handle_mcp(command, output).await,
         Some(Command::Skills(command)) => commands::skills::handle_skills(command, output).await,
         Some(Command::Audit(command)) => commands::audit::handle_audit(command, output).await,
         Some(Command::Pair(command)) => commands::clients::handle_pair(command, output).await,
@@ -302,6 +307,7 @@ mod tests {
                 "grant",
                 "world",
                 "memory",
+                "mcp",
                 "skills",
                 "audit",
                 "pair",

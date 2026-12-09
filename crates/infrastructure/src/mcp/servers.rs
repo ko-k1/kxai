@@ -180,6 +180,45 @@ impl McpServers {
     }
 }
 
+/// A server's state, as `/mcp` shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum McpServerState {
+    /// Running, with its tools: each `(server's name, description, allowed)`.
+    Running(Vec<(String, String, bool)>),
+    /// Not running, and why.
+    Failed(String),
+    /// `enabled = false`.
+    Disabled,
+}
+
+impl McpServers {
+    /// Each configured server's name, command, and state, in name order; an
+    /// enabled server that is not running is started first, as a turn would.
+    pub async fn summary(&self) -> Vec<(String, String, McpServerState)> {
+        let mut servers = Vec::new();
+        for entry in &self.entries {
+            let state = if !entry.enabled() {
+                McpServerState::Disabled
+            } else {
+                match self.ready(entry).await {
+                    Ok((_, tools)) => McpServerState::Running(
+                        tools
+                            .into_iter()
+                            .map(|tool| {
+                                let allowed = entry.allows(&tool.name);
+                                (tool.name, tool.description, allowed)
+                            })
+                            .collect(),
+                    ),
+                    Err(reason) => McpServerState::Failed(reason),
+                }
+            };
+            servers.push((entry.name.clone(), entry.config.command.clone(), state));
+        }
+        servers
+    }
+}
+
 /// `mcp__<server>__<tool>`, any character other than letters, digits, and
 /// `_` replaced by `_`, at most 64 characters, as Claude Code and pi name
 /// them.
@@ -543,6 +582,51 @@ mod tests {
                 "{name}: {result:?}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn the_summary_names_each_servers_state_and_tools() {
+        let temp = TempDir::new().unwrap();
+        let good = temp.path().join("good.log");
+        let broken = temp.path().join("broken.log");
+        let mut off = entry("off", &[], &temp.path().join("off.log"), 5, &[]);
+        off.config.enabled = Some(false);
+        let servers = McpServers::new(
+            vec![
+                entry("broken", &["--fail-start"], &broken, 5, &[]),
+                entry("good", &[], &good, 5, &["codename"]),
+                off,
+            ],
+            temp.path().to_path_buf(),
+        );
+
+        let summary = servers.summary().await;
+
+        assert_eq!(summary.len(), 3);
+        assert!(
+            matches!(&summary[0].2, McpServerState::Failed(reason) if !reason.is_empty()),
+            "{:?}",
+            summary[0]
+        );
+        let McpServerState::Running(tools) = &summary[1].2 else {
+            panic!("{:?}", summary[1])
+        };
+        assert_eq!(summary[1].1, "python3");
+        assert!(
+            tools.contains(&("codename".into(), "A release's codename.".into(), true)),
+            "{tools:?}"
+        );
+        assert!(
+            tools
+                .iter()
+                .any(|(name, _, allowed)| name == "crash" && !allowed)
+        );
+        assert_eq!(summary[2].2, McpServerState::Disabled);
+        assert_eq!(
+            events(&temp.path().join("off.log"), "start"),
+            0,
+            "a disabled server is not started"
+        );
     }
 
     #[test]

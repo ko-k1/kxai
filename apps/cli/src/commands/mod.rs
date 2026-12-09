@@ -9,6 +9,7 @@ pub mod grant;
 pub(crate) mod ids;
 pub mod init;
 pub mod login;
+pub mod mcp;
 pub mod memory;
 pub mod models;
 pub mod peer;

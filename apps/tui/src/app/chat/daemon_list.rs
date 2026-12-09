@@ -28,6 +28,44 @@ pub(in crate::app) struct PendingMemory {
     _task: OwnedTask,
 }
 
+/// An `/mcp` listing in flight (I-096 S3).
+pub(in crate::app) struct PendingMcp {
+    rx: tokio::sync::oneshot::Receiver<Result<koteli_protocol::McpListResult, String>>,
+    _task: OwnedTask,
+}
+
+/// The notices `/mcp`'s answer shows, one per line.
+pub(crate) fn mcp_notices(answer: &Result<koteli_protocol::McpListResult, String>) -> Vec<String> {
+    let listing = match answer {
+        Ok(listing) => listing,
+        Err(error) => return vec![format!("Cannot list the MCP servers: {error}")],
+    };
+    if listing.servers.is_empty() {
+        return vec![
+            "No MCP servers. Add one as [mcp_servers.<name>] in ~/.koteli/koteli.toml.".to_owned(),
+        ];
+    }
+    let mut lines = vec!["MCP servers:".to_owned()];
+    for server in &listing.servers {
+        let mut line = format!("  {} ({}): {}", server.name, server.state, server.command);
+        if let Some(reason) = &server.reason {
+            line.push_str(&format!(" — {reason}"));
+        }
+        lines.push(line);
+        for tool in &server.tools {
+            let mut line = format!("    {}", tool.turn_name);
+            if !tool.description.trim().is_empty() {
+                line.push_str(&format!(" — {}", tool.description.trim()));
+            }
+            if tool.allowed {
+                line.push_str(" (runs unconfirmed)");
+            }
+            lines.push(line);
+        }
+    }
+    lines
+}
+
 /// A `/skills` listing in flight (I-095 S3).
 pub(in crate::app) struct PendingSkills {
     rx: tokio::sync::oneshot::Receiver<Result<koteli_protocol::SkillsListResult, String>>,
@@ -365,6 +403,50 @@ impl App {
         true
     }
 
+    /// Ask the daemon for the MCP servers `/mcp` lists (I-096 S3).
+    pub(crate) fn request_mcp(&mut self) {
+        let Some(endpoint) = self.connection.chat_daemon_endpoint.current() else {
+            self.notify_focused_chat("Cannot list them: not connected to the daemon.");
+            return;
+        };
+        if self.chat.pending_mcp.is_some() {
+            self.notify_focused_chat("Wait for the last /mcp to finish.");
+            return;
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            let _ = tx.send(crate::daemon::list_mcp(endpoint).await);
+        });
+        self.chat.pending_mcp = Some(PendingMcp {
+            rx,
+            _task: OwnedTask::new(task),
+        });
+    }
+
+    /// Show what the daemon answered to `/mcp`.
+    fn poll_mcp(&mut self) -> bool {
+        let answer = match self
+            .chat
+            .pending_mcp
+            .as_mut()
+            .map(|pending| pending.rx.try_recv())
+        {
+            None | Some(Err(tokio::sync::oneshot::error::TryRecvError::Empty)) => return false,
+            Some(answer) => answer,
+        };
+        self.chat.pending_mcp = None;
+        let Ok(answer) = answer else {
+            return true;
+        };
+        let notices = mcp_notices(&answer);
+        if let Some(chat) = self.chat_model_mut() {
+            for notice in notices {
+                chat.notify_info(notice);
+            }
+        }
+        true
+    }
+
     /// Ask the daemon for the skills: for `/skills` to list them, or with
     /// `run` to run the line's skill if it is one (I-095 S3).
     pub(crate) fn request_skills(&mut self, run: Option<(String, String)>) {
@@ -450,6 +532,7 @@ impl App {
         changed |= self.poll_permissions();
         changed |= self.poll_memory();
         changed |= self.poll_skills();
+        changed |= self.poll_mcp();
         if let Some(pending) = self.chat.pending_daemon_list.as_mut() {
             match pending.rx.try_recv() {
                 Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {}

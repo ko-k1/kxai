@@ -110,6 +110,13 @@ pub struct DaemonChatGateway {
 }
 
 #[async_trait]
+impl super::McpGateway for DaemonChatGateway {
+    async fn mcp(&self) -> CliResult<koteli_protocol::McpListResult> {
+        Ok(self.client.lock().await.list_mcp().await?)
+    }
+}
+
+#[async_trait]
 impl super::SkillsGateway for DaemonChatGateway {
     async fn skills(&self) -> CliResult<koteli_protocol::SkillsListResult> {
         Ok(self.client.lock().await.list_skills().await?)

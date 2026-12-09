@@ -320,6 +320,12 @@ impl DaemonClient {
         .await
     }
 
+    /// The MCP servers the daemon runs, each with its state and tools
+    /// (`mcp.list`, I-096 S3).
+    pub async fn list_mcp(&mut self) -> Result<koteli_protocol::McpListResult, ClientError> {
+        self.call(RpcMethod::ListMcp, serde_json::Value::Null).await
+    }
+
     /// The skills a turn here would find, and the ones skipped or hidden
     /// (`skills.list`, I-095 S3).
     pub async fn list_skills(&mut self) -> Result<koteli_protocol::SkillsListResult, ClientError> {

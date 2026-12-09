@@ -12,4 +12,4 @@ mod servers;
 
 pub use client::{McpCallOutcome, McpClient, McpToolInfo, PROTOCOL_VERSION};
 pub use config::{McpServerConfig, McpServerEntry, mcp_server_entries};
-pub use servers::{McpServers, McpTool, tool_name};
+pub use servers::{McpServerState, McpServers, McpTool, tool_name};

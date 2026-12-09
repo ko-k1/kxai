@@ -113,6 +113,8 @@ pub struct ChatWorkspaceState {
     pub(super) memory_shown: Vec<koteli_protocol::TaughtItemSummary>,
     /// A `/skills` listing in flight (I-095 S3).
     pub(super) pending_skills: Option<chat::PendingSkills>,
+    /// An `/mcp` listing in flight (I-096 S3).
+    pub(super) pending_mcp: Option<chat::PendingMcp>,
     /// The daemon's model list for an open `/models` pane (I-082 S8).
     pub(super) pending_model_list: Option<chat::PendingModelList>,
 }
