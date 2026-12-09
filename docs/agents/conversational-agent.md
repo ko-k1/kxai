@@ -386,6 +386,15 @@ other parts named, at most 32 KiB, as untrusted data labelled
 `mcp:<server>:<tool>`; a result the server marks `isError` is a tool error.
 A server's annotations (`readOnlyHint`) are not used yet. A delegated
 task's workers get no server.
+The user lists the servers with `/mcp` in the TUI and `koteli-cli chat`, and
+with `koteli-cli mcp list`, over `mcp.list`: each with its state (running
+with its tools, failed with why, or disabled) and command, each tool marked
+when its server's `allow` lets it run unconfirmed; listing starts an
+enabled server that is not running, as a turn would, and the turns and the
+listing share the same servers (I-096 S3,
+[interaction model](interaction-model.md)). A server that fails to start
+is logged at info, so it stays out of the in-process chat, where `/mcp`
+shows it.
 
 ## Tool availability and authorization
 

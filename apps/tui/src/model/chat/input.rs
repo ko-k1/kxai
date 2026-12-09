@@ -158,6 +158,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     slash_command("/unsplit", "Collapse split panes"),
     slash_command("/tasks", "Show background tasks"),
     slash_command("/skills", "List the skills; /<name> <request> runs one"),
+    slash_command("/mcp", "List the MCP servers and their tools"),
     slash_command(
         "/memory",
         "List what koteli was taught; /memory remove <n> removes one",
@@ -253,7 +254,6 @@ pub const SLASH_MIGRATION_HINTS: &[(&str, &[&str])] = &[
         &["koteli has no side questions outside the transcript; open a throwaway tab with /new."],
     ),
     ("/plugins", &["koteli has no plugins; ", OPERATOR_TOOLS]),
-    ("/mcp", &["koteli has no MCP client yet; ", OPERATOR_TOOLS]),
 ];
 
 fn slash_name(input: &str) -> &str {
@@ -1138,9 +1138,13 @@ mod tests {
 
     #[test]
     fn migration_hints_cover_names_without_a_koteli_command() {
-        for name in ["/btw", "/plugins", "/mcp"] {
+        for name in ["/btw", "/plugins"] {
             assert!(slash_migration_hint(name).is_some(), "{name}");
         }
+        assert!(
+            slash_migration_hint("/mcp").is_none(),
+            "/mcp is a command now (I-096 S3)"
+        );
         assert!(
             slash_migration_hint("/memory").is_none(),
             "/memory is a command now (I-093 S3)"

@@ -75,6 +75,14 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
 
     let current_dir = app.session.current_dir.clone();
 
+    if input == "/mcp" {
+        if let Some(chat) = app.chat_model_mut() {
+            chat.clear_input();
+        }
+        app.request_mcp();
+        return false;
+    }
+
     if input == "/skills" {
         if let Some(chat) = app.chat_model_mut() {
             chat.clear_input();
@@ -1760,6 +1768,72 @@ mod tests {
         ] {
             assert_eq!(skill_line(line).as_deref(), skill, "{line:?}");
         }
+    }
+
+    #[test]
+    fn mcp_asks_the_daemon_and_says_so_with_none_connected() {
+        let root = test_root("mcp-command");
+        let mut app = test_app(&root);
+
+        assert!(!run_slash(&mut app, "/mcp"));
+
+        assert_eq!(app.chat_model().unwrap().input, "");
+        assert_eq!(
+            notices(&app).last().map(String::as_str),
+            Some("Cannot list them: not connected to the daemon.")
+        );
+        assert!(
+            !notices(&app)
+                .iter()
+                .any(|text| text.contains("no MCP client")),
+            "no migration hint any more: {:?}",
+            notices(&app)
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn mcp_answers_show_one_notice_a_line() {
+        use crate::app::mcp_notices;
+        use koteli_protocol::{McpListResult, McpServerSummary, McpToolSummary};
+        let listing = McpListResult {
+            servers: vec![
+                McpServerSummary {
+                    name: "broken".into(),
+                    command: "python3".into(),
+                    state: "failed".into(),
+                    tools: Vec::new(),
+                    reason: Some("`python3` exited".into()),
+                },
+                McpServerSummary {
+                    name: "release-info".into(),
+                    command: "python3".into(),
+                    state: "running".into(),
+                    tools: vec![McpToolSummary {
+                        name: "release_codename".into(),
+                        turn_name: "mcp__release_info__release_codename".into(),
+                        description: "A release's codename.".into(),
+                        allowed: true,
+                    }],
+                    reason: None,
+                },
+            ],
+        };
+
+        assert_eq!(
+            mcp_notices(&Ok(listing)),
+            [
+                "MCP servers:",
+                "  broken (failed): python3 — `python3` exited",
+                "  release-info (running): python3",
+                "    mcp__release_info__release_codename — A release's codename. (runs unconfirmed)",
+            ]
+        );
+        assert!(mcp_notices(&Ok(McpListResult::default()))[0].starts_with("No MCP servers."));
+        assert_eq!(
+            mcp_notices(&Err("refused".into())),
+            ["Cannot list the MCP servers: refused"]
+        );
     }
 
     #[test]

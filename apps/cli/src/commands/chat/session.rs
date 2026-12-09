@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 use crate::commands::skills::{CHAT_COMMANDS, SkillLine, classify};
 use crate::error::{CliError, CliResult};
 use crate::gateway::{
-    ChatAgentGateway, ChatGateway, SkillsGateway, StatusGateway, TaughtMemoryGateway,
+    ChatAgentGateway, ChatGateway, McpGateway, SkillsGateway, StatusGateway, TaughtMemoryGateway,
 };
 
 use super::banner::{BannerInfo, print_banner};
@@ -43,6 +43,10 @@ const COMMANDS: &[SlashCommand] = &[
         about: "list the skills; /<name> <request> runs one",
     },
     SlashCommand {
+        name: "/mcp",
+        about: "list the MCP servers and their tools",
+    },
+    SlashCommand {
         name: "/memory",
         about: "list what koteli was taught; /memory remove <n> removes one",
     },
@@ -57,6 +61,14 @@ pub(super) async fn skills_reply(gateway: &impl SkillsGateway) -> String {
     match gateway.skills().await {
         Ok(listing) => crate::commands::skills::render(&listing, CHAT_COMMANDS),
         Err(error) => format!("the skills could not be listed: {error}"),
+    }
+}
+
+/// The reply to `/mcp` in either chat (I-096 S3).
+pub(super) async fn mcp_reply(gateway: &impl McpGateway) -> String {
+    match gateway.mcp().await {
+        Ok(listing) => crate::commands::mcp::render(&listing),
+        Err(error) => format!("the MCP servers could not be listed: {error}"),
     }
 }
 
@@ -118,7 +130,12 @@ impl Prompt {
 /// therefore cannot abandon a half-applied workspace change.
 pub(super) async fn run_chat_session(
     gateway: &mut (
-             impl ChatGateway + StatusGateway + ChatAgentGateway + TaughtMemoryGateway + SkillsGateway
+             impl ChatGateway
+             + StatusGateway
+             + ChatAgentGateway
+             + TaughtMemoryGateway
+             + SkillsGateway
+             + McpGateway
          ),
     root: &str,
     allow_destructive: bool,
@@ -163,6 +180,10 @@ pub(super) async fn run_chat_session(
         }
         if input == "/skills" {
             println!("{}", skills_reply(&*gateway).await);
+            continue;
+        }
+        if input == "/mcp" {
+            println!("{}", mcp_reply(&*gateway).await);
             continue;
         }
 

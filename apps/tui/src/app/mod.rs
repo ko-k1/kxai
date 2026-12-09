@@ -1,6 +1,6 @@
 mod chat;
 #[cfg(test)]
-pub(crate) use chat::{memory_notices, skills_notices};
+pub(crate) use chat::{mcp_notices, memory_notices, skills_notices};
 mod chat_runtime;
 mod config;
 mod connection;

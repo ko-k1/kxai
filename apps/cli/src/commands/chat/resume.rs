@@ -13,7 +13,9 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 
 use crate::error::CliResult;
-use crate::gateway::{ChatAgentGateway, ConversationGateway, SkillsGateway, TaughtMemoryGateway};
+use crate::gateway::{
+    ChatAgentGateway, ConversationGateway, McpGateway, SkillsGateway, TaughtMemoryGateway,
+};
 
 use super::render::ForwardedLines;
 use super::session::render_deltas;
@@ -39,7 +41,9 @@ pub(super) struct ResumeOptions {
 /// While waiting for input, a turn another client sends on the
 /// conversation is shown, who sent it included, running or just finished.
 pub(super) async fn run_resumed_chat<W: std::io::Write>(
-    gateway: &(impl ChatAgentGateway + ConversationGateway + TaughtMemoryGateway + SkillsGateway),
+    gateway: &(
+         impl ChatAgentGateway + ConversationGateway + TaughtMemoryGateway + SkillsGateway + McpGateway
+     ),
     conversation_id: &str,
     options: &ResumeOptions,
     lines: &mut ForwardedLines,
@@ -89,6 +93,10 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
                 }
                 if input == "/skills" {
                     println!("{}", super::session::skills_reply(gateway).await);
+                    continue;
+                }
+                if input == "/mcp" {
+                    println!("{}", super::session::mcp_reply(gateway).await);
                     continue;
                 }
                 match input {
@@ -467,6 +475,14 @@ mod tests {
             content: String::new(),
             retry: None,
             event: Some(Box::new(event)),
+        }
+    }
+
+    /// A daemon with no MCP server, for the tests that never type `/mcp`.
+    #[async_trait]
+    impl McpGateway for FakeDaemon {
+        async fn mcp(&self) -> CliResult<koteli_protocol::McpListResult> {
+            Ok(koteli_protocol::McpListResult::default())
         }
     }
 

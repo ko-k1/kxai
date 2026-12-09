@@ -169,6 +169,16 @@ pub(crate) async fn session_permissions(
     }
 }
 
+/// The MCP servers the daemon runs, for `/mcp` (I-096 S3).
+pub(crate) async fn list_mcp(
+    endpoint: DaemonEndpoint,
+) -> Result<koteli_protocol::McpListResult, String> {
+    let mut client = DaemonClient::connect_endpoint(endpoint)
+        .await
+        .map_err(|error| error.to_string())?;
+    client.list_mcp().await.map_err(|error| error.to_string())
+}
+
 /// The skills the daemon finds for its project, for `/skills` (I-095 S3).
 pub(crate) async fn list_skills(
     endpoint: DaemonEndpoint,

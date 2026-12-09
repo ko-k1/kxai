@@ -57,6 +57,8 @@ pub struct DaemonApplication {
     taught: Option<crate::taught_memory::TaughtMemory>,
     /// The koteli home and project root skills are found from (ADR-0020).
     skill_folders: Option<(std::path::PathBuf, std::path::PathBuf)>,
+    /// The MCP servers the chat turns run, shared with them (ADR-0021).
+    mcp: Option<Arc<koteli_infrastructure::mcp::McpServers>>,
     /// The Semantic World (I-055); `None` when state is not kept.
     world: Option<crate::world::WorldService>,
     /// This daemon's node identity (I-058 S2).
@@ -116,6 +118,7 @@ impl DaemonApplication {
             memory: None,
             taught: None,
             skill_folders: None,
+            mcp: None,
             world: None,
             node: None,
             peers: None,
@@ -143,6 +146,12 @@ impl DaemonApplication {
         project_root: &std::path::Path,
     ) -> Self {
         self.skill_folders = Some((koteli_home.to_path_buf(), project_root.to_path_buf()));
+        self
+    }
+
+    /// List `servers`, the ones the chat turns run.
+    pub(crate) fn with_mcp(mut self, servers: Arc<koteli_infrastructure::mcp::McpServers>) -> Self {
+        self.mcp = Some(servers);
         self
     }
 
@@ -463,6 +472,46 @@ impl DaemonApplication {
             scope: summary.scope,
             text: summary.text,
         })
+    }
+
+    /// Each configured MCP server with its state and tools, an enabled one
+    /// started first as a turn would; none for a runtime without servers
+    /// (I-096 S3).
+    pub async fn list_mcp(&self) -> Result<koteli_protocol::McpListResult, DaemonApplicationError> {
+        use koteli_infrastructure::mcp::{McpServerState, tool_name};
+        let Some(servers) = &self.mcp else {
+            return Ok(koteli_protocol::McpListResult::default());
+        };
+        let servers = servers
+            .summary()
+            .await
+            .into_iter()
+            .map(|(name, command, state)| {
+                let (state, tools, reason) = match state {
+                    McpServerState::Running(tools) => ("running", tools, None),
+                    McpServerState::Failed(reason) => ("failed", Vec::new(), Some(reason)),
+                    McpServerState::Disabled => ("disabled", Vec::new(), None),
+                };
+                koteli_protocol::McpServerSummary {
+                    tools: tools
+                        .into_iter()
+                        .map(
+                            |(tool, description, allowed)| koteli_protocol::McpToolSummary {
+                                turn_name: tool_name(&name, &tool),
+                                name: tool,
+                                description,
+                                allowed,
+                            },
+                        )
+                        .collect(),
+                    name,
+                    command,
+                    state: state.into(),
+                    reason,
+                }
+            })
+            .collect();
+        Ok(koteli_protocol::McpListResult { servers })
     }
 
     /// The skills a turn here would find, and those skipped or hidden;

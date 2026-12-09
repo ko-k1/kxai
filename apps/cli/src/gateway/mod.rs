@@ -225,6 +225,13 @@ pub trait ModelGateway: Send {
     ) -> CliResult<koteli_protocol::ModelListResult>;
 }
 
+/// The MCP servers the daemon runs, for `/mcp` in a chat and
+/// `koteli-cli mcp list` (I-096 S3).
+#[async_trait]
+pub trait McpGateway: Send + Sync {
+    async fn mcp(&self) -> CliResult<koteli_protocol::McpListResult>;
+}
+
 /// The skills a turn would find, for `/skills` in a chat and
 /// `koteli-cli skills list` (I-095 S3).
 #[async_trait]

@@ -4,7 +4,9 @@
 //! shell off; a call is confirmed unless the entry allows it, and its result
 //! returns as untrusted data labelled with the server and the tool; a server
 //! that exits is started again on the next turn, and one that fails to start
-//! is logged while the turn goes on ([testing strategy]).
+//! is logged while the turn goes on ([testing strategy]). `koteli-cli mcp
+//! list` and `/mcp` in the in-process and resumed chats show each server's
+//! state and tools (I-096 S3).
 //!
 //! [ADR-0021]: ../../../../docs/adr/0021-extensions-mcp-first.md
 //! [testing strategy]: ../../../../docs/quality/testing-strategy.md#linked-tests
@@ -261,5 +263,155 @@ fn a_turn_whose_profile_has_no_bash_gets_no_server_tools() {
         events(&logs.join("fixture.log"), "start"),
         0,
         "never started"
+    );
+}
+
+/// A running server whose `codename` runs unconfirmed, a broken one, and a
+/// disabled one.
+fn three_servers(logs: &Path) -> String {
+    server(
+        "fixture",
+        &logs.join("fixture.log"),
+        &[],
+        "allow = [\"codename\"]",
+    ) + &server("broken", &logs.join("broken.log"), &["--fail-start"], "")
+        + &server("off", &logs.join("off.log"), &[], "enabled = false")
+}
+
+#[test]
+fn mcp_list_shows_each_servers_state_and_tools() {
+    let (scenario, logs) = scenario(three_servers);
+
+    let text = scenario.cli(&["mcp", "list"], super::READ_DEADLINE);
+    assert_eq!(
+        text.code,
+        Some(0),
+        "{text}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    for expected in [
+        "MCP servers:",
+        "  broken (failed): python3 — ",
+        "  fixture (running): python3",
+        "    mcp__fixture__codename — A release's codename. (runs unconfirmed)",
+        "    mcp__fixture__crash — Answers, then exits.",
+        "  off (disabled): python3",
+    ] {
+        assert!(
+            text.stdout.contains(expected),
+            "{expected:?} missing\n{text}"
+        );
+    }
+    assert!(
+        !text
+            .stdout
+            .contains("mcp__fixture__crash — Answers, then exits. (runs unconfirmed)"),
+        "{text}"
+    );
+    assert_eq!(
+        events(&logs.join("off.log"), "start"),
+        0,
+        "a disabled server is not started"
+    );
+
+    let json = scenario.cli(&["--output", "json", "mcp", "list"], super::READ_DEADLINE);
+    assert_eq!(json.code, Some(0), "{json}");
+    let servers: Vec<serde_json::Value> = json
+        .stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let states: Vec<(&str, &str)> = servers
+        .iter()
+        .map(|server| {
+            (
+                server["name"].as_str().unwrap(),
+                server["state"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        states,
+        [
+            ("broken", "failed"),
+            ("fixture", "running"),
+            ("off", "disabled")
+        ]
+    );
+    assert!(
+        servers[0]["reason"]
+            .as_str()
+            .is_some_and(|reason| !reason.is_empty()),
+        "{json}"
+    );
+}
+
+#[test]
+fn slash_mcp_lists_the_servers_in_the_in_process_and_resumed_chats() {
+    let (scenario, _logs) = scenario(three_servers);
+    let base_url = scenario.model.base_url();
+
+    let in_process = scenario.cli_typed(
+        &[
+            "chat",
+            "--provider",
+            "stub",
+            "--base-url",
+            &base_url,
+            "--model",
+            "stub",
+            "--api-key",
+            "stub-key",
+        ],
+        "/mcp\n/exit\n",
+        ASK_DEADLINE,
+    );
+    assert_eq!(in_process.code, Some(0), "{in_process}");
+    assert!(
+        in_process.stdout.contains("  fixture (running): python3"),
+        "{in_process}"
+    );
+    assert!(
+        in_process
+            .stdout
+            .contains("    mcp__fixture__codename — A release's codename. (runs unconfirmed)"),
+        "{in_process}"
+    );
+
+    let started = scenario.cli(
+        &[
+            "ask",
+            "--yes",
+            "--output",
+            "json",
+            "--timeout",
+            ASK_TIMEOUT_SECS,
+            "hello",
+        ],
+        ASK_DEADLINE,
+    );
+    assert_eq!(started.code, Some(0), "{started}");
+    let session = started.json()["session"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no session\n{started}"))
+        .to_owned();
+    let resumed = scenario.cli_typed(
+        &["chat", "--resume", &session],
+        "/mcp\n/exit\n",
+        ASK_DEADLINE,
+    );
+    assert_eq!(
+        resumed.code,
+        Some(0),
+        "{resumed}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert!(
+        resumed.stdout.contains("  broken (failed): python3 — "),
+        "{resumed}"
+    );
+    assert!(
+        resumed.stdout.contains("  off (disabled): python3"),
+        "{resumed}"
     );
 }

@@ -47,6 +47,10 @@ Highlights since 0.1.0:
   model, and loads one with the new `skill` tool when the task matches; your skill wins a name over
   a project's, comes back as your own instruction where a project's is untrusted data, and neither
   grants a permission. With no skill a turn is unchanged ([ADR-0020](docs/adr/0020-skills.md)).
+- **`/mcp` (I-096 S3)**: `/mcp` in the TUI and `koteli-cli chat`, and `koteli-cli mcp list`, show each
+  MCP server in `[mcp_servers]` with its state (running with its tools, failed with why, or
+  disabled), each tool marked when it runs unconfirmed; the TUI's `/mcp` hint is gone. The daemon
+  gains `mcp.list` (additive).
 - **MCP servers (I-096 S2)**: koteli had no Model Context Protocol client. Servers you configure in
   `[mcp_servers.<name>]` in `~/.koteli/koteli.toml` now start on the first turn that needs them and
   their tools reach turns whose profile grants `bash`, as `mcp__<server>__<tool>`: each call is

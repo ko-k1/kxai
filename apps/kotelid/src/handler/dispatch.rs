@@ -106,6 +106,7 @@ async fn answer(
             reply(id, state.list_memory(file.as_deref()).await)
         }
         RpcMethod::ListSkills => reply(id, state.list_skills().await),
+        RpcMethod::ListMcp => reply(id, state.list_mcp().await),
         RpcMethod::RemoveMemory => reply(
             id,
             state.remove_memory(parse_params_or_reply(request)?).await,
