@@ -18,7 +18,9 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-389: I-095 S1 — P17 and P18 on all six harnesses, and the design of skills
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: scripts (`scripts/parity/`, `scripts/tests/test_parity.py`), live evidence, docs (`docs/quality/parity-baseline.md`, a new ADR, `docs/INDEX.md`, `dev/gaps.md`), dev and plan records
+- **Desc**: S1 of [I-095](../.agents/plans/2026-12-06-agentic-core-reset.md#i-095-skills), D24–D27 as recommended: each harness adapter names its project and user skill folders, and a scenario's skills are placed there before the run (a project's committed into the fixture); the run records which skills' bodies reached the harness's own session records; scenarios P17 (a project skill the task needs: `ledger`'s `add-command` gives each command a `docs/commands/<name>.md` with `## Usage` and `## Example`, beside a decoy `benchmark` skill; "add a `count` command …") and P18 (a user skill: `release` writes the version alone to `.release`; in `temps`, "prepare release 0.2.0"), each with hidden checks and a reference. Acceptance: offline, `run.py --self-test` judges P17's and P18's fixtures FAIL and their references PASS; live on LM Studio `qwen4-35b-a3b`, P17 and P18 on koteli, opencode, Claude Code, Codex, pi, and Kilo, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo nemotron, recorded in the parity page with where each harness found the skill and whether it loaded it; the design of skills in a new ADR; a Skills row in `dev/gaps.md`; the runner's unit tests pass in the gate.
 
 ## Backlog
 

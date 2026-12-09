@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-095
-- **Status**: proposed (2026-12-09)
+- **Status**: approved (2026-12-09, the user: "approve", to approving I-095 with D24–D27 as recommended and starting S1)
 - **Outcome**: **skills**: koteli finds `SKILL.md` packages in the project's and the user's skill folders, shows the model each one's name and description, loads one when the task calls for it or the user names it, and the user lists them with `/skills`; on a real model a skill's convention is followed. The sixth Initiative of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#i-095-skills).
 - **Why now**: [override](../docs/quality/agent-development-flow.md#overrides) 4 (below): next in the reset program, which the user took ahead of I-094 (`/btw` and `/fork`) on 2026-12-09 ("yes, draft I-095"), and in the user's addendum ("skills management"; the plan's F11, "skills are not loaded"). The five reference harnesses read the same `SKILL.md` folders and koteli reads none, though its own repository keeps 13 skills in one; I-096 (extensions) builds on it. S1 measures how each harness uses a skill before anything is built, as I-090 and I-093 did.
 - **Source gaps**: none yet; S1 adds a Skills row to `dev/gaps.md` with the design. Owning pages: a new ADR and the [conversational agent](../docs/agents/conversational-agent.md).
@@ -33,7 +33,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | `run.py --self-test` judges P17's and P18's fixtures FAIL and their references PASS; live on LM Studio, P17 and P18 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page with where each harness found the skill and whether it loaded it; the design in a new ADR with D24–D27. | to create | pending |
+| S1 | `run.py --self-test` judges P17's and P18's fixtures FAIL and their references PASS; live on LM Studio, P17 and P18 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page with where each harness found the skill and whether it loaded it; the design in a new ADR with D24–D27. | T-389 | in_progress |
 | S2 | On the fixture model, linked: project and user skills in the turn's catalog, a `disable-model-invocation` one not, and no catalog or tool with no skill; the `skill` tool returns a body and a file in its folder, refusing an unknown name, `..`, and a link; the user's skill hides the project's of the same name; a malformed `SKILL.md` skipped; a skill added between turns in the next catalog. | to create | pending |
 | S3 | `/skills` in the TUI and `koteli-cli chat` lists the skills with scope and folder, and the skipped and hidden ones; `/<name> <request>` runs one; `koteli-cli skills list` prints them; screens captured. | to create | pending |
 | S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P17 and P18 rerun on koteli and compared with S1; koteli's P1–P12 rerun once with unrelated skills installed and compared with the baseline; the greenfield prompt judged by its rubric; a client detached mid-turn re-attaches and follows the turn to its end. | to create | pending |
