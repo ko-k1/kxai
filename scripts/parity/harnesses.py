@@ -48,6 +48,9 @@ class RunContext:
     model: Model
     limit_s: int
     outputs: list[str] = field(default_factory=list)  # each finished turn's stdout
+    # The scenario's MCP servers, each `{"name", "command", "args"}`, which
+    # the harness gets in its own user-level configuration (I-096).
+    mcp_servers: list[dict] = field(default_factory=list)
     session_start: int = 0  # the index in `outputs` of the current session's first turn
 
 
@@ -170,6 +173,11 @@ def stop_group(process: subprocess.Popen, grace_s: float = 20.0) -> None:
         except ProcessLookupError:
             pass
         process.wait()
+
+
+def mcp_servers_json(ctx: RunContext) -> dict:
+    """The run's MCP servers in the shared `mcpServers` form (Claude Code, pi)."""
+    return {"mcpServers": {server["name"]: {"command": server["command"], "args": server["args"]} for server in ctx.mcp_servers}}
 
 
 def _counted(names: list[str]) -> dict[str, int]:
@@ -456,10 +464,20 @@ class Opencode(Harness):
             },
         }
 
+    def config_for(self, ctx: RunContext) -> dict:
+        """The config with the run's MCP servers as local servers."""
+        config = self.config(ctx.model)
+        if ctx.mcp_servers:
+            config["mcp"] = {
+                server["name"]: {"type": "local", "command": [server["command"], *server["args"]], "enabled": True}
+                for server in ctx.mcp_servers
+            }
+        return config
+
     def setup(self, ctx: RunContext) -> None:
         ctx.env.update(
             {
-                "OPENCODE_CONFIG_CONTENT": json.dumps(self.config(ctx.model)),
+                "OPENCODE_CONFIG_CONTENT": json.dumps(self.config_for(ctx)),
                 "OPENCODE_DISABLE_AUTOUPDATE": "1",
                 "OPENCODE_DISABLE_MODELS_FETCH": "1",
                 "OPENCODE_DISABLE_CLAUDE_CODE": "1",
@@ -501,7 +519,7 @@ class Kilo(Opencode):
         # config file sits under XDG_CONFIG_HOME, which the scratch home holds.
         folder = ctx.home / ".config" / "kilo"
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / "kilo.json").write_text(json.dumps(self.config(ctx.model), indent=2) + "\n")
+        (folder / "kilo.json").write_text(json.dumps(self.config_for(ctx), indent=2) + "\n")
 
     def command(self, ctx: RunContext, prompt: str, turn: int) -> list[str]:
         command = [self.binary, "run", "--auto", "--format", "json", "-m", f"{self.PROVIDER}/{ctx.model.name}"]
@@ -555,6 +573,12 @@ class ClaudeCode(Harness):
 
     def command(self, ctx: RunContext, prompt: str, turn: int) -> list[str]:
         command = [self.binary, "-p", "--output-format", "json", "--dangerously-skip-permissions"]
+        if ctx.mcp_servers:
+            # WHY a file named on each turn: its user-scope servers live in a
+            # file `claude mcp add` writes; `--mcp-config` is the documented flag.
+            config = ctx.home / "parity-mcp.json"
+            config.write_text(json.dumps(mcp_servers_json(ctx), indent=2) + "\n")
+            command += ["--mcp-config", str(config)]
         command += ["--model", ctx.model.name]
         if turn:
             command.append("--continue")
@@ -622,7 +646,11 @@ class Codex(Harness):
     def setup(self, ctx: RunContext) -> None:
         codex_home = ctx.home / ".codex"
         codex_home.mkdir(parents=True, exist_ok=True)
-        (codex_home / "config.toml").write_text(self.config(ctx.model))
+        servers = "".join(
+            f"\n[mcp_servers.{server['name']}]\ncommand = {json.dumps(server['command'])}\nargs = {json.dumps(server['args'])}\n"
+            for server in ctx.mcp_servers
+        )
+        (codex_home / "config.toml").write_text(self.config(ctx.model) + servers)
         ctx.env["CODEX_HOME"] = str(codex_home)
 
     def command(self, ctx: RunContext, prompt: str, turn: int) -> list[str]:
@@ -686,6 +714,8 @@ class Pi(Harness):
         agent_dir = ctx.home / ".pi" / "agent"
         agent_dir.mkdir(parents=True, exist_ok=True)
         (agent_dir / "models.json").write_text(json.dumps(self.models(ctx.model), indent=2) + "\n")
+        if ctx.mcp_servers:
+            (agent_dir / "mcp.json").write_text(json.dumps(mcp_servers_json(ctx), indent=2) + "\n")
         ctx.env.update({"PI_CODING_AGENT_DIR": str(agent_dir), "PI_OFFLINE": "1", "PI_SKIP_VERSION_CHECK": "1"})
 
     def command(self, ctx: RunContext, prompt: str, turn: int) -> list[str]:

@@ -711,6 +711,86 @@ class SkillsTest(unittest.TestCase):
         self.assertGreaterEqual(checked, 3, "P17's two skills and P18's one")
 
 
+class McpTest(unittest.TestCase):
+    """The release-info server, and each harness given it in its own configuration (I-096)."""
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.base = Path(self.temp.name)
+        self.home = self.base / "home"
+        self.home.mkdir()
+        self.scenario = json.loads((run.SCENARIOS / "P19-mcp-tool" / "scenario.json").read_text())
+        self.ctx = harnesses.RunContext(self.base / "project", self.home, self.base, {}, MODEL, 60)
+        self.ctx.mcp_servers = run.mcp_servers(self.scenario, self.base)
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def test_the_server_answers_a_clients_opening_and_logs_each_call(self) -> None:
+        import subprocess
+
+        server = self.ctx.mcp_servers[0]
+        requests = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "release_codename", "arguments": {"version": "0.2.0"}}},
+            {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "other", "arguments": {}}},
+        ]
+        done = subprocess.run(
+            [server["command"], *server["args"]],
+            input="".join(json.dumps(request) + "\n" for request in requests),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        replies = {reply["id"]: reply for reply in map(json.loads, done.stdout.splitlines())}
+
+        self.assertEqual(sorted(replies), [1, 2, 3, 4], "a notification gets no reply")
+        self.assertEqual(replies[1]["result"]["protocolVersion"], "2025-06-18")
+        self.assertEqual([tool["name"] for tool in replies[2]["result"]["tools"]], ["release_codename"])
+        self.assertEqual(replies[3]["result"]["content"][0]["text"], 'Release 0.2.0 is codenamed "Basalt Tern".')
+        self.assertEqual(replies[4]["error"]["code"], -32602)
+        self.assertEqual(run.mcp_calls(self.scenario, self.base), {"release-info": 1}, "the unknown tool is not logged")
+        self.assertEqual(run.mcp_calls({"mcp_servers": [{"name": "other"}]}, self.base), {"other": 0})
+
+    def test_each_adapter_gives_its_harness_the_server_in_its_own_configuration(self) -> None:
+        server = self.ctx.mcp_servers[0]
+        command = [server["command"], *server["args"]]
+
+        claude = harnesses.ClaudeCode().command(self.ctx, "go", 0)
+        config = Path(claude[claude.index("--mcp-config") + 1])
+        self.assertEqual(json.loads(config.read_text()), {"mcpServers": {"release-info": {"command": command[0], "args": command[1:]}}})
+
+        codex = harnesses.Codex()
+        codex.setup(self.ctx)
+        toml = (self.home / ".codex" / "config.toml").read_text()
+        self.assertIn(f"[mcp_servers.release-info]\ncommand = {json.dumps(command[0])}\nargs = {json.dumps(command[1:])}\n", toml)
+
+        opencode = harnesses.Opencode()
+        opencode.setup(self.ctx)
+        local = {"type": "local", "command": command, "enabled": True}
+        self.assertEqual(json.loads(self.ctx.env["OPENCODE_CONFIG_CONTENT"])["mcp"], {"release-info": local})
+        harnesses.Kilo().setup(self.ctx)
+        self.assertEqual(json.loads((self.home / ".config" / "kilo" / "kilo.json").read_text())["mcp"], {"release-info": local})
+
+        harnesses.Pi().setup(self.ctx)
+        self.assertEqual(
+            json.loads((self.home / ".pi" / "agent" / "mcp.json").read_text()),
+            {"mcpServers": {"release-info": {"command": command[0], "args": command[1:]}}},
+        )
+
+    def test_with_no_server_no_harness_is_given_one(self) -> None:
+        self.ctx.mcp_servers = []
+        self.assertNotIn("--mcp-config", harnesses.ClaudeCode().command(self.ctx, "go", 0))
+        harnesses.Codex().setup(self.ctx)
+        self.assertNotIn("mcp_servers", (self.home / ".codex" / "config.toml").read_text())
+        harnesses.Opencode().setup(self.ctx)
+        self.assertNotIn("mcp", json.loads(self.ctx.env["OPENCODE_CONFIG_CONTENT"]))
+        harnesses.Pi().setup(self.ctx)
+        self.assertFalse((self.home / ".pi" / "agent" / "mcp.json").exists())
+
+
 class JudgeChecksTest(unittest.TestCase):
     """The check kinds P4–P14 use, each told a right result from a wrong one."""
 

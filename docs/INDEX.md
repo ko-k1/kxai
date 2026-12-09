@@ -171,6 +171,7 @@ Architecture Decision Records (immutable once accepted)
 | [ADR-0018: The Session's Task List](adr/0018-session-task-list.md) | Future | 2026-12-08 | recommended | 18 | adr, decision, sessions, tasks, conversation, work-list, evidence |
 | [ADR-0019: Taught Memory](adr/0019-taught-memory.md) | Current | 2026-12-09 | recommended | 19 | adr, decision, memory, sessions, preferences, instructions |
 | [ADR-0020: Skills](adr/0020-skills.md) | Current | 2026-12-09 | recommended | 20 | adr, decision, skills, instructions, tools, commands |
+| [ADR-0021: Extensions, MCP First](adr/0021-extensions-mcp-first.md) | Future | 2026-12-09 | recommended | 21 | adr, decision, extensions, plugins, mcp, tools, trust |
 
 ### migrations/
 

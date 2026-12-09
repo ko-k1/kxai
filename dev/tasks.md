@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-096: extensions and plugins
+
+#### T-393: I-096 S1 — P19 on all six harnesses, and the design of extensions and the MCP client
+- **Status**: ✅ done | **Priority**: high | **Area**: scripts (`scripts/parity/`, `scripts/tests/test_parity.py`), live evidence, docs (`docs/quality/parity-baseline.md`, a new ADR, `docs/INDEX.md`, `dev/gaps.md`), dev and plan records
+- **Desc**: S1 of [I-096](../.agents/plans/2026-12-06-agentic-core-reset.md#i-096-extensions-and-plugins), D28–D32 as recommended: a stdio MCP server for the runner, `release-info` (standard library only), whose one tool returns a release's codename and logs each call; each harness adapter gives it to the harness in its own user-level MCP configuration; scenario P19 (an MCP tool the task needs: in `temps`, "add a line to README.md naming the codename of release 0.2.0; the release-info service knows it"), with a hidden check and a reference; each run records the server's calls. Acceptance: offline, `run.py --self-test` judges P19's fixture FAIL and its reference PASS; live on LM Studio `qwen4-35b-a3b`, P19 on koteli, opencode, Claude Code, Codex, pi, and Kilo, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo nemotron, recorded in the parity page with whether each harness called the tool; the design of extensions and the MCP client in a new ADR; an Extensions row in `dev/gaps.md`; the runner's unit tests pass in the gate.
+- **Live** (2026-12-09): the runner gives each harness `release-info` in its own user-level MCP configuration and records the server's calls; P19 judges its fixture FAIL and reference PASS; three mutations fail the new tests. On LM Studio (now named `unsloth/qwen4-35b-a3b`, the same IQ2_XS model; the runner's default follows) opencode, Claude Code, Codex, pi, and Kilo passed, each calling the tool once; koteli, with no client, read FAIL in 2 of 2 and on Kilo nemotron, declining to invent a codename, on Kilo after 1,860 s and 1.08M tokens of searching. The design is [ADR-0021](../docs/adr/0021-extensions-mcp-first.md); the results are in the [parity baseline](../docs/quality/parity-baseline.md#p19-2026-12-09).
+
 ### I-095: skills
 
 #### T-392: I-095 S4 — skills live on LM Studio and Kilo nemotron
