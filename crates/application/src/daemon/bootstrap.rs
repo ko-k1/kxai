@@ -777,6 +777,10 @@ pub async fn bootstrap_daemon_runtime(
             auto_compact_threshold: config.auto_compact_threshold,
             image_generation,
             command_tools: config.command_tools.clone(),
+            mcp: Arc::new(koteli_infrastructure::mcp::McpServers::new(
+                config.mcp_servers.clone(),
+                config.project_root.clone(),
+            )),
             // WHY the pipeline's own configuration: a turn's run counts only
             // when it is the command validation runs (I-081 S3).
             validation_commands: match config.repository_mode {

@@ -255,6 +255,9 @@ pub struct AgentWorkspaceSettings {
     pub image_generation: Option<image::ImageGeneration>,
     /// The operator's `[[command_tool]]` entries, already validated.
     pub command_tools: Vec<CommandToolConfig>,
+    /// The `[mcp_servers]` the daemon runs, shared by every turn so a
+    /// server starts once and is kept (ADR-0021).
+    pub mcp: Arc<koteli_infrastructure::mcp::McpServers>,
     /// The project's validation checks and command lines, whose runs in a
     /// turn are kept as checks of what it commits (I-081 S3); empty when
     /// the daemon validates nothing.
@@ -1240,6 +1243,13 @@ impl ChatService {
             self.workspace.image_generation.as_ref(),
         );
         let command_tools = command_turn_tools(workspace.shell(), &self.workspace.command_tools);
+        // WHY with `bash`, as command tools: a server is a program with the
+        // user's permissions (ADR-0021 decision 4).
+        let mcp_tools = if workspace.shell().is_some() && !self.workspace.mcp.is_empty() {
+            self.workspace.mcp.turn_tools().await
+        } else {
+            Vec::new()
+        };
         // WHY with `read` and a world: the answer reads the project's
         // recorded history, and without a world there is none (I-079 S3).
         let why_tool = match (&self.router_world, &self.task_ledger) {
@@ -1267,6 +1277,7 @@ impl ChatService {
             .into_iter()
             .chain(create_tool)
             .chain(command_tools)
+            .chain(mcp_tools)
             .chain(why_tool)
             .chain(remember_tool)
             .chain(skill_tool)

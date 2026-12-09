@@ -3,6 +3,7 @@ pub mod checkpoint_store;
 pub mod event_journal;
 pub mod execution_store;
 pub mod idempotency_store;
+pub mod mcp;
 pub mod memory_store;
 pub mod model;
 pub mod node_identity;
