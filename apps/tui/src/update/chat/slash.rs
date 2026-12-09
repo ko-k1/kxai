@@ -1671,7 +1671,9 @@ mod tests {
         assert!(!run_slash(&mut app, "/skills"));
         assert_eq!(app.chat_model().unwrap().input, "");
         assert!(
-            notices(&app).last().is_some_and(|text| text.contains("not connected to the daemon")),
+            notices(&app)
+                .last()
+                .is_some_and(|text| text.contains("not connected to the daemon")),
             "{:?}",
             notices(&app)
         );
@@ -1701,17 +1703,38 @@ mod tests {
             ..SkillsListResult::default()
         };
 
-        app.skill_run_answered(("/deploy now".into(), "deploy".into()), &Ok(listing.clone()));
-        assert_eq!(notices(&app).last().map(String::as_str), Some("Unknown command: /deploy now. Try /help."));
-        app.skill_run_answered(("/release 1".into(), "release".into()), &Err("refused".into()));
-        assert_eq!(notices(&app).last().map(String::as_str), Some("Cannot run a skill: refused"));
-        assert_eq!(app.chat_model().unwrap().skill_next, None, "nothing was sent");
+        app.skill_run_answered(
+            ("/deploy now".into(), "deploy".into()),
+            &Ok(listing.clone()),
+        );
+        assert_eq!(
+            notices(&app).last().map(String::as_str),
+            Some("Unknown command: /deploy now. Try /help.")
+        );
+        app.skill_run_answered(
+            ("/release 1".into(), "release".into()),
+            &Err("refused".into()),
+        );
+        assert_eq!(
+            notices(&app).last().map(String::as_str),
+            Some("Cannot run a skill: refused")
+        );
+        assert_eq!(
+            app.chat_model().unwrap().skill_next,
+            None,
+            "nothing was sent"
+        );
 
         app.skill_run_answered(("/release 0.2.0".into(), "release".into()), &Ok(listing));
         let chat = app.chat_model().unwrap();
-        assert_eq!(chat.skill_next.as_deref(), Some("release"), "a skill kept to the user runs by its command");
+        assert_eq!(
+            chat.skill_next.as_deref(),
+            Some("release"),
+            "a skill kept to the user runs by its command"
+        );
         assert!(
-            chat.entries.iter().any(|entry| entry.kind == crate::model::chat::ChatEntryKind::UserMessage
+            chat.entries.iter().any(|entry| entry.kind
+                == crate::model::chat::ChatEntryKind::UserMessage
                 && entry.text == "/release 0.2.0"),
             "the line is the user's message"
         );

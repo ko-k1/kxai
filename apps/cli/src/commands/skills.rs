@@ -139,7 +139,9 @@ pub(crate) async fn classify(gateway: &impl SkillsGateway, line: &str) -> SkillL
         return SkillLine::Message;
     };
     match gateway.skills().await {
-        Ok(listing) if listing.skills.iter().any(|found| found.name == skill) => SkillLine::Run(skill),
+        Ok(listing) if listing.skills.iter().any(|found| found.name == skill) => {
+            SkillLine::Run(skill)
+        }
         Ok(_) => SkillLine::Answer(format!("Unknown command: {line}. Try /help.")),
         Err(error) => SkillLine::Answer(format!("Cannot run a skill: {error}")),
     }
@@ -255,13 +257,22 @@ mod tests {
     #[tokio::test]
     async fn a_line_runs_a_listed_skill_and_another_name_is_an_unknown_command() {
         let gateway = Listing(listing());
-        assert_eq!(classify(&gateway, "/release 0.2.0").await, SkillLine::Run("release".into()));
+        assert_eq!(
+            classify(&gateway, "/release 0.2.0").await,
+            SkillLine::Run("release".into())
+        );
         assert_eq!(
             classify(&gateway, "/deploy now").await,
             SkillLine::Answer("Unknown command: /deploy now. Try /help.".into())
         );
-        assert_eq!(classify(&gateway, "fix the parser").await, SkillLine::Message);
-        assert_eq!(classify(&gateway, "/etc/hosts is wrong").await, SkillLine::Message);
+        assert_eq!(
+            classify(&gateway, "fix the parser").await,
+            SkillLine::Message
+        );
+        assert_eq!(
+            classify(&gateway, "/etc/hosts is wrong").await,
+            SkillLine::Message
+        );
     }
 
     #[tokio::test]
