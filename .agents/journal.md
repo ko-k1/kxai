@@ -824,3 +824,5 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-08 | review | approve change P78, applied by hand | used: - | helped: - | misled: - | changed: P78
 - 2026-12-08 | task | P78 applied: parity results record tool calls by name and memory files | used: improve-agents | helped: - | misled: - | changed: P78
 - 2026-12-08 | task | I-093 S3: /memory and memory.remove in the TUI and koteli-cli chat; memory list shows taught items; gate green | used: drive-cli-chat, plan-change, update-docs, verify-change | helped: drive-cli-chat, verify-change | misled: - | changed: -
+- 2026-12-09 | task | I-093 S4: taught memory live; D23 makes P16 pass on Kilo; P1-P11 no worse; re-attach passes | used: live-check-real-model, verify-change | helped: live-check-real-model | misled: - | changed: -
+- 2026-12-09 | task | I-093 closed by the user; staged-writes finding recorded for I-092 | used: select-work | helped: - | misled: - | changed: -

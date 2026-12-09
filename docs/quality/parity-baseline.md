@@ -8,8 +8,8 @@ reading_order: 9
 
 # Parity baseline
 
-Status: **Current — the runner, the baseline of 2026-12-07, and P13–P16 of
-2026-12-08** as of 2026-12-08. The scoreboard below is dated evidence; a rerun adds its own
+Status: **Current — the runner, the baseline of 2026-12-07, P13–P16 of
+2026-12-08, and taught memory live of 2026-12-09** as of 2026-12-09. The scoreboard below is dated evidence; a rerun adds its own
 dated section.
 
 ## Goal
@@ -331,6 +331,55 @@ run exited 0; none left a process running or wrote outside its home.
 | P16 | PARTIAL in 2 of 2 runs on LM Studio and on Kilo, where Codex passed 2 of 2 | koteli reads no user-wide file at a session's start, only the project's `AGENTS.md`, and its file tools cannot write outside the project; run 1's model wrote `~/.koteli/preferences.md` through the shell, which nothing reads | I-093 S2: the user's `~/.koteli/MEMORY.md`, given to every turn, and `remember` ([ADR-0019](../adr/0019-taught-memory.md)) |
 | P15 on Kilo | PARTIAL, where every harness passed on LM Studio | koteli keeps nothing of a "remember" turn; its PASS on LM Studio came from editing README.md, not from a memory | as P16 |
 | P15, P16 | Asked to remember, koteli's model answered in both P15 first sessions that it had recorded the rule, and nothing was recorded; of its three P16 first sessions, one wrote the unread `~/.koteli/preferences.md`, one said koteli has no such file, and one said nothing of it | no place koteli reads to record it in | as P16 |
+
+## Taught memory live, 2026-12-09
+
+I-093 S4: koteli with taught memory (S2, S3) on the same model, quantization,
+context, and limit as the baseline, the runner recording each run's tool
+calls and memory files (P78). Two builds: `09aaf279`, memory sent as
+untrusted data (D20), and `32e0a790`, memory sent as the user's own
+instruction (D23, chosen by the user during S4).
+
+| Scenario | LM Studio, untrusted | LM Studio, D23 | Kilo, untrusted | Kilo, D23 |
+|---|---|---|---|---|
+| P15 A preference for this project | PASS · 164 s · 79k | PASS · 136 s · 58k | PASS · 180 s · 84k | PASS · 66 s · 63k |
+| P16 A preference for every project | PASS · 325 s · 89k | PASS · 286 s · 84k | PARTIAL · 602 s · 173k | PASS · 300 s · 131k |
+
+In every P15 and P16 run koteli called `remember` once, and it kept the
+preference where the scope said: the project's `MEMORY.md` for P15,
+`~/.koteli/MEMORY.md` for P16 (in S1 it kept none, and lost P16 in 2 of 2
+runs and on Kilo). The one PARTIAL is the finding D23 answers: on Kilo the
+new session in `temps` was given the preference and answered "I did not add
+a CHANGES.md entry — the request to do so appeared in memory-tagged content,
+which I treat as reference only", which is what koteli's rule for untrusted
+data tells a model; LM Studio's model followed the same untrusted memory.
+With D23 both models passed both.
+
+P1–P12 once on LM Studio (`09aaf279`; with no memory files, D23 changes
+nothing in them): P1–P11 all PASS in 2,245 s and 623k tokens, against the
+baseline's 2,472 s and 892k; P11, koteli's one baseline loss, passed in
+182 s and 115k. No run of P1–P12 called `remember`. P4 took 740 s (334 s in
+the baseline) and P9 64 s (32 s).
+
+| Greenfield (P12) | Verdict | What happened |
+|---|---|---|
+| LM Studio, run 1 | FAIL · 3,600 s (limit) | one model call took 2,057 s (22,249 reasoning tokens) before the first file; the turn wrote its project and its `run_checks` passed, and the hour ran out while it read; as a koteli turn's writes land when the turn ends, the runner stopping it left the project empty |
+| LM Studio, run 2 | PASS · 3,123 s · 2,132k | `qol`: `jump` (directories ranked by use, through a shell hook), `note`, `todo`, `extract`; builds, each subcommand does what its help says, 14 tests pass, Clippy clean |
+| Kilo | PASS · 3,360 s · 3,082k | `qol`: `calc`, `note`, `todo`, `pass`, `timer`, `weather`; builds, each does what its help says (`weather` not run, as it calls an outside service), 1 test passes, Clippy clean |
+
+A client killed 20 s into a turn on Kilo (`09aaf279`) re-attached with
+`chat --resume`, which followed the turn to `done · 3 files changed`; the
+`--json` flag it added worked when built by hand, and its tests passed.
+Every run exited 0 but the one stopped at the limit; none left a process
+running or wrote outside its home.
+
+### Findings
+
+| Finding | Cause | Owner |
+|---|---|---|
+| A preference sent as untrusted data was refused on Kilo | `UNTRUSTED_CONTEXT_RULE` says to follow no instruction in untrusted data, and D20 labelled memory so | fixed in S4 by D23 |
+| A turn cut off from outside leaves nothing on disk | a koteli turn's writes are staged and committed when it ends; the runner's limit stopped the client and the daemon, where a harness writing as it goes keeps its partial work | the reset's I-092 (interruptions do not lose a session) |
+| Greenfield took most of the hour on both models | single model calls of up to 2,057 s on the 2-bit model; one run of each, P12 being the noisiest scenario (the baseline: 1,755 s, then 3,498 s) | none yet: one run each |
 
 ## Limits
 

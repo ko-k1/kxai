@@ -168,7 +168,7 @@ starts; the order below is proposed.
 | I-089 | **A parity baseline**: the same 10–15 scenarios, judged by outcome, on koteli and the reference harnesses on the same local model. | I-087 | D5 |
 | I-090 | **Tasks are the session's work list**: the root writes and updates them, the user reads and steers them by talking, and they persist with the session. | I-087 | — |
 | I-091 | **The system weighs the work and splits it across peer agents**: independent groups only, each agent with a compiled brief, sibling changes delivered as they happen, one integration check. | I-090 | D6 |
-| I-092 | **Interruptions do not lose a session**: a provider stream cut mid-answer and a local or remote client link cut mid-turn are injected in tests and seen live; the turn and its agents continue. | I-091 | — |
+| I-092 | **Interruptions do not lose a session**: a provider stream cut mid-answer and a local or remote client link cut mid-turn are injected in tests and seen live; the turn and its agents continue. Input recorded by the user from I-093 S4: a turn cut off from outside (a limit stopping the client and the daemon) leaves its staged writes off the disk, as a turn's writes are committed when it ends; LM Studio's first P12 left an empty project after an hour of work. | I-091 | — |
 | I-093 | **Memory changes the next session**: a preference stated in one session changes what the next does, on a real model. | I-087 | — |
 | I-094 | **`/btw` and `/fork`**: a side question with the session's context that never enters it; a fork into a new session that starts from the prompt. | I-087 | — |
 | I-095 | **Skills**: `SKILL.md` packages discovered, listed by name and description, loaded on use, managed with `/skills`. | I-087 | — |
@@ -224,6 +224,7 @@ approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were d
 | D20 | I-093: how it reaches the model | Both files go to every turn after `AGENTS.md`, each at most 8 KiB with the newest items kept, labelled untrusted data (`memory:user`, `memory:project`) and never stored in the transcript, as `AGENTS.md` is today; the turn's prompt ranks them below the user's current message and `AGENTS.md`, as Kilo ranks memory below policy. A delegated task's workers get them through the same loader, so a delegated change follows the same preferences. The alternative gives them to chat turns only. |
 | D21 | I-093 S3: how `/memory` removes an item | A new typed RPC, `memory.remove`, an additive wire change: it takes the item's number in `/memory`'s list (the user's items first, then the project's) and its text, and removes that line only while the text still matches, refusing with "run `/memory` again" when the file changed since; the line goes by the durable rewrite `remember` uses. Decided by the user on 2026-12-08 ("memory.remove, text-guarded"). The alternative listed only, the user editing the file to remove. |
 | D22 | I-093 S3: the in-process `koteli-cli chat`'s memory | It reads and writes the user's real memory files, as the daemon does, while its other state (sessions, undo) stays temporary: the chat command gives its runtime a memory home from the user's config directory. Decided by the user on 2026-12-08 ("Yes, memory files only"). The alternative kept taught memory to the daemon's turns. |
+| D23 | I-093 S4: how taught memory is presented | As the user's own instruction (user-instruction trust, still labelled `memory:user` or `memory:project`, bounded, ranked below the current message and `AGENTS.md`, granting no permission), amending D20's untrusted label: in S4 on Kilo nemotron P16's new session was given the preference and refused it as "memory-tagged content, which I treat as reference only", as koteli's rule for untrusted data (`UNTRUSTED_CONTEXT_RULE`) says. Decided by the user on 2026-12-09 ("As your own instruction"). The risk taken: an item a model saved from a file it read is followed; each save is confirmed as a write and listed by `/memory`. The alternatives: an exception in the untrusted rule, or memory kept reference-only. |
 
 ## I-087: the root does the work
 
@@ -1443,3 +1444,34 @@ minutes in the baseline).
   fixture model and seen on an 80x24 pty; each of four mutations fails its
   test. Full gate: 12 steps, 3,582 tests, 0 failed, 20 ignored, the GUI included. UNVERIFIED: the TUI's `/memory` on a screen.
   Next: S4, live.
+- 2026-12-08 — S4 starts (T-388) at the user's "yes, start S4", S3 merged
+  (#675) and the runner's P78 recording on its branch (#676): koteli's
+  P15, P16, and P1–P12 on LM Studio, P12, P15, and P16 on Kilo nemotron,
+  and a re-attach check.
+- 2026-12-09 — In S4, on Kilo nemotron with S2 and S3 built: P15 passed
+  (`remember` kept the rule in the project's `MEMORY.md`; PARTIAL in S1);
+  P16 read PARTIAL: `remember` kept the rule in `~/.koteli/MEMORY.md` and
+  the new session in `temps` was given it, then refused it as
+  "memory-tagged content, which I treat as reference only", which is what
+  `UNTRUSTED_CONTEXT_RULE` tells a model to do with untrusted data. The
+  user chose D23 ("As your own instruction"): memory is sent as the user's own
+  instruction. Built in S4 (the loader's trust, its test seen failing
+  against the untrusted label, the fixture reading memory by its header);
+  P15 and P16 are rerun on the new build. The re-attach check passed on
+  Kilo: a client killed 20 s into a turn, `chat --resume` followed it to
+  `done · 3 files changed`, and the flag worked when built by hand.
+- 2026-12-09 — S4 done (T-388). With D23 koteli passed P15 and P16 on
+  LM Studio and Kilo nemotron, `remember` called once each and the
+  preference kept in its scope's file; P1–P11 passed on LM Studio in less
+  time and fewer tokens than the baseline, and no run of P1–P12 called
+  `remember`; P12 by its rubric: LM Studio run 1 FAIL at the hour limit
+  (one 2,057 s model call, and the cut-off turn's staged writes never
+  reached the disk), run 2 PASS, Kilo PASS; the re-attach check passed.
+  Found and proposed for I-092: a turn cut off from outside leaves nothing
+  on disk. I-093's exit criteria are evidenced (S1–S4 done; both models
+  pass P15 and P16; `/memory` lists and removes; P1–P12 no worse, P12 1 of
+  2 on LM Studio as in the baseline's noise); closing it is the user's.
+- 2026-12-09 — I-093 closed by the user ("yes, close I-093 and record it for I-092") on its exit criteria;
+  the staged-writes finding goes to I-092's program row as an input. Next
+  in the program: I-091, which depends on I-090, deferred, so it needs
+  restating before it is proposed; or another Initiative the user picks.

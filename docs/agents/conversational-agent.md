@@ -302,9 +302,11 @@ the rest of the file as it was; the user removes an item by editing the
 file. Every model call of a daemon turn receives both files right after
 `AGENTS.md`, and every attempt of a delegated task's code workers receives
 them after the worker's instructions: each file at most 8 KiB, its newest
-lines kept when longer, as untrusted data with the source `memory:user` or
-`memory:project`, headed by a line saying that the user's current message
-and `AGENTS.md` take precedence. They are read again for each turn and
+lines kept when longer, as the user's own instructions with the source
+`memory:user` or `memory:project` (I-093 D23: as untrusted data a preference
+was refused as "reference only"), headed by a line saying to follow them
+unless the user's current message or `AGENTS.md` says otherwise, and that
+they grant no permission. They are read again for each turn and
 each attempt and never stored in the transcript, so an edit applies at
 once and a compaction cannot drop them; a missing or empty file adds
 nothing. The in-process `koteli-cli chat` reads and writes the same files,

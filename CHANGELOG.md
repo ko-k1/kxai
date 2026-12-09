@@ -37,8 +37,10 @@ Highlights since 0.1.0:
   write now has `remember`, which keeps one line the user wants remembered, confirmed as a write,
   in `~/.koteli/MEMORY.md` for every project or in the project's `MEMORY.md` under its runtime
   directory, both plain Markdown the user can edit. Every daemon turn and a task's code workers get
-  both files after `AGENTS.md`, at most 8 KiB each, as untrusted guidance read again each time, so
-  an edit applies at once and a compaction cannot drop them ([ADR-0019](docs/adr/0019-taught-memory.md)).
+  both files after `AGENTS.md`, at most 8 KiB each, as your own standing instructions read again
+  each time, so an edit applies at once and a compaction cannot drop them; they rank below your
+  current message and `AGENTS.md` and grant no permission ([ADR-0019](docs/adr/0019-taught-memory.md)).
+  Sent as untrusted data at first, a preference was refused as "reference only" (I-093 S4, D23).
 - **`/memory` (I-093 S3)**: `/memory` in the TUI and `koteli-cli chat` lists what you taught koteli,
   numbered, and `/memory remove <n>` removes an item, refused when its text changed since you
   listed it; `koteli-cli memory list` shows the items too. The daemon gains `memory.remove`, and
