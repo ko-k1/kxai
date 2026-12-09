@@ -1665,3 +1665,10 @@ P1–P12, about 70 minutes, and the greenfield prompt).
   and a turn's optional skill (the two additive wire changes approved with
   I-095), `/skills` and `/<name>` in the TUI and `koteli-cli chat`, and
   `koteli-cli skills list`.
+- 2026-12-09 — S3 done (T-391). `skills.list` and a turn's `skill`;
+  `/skills` and `/<name>` in the TUI and `koteli-cli chat`; `koteli-cli
+  skills list`. The pty run of `koteli-cli chat` found three things the
+  tests had not, all fixed: the skipped-skill warning drawn into the chat,
+  a refusal reading "Invalid response: …", and a typo sent as a refused
+  turn; a client now asks which skills exist before running a `/<name>`
+  line (recorded in ADR-0020). Next: S4, live on both models.
