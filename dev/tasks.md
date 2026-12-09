@@ -18,7 +18,9 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-396: I-096 S4 — the MCP client live on LM Studio and Kilo nemotron
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: live evidence, scripts (`scripts/parity/`, `scripts/tests/test_parity.py`), docs (`docs/quality/parity-baseline.md`, ADR-0021), `dev/gaps.md`, dev and plan records
+- **Desc**: S4 of [I-096](../.agents/plans/2026-12-06-agentic-core-reset.md#i-096-extensions-and-plugins): the runner's `--mcp-from` gives every run other scenarios' MCP servers and records their calls. Acceptance: live on LM Studio `unsloth/qwen4-35b-a3b` and Kilo nemotron, P19 rerun on koteli and compared with S1; koteli's P1–P12 rerun once with `release-info` configured and compared with the baseline, recording any call where it does not apply; the greenfield prompt (P12) judged by its rubric on both models; a client detached mid-turn re-attaches and follows the turn to its end; recorded in the parity page, each loss with its cause.
 
 ## Backlog
 

@@ -1868,3 +1868,6 @@ koteli's P1–P12, about 70 minutes, and the greenfield prompt).
   `koteli-cli chat`, and `koteli-cli mcp list`, the turns and the listing
   sharing one set of servers; the pty run found a failed server's warning
   drawn into the chat, now logged at info. Next: S4, live on both models.
+- 2026-12-09 — S4 starts (T-396), the user saying "yes": the runner gains
+  `--mcp-from`, so P1–P12 run with P19's `release-info` server configured;
+  then the live runs on both models.
