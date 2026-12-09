@@ -826,3 +826,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-08 | task | I-093 S3: /memory and memory.remove in the TUI and koteli-cli chat; memory list shows taught items; gate green | used: drive-cli-chat, plan-change, update-docs, verify-change | helped: drive-cli-chat, verify-change | misled: - | changed: -
 - 2026-12-09 | task | I-093 S4: taught memory live; D23 makes P16 pass on Kilo; P1-P11 no worse; re-attach passes | used: live-check-real-model, verify-change | helped: live-check-real-model | misled: - | changed: -
 - 2026-12-09 | task | I-093 closed by the user; staged-writes finding recorded for I-092 | used: select-work | helped: - | misled: - | changed: -
+- 2026-12-09 | task | I-095 (skills) proposed with D24-D27; reference harnesses read from their files, Kilo's folders probed | used: plan-change, select-work | helped: select-work | misled: - | changed: -

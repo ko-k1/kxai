@@ -1,7 +1,7 @@
 ---
 title: Now
 description: The single active development Initiative and its slice queue, or None.
-last_updated: 2026-12-08
+last_updated: 2026-12-09
 ---
 
 # Now
@@ -15,7 +15,28 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-095
+- **Status**: proposed (2026-12-09)
+- **Outcome**: **skills**: koteli finds `SKILL.md` packages in the project's and the user's skill folders, shows the model each one's name and description, loads one when the task calls for it or the user names it, and the user lists them with `/skills`; on a real model a skill's convention is followed. The sixth Initiative of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#i-095-skills).
+- **Why now**: [override](../docs/quality/agent-development-flow.md#overrides) 4 (below): next in the reset program, which the user took ahead of I-094 (`/btw` and `/fork`) on 2026-12-09 ("yes, draft I-095"), and in the user's addendum ("skills management"; the plan's F11, "skills are not loaded"). The five reference harnesses read the same `SKILL.md` folders and koteli reads none, though its own repository keeps 13 skills in one; I-096 (extensions) builds on it. S1 measures how each harness uses a skill before anything is built, as I-090 and I-093 did.
+- **Source gaps**: none yet; S1 adds a Skills row to `dev/gaps.md` with the design. Owning pages: a new ADR and the [conversational agent](../docs/agents/conversational-agent.md).
+- **Scope**: S1, the runner's skill folders per harness, P17 and P18 on all six harnesses, and the design; S2, skills found at both scopes, their catalog in every root turn, and the `skill` tool; S3, `/skills` and `/<name>` in the TUI and `koteli-cli chat`, and `koteli-cli skills list`; S4, live on both models, with P1–P12 rerun on koteli with unrelated skills installed.
+- **Non-goals**: installing skills from git or a registry, and packaging (I-096); skills for a delegated task's workers; a per-skill on/off setting; skills shipped with koteli.
+- **First Vertical Slice**: S1.
+- **Dependencies**: decisions D24–D27 in the plan; the ask-first items there (a new ADR, the `skills.list` RPC and a turn's optional skill, the `skills list` subcommand); LM Studio at `192.168.0.200:1234` with `qwen4-35b-a3b` at 65536 (about 16 runs for S1); the Kilo gateway; the harnesses as installed (opencode 2.4.6, Claude Code 2.1.339, Codex 0.174.0, pi 1.8.0, Kilo 7.8.18).
+- **Verification**: `run.py --self-test` and the runner's unit tests (S1); linked tests on the fixture model, each seen failing first, and the gate (S2, S3); drive-cli-chat and the TUI's harness for the screens; live runs judged by outcome (S1, S4), with the greenfield prompt and a re-attach (S4).
+- **Feedback checkpoint**: after S1, the user reads P17's and P18's numbers, where each harness found the skill and whether it loaded it, and the design, and S2 is built as designed, changed, or dropped; D26 is revisited there.
+- **Exit criteria**: S1–S4 done: on both models koteli passes P17 and P18; the user lists skills with `/skills` and runs one with `/<name>`; koteli's P1–P12 with unrelated skills installed are no worse than the baseline; or each blocker is named and deferred by the user.
+- **Deferred**: see the plan's I-095 Out list.
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | `run.py --self-test` judges P17's and P18's fixtures FAIL and their references PASS; live on LM Studio, P17 and P18 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page with where each harness found the skill and whether it loaded it; the design in a new ADR with D24–D27. | to create | pending |
+| S2 | On the fixture model, linked: project and user skills in the turn's catalog, a `disable-model-invocation` one not, and no catalog or tool with no skill; the `skill` tool returns a body and a file in its folder, refusing an unknown name, `..`, and a link; the user's skill hides the project's of the same name; a malformed `SKILL.md` skipped; a skill added between turns in the next catalog. | to create | pending |
+| S3 | `/skills` in the TUI and `koteli-cli chat` lists the skills with scope and folder, and the skipped and hidden ones; `/<name> <request>` runs one; `koteli-cli skills list` prints them; screens captured. | to create | pending |
+| S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P17 and P18 rerun on koteli and compared with S1; koteli's P1–P12 rerun once with unrelated skills installed and compared with the baseline; the greenfield prompt judged by its rubric; a client detached mid-turn re-attaches and follows the turn to its end. | to create | pending |
 
 ## Last closed
 
