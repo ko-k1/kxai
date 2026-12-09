@@ -15,7 +15,28 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-096
+- **Status**: proposed (2026-12-09)
+- **Outcome**: **extensions, MCP first**: the user configures a Model Context Protocol server once and its tools reach koteli's turns, confirmed and labelled, listed with `/mcp`; on a real model a task that needs a server's tool uses it; how extensions and plugins add skills, servers, and tools, how they are packaged, and how far they are trusted is designed for a later Initiative. The seventh Initiative of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#i-096-extensions-and-plugins).
+- **Why now**: [override](../docs/quality/agent-development-flow.md#overrides) 4 (below): next in the reset program, built on I-095 as its row says, and in the user's addendum ("plugins and extensions"; the plan's F11, "`/plugins` and `/mcp` print koteli has no … hints"). All five reference harnesses reach tools through MCP and koteli has no client. S1 measures how each harness uses a configured server before anything is built, as I-090, I-093, and I-095 did.
+- **Source gaps**: none yet; S1 adds an Extensions row to `dev/gaps.md` with the design. Owning pages: a new ADR and the [conversational agent](../docs/agents/conversational-agent.md).
+- **Scope**: S1, the runner's MCP server per harness, P19 on all six harnesses, and the design of extensions and the MCP client; S2, stdio servers from `[mcp_servers]` and their tools in root turns; S3, `/mcp` in the TUI and `koteli-cli chat`, and `koteli-cli mcp list`; S4, live on both models, with P1–P12 rerun on koteli with a server configured.
+- **Non-goals**: building packages, plugins, marketplaces, or installers; a project's MCP servers; streamable HTTP, OAuth, resources, and prompts; servers for a delegated task's workers.
+- **First Vertical Slice**: S1.
+- **Dependencies**: decisions D28–D32 in the plan; the ask-first items there (a new ADR, `[mcp_servers]`, `mcp.list`, `mcp list`, the daemon starting user-configured programs, a dependency only if D32 chooses one); LM Studio at `192.168.0.200:1234` with `qwen4-35b-a3b` at 65536 (about 8 runs for S1); the Kilo gateway; the harnesses as installed (opencode 2.4.6, Claude Code 2.1.339, Codex 0.174.0, pi 1.8.0, Kilo 7.8.18).
+- **Verification**: `run.py --self-test` and the runner's unit tests (S1); linked tests on the fixture model with a fixture stdio server, each seen failing first, and the gate (S2, S3); drive-cli-chat and the TUI's harness for the screens; live runs judged by outcome (S1, S4), with the greenfield prompt and a re-attach (S4).
+- **Feedback checkpoint**: after S1, the user reads P19's numbers, whether each harness called the tool, and the design, and S2 is built as designed, changed, or dropped.
+- **Exit criteria**: S1–S4 done: on both models koteli passes P19; `/mcp` lists the servers and their tools; koteli's P1–P12 with a server configured are no worse than the baseline; extensions and plugins designed in the ADR; or each blocker is named and deferred by the user.
+- **Deferred**: see the plan's I-096 Out list.
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | `run.py --self-test` judges P19's fixture FAIL and its reference PASS; live on LM Studio, P19 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page with whether each harness called the tool; the design in a new ADR with D28–D32, extensions and plugins included. | to create | pending |
+| S2 | On the fixture model with a fixture stdio server, linked: a configured server's tools offered as `mcp__<server>__<tool>`; a call confirmed and its result untrusted data; a server that exits restarted and one that fails reported without failing the turn; none without `bash`; with no server a turn unchanged. | to create | pending |
+| S3 | `/mcp` in the TUI and `koteli-cli chat` lists each server with its state and tools; `koteli-cli mcp list` prints them; screens captured. | to create | pending |
+| S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P19 rerun on koteli and compared with S1; koteli's P1–P12 rerun once with a server configured and compared with the baseline; the greenfield prompt judged by its rubric; a client detached mid-turn re-attaches and follows the turn to its end. | to create | pending |
 
 ## Last closed
 
