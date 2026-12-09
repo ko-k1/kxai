@@ -154,6 +154,7 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `retry_task` | `task_id` | `retried`, `new_task_id` |
 | `approve_task` | `task_id`, `deny?` | `task_id`, `approved`; answers the merge approval a task waits on with no chat turn to ask it ([execution runtime](../core/execution-runtime.md#resuming-at-start)); `NotFound` when none waits |
 | `memory.list` | `file?` | `items`: the [project memory](../semantic/semantic-memory.md#what-exists-today) newest first, each `id`, `kind`, `status`, `stale`, `statement`, `provenance`, `files`, `task_id`, `recorded_at`; empty when the daemon keeps no state; and `taught`, what the user taught ([taught memory](conversational-agent.md#taught-memory)): each `number` (from 1, the user's items first, then the project's), `scope` (`user` or `project`), and `text`, absent when both files are empty or from an older daemon |
+| `mcp.list` | — | `servers`, in name order: each `name`, `command`, `state` (`running`, `failed`, or `disabled`), its `tools` while running (each `name`, `turn_name`, `description`, `allowed`), and the `reason` it failed; an enabled server not running is started first, as a turn would ([MCP servers](conversational-agent.md#mcp-servers), I-096 S3) |
 | `skills.list` | — | `skills` (each `name`, `scope`, `folder`, `description`, `model_invocable`), and when any, `skipped` (`path`, `reason`) and `hidden` (`name`, `scope`, `folder`, `by`): the skills a turn would find, the user's first ([skills](conversational-agent.md#skills), I-095 S3) |
 | `memory.remove` | `number`, `text` | `scope`, `text` of the taught item removed; refused with `InvalidRequest` when item `number`'s text is no longer `text` (the file changed since it was listed) and `NotFound` when there is no item `number` (I-093 S3) |
 | `task.waits` | — | `waits`: each queued task's `task_id`, `waits_on`, and `kind` (`write`, `domain`, `dependency`), sorted ([scheduler](../core/scheduler.md#waits-and-the-deadlock-guard)) |
@@ -290,6 +291,8 @@ System:
   koteli-cli memory list [--file <path>]
                                        # what finished tasks taught (project memory), newest first,
                                        # then what you taught koteli, numbered
+  koteli-cli mcp list                  # each MCP server with its state and tools (--output json:
+                                       # a line per server)
   koteli-cli skills list               # the skills a turn here finds, with scope and folder, and
                                        # the skipped and hidden ones (--output json: a line each)
   koteli-cli dashboard                 # login link for the web dashboard
@@ -662,7 +665,7 @@ narrows it, `Ctrl+R` or `↑` steps to an older match and `↓` to a newer one,
 composer unsent. `Ctrl+W`, `Ctrl+B`,
 `Ctrl+F`, and `Ctrl+H/J/K/L` keep their workspace meaning (close tab,
 sidebar, find, focus).
-Names for features koteli lacks (`/btw`, `/plugins`, `/mcp`)
+Names for features koteli lacks (`/btw`, `/plugins`)
 answer with a notice naming koteli's way instead of an unknown command.
 `/memory` lists what the user taught koteli, numbered, one notice a line,
 and `/memory remove <n>` removes item n, sending the text `/memory`
@@ -678,6 +681,11 @@ the skill named when it is one, and answers any other name as an unknown
 command, as offline ([skills](conversational-agent.md#skills), I-095 S3);
 so do `/skills` and `/<name>` in `koteli-cli chat`, in-process and with
 `--resume`, where an unknown `/word` is answered the same way.
+`/mcp` lists each MCP server in `[mcp_servers]` with its state (running,
+failed with why, or disabled), command, and tools, each by the name a turn
+calls it and marked when it runs unconfirmed, one notice a line, over
+`mcp.list` ([MCP servers](conversational-agent.md#mcp-servers), I-096 S3); so
+does `/mcp` in `koteli-cli chat`, in-process and with `--resume`.
 `/login` opens a pane (I-082 S8b): type to filter the provider presets
 (each marked when already logged in) or pick another OpenAI-compatible
 server, then give its API key (shown only as `•`), a local server's base URL
