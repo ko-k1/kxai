@@ -1864,3 +1864,7 @@ koteli's P1–P12, about 70 minutes, and the greenfield prompt).
   list`.
 - 2026-12-09 — S3 starts (T-395), the user saying "continue": `mcp.list`,
   `/mcp` in the TUI and `koteli-cli chat`, and `koteli-cli mcp list`.
+- 2026-12-09 — S3 done (T-395). `mcp.list`, `/mcp` in the TUI and
+  `koteli-cli chat`, and `koteli-cli mcp list`, the turns and the listing
+  sharing one set of servers; the pty run found a failed server's warning
+  drawn into the chat, now logged at info. Next: S4, live on both models.

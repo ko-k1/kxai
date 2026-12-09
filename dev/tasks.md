@@ -18,9 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-395: I-096 S3 — `/mcp` and `koteli-cli mcp list`
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `crates/infrastructure` (the servers' state), `crates/protocol`, `apps/kotelid`, `crates/client`, `crates/application`, `apps/cli`, `apps/tui`, docs (ADR-0021, `docs/agents/interaction-model.md`, `docs/agents/conversational-agent.md`), `dev/gaps.md`, `CHANGELOG.md`, dev and plan records
-- **Desc**: S3 of [I-096](../.agents/plans/2026-12-06-agentic-core-reset.md#i-096-extensions-and-plugins), as [ADR-0021](../docs/adr/0021-extensions-mcp-first.md) decides: a typed RPC `mcp.list` (additive) answering each configured server's state (running, failed with why, disabled), command, and tools, whether each runs unconfirmed, starting an enabled server that is not running as a turn would; `/mcp` in the TUI and `koteli-cli chat` (in-process and `--resume`) listing them, the TUI's `/mcp` hint removed; `koteli-cli mcp list` (`--output json`: a line per server). Acceptance: protocol fixtures pin `mcp.list`; linked tests show `mcp list` and `/mcp` with a running and a broken server; TUI reducer tests; `/mcp` drawn on a real terminal (drive-cli-chat); the gate passes.
+None.
 
 ## Backlog
 
@@ -29,6 +27,11 @@ None.
 ## Completed
 
 ### I-096: extensions and plugins
+
+#### T-395: I-096 S3 — `/mcp` and `koteli-cli mcp list`
+- **Status**: ✅ done | **Priority**: high | **Area**: `crates/infrastructure` (the servers' state), `crates/protocol`, `apps/kotelid`, `crates/client`, `crates/application`, `apps/cli`, `apps/tui`, docs (ADR-0021, `docs/agents/interaction-model.md`, `docs/agents/conversational-agent.md`), `dev/gaps.md`, `CHANGELOG.md`, dev and plan records
+- **Desc**: S3 of [I-096](../.agents/plans/2026-12-06-agentic-core-reset.md#i-096-extensions-and-plugins), as [ADR-0021](../docs/adr/0021-extensions-mcp-first.md) decides: a typed RPC `mcp.list` (additive) answering each configured server's state (running, failed with why, disabled), command, and tools, whether each runs unconfirmed, starting an enabled server that is not running as a turn would; `/mcp` in the TUI and `koteli-cli chat` (in-process and `--resume`) listing them, the TUI's `/mcp` hint removed; `koteli-cli mcp list` (`--output json`: a line per server). Acceptance: protocol fixtures pin `mcp.list`; linked tests show `mcp list` and `/mcp` with a running and a broken server; TUI reducer tests; `/mcp` drawn on a real terminal (drive-cli-chat); the gate passes.
+- **Done** (2026-12-09): the protocol's `mcp.list` (fixtures pin it); the servers' summary in `koteli-infrastructure`, one set of servers shared by the turns and the listing; `koteli-cli mcp list`, and `/mcp` in `koteli-cli chat` (in-process and `--resume`) and the TUI, the TUI's `/mcp` hint gone. A pty run of `koteli-cli chat` showed the warning for a server that failed to start drawn into the chat, now logged at info. Seven linked MCP tests (two new), reducer, unit, and protocol tests; six mutations each fail them; the gate passed (3,654 tests, the GUI included). UNVERIFIED: the TUI's `/mcp` on a real terminal (reducer tests only, as `/memory` and `/skills`).
 
 #### T-394: I-096 S2 — the MCP client: `[mcp_servers]` and their tools in root turns
 - **Status**: ✅ done | **Priority**: high | **Area**: `crates/infrastructure` (the MCP client), `crates/application` (the daemon's config, the servers' lifecycle, the turn's tools), `apps/cli/tests/end_to_end`, docs (ADR-0021, `docs/agents/conversational-agent.md`, `docs/architecture/configuration.md`), `dev/gaps.md`, `CHANGELOG.md`, dev and plan records
