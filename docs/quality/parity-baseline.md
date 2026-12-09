@@ -9,7 +9,7 @@ reading_order: 9
 # Parity baseline
 
 Status: **Current — the runner, the baseline of 2026-12-07, P13–P16 of
-2026-12-08, and taught memory live and P17–P18 of 2026-12-09** as of 2026-12-09. The scoreboard below is dated evidence; a rerun adds its own
+2026-12-08, and taught memory live, P17–P18, and skills live of 2026-12-09** as of 2026-12-09. The scoreboard below is dated evidence; a rerun adds its own
 dated section.
 
 ## Goal
@@ -433,6 +433,56 @@ its home.
 |---|---|---|---|
 | P17 | PARTIAL in 2 of 2 runs on LM Studio and on Kilo, where the five reference harnesses passed | koteli neither finds nor lists skills; given no catalog, its model did not open `.agents/skills` | I-095 S2: the catalog in every turn and the `skill` tool ([ADR-0020](../adr/0020-skills.md)) |
 | P18 | PARTIAL in 2 of 2 runs and on Kilo | the user's skill is outside the project, where koteli's file tools do not reach, and nothing in koteli reads it | as P17 |
+
+## Skills live, 2026-12-09
+
+I-095 S4: koteli with skills (S2, S3) at `e1456deb`, on the same model,
+quantization, context, and limit as the baseline. P17 and P18 ran as in S1;
+P1–P12 ran with P17's and P18's three skills (`add-command`, `benchmark`,
+`release`) installed for the user (`--user-skills P17,P18`), none of which
+applies to them.
+
+| Scenario | S1, no skills | S4 |
+|---|---|---|
+| P17 on LM Studio | PARTIAL in 2 of 2 (103 s, 173 s) | PASS · 298 s · 57k: `skill` called, `add-command` loaded |
+| P18 on LM Studio | PARTIAL in 2 of 2 (287 s, 267 s) | PASS · 373 s · 83k: `skill` called, `release` loaded |
+| P17 on Kilo nemotron | PARTIAL (142 s) | PASS · 320 s · 111k: its `SKILL.md` read with `read_file` |
+| P18 on Kilo nemotron | PARTIAL (136 s) | PASS · 204 s · 54k: `skill` called |
+
+With the skills installed, P1–P10 all passed on LM Studio in 1,741 s and
+484k tokens, against the baseline's 2,040 s and 518k and I-093 S4's
+2,063 s and 508k. The catalog and the `skill` tool made every model call
+322 input tokens larger (4,455 against 4,133 on each run's first call), and
+no run of P1–P12 loaded a skill. P11 read FAIL in its first run (151 s):
+the failed-rounds guard stopped it after a repeated `read_file` was refused,
+the baseline's P11 cause; its second run passed (268 s), 1 of 2 against the
+baseline's 1 of 3.
+
+| Greenfield (P12) | Verdict | What happened |
+|---|---|---|
+| LM Studio, run 1 | FAIL · 3,600 s (limit) | one model call of 2,604 s wrote eleven files, edits and checks followed, and the hour ran out; the cut-off turn's staged writes never reached the disk |
+| LM Studio, run 2 | FAIL · 3,600 s (limit) | one model call of 2,057 s (about 25.7k tokens, 23.4k of them reasoning, at about 12.5 tokens a second) before the first file, 24 calls in all, cut off as run 1 |
+| Kilo | PARTIAL · 785 s · 233k | `tq`, a task list (`add`, `list`, `done`, `rm`, `clear`): builds, each subcommand does what its help says, Clippy clean; no tests |
+
+No P12 run loaded a skill. I-093 S4's first LM Studio P12, on a build with no
+skills, failed the same way after a model call of the same length and token
+count.
+
+A client killed 20 s into a turn on Kilo re-attached with `chat --resume`
+and followed the turn to `done · 3 files changed · 73.8k tokens`; the turn
+loaded the user's `add-flag` skill and documented its `--json` flag under
+`## Flags`, as the skill says, and the flag and its tests worked when built.
+A first attempt, with the resumed chat bounded at 900 s, ended while the turn
+still worked (26 model calls); it was run again bounded at 2,700 s.
+Every run exited 0 but the three stopped at the limit; none left a process
+running or wrote outside its home.
+
+### Findings
+
+| Finding | Cause | Owner |
+|---|---|---|
+| P12 on LM Studio ran out of the hour in 2 of 2 runs (I-093 S4: 1 of 2) | the 2-bit model reasons for about 34 minutes in one call before writing, and a turn cut off from outside leaves its staged writes off the disk | I-092, for the lost writes; the long call: none, the model |
+| P11's first run stopped by the guards | as the baseline's P11 loss | the baseline's owners |
 
 ## Limits
 

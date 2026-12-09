@@ -1672,3 +1672,17 @@ P1–P12, about 70 minutes, and the greenfield prompt).
   a refusal reading "Invalid response: …", and a typo sent as a refused
   turn; a client now asks which skills exist before running a `/<name>`
   line (recorded in ADR-0020). Next: S4, live on both models.
+- 2026-12-09 — S4 starts (T-392), the user saying "start S4": the runner
+  gains `--user-skills`, so P1–P12 run with P17's and P18's three skills
+  installed for the user; then the live runs on both models.
+- 2026-12-09 — S4 done (T-392). P17 and P18 pass on both models; P1–P10
+  pass with unrelated skills installed, faster than the baseline, each
+  call 322 tokens larger and no skill loaded; P11 1 of 2; the re-attach
+  check passed with a turn that loaded a user's skill. P12 on LM Studio
+  failed at the hour limit in 2 of 2, each after one ~34-minute model call,
+  the cut-off turn's writes lost (I-092's input), and read PARTIAL on Kilo
+  (no tests). Exit criteria: S1–S4 done, P17 and P18 pass on both models,
+  `/skills` lists and `/<name>` runs; P1–P12 no worse but P12 on LM
+  Studio, whose cause is the model's long call and the lost writes, not
+  skills (I-093 S4's run with no skills failed the same way). Closing, or
+  deferring P12, is the user's.

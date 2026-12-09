@@ -631,6 +631,20 @@ class SkillsTest(unittest.TestCase):
         self.assertEqual(result["files_changed"], [], "a placed skill is in the starting commit")
         self.assertEqual(result["skills_read"], [], "a stand-in keeps no conversation")
 
+    def test_installed_skills_go_to_every_run_as_the_users_and_are_read_too(self) -> None:
+        installed = run.installed_skills(["P17", "P18"])
+        self.assertEqual(sorted(Path(skill["folder"]).name for _, skill in installed), ["add-command", "benchmark", "release"])
+        script = (
+            "import os, pathlib; home = pathlib.Path(os.environ['HOME']); "
+            "print(sorted(p.name for p in (home / '.agents' / 'skills').iterdir()))"
+        )
+        result = run.run_one(StandIn(script), run.SCENARIOS, QUESTION, self.base / "run", MODEL, 60, installed)
+        printed = (self.base / "run" / "turn1.out").read_text().strip()
+        self.assertEqual(printed, "['add-command', 'benchmark', 'release']", "in the user's skill folder")
+        self.assertEqual(result["files_changed"], [], "none in the project")
+        record = self.write("r.jsonl", "<!-- parity-skill:benchmark -->")
+        self.assertEqual(run.skills_read(QUESTION, [record], ["add-command", "benchmark"]), ["benchmark"])
+
     def test_skills_read_are_those_whose_body_reached_the_conversation_records(self) -> None:
         scenario = {"skills": [{"scope": "project", "folder": "skills/add-command"}, {"scope": "project", "folder": "skills/benchmark"}]}
         loaded = self.write("records/a.jsonl", '{"result": "# Adding a command\\n<!-- parity-skill:add-command -->"}\n')
