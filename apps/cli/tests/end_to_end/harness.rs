@@ -416,6 +416,22 @@ impl Scenario {
         conversation
     }
 
+    /// Start a turn as [`Self::start_turn`] does, answering the daemon's
+    /// refusal instead of panicking on it.
+    pub fn try_start_turn(
+        &self,
+        mut params: koteli_protocol::ChatAgentStartParams,
+    ) -> Result<(), String> {
+        params.root = self.project().to_string_lossy().into_owned();
+        self.with_client(|mut client| async move {
+            client
+                .chat_agent_start(params)
+                .await
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        })
+    }
+
     /// The stored messages of the daemon's only session, as
     /// `conversation.get` returns them (each with its `scope`).
     pub fn only_session_messages(&self) -> Vec<koteli_protocol::ChatMessage> {

@@ -775,6 +775,7 @@ mod tests {
         .into_chat();
         let started = gateway
             .start_agent_turn(ChatAgentStartParams {
+                skill: None,
                 conversation_id: "conversation-1".into(),
                 root: "/project".into(),
                 history: Vec::new(),

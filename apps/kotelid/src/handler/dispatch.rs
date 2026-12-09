@@ -105,6 +105,7 @@ async fn answer(
             let file = params.file.map(|file| file.replace('\\', "/"));
             reply(id, state.list_memory(file.as_deref()).await)
         }
+        RpcMethod::ListSkills => reply(id, state.list_skills().await),
         RpcMethod::RemoveMemory => reply(
             id,
             state.remove_memory(parse_params_or_reply(request)?).await,

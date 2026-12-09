@@ -169,6 +169,7 @@ fn agent_start_params(
         ),
     };
     ChatAgentStartParams {
+        skill: None,
         conversation_id: request.conversation_id,
         root,
         history: request

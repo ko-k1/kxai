@@ -1306,6 +1306,7 @@ mod tests {
             )
             .unwrap();
             let params = ChatAgentStartParams {
+                skill: None,
                 conversation_id: "conversation-1".into(),
                 root: ".".into(),
                 history: Vec::new(),

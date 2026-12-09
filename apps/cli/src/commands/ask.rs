@@ -333,6 +333,7 @@ pub(crate) async fn run_ask_answering(
     }
     let started = gateway
         .start_agent_turn(ChatAgentStartParams {
+            skill: None,
             conversation_id: request.conversation_id.clone(),
             root: request.root.clone(),
             history: Vec::new(),

@@ -169,6 +169,7 @@ pub(super) async fn run_chat_session(
 
         let started = gateway
             .start_agent_turn(ChatAgentStartParams {
+                skill: None,
                 conversation_id: conversation_id.clone(),
                 root: root.to_string(),
                 history: history.clone(),

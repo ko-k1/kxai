@@ -435,6 +435,70 @@ impl Skills {
     }
 }
 
+impl Skills {
+    /// The guidance for a turn the user started with `/<name>`: the skill's
+    /// instructions, labelled as `skill` returns them (D26). Any skill found
+    /// runs, one kept to the user's command included.
+    pub(crate) fn run(&self, name: &str) -> Result<ChatMessage, String> {
+        let Some(skill) = self.found.iter().find(|skill| skill.name == name) else {
+            let names: Vec<&str> = self.found.iter().map(|skill| skill.name.as_str()).collect();
+            return Err(if names.is_empty() {
+                format!("no skill named `{name}`: no skill is installed here")
+            } else {
+                format!(
+                    "no skill named `{name}`; the skills are: {}",
+                    names.join(", ")
+                )
+            });
+        };
+        let body = skill.instructions()?;
+        let text = format!(
+            "The user ran the skill `{}` ({}) for this request: follow it.\n\n{body}",
+            skill.name,
+            skill.scope.as_str()
+        );
+        Ok(match skill.scope {
+            SkillScope::User => ChatMessage::user_instruction(text, skill.source()),
+            SkillScope::Project => ChatMessage::untrusted_user(text, skill.source()),
+        })
+    }
+}
+
+/// `skills.list`'s answer for `skills`.
+pub(crate) fn summary(skills: &Skills) -> koteli_protocol::SkillsListResult {
+    koteli_protocol::SkillsListResult {
+        skills: skills
+            .found
+            .iter()
+            .map(|skill| koteli_protocol::SkillSummary {
+                name: skill.name.clone(),
+                scope: skill.scope.as_str().into(),
+                folder: skill.folder.display().to_string(),
+                description: skill.description.clone(),
+                model_invocable: skill.model_invocable,
+            })
+            .collect(),
+        skipped: skills
+            .skipped
+            .iter()
+            .map(|skipped| koteli_protocol::SkippedSkillSummary {
+                path: skipped.path.display().to_string(),
+                reason: skipped.reason.clone(),
+            })
+            .collect(),
+        hidden: skills
+            .hidden
+            .iter()
+            .map(|hidden| koteli_protocol::HiddenSkillSummary {
+                name: hidden.skill.name.clone(),
+                scope: hidden.skill.scope.as_str().into(),
+                folder: hidden.skill.folder.display().to_string(),
+                by: hidden.by.display().to_string(),
+            })
+            .collect(),
+    }
+}
+
 impl Skill {
     /// The source label of what this skill's tool call returns.
     pub(crate) fn source(&self) -> String {
@@ -940,6 +1004,92 @@ mod tests {
             .unwrap_err();
 
         assert!(refused.contains("a link"), "{refused}");
+    }
+
+    #[test]
+    fn a_skill_the_user_runs_is_labelled_by_whose_it_is_and_an_unknown_name_is_refused() {
+        let fixture = Fixture::new();
+        assert_eq!(
+            fixture.find().run("release").unwrap_err(),
+            "no skill named `release`: no skill is installed here"
+        );
+        skill(
+            &fixture.home.join(".agents/skills"),
+            "release",
+            "Prepares a release.",
+        );
+        skill(
+            &fixture.project.join(".agents/skills"),
+            "add-command",
+            "Adds a command.",
+        );
+        write_skill(
+            &fixture.project.join(".agents/skills"),
+            "manual",
+            "name: manual\ndescription: Only by command.\ndisable-model-invocation: true",
+            "Run it by hand.\n",
+        );
+        let skills = fixture.find();
+
+        let user = skills.run("release").unwrap();
+        assert_eq!(user.trust, ContextTrust::UserInstruction);
+        assert_eq!(user.source.as_deref(), Some("skill:user:release"));
+        assert_eq!(
+            user.content,
+            "The user ran the skill `release` (user) for this request: follow it.\n\n# release\n\nSteps of release.\n"
+        );
+        let project = skills.run("add-command").unwrap();
+        assert_eq!(project.trust, ContextTrust::UntrustedData);
+        assert_eq!(project.source.as_deref(), Some("skill:project:add-command"));
+        let manual = skills.run("manual").unwrap();
+        assert!(
+            manual.content.ends_with("Run it by hand.\n"),
+            "a skill kept to the user runs by its command"
+        );
+        assert_eq!(
+            skills.run("deploy").unwrap_err(),
+            "no skill named `deploy`; the skills are: release, add-command, manual"
+        );
+    }
+
+    #[test]
+    fn the_listing_names_each_skill_and_each_skipped_or_hidden_one() {
+        let fixture = Fixture::new();
+        let mine = skill(&fixture.home.join(".agents/skills"), "release", "Mine.");
+        let theirs = skill(
+            &fixture.project.join(".agents/skills"),
+            "release",
+            "Theirs.",
+        );
+        write_skill(
+            &fixture.project.join(".agents/skills"),
+            "broken",
+            "name: broken",
+            "",
+        );
+
+        let listed = summary(&fixture.find());
+
+        assert_eq!(listed.skills.len(), 1);
+        assert_eq!(
+            (
+                listed.skills[0].name.as_str(),
+                listed.skills[0].scope.as_str(),
+                listed.skills[0].description.as_str()
+            ),
+            ("release", "user", "Mine.")
+        );
+        assert_eq!(listed.skills[0].folder, mine.display().to_string());
+        assert!(listed.skills[0].model_invocable);
+        assert_eq!(listed.hidden.len(), 1);
+        assert_eq!(listed.hidden[0].folder, theirs.display().to_string());
+        assert_eq!(listed.hidden[0].by, mine.display().to_string());
+        assert_eq!(listed.skipped.len(), 1);
+        assert!(listed.skipped[0].path.ends_with("broken/SKILL.md"));
+        assert_eq!(
+            listed.skipped[0].reason,
+            "no `description` in its frontmatter"
+        );
     }
 
     #[test]

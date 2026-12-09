@@ -7,6 +7,9 @@
 //! folder, refusing an unknown name, `..`, and a link; the user's skill hides
 //! the project's of the same name; a malformed `SKILL.md` is skipped; a skill
 //! added between turns is in the next turn's catalog ([testing strategy]).
+//! A turn the user ran by a skill (`/<name>`, I-095 S3) is given its text,
+//! the user's as the user's own instruction and a project's as data, and a
+//! name with no skill is refused before any model call.
 //!
 //! [ADR-0020]: ../../../../docs/adr/0020-skills.md
 //! [testing strategy]: ../../../../docs/quality/testing-strategy.md#linked-tests
@@ -354,5 +357,104 @@ fn a_skill_added_between_turns_is_in_the_next_turns_catalog() {
     assert!(
         catalog.contains("\n- add-command (project): Use for add-command work."),
         "{catalog}"
+    );
+}
+
+/// A turn of a new conversation that ran `skill` with `line` as the user's message.
+fn ran(conversation: &str, skill: &str, line: &str) -> koteli_protocol::ChatAgentStartParams {
+    let mut params = super::turn(conversation, Vec::new(), line);
+    params.skill = Some(skill.into());
+    params
+}
+
+#[test]
+fn a_turn_the_user_ran_by_their_skill_gets_its_text_as_their_instruction() {
+    let scenario = Scenario::start(append_marker);
+    write_skill(
+        &user_folder(&scenario),
+        "release",
+        "\ndisable-model-invocation: true",
+    );
+
+    scenario.start_turn(ran("c-release", "release", "/release 0.2.0"));
+    super::settled_session(&scenario, 0);
+
+    let users = scenario.model.user_messages();
+    let first = users
+        .first()
+        .unwrap_or_else(|| panic!("no request reached the model"));
+    let skill = first
+        .iter()
+        .position(|text| {
+            text.starts_with("The user ran the skill `release` (user) for this request: follow it.")
+        })
+        .unwrap_or_else(|| panic!("the skill's text is not in the request: {first:?}"));
+    assert!(
+        first[skill].ends_with("# release\n\nThe steps of release.\n"),
+        "{:?}",
+        first[skill]
+    );
+    let line = first
+        .iter()
+        .position(|text| text == "/release 0.2.0")
+        .expect("the line the user typed");
+    assert!(
+        skill < line,
+        "the skill comes before the user's message: {first:?}"
+    );
+    let guidance = &scenario.model.guidance()[0].1;
+    assert!(
+        guidance
+            .iter()
+            .all(|(source, _)| !source.starts_with("skill:")),
+        "a user's skill is not sent as data: {guidance:?}"
+    );
+}
+
+#[test]
+fn a_turn_the_user_ran_by_a_projects_skill_gets_its_text_as_data() {
+    let scenario = Scenario::start(append_marker);
+    write_skill(&project_folder(&scenario), "add-command", "");
+
+    scenario.start_turn(ran("c-add", "add-command", "/add-command count"));
+    super::settled_session(&scenario, 0);
+
+    let guidance = &scenario.model.guidance()[0].1;
+    let sources: Vec<&str> = guidance.iter().map(|(source, _)| source.as_str()).collect();
+    let at = |source: &str| sources.iter().position(|seen| *seen == source);
+    let text = guidance
+        .iter()
+        .find(|(source, _)| source == "skill:project:add-command")
+        .map(|(_, text)| text.as_str())
+        .unwrap_or_else(|| panic!("the project's skill is not in the request: {sources:?}"));
+    assert!(
+        text.starts_with(
+            "The user ran the skill `add-command` (project) for this request: follow it."
+        ),
+        "{text}"
+    );
+    assert!(
+        at(CATALOG_SOURCE) < at("skill:project:add-command"),
+        "after the catalog: {sources:?}"
+    );
+}
+
+#[test]
+fn a_turn_naming_no_skill_installed_is_refused_before_any_model_call() {
+    let scenario = Scenario::start(append_marker);
+    write_skill(&user_folder(&scenario), "release", "");
+
+    let refused = scenario
+        .try_start_turn(ran("c-deploy", "deploy", "/deploy now"))
+        .expect_err("a turn naming no skill installed is refused");
+
+    assert!(
+        refused.contains("no skill named `deploy`; the skills are: release"),
+        "{refused}"
+    );
+    assert!(
+        scenario.model.requests().is_empty(),
+        "the model was called: {:?}",
+        scenario.model.requests()
     );
 }

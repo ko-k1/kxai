@@ -791,6 +791,7 @@ mod tests {
 
     fn start_params() -> ChatAgentStartParams {
         ChatAgentStartParams {
+            skill: None,
             conversation_id: "thread-1".into(),
             root: ".".into(),
             history: Vec::new(),

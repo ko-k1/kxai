@@ -859,10 +859,12 @@ pub async fn bootstrap_daemon_runtime(
         None => application,
     };
     let application = match memory_home(config) {
-        Some(home) => application.with_taught_memory(crate::taught_memory::TaughtMemory::new(
-            &home,
-            &config.project_root,
-        )),
+        Some(home) => application
+            .with_taught_memory(crate::taught_memory::TaughtMemory::new(
+                &home,
+                &config.project_root,
+            ))
+            .with_skill_folders(&home, &config.project_root),
         None => application,
     };
     let application = match world {
