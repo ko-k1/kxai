@@ -828,3 +828,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-09 | task | I-093 closed by the user; staged-writes finding recorded for I-092 | used: select-work | helped: - | misled: - | changed: -
 - 2026-12-09 | task | I-095 (skills) proposed with D24-D27; reference harnesses read from their files, Kilo's folders probed | used: plan-change, select-work | helped: select-work | misled: - | changed: -
 - 2026-12-09 | task | I-095 S1: skills placed per harness, P17/P18 live; five references pass, koteli 0 of 3; ADR-0020 | used: live-check-real-model, plan-change, verify-change | helped: live-check-real-model | misled: - | changed: -
+- 2026-12-09 | task | I-095 S2: skills found, catalog, skill tool with trust by scope; linked tests, mutations, gate; P18 PASS live on Kilo | used: live-check-real-model, plan-change, verify-change | helped: verify-change | misled: - | changed: -

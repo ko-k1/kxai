@@ -1652,3 +1652,12 @@ P1–P12, about 70 minutes, and the greenfield prompt).
   tool; a user skill's result is labelled the user's instruction and a
   project's untrusted data through one default method on the tool trait,
   so every other tool's result is labelled as before.
+- 2026-12-09 — S2 done (T-390). Skills are found in the four folders, the
+  catalog goes to every root turn after taught memory, and `skill` loads
+  one; the tool trait's `result_message` labels a user's skill the user's
+  instruction and a project's untrusted data, every other tool's result as
+  before. Seven linked tests, unit tests, ten mutations, and the gate.
+  Informally on Kilo nemotron: P18 PASS through `skill`; P17 1 of 2, run 2
+  reading the project's `SKILL.md` with `read_file` and following it as
+  untrusted data, the first evidence on D26. Next: S3, `/skills`, `/<name>`,
+  and `koteli-cli skills list`, with the two additive wire changes.
