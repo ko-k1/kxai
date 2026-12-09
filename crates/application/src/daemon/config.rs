@@ -389,6 +389,10 @@ pub struct DaemonFileConfig {
     pub image: Option<ImageGenerationConfig>,
     /// Operator-declared tools, `[[command_tool]]`, offered to turns with `bash`.
     pub command_tool: Option<Vec<CommandToolConfig>>,
+    /// MCP servers the user runs, `[mcp_servers.<name>]`, whose tools go to
+    /// turns with `bash` (ADR-0021).
+    pub mcp_servers:
+        Option<std::collections::BTreeMap<String, koteli_infrastructure::mcp::McpServerConfig>>,
     /// Limits on sub-agents; without it the runtime's defaults apply.
     pub orchestration: Option<OrchestrationConfig>,
     /// Run destructive tool calls without asking for confirmation first.
@@ -522,6 +526,8 @@ pub struct ResolvedDaemonConfig {
     pub agent_shell: Option<AgentShellConfig>,
     pub image: Option<ImageGenerationConfig>,
     pub command_tools: Vec<CommandToolConfig>,
+    /// The `[mcp_servers]` entries, already validated, in name order.
+    pub mcp_servers: Vec<koteli_infrastructure::mcp::McpServerEntry>,
     pub spawn_limits: SpawnLimits,
     /// The `~/.koteli` under which agents' execution snapshots are saved
     /// (ADR-0014); `None` keeps them in memory. Set by the daemon binary
@@ -622,6 +628,14 @@ impl fmt::Debug for ResolvedDaemonConfig {
             .field("agent_shell", &self.agent_shell)
             .field("image", &self.image)
             .field("command_tools", &self.command_tools)
+            .field(
+                "mcp_servers",
+                &self
+                    .mcp_servers
+                    .iter()
+                    .map(|entry| entry.name.as_str())
+                    .collect::<Vec<_>>(),
+            )
             .field("spawn_limits", &self.spawn_limits)
             .field("execution_home", &self.execution_home)
             .field("validation", &self.validation)
@@ -945,6 +959,9 @@ pub fn resolve_daemon_config(
         crate::chat_tools::BUILT_IN_TURN_TOOLS,
     )
     .map_err(DaemonConfigError::Invalid)?;
+    let mcp_servers =
+        koteli_infrastructure::mcp::mcp_server_entries(file.mcp_servers.unwrap_or_default())
+            .map_err(DaemonConfigError::Invalid)?;
 
     let spawn_limits = spawn_limits(file.orchestration.unwrap_or_default())?;
     let validation = validation_settings(file.validation.unwrap_or_default())?;
@@ -1021,6 +1038,7 @@ pub fn resolve_daemon_config(
         agent_shell: file.agent_shell,
         image: file.image,
         command_tools,
+        mcp_servers,
         spawn_limits,
         execution_home: None,
         memory_home: None,

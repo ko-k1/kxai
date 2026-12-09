@@ -92,6 +92,13 @@ pub type WorkerEdit = fn(&str, &str) -> String;
 /// (I-095 S2); [`FixtureModel::requests`] holds the result as sent.
 pub const SKILL_PROMPT: &str = "SKILL ";
 
+/// `MCP <tool> <json arguments>`: a chat turn offered that tool calls it,
+/// then answers [`MCP_DONE`] once the result is back (I-096 S2).
+pub const MCP_PROMPT: &str = "MCP ";
+
+/// The answer after an MCP tool's call.
+pub const MCP_DONE: &str = "mcp done";
+
 /// The start of the answer after a `skill` call.
 pub const SKILLED_PREFIX: &str = "skill loaded";
 
@@ -416,6 +423,14 @@ struct Answer {
     calls: Vec<(&'static str, Value)>,
 }
 
+/// A `'static` name for an MCP tool the request offered.
+///
+/// WHY leaked: an answer's calls name `&'static str` tools, and the fixture
+/// serves a handful of requests per test.
+fn mcp_tool_name(name: &str) -> &'static str {
+    Box::leak(name.to_owned().into_boxed_str())
+}
+
 fn text_of(message: &Value) -> String {
     match &message["content"] {
         Value::String(text) => text.clone(),
@@ -509,6 +524,23 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
             body.split_whitespace().collect::<Vec<_>>().join(" ")
         );
         return (text(answer), "remember result".into());
+    }
+    let calling_mcp = asked.trim().strip_prefix(MCP_PROMPT);
+    if calling_mcp.is_some() && messages.iter().any(|m| role(m, "tool")) {
+        return (text(MCP_DONE.into()), "chat mcp result".into());
+    }
+    if let Some(rest) = calling_mcp {
+        let (tool, arguments) = rest.split_once(' ').unwrap_or((rest, "{}"));
+        if let Some(offered) = tools.iter().find(|name| **name == tool) {
+            let arguments = serde_json::from_str(arguments).unwrap_or_else(|_| json!({}));
+            return (
+                Answer {
+                    content: String::new(),
+                    calls: vec![(mcp_tool_name(offered), arguments)],
+                },
+                format!("chat calls {tool}"),
+            );
+        }
     }
     let skilling = asked.trim().strip_prefix(SKILL_PROMPT);
     if skilling.is_some() && messages.iter().any(|m| role(m, "tool")) {

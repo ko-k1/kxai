@@ -1851,3 +1851,14 @@ koteli's P1–P12, about 70 minutes, and the greenfield prompt).
   follows. The design is ADR-0021 (D28–D32, extensions and a project's
   servers designed). Checkpoint: the user reads the numbers and the
   design, and S2 is built as designed, changed, or dropped.
+- 2026-12-09 — S1 checkpoint: the user chose S2 as designed ("yes"). S2
+  starts (T-394): `[mcp_servers]`, koteli's own stdio client, and the
+  servers' tools in root turns that grant `bash`.
+- 2026-12-09 — S2 done (T-394). The MCP client: `[mcp_servers]` checked at
+  start, koteli's own stdio client, the servers kept and restarted, their
+  tools in root turns that grant `bash`, confirmed unless allowed, results
+  untrusted. Unit and linked tests, eight mutations, and the gate.
+  Informally on Kilo nemotron: P19 PASS in 181 s and 21.6k tokens, where
+  it read FAIL before (31 minutes of searching). A server's annotations in
+  the confirmation are not built. Next: S3, `/mcp` and `koteli-cli mcp
+  list`.

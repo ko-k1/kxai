@@ -780,6 +780,12 @@ class McpTest(unittest.TestCase):
             {"mcpServers": {"release-info": {"command": command[0], "args": command[1:]}}},
         )
 
+        import tomllib
+
+        harnesses.Koteli(self.base / "bin").write_mcp_servers(self.ctx)
+        written = tomllib.loads((self.home / ".koteli" / "koteli.toml").read_text())
+        self.assertEqual(written, {"mcp_servers": {"release-info": {"command": command[0], "args": command[1:]}}})
+
     def test_with_no_server_no_harness_is_given_one(self) -> None:
         self.ctx.mcp_servers = []
         self.assertNotIn("--mcp-config", harnesses.ClaudeCode().command(self.ctx, "go", 0))

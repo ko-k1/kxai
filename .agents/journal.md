@@ -834,3 +834,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-09 | task | I-095 closed by the user; P12's loss on LM Studio left with I-092 | used: select-work | helped: - | misled: - | changed: -
 - 2026-12-09 | task | I-096 (extensions and plugins) proposed with D28-D32; reference harnesses' MCP and plugin commands read in a scratch home | used: plan-change, select-work | helped: select-work | misled: - | changed: -
 - 2026-12-09 | task | I-096 S1: MCP server per harness, P19 live; five references pass, koteli 0 of 3; ADR-0021 | used: live-check-real-model, plan-change, verify-change | helped: live-check-real-model | misled: - | changed: -
+- 2026-12-09 | task | I-096 S2: the MCP client, [mcp_servers] tools in root turns; unit, linked, mutations, gate; P19 PASS live on Kilo | used: live-check-real-model, plan-change, verify-change | helped: verify-change | misled: - | changed: -

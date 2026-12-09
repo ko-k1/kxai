@@ -25,7 +25,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **First Vertical Slice**: S1.
 - **Dependencies**: decisions D28–D32 in the plan; the ask-first items there (a new ADR, `[mcp_servers]`, `mcp.list`, `mcp list`, the daemon starting user-configured programs, a dependency only if D32 chooses one); LM Studio at `192.168.0.200:1234` with `qwen4-35b-a3b` at 65536 (about 8 runs for S1); the Kilo gateway; the harnesses as installed (opencode 2.4.6, Claude Code 2.1.339, Codex 0.174.0, pi 1.8.0, Kilo 7.8.18).
 - **Verification**: `run.py --self-test` and the runner's unit tests (S1); linked tests on the fixture model with a fixture stdio server, each seen failing first, and the gate (S2, S3); drive-cli-chat and the TUI's harness for the screens; live runs judged by outcome (S1, S4), with the greenfield prompt and a re-attach (S4).
-- **Feedback checkpoint**: after S1, the user reads P19's numbers, whether each harness called the tool, and the design, and S2 is built as designed, changed, or dropped.
+- **Feedback checkpoint**: after S1, the user reads P19's numbers, whether each harness called the tool, and the design, and S2 is built as designed, changed, or dropped. Recorded 2026-12-09: the user chose S2 as designed ("yes").
 - **Exit criteria**: S1–S4 done: on both models koteli passes P19; `/mcp` lists the servers and their tools; koteli's P1–P12 with a server configured are no worse than the baseline; extensions and plugins designed in the ADR; or each blocker is named and deferred by the user.
 - **Deferred**: see the plan's I-096 Out list.
 
@@ -34,7 +34,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | `run.py --self-test` judges P19's fixture FAIL and its reference PASS; live on LM Studio, P19 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page with whether each harness called the tool; the design in a new ADR with D28–D32, extensions and plugins included. | T-393 | done |
-| S2 | On the fixture model with a fixture stdio server, linked: a configured server's tools offered as `mcp__<server>__<tool>`; a call confirmed and its result untrusted data; a server that exits restarted and one that fails reported without failing the turn; none without `bash`; with no server a turn unchanged. | to create | pending |
+| S2 | On the fixture model with a fixture stdio server, linked: a configured server's tools offered as `mcp__<server>__<tool>`; a call confirmed and its result untrusted data; a server that exits restarted and one that fails reported without failing the turn; none without `bash`; with no server a turn unchanged. | T-394 | done |
 | S3 | `/mcp` in the TUI and `koteli-cli chat` lists each server with its state and tools; `koteli-cli mcp list` prints them; screens captured. | to create | pending |
 | S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P19 rerun on koteli and compared with S1; koteli's P1–P12 rerun once with a server configured and compared with the baseline; the greenfield prompt judged by its rubric; a client detached mid-turn re-attaches and follows the turn to its end. | to create | pending |
 

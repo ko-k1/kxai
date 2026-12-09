@@ -364,11 +364,34 @@ user's command runs this way too. A name the daemon has no skill for is
 refused before any model call, the router's included. A built-in command
 keeps its name, and `/skills` marks the skill it hides.
 
+## MCP servers
+
+A daemon turn whose profile grants `bash` gets the tools of the Model
+Context Protocol servers the user configures in `[mcp_servers]`
+([configuration](../architecture/configuration.md),
+[ADR-0021](../adr/0021-extensions-mcp-first.md), I-096 S2), as it gets the
+`[[command_tool]]` programs. koteli's own client speaks stdio: it starts a
+server on the first turn that offers its tools, sends `initialize`, lists
+`tools/list` through all its pages, and keeps the server for the daemon's
+life, listing again when the server says its tools changed; a server that
+exits is started again on the next turn, and one that fails to start is
+logged and tried again a minute later while the turn goes on without its
+tools. Each tool is offered as `mcp__<server>__<tool>` (characters other
+than letters, digits, and `_` replaced by `_`, at most 64), with the
+server's description, at most 2 KiB, and input schema. A call is confirmed
+as a write unless the server's `allow` names the tool, runs with the
+server's `timeout` (a call past it fails and is cancelled at the server, as
+is one whose turn stops waiting), and returns the result's text parts,
+other parts named, at most 32 KiB, as untrusted data labelled
+`mcp:<server>:<tool>`; a result the server marks `isError` is a tool error.
+A server's annotations (`readOnlyHint`) are not used yet. A delegated
+task's workers get no server.
+
 ## Tool availability and authorization
 
 Presence is authorization; confirmation is a separate step:
 `read = false` omits search/grep/read/data_analyze, `describe_image`, the code-graph tools, `world_why`, and `skill`; `write = false` omits edit/write-file and `remember`;
-`bash = false` omits the shell tool and every `[[command_tool]]`; `create_image` needs both `write` and
+`bash = false` omits the shell tool, every `[[command_tool]]`, and every MCP server's tools; `create_image` needs both `write` and
 `web`, and a daemon `[image]` section; `run_coding_task` and `run_checks`
 need both `write` and `bash`, because validating a delegated change, or
 checking the project, builds and tests it. A present
@@ -411,6 +434,7 @@ The shell itself follows the daemon's configured `[agent_shell].mode`.
 | `web_search` | `{ query, max_results? }` | Configured search backend; read-only, no project access |
 | `web_fetch` | `{ url, format?, max_chars?, offset? }` | Public http/https only; private, loopback, and link-local targets refused; page chrome stripped, returned as Markdown or JSON, cached by the daemon outside the project |
 | `create_image` | `{ prompt, path, size? }` | Daemon turns with an `[image]` endpoint only; destructive, so each call is confirmed (each costs money); prompt at most 4,000 characters; `path` must end in `.png` and lies under the turn root; `size` is `WIDTHxHEIGHT` or `auto`; written through the turn's overlay, so `/undo` takes it back; overwrites |
+| `mcp__<server>__<tool>` | the server's input schema | Daemon turns with `bash` and a server in `[mcp_servers]`; the call goes to the server over stdio with its `timeout`; confirmed unless the server's `allow` names the tool; the result's text parts, at most 32 KiB, as untrusted data labelled `mcp:<server>:<tool>`, an `isError` result a tool error ([MCP servers](#mcp-servers)) |
 | `[[command_tool]]` entries | the declared parameters, all strings | Daemon turns with `bash` only; run like `bash` (on the host or in the OCI sandbox, in the turn's materialized workspace, changes staged into the overlay) but as the declared program with argv, never a shell; a value starting with `-` or `@`, naming an absolute or parent path, holding NUL, or over 4,096 characters is refused; confirmed unless the entry sets `destructive = false`; output like `bash` |
 | `run_checks` | `{ directory? }` | Destructive, offered wherever `run_coding_task` is; runs validation's enabled Cargo checks (`TypeCheck`, `Lint`, `Tests`, the [current checks](../core/workflow.md#current-checks)' command lines) on the project's files with the turn's uncommitted ones, in validation's warm slot or sandbox, with no task, no worker, and no commit; `directory`, inside the turn root, names the crate to build when the project root has no `Cargo.toml` (a turn rooted below the repository defaults to its own root), and with none found the crates below the root are named; returns each check's outcome, time, command, and up to 40 lines of its output; a failed check is the result, not an error (I-085 S3) |
 | `remember` | `{ scope, text }` | Daemon turns only; destructive, so confirmed as a write; `scope` is `user` (`~/.koteli/MEMORY.md`, every project) or `project` (the project's `MEMORY.md` under its runtime directory), anything else refused; `text` is one line of at most 500 characters; appended as `- <text> (session <id>, <date>)`, an item the file already holds not written twice ([taught memory](#taught-memory)) |
