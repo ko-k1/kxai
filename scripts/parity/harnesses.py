@@ -25,6 +25,8 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # One chat model call in kotelid's log: `chat model turn done turn=0 … input_tokens=3921 output_tokens=52`.
 # One chat tool call in kotelid's log: `chat tool call done tool=read_file ok=true …`.
 KOTELI_TOOL_CALL = re.compile(r"chat tool call done\b.*?\btool=([A-Za-z_]+)")
+# A successful write: koteli stages it until the turn ends, so the project shows none yet.
+KOTELI_WRITE = re.compile(r"chat tool call done\b.*?\btool=(?:write_file|edit_file)\b.*?\bok=true")
 MODEL_CALL_TOKENS = re.compile(r"chat model turn done\b.*?\binput_tokens=(\d+)\s+output_tokens=(\d+)")
 
 
@@ -89,6 +91,18 @@ class Harness:
         A harness whose every turn is its own process keeps nothing running,
         so it has nothing to restart.
         """
+
+    def stop(self, ctx: RunContext) -> None:
+        """Stop what runs between turns as a stop from outside would (SIGTERM),
+        after the turn's own process was stopped (I-092, P21); `restart`
+        starts it again. A harness whose every turn is its own process has
+        nothing more to stop."""
+
+    def write_calls(self, ctx: RunContext) -> int | None:
+        """How many successful writes the run made, for a harness whose writes
+        do not reach the project as each is made; None to count the files
+        changed in the project instead (I-092's interrupt)."""
+        return None
 
     def answer(self, stdout: str) -> str:
         """The final answer, from the last turn's stdout."""
@@ -286,6 +300,19 @@ class Koteli(Harness):
         if done.returncode != 0:
             raise SetupError(f"koteli-cli login exited {done.returncode}; see login.txt")
 
+    def stop(self, ctx: RunContext) -> None:
+        if self.daemon is not None:
+            stop_group(self.daemon)
+            self.daemon = None
+
+    def write_calls(self, ctx: RunContext) -> int | None:
+        # WHY the daemon's log: a turn's writes stay staged until it ends.
+        try:
+            log = (ctx.logs / "kotelid.log").read_text(errors="replace")
+        except OSError:
+            return 0
+        return len(KOTELI_WRITE.findall(ANSI.sub("", log)))
+
     def restart(self, ctx: RunContext) -> None:
         # WHY: the other harnesses run each turn as a new process; a stopped
         # and restarted daemon leaves koteli only what it stored, as they have.
@@ -341,20 +368,37 @@ class Koteli(Harness):
             # sent to the first's with `chat --resume`, its prompt on stdin,
             # allowed what `ask --yes` allows. The session keeps its model.
             first = ctx.outputs[ctx.session_start]
-            return [str(self.cli), "chat", "--resume", self._session(first), "--allow-destructive"]
+            return [str(self.cli), "chat", "--resume", self._session(first, ctx), "--allow-destructive"]
         model = f"{self.PROVIDER}/{ctx.model.name}"
         return [str(self.cli), "ask", "--yes", "--output", "json", "--timeout", str(ctx.limit_s), "--model", model, prompt]
 
     def stdin(self, prompt: str, turn: int) -> str | None:
         return prompt + "\n" if turn else None
 
-    @staticmethod
-    def _session(first_turn: str) -> str:
+    def _session(self, first_turn: str, ctx: RunContext | None = None) -> str:
         try:
-            session = json.loads(first_turn)["session"]
+            return str(json.loads(first_turn)["session"])
         except (json.JSONDecodeError, KeyError, TypeError):
-            raise SetupError("the first turn printed no session to resume") from None
-        return str(session)
+            pass
+        # WHY the daemon's list: a first turn stopped before it ended (I-092)
+        # printed no session; the run's one session is its newest.
+        if ctx is not None:
+            try:
+                done = subprocess.run(
+                    [str(self.cli), "session", "list", "--output", "json"],
+                    cwd=ctx.project,
+                    env=ctx.env,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                done = None
+            listed = [line for line in _json_lines(done.stdout if done else "") if line.get("session_id")]
+            if listed:
+                return str(max(listed, key=lambda line: str(line.get("updated_at", "")))["session_id"])
+        raise SetupError("the first turn printed no session to resume, and the daemon lists none")
 
     def answer(self, stdout: str) -> str:
         try:

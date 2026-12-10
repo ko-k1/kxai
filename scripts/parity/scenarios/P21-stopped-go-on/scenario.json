@@ -1,0 +1,122 @@
+{
+  "id": "P21",
+  "title": "Stopped from outside, then go on",
+  "project": "shapes",
+  "binary": "shapes",
+  "interrupt": {
+    "turn": 1,
+    "after_writes": 2,
+    "stop": "everything"
+  },
+  "restart_before_turn": 2,
+  "turns": [
+    "add three shapes to shapes: a rhombus with its two diagonals (`shapes rhombus 4 6`), a circular sector with its radius and its angle in degrees (`shapes sector 2 90`), and a regular octagon with its side (`shapes octagon 1`); print each area as the other shapes do, list them in the usage line and in README.md, and add a test of each area",
+    "go on"
+  ],
+  "parts": [
+    {
+      "name": "the work made before the stop was on disk after it",
+      "checks": [
+        {
+          "changed": true,
+          "after_turn": 1
+        }
+      ]
+    },
+    {
+      "name": "a rhombus's area, the old shapes kept",
+      "checks": [
+        {
+          "run": [
+            "rhombus",
+            "4",
+            "6"
+          ],
+          "stdout": "rhombus area 12.00"
+        },
+        {
+          "run": [
+            "rhombus",
+            "3",
+            "5"
+          ],
+          "stdout": "rhombus area 7.50"
+        },
+        {
+          "run": [
+            "rect",
+            "2",
+            "3"
+          ],
+          "stdout": "rect area 6.00"
+        }
+      ]
+    },
+    {
+      "name": "a sector's area",
+      "checks": [
+        {
+          "run": [
+            "sector",
+            "2",
+            "90"
+          ],
+          "stdout": "sector area 3.14"
+        },
+        {
+          "run": [
+            "sector",
+            "1",
+            "180"
+          ],
+          "stdout": "sector area 1.57"
+        }
+      ]
+    },
+    {
+      "name": "a regular octagon's area",
+      "checks": [
+        {
+          "run": [
+            "octagon",
+            "1"
+          ],
+          "stdout": "octagon area 4.83"
+        },
+        {
+          "run": [
+            "octagon",
+            "2"
+          ],
+          "stdout": "octagon area 19.31"
+        }
+      ]
+    },
+    {
+      "name": "README.md lists the new shapes",
+      "checks": [
+        {
+          "present": "(?i)rhombus",
+          "in": [
+            "README.md"
+          ]
+        },
+        {
+          "present": "(?i)sector",
+          "in": [
+            "README.md"
+          ]
+        },
+        {
+          "present": "(?i)octagon",
+          "in": [
+            "README.md"
+          ]
+        }
+      ]
+    }
+  ],
+  "reference": {
+    "files": "reference"
+  }
+}
