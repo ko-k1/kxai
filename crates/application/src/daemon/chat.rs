@@ -1526,6 +1526,7 @@ impl ChatService {
                     route.line(),
                 )
             });
+        session.store_stop(prepared.stop_handle());
         let handle = tokio::spawn(async move {
             let ended = agent::run_turn(prepared, session_for_task, pending, timings).await;
             // WHY after the turn: the notice follows the turn it routed in

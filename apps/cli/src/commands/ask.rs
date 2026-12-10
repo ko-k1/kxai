@@ -227,10 +227,13 @@ pub async fn handle_ask(command: AskCommand, output: OutputFormat) -> CliResult<
         ) => report?,
         _ = tokio::signal::ctrl_c() => {
             // The daemon would run the turn on after this process exits.
+            // WHY awaited: the daemon stops the turn and keeps what it
+            // changed before it answers (I-092, D33).
             let _ = gateway.cancel_turn(&conversation_id).await;
-            return Err(CliError::OperationFailed(
-                "interrupted; the turn was cancelled".into(),
-            ));
+            return Err(CliError::OperationFailed(format!(
+                "interrupted; the turn stopped, keeping what it changed. Continue it with \
+                 `koteli-cli chat --resume {conversation_id}` and \"go on\""
+            )));
         }
     };
     if output == OutputFormat::Json {
@@ -381,8 +384,10 @@ pub(crate) async fn run_ask_answering(
             Err(_) => {
                 let _ = gateway.cancel_turn(&request.conversation_id).await;
                 return Err(CliError::Unavailable(format!(
-                    "the turn did not finish within {}s and was cancelled",
-                    limit.as_secs()
+                    "the turn did not finish within {}s and was stopped, keeping what it \
+                     changed. Continue it with `koteli-cli chat --resume {}` and \"go on\"",
+                    limit.as_secs(),
+                    request.conversation_id
                 )));
             }
         },
@@ -1266,6 +1271,12 @@ mod tests {
 
         assert_eq!(error.exit_status(), 3);
         assert_eq!(*daemon.cancelled.lock().unwrap(), ["0193-session"]);
+        let text = error.to_string();
+        assert!(
+            text.contains("keeping what it changed")
+                && text.contains("koteli-cli chat --resume 0193-session"),
+            "{text}"
+        );
     }
 
     #[test]

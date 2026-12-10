@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use async_trait::async_trait;
 use koteli_core::chat::{
     CHAT_EVENT_CHANNEL_CAPACITY, ChatBackend, ChatConfig, ChatEvent, ChatResponse,
-    ConfirmationAction, ConversationalAgent,
+    ConfirmationAction, ConversationalAgent, KEPT_NOTE, STOPPED_REASON,
 };
 use koteli_core::chat::{ChatFailure, ChatRetryStatus, ChatStreamDelta, LlmRequestContext};
 use koteli_core::tool::{
@@ -1277,4 +1277,246 @@ async fn a_chat_turn_stops_a_repeated_call_and_keeps_its_work() {
     assert_eq!(turn.transaction.commits.load(Ordering::SeqCst), 1);
     assert_eq!(turn.transaction.rollbacks.load(Ordering::SeqCst), 0);
     assert!(turn.text.contains("the same `count` call"), "{}", turn.text);
+}
+
+/// Calls a tool named by `script` on each model call, in order (`count` or
+/// `hang`), then waits for ever once the script is spent, telling `waiting`
+/// as it starts to (I-092 S2).
+struct StallingBackend {
+    script: Vec<&'static str>,
+    calls: AtomicUsize,
+    waiting: Arc<tokio::sync::Notify>,
+}
+
+#[async_trait]
+impl ChatBackend for StallingBackend {
+    async fn chat(
+        &self,
+        _messages: &[ChatMessage],
+        _system_prompt: Option<&str>,
+        _tools: &[ToolDef],
+    ) -> Result<ChatResponse, ChatFailure> {
+        let call = self.calls.fetch_add(1, Ordering::SeqCst);
+        let Some(tool) = self.script.get(call) else {
+            self.waiting.notify_one();
+            return std::future::pending().await;
+        };
+        Ok(ChatResponse {
+            content: String::new(),
+            reasoning: String::new(),
+            reasoning_signature: None,
+            provider_state: None,
+            tool_calls: vec![ToolCall {
+                id: format!("call-{call}"),
+                name: (*tool).into(),
+                args: json!({}),
+            }],
+            token_usage: 0,
+            telemetry: None,
+        })
+    }
+}
+
+/// A tool that never returns, telling `waiting` once it is called.
+struct HangingTool(Arc<tokio::sync::Notify>);
+
+#[async_trait]
+impl Tool for HangingTool {
+    fn def(&self) -> ToolDef {
+        ToolDef {
+            name: "hang".into(),
+            description: "never returns".into(),
+            input_schema: json!({"type":"object"}),
+            is_destructive: false,
+        }
+    }
+
+    async fn call(&self, _args: Value) -> ToolResult {
+        self.0.notify_one();
+        std::future::pending().await
+    }
+}
+
+struct StoppedTurn {
+    agent: ConversationalAgent,
+    failure: ChatFailure,
+    transaction: Arc<RecordingTransaction>,
+    executions: Arc<AtomicUsize>,
+}
+
+/// Run a turn on a [`StallingBackend`] with `script`, stop it once it
+/// waits, and return what it left.
+async fn stop_a_turn(script: Vec<&'static str>) -> StoppedTurn {
+    let waiting = Arc::new(tokio::sync::Notify::new());
+    let executions = Arc::new(AtomicUsize::new(0));
+    let transaction = Arc::new(RecordingTransaction::default());
+    let tools: Vec<Arc<dyn Tool>> = vec![
+        Arc::new(CountingTool(executions.clone())),
+        Arc::new(HangingTool(waiting.clone())),
+    ];
+    let backend = Arc::new(StallingBackend {
+        script,
+        calls: AtomicUsize::new(0),
+        waiting: waiting.clone(),
+    });
+    let mut agent = ConversationalAgent::with_runtime(
+        backend,
+        AgentToolRuntime::new(tools, Some(transaction.clone())),
+        ChatConfig::default(),
+    );
+    let stop = agent.stop_handle();
+    let (tx, mut rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+    tokio::spawn(async move { while rx.recv().await.is_some() {} });
+    let turn = tokio::spawn(async move {
+        let result = agent.process_turn("make it".into(), tx).await;
+        (agent, result)
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), waiting.notified())
+        .await
+        .expect("the turn reaches its wait");
+    stop.request();
+    let (agent, result) = tokio::time::timeout(std::time::Duration::from_secs(5), turn)
+        .await
+        .expect("a stopped turn ends at once")
+        .unwrap();
+    StoppedTurn {
+        agent,
+        failure: result.expect_err("a stopped turn fails"),
+        transaction,
+        executions,
+    }
+}
+
+#[tokio::test]
+async fn a_stopped_turn_commits_and_keeps_its_completed_tool_calls() {
+    let stopped = stop_a_turn(vec!["count"]).await;
+
+    assert!(stopped.agent.was_stopped());
+    let text = stopped.failure.to_string();
+    assert!(text.contains(STOPPED_REASON), "{text}");
+    assert!(text.contains(KEPT_NOTE), "{text}");
+    assert_eq!(stopped.transaction.commits.load(Ordering::SeqCst), 1);
+    assert_eq!(stopped.transaction.rollbacks.load(Ordering::SeqCst), 0);
+    assert_eq!(stopped.executions.load(Ordering::SeqCst), 1);
+    let roles: Vec<ChatRole> = stopped
+        .agent
+        .conversation
+        .messages
+        .iter()
+        .map(|m| m.role)
+        .collect();
+    assert_eq!(
+        roles,
+        [ChatRole::User, ChatRole::Assistant, ChatRole::Tool],
+        "the prompt and its completed call"
+    );
+    let failed = stopped.agent.failed_turn().expect("a checkpoint");
+    assert_eq!((failed.turn_start, failed.checkpoint_len), (0, 3));
+}
+
+#[tokio::test]
+async fn a_turn_stopped_mid_batch_keeps_only_its_completed_calls() {
+    let stopped = stop_a_turn(vec!["count", "hang"]).await;
+
+    assert_eq!(stopped.transaction.commits.load(Ordering::SeqCst), 1);
+    let messages = &stopped.agent.conversation.messages;
+    assert_eq!(
+        messages.len(),
+        3,
+        "the call with no result is trimmed: {messages:?}"
+    );
+    assert_eq!(messages[1].tool_calls[0].name, "count");
+}
+
+#[tokio::test]
+async fn a_turn_stopped_before_any_tool_call_rolls_back_and_offers_its_retry() {
+    let stopped = stop_a_turn(Vec::new()).await;
+
+    assert!(stopped.agent.was_stopped());
+    assert!(!stopped.failure.to_string().contains(KEPT_NOTE));
+    assert_eq!(stopped.transaction.commits.load(Ordering::SeqCst), 0);
+    assert_eq!(stopped.transaction.rollbacks.load(Ordering::SeqCst), 1);
+    assert!(stopped.agent.conversation.messages.is_empty());
+    let failed = stopped.agent.failed_turn().expect("its retry");
+    assert_eq!(failed.prepared[0].content, "make it");
+}
+
+#[tokio::test]
+async fn a_turn_that_fails_after_a_tool_call_commits_and_says_so() {
+    let transaction = Arc::new(RecordingTransaction::default());
+    let executions = Arc::new(AtomicUsize::new(0));
+    let runtime = AgentToolRuntime::new(
+        vec![Arc::new(CountingTool(executions.clone()))],
+        Some(transaction.clone()),
+    );
+    let mut agent = ConversationalAgent::with_runtime(
+        Arc::new(ToolCheckpointBackend(AtomicUsize::new(0))),
+        runtime,
+        ChatConfig::default(),
+    );
+    let (tx, _rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+
+    let failure = agent.process_turn("run it".into(), tx).await.unwrap_err();
+
+    assert!(!agent.was_stopped());
+    let text = failure.to_string();
+    assert!(
+        text.contains("failed after tool") && text.contains(KEPT_NOTE),
+        "{text}"
+    );
+    assert_eq!(transaction.commits.load(Ordering::SeqCst), 1);
+    assert_eq!(transaction.rollbacks.load(Ordering::SeqCst), 0);
+    assert_eq!(agent.conversation.messages.len(), 3);
+}
+
+#[tokio::test]
+async fn a_stop_during_a_provider_cooldown_ends_the_turn_at_once() {
+    let backend = Arc::new(OutageBackend::new(vec![None]));
+    let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(EchoTool)];
+    let mut agent = ConversationalAgent::new(backend, tools, ChatConfig::default())
+        .with_provider_cooldowns(vec![std::time::Duration::from_secs(60)]);
+    let stop = agent.stop_handle();
+    let (tx, mut rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+    let started = std::time::Instant::now();
+    let turn = tokio::spawn(async move {
+        let result = agent.process_turn("hello".into(), tx).await;
+        (agent, result)
+    });
+    // The retry event says the turn is in its cooldown.
+    while let Some(event) = rx.recv().await {
+        if matches!(event, ChatEvent::Retry(_)) {
+            break;
+        }
+    }
+    stop.request();
+    tokio::spawn(async move { while rx.recv().await.is_some() {} });
+    let (agent, result) = tokio::time::timeout(std::time::Duration::from_secs(5), turn)
+        .await
+        .expect("not the cooldown's 60 s")
+        .unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    assert!(agent.was_stopped());
+    assert!(result.unwrap_err().to_string().contains(STOPPED_REASON));
+}
+
+#[tokio::test]
+async fn a_stop_asked_before_the_turn_starts_stops_it_and_not_the_next() {
+    let mut agent = ConversationalAgent::new(
+        Arc::new(TestBackend::new()),
+        Vec::new(),
+        ChatConfig::default(),
+    );
+    // WHY: an interrupt may land while the daemon still prepares the turn.
+    agent.stop_handle().request();
+    let (tx, mut rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+    tokio::spawn(async move { while rx.recv().await.is_some() {} });
+
+    let first = agent.process_turn("first".into(), tx).await;
+
+    assert!(agent.was_stopped());
+    assert!(first.unwrap_err().to_string().contains(STOPPED_REASON));
+    let (tx, mut rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+    tokio::spawn(async move { while rx.recv().await.is_some() {} });
+    agent.process_turn("second".into(), tx).await.unwrap();
+    assert!(!agent.was_stopped(), "a stop never outlives its turn");
 }

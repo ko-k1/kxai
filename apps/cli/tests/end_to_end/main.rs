@@ -11,6 +11,7 @@
 mod delegation_guard;
 mod fixture_model;
 mod harness;
+mod interruptions;
 mod live_model;
 mod loop_guards;
 mod mcp;

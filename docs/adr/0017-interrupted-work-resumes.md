@@ -10,8 +10,9 @@ reading_order: 17
 # ADR-0017: Interrupted Work Resumes on Its Own
 
 Status: **Partial — accepted decision; Decisions 1 to 5 built and seen live
-on a scratch daemon (I-051 S2, S3, S3b); Decision 8 seen live (I-092 S1);
-Decisions 6, 7, and 9 accepted, not built (I-092 S2, S3)** as of 2026-12-10.
+on a scratch daemon (I-051 S2, S3, S3b); Decision 6 built (I-092 S2);
+Decision 8 seen live (I-092 S1); Decisions 7 and 9 accepted, not built
+(I-092 S3)** as of 2026-12-10.
 Amended 2026-12-10 (I-092 S1, the user's D33–D36): a chat turn stopped
 before it ends keeps its work, a daemon asked to stop commits its running
 turns, a cut model stream is retried, and a CLI client whose link to the
@@ -149,8 +150,11 @@ Each decision is seen live with the scratch daemon and stub model: a daemon
 killed mid-task resumes it at start and the conversation gets the notice
 (I-051 S2); a stub answering 503 past the cooldowns suspends the task and
 resumes it once it answers (S3). Decision 8: the parity runner's proxy
-cut a model stream mid-answer and the turn passed (I-092 S1). Decisions 6,
-7, and 9 are seen in linked tests and live in I-092 S2 to S4.
+cut a model stream mid-answer and the turn passed (I-092 S1). Decision 6:
+linked tests on the fixture model, a turn stopped after a write keeping it on
+disk and in the conversation, `/undo` taking it back, a failed one keeping
+it, and one stopped before any write changing nothing (I-092 S2); Decisions
+7 and 9 are seen in I-092 S3, and all of them live in S4.
 
 ## Related documents
 

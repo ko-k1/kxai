@@ -244,8 +244,10 @@ rollback, and the log names the snapshot and each restored path; with
 A rollback that finds a directory where the snapshot has a file, or a path
 that is not a regular file, writes no manifest, so its residue is refused
 as before (I-037 S1). No daemon path calls `rollback` today: a chat undo
-commits the reverted files, and a failed chat turn or a workspace rollback
-only discards its uncommitted overlay.
+commits the reverted files, and a chat turn that fails or is stopped
+before any tool call, or a workspace rollback, only discards its uncommitted
+overlay; a chat turn that fails or is stopped after one commits it (I-092
+S2).
 
 Unrelated files outside a scoped snapshot are left unchanged. Empty-directory
 shape is not a first-class snapshot value; snapshots and diffs model files.

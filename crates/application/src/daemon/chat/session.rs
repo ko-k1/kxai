@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use koteli_protocol::{
     ChatAgentEvent, ChatCompletionParams, ChatCompletionResult, ChatFailure, ChatSessionDelta,
@@ -18,6 +18,10 @@ use crate::daemon::EventService;
 
 const CHAT_SESSION_REPLAY_CAPACITY: usize = 4_096;
 const CHAT_SESSION_BROADCAST_CAPACITY: usize = 256;
+
+/// How long an interrupt waits for a stopped turn to keep its work before
+/// it aborts the turn's task, losing it (I-092, D33).
+pub(super) const TURN_STOP_GRACE: Duration = Duration::from_secs(10);
 
 const STATUS_RUNNING: u8 = 0;
 const STATUS_COMPLETED: u8 = 1;
@@ -70,6 +74,9 @@ pub(super) struct ChatSession {
     updates: broadcast::Sender<SessionUpdate>,
     status: AtomicU8,
     task: Mutex<Option<JoinHandle<()>>>,
+    /// Asks an agent turn to stop and keep its work; `None` for other turns,
+    /// which an interrupt aborts.
+    stop: std::sync::Mutex<Option<koteli_core::chat::TurnStop>>,
     /// Set for agent turns, which announce their end on the event bus.
     announcer: Option<TurnAnnouncer>,
     started: Instant,
@@ -181,6 +188,7 @@ impl ChatSession {
             updates,
             status: AtomicU8::new(STATUS_RUNNING),
             task: Mutex::new(None),
+            stop: std::sync::Mutex::new(None),
             announcer: None,
             started: Instant::now(),
             attached: watch::channel(0).0,
@@ -196,6 +204,20 @@ impl ChatSession {
 
     pub(super) async fn store_task(&self, handle: JoinHandle<()>) {
         *self.task.lock().await = Some(handle);
+    }
+
+    /// Let an interrupt stop this turn through `stop`, so it keeps its
+    /// work, before it aborts it (I-092, D33).
+    pub(super) fn store_stop(&self, stop: koteli_core::chat::TurnStop) {
+        *self
+            .stop
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(stop);
+    }
+
+    /// End a turn that a stop ended, as an interrupt ends one.
+    pub(super) async fn finish_interrupted(&self, terminal: SessionTerminal) -> bool {
+        self.finish_as(terminal, ChatTurnOutcome::Interrupted).await
     }
 
     pub(super) fn status(&self) -> ChatSessionStatus {
@@ -483,15 +505,38 @@ impl ChatSession {
         true
     }
 
-    /// Abort provider execution and fail every attachment. Returns `false`
-    /// when the session reached a terminal state first.
+    /// Stop the turn and fail every attachment. Returns `false` when the
+    /// session reached a terminal state first.
+    ///
+    /// An agent turn is asked to stop and given [`TURN_STOP_GRACE`] to keep
+    /// its completed work and store its end itself (I-092, D33); a turn
+    /// that has not ended by then, and any other turn, is aborted, losing
+    /// what it staged.
     pub(super) async fn interrupt(&self) -> bool {
         if self.status() != ChatSessionStatus::Running {
             return false;
         }
+        let stop = self
+            .stop
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         let handle = self.task.lock().await.take();
-        if let Some(handle) = handle {
-            handle.abort();
+        match (stop, handle) {
+            (Some(stop), Some(mut handle)) => {
+                stop.request();
+                match tokio::time::timeout(TURN_STOP_GRACE, &mut handle).await {
+                    // WHY true: the turn ended on this request, keeping its
+                    // work, and announced its end as interrupted itself.
+                    Ok(_) => return self.status() != ChatSessionStatus::Completed,
+                    Err(_) => {
+                        warn!(turn = %self.id, "a stopped turn did not end in time; aborting it");
+                        handle.abort();
+                    }
+                }
+            }
+            (None, Some(handle)) => handle.abort(),
+            (_, None) => {}
         }
         self.finish_as(
             Err(ChatFailure::invalid("chat session interrupted")),
@@ -1024,6 +1069,37 @@ mod tests {
             turn_ends(&bus).await,
             vec![("turn".to_string(), ChatTurnOutcome::Interrupted)]
         );
+    }
+
+    /// Sets its flag when dropped, as an aborted task drops what it holds.
+    struct Dropped(Arc<std::sync::atomic::AtomicBool>);
+
+    impl Drop for Dropped {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_interrupt_aborts_a_turn_that_has_no_stop() {
+        // WHY: a plain completion has no stop handle; its task must not run on.
+        let aborted = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let plain = ChatSession::new("plain".into(), request());
+        let guard = Dropped(aborted.clone());
+        plain
+            .store_task(tokio::spawn(async move {
+                let _guard = guard;
+                std::future::pending::<()>().await;
+            }))
+            .await;
+        assert!(plain.interrupt().await);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !aborted.load(std::sync::atomic::Ordering::SeqCst) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the task was aborted, not left running");
     }
 
     #[tokio::test]

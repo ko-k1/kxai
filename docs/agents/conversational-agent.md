@@ -28,9 +28,11 @@ The loop runs in the daemon for every client. A client starts a turn over
 writes execute behind the daemon boundary, confined to the daemon's project
 root. Confirmations are answered by id over `chat_agent.confirm`, from any
 attached client. Every turn ends with a transcript the client sends back next
-turn; a failed turn's transcript is the rolled-back conversation plus what a
-retry needs. The TUI keeps only tool *definitions*, to estimate its context.
-Interrupting cancels the turn in the daemon; quitting the TUI leaves a turn it
+turn; a turn that failed or was stopped keeps its request and its
+completed tool calls ([below](#a-stopped-or-failed-turn)), and one that
+stopped before any tool call is the conversation before it plus what a retry
+needs. The TUI keeps only tool *definitions*, to estimate its context.
+Interrupting stops the turn in the daemon; quitting the TUI leaves a turn it
 started running there and says so, and a reopened TUI follows it or adopts
 its end from the stored session
 ([migration](../migrations/2026-11-turns-outlive-the-tui.md)). A session runs one agent turn at a time, and a
@@ -57,8 +59,11 @@ conversation, by the turn starts the record keeps (I-045 S4a);
 `permissions` complete the set (the `conversation.*` names they had before
 2026-12 still answer for one release)
 ([methods](interaction-model.md#supported-methods)). While a turn runs, the
-record holds the conversation before it and the turn as its replay, so an
-interrupt stores `cancelled` and a daemon that stops mid-turn leaves it
+record holds the conversation before it and the turn as its replay. An
+interrupt asks the turn to stop, and the turn stores its own end, what it
+kept, as `cancelled`; one that has not ended 10 s later is aborted and stored
+`cancelled` with nothing kept, as every interrupted turn was before I-092 S2.
+A daemon that stops mid-turn leaves it
 `interrupted` on the next daemon's first session call (a task it
 delegated resumes on its own and its end arrives as a notice in the
 session, see [resuming at
@@ -657,6 +662,31 @@ A worker's tool loop has no repeat limit, and its turn limit still fails its
 attempt. Context capacity tracks separately via the optional model window and
 TUI compaction settings.
 
+### A stopped or failed turn
+
+A chat turn that ends before its answer keeps the work it completed (I-092
+S2, [ADR-0017](../adr/0017-interrupted-work-resumes.md) Decision 6): one the
+user interrupts (Alt+i in the TUI, Stop or Esc in the GUI, Ctrl+C or `--timeout` in `ask`),
+one whose provider is still down after the three cooldowns below, and one
+that fails for any other reason. The model call or tool call it waits on is
+dropped, as before. When it had completed a tool call, its request and every
+completed tool call, each with its result, stay in the conversation, a call
+still waiting for its result is left out, and the turn's staged writes are
+committed, so the files are on disk and "go on" continues from them; the
+failure adds `What this turn changed is kept; say "go on" to continue.`, and
+`/undo` takes the turn back as one, as any committed turn. One that stopped
+before any tool call is rolled back as before: nothing on disk changes, and
+its retry replays the request. `ask` exits as before (3 at its timeout, 5
+when interrupted, 1 for a provider's error), saying what was kept and the
+`koteli-cli chat --resume` that continues it. Live on six harnesses, every
+reference harness kept the files written before a stop and finished after
+"go on", where koteli kept none and dropped the request
+([parity baseline](../quality/parity-baseline.md#interruptions-2026-12-10)).
+Still lost: a write that landed in a call still waiting for its result is
+committed with the others though the conversation does not show it; a turn
+that does not end within 10 s of its interrupt is aborted; and a daemon that
+stops mid-turn loses the turn's staged writes until I-092 S3.
+
 ### Provider outages
 
 The provider client retries a failed request itself: up to six attempts with
@@ -670,8 +700,9 @@ resumes instead of failing: it emits a retry status, waits 30 s, then
 transaction stays open, and completed tool results, merged delegations
 included, are kept, not repeated. The count resets once a model call
 succeeds. The resumed request is an automatic continuation, so an
-interrupt refuses it; in the daemon an interrupt also aborts the wait. Only
-an outage that outlasts the three cooldowns fails the turn.
+interrupt refuses it; in the daemon an interrupt also ends the wait, the
+turn keeping its completed work. Only an outage that outlasts the three
+cooldowns fails the turn, keeping its completed work as well.
 
 A delegated code worker that already completed a model turn is no longer
 failed by such an outage: the runtime suspends it and tries it again every
