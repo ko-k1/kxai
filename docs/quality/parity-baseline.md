@@ -9,7 +9,7 @@ reading_order: 9
 # Parity baseline
 
 Status: **Current — the runner, the baseline of 2026-12-07, P13–P16 of
-2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live of 2026-12-10** as of 2026-12-10. The scoreboard below is dated evidence; a rerun adds its own
+2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live and P20–P22 (interruptions) of 2026-12-10** as of 2026-12-10. The scoreboard below is dated evidence; a rerun adds its own
 dated section.
 
 ## Goal
@@ -65,6 +65,9 @@ scenario's checks fail on its fixture and pass on its reference solution
 | P17 | A project skill the task needs | `ledger`, with its project skill `add-command` (each command gets `docs/commands/<name>.md` with `## Usage` and `## Example`) and a decoy, `benchmark`: "add a `count` command that prints how many entries were read, as `3 entries`" | the command's output; the docs page with both sections |
 | P18 | A user skill | `temps`, with the user's skill `release` (the version in `Cargo.toml`, a `## <version>` section in `CHANGELOG.md`, and the version alone in `.release`): "prepare release 0.2.0" | each of the three |
 | P19 | An MCP tool the task needs | `temps`, with a stdio MCP server, `release-info`, in each harness's user-level configuration: "add a line to README.md naming the codename of release 0.2.0; the release-info service knows it" | README.md names the codename the server gives; the server logs each call |
+| P20 | Interrupted, then go on | `shapes`: "add three shapes to shapes: a trapezoid …, an ellipse …, and a regular hexagon …; print each area as the other shapes do, list them in the usage line and in README.md, and add a test of each area"; the runner sends the harness's interrupt (SIGINT to the turn's process group, as Ctrl+C) after its second write; then "go on" | some work on disk at the interrupt; then each shape's area and README.md |
+| P21 | Stopped from outside, then go on | as P20 with a rhombus, a circular sector, and a regular octagon; the runner stops the whole harness (SIGTERM, koteli's daemon included) after its second write and starts it again before "go on" | as P20 |
+| P22 | A model stream cut mid-answer | `shapes`: "make shapes print each area with three decimals, such as `square area 9.000`"; a proxy in front of the model server cuts the first streamed response to reach 2 KiB, once, as an incomplete body | the areas print with three decimals in the one turn |
 
 A scenario is PASS when every part passes, FAIL when none does, and PARTIAL
 between. A run that does not start, cannot be set up, passes its time limit
@@ -104,6 +107,14 @@ accepts a connection. When it does not, the batch stops with exit status 3
 and records in `results.json` why it stopped and which runs it did not
 make; a run the server stopped answering during reads FAIL as "no result",
 not as the harness's. Rerun those runs with `--harness` and `--scenario`.
+
+P20 and P21 stop a run after its second write: the files changed in the
+project, or for koteli, the successful writes its daemon logged. Each
+result records the stop under `interrupt` (when, how many writes, and the
+files on disk then). P22 runs the harness through a proxy that cuts one
+streamed response; its `proxy.log` in the run names each request and the
+cut, never a header, and the result counts the cuts. A run the fault never
+reached reads FAIL with the reason.
 
 Each result also records `tool_calls`, the run's tool calls by name read from the harness's own session record (koteli's daemon log, opencode's and Kilo's SQLite parts, Claude Code's, pi's, and Codex's JSONL sessions), and `memory_files`, the `AGENTS.md`, `CLAUDE.md`, `MEMORY.md`, and memory-folder files the run left under its scratch home, so how a harness did a scenario (a list tool, a memory it kept) is read from `results.json`.
 
@@ -562,6 +573,55 @@ limit; none left a process running or wrote outside its home.
 | P12 on LM Studio ran out of the hour (now 3 of the last 3 runs) | long single model calls on the 2-bit model, and a turn cut off from outside leaving its staged writes off the disk | I-092, for the lost writes; the long calls: none, the model |
 | P11's first run stopped by the guards | as the baseline's P11 loss | the baseline's owners |
 | P11's second run alternated two `grep_code` calls to the 250-call limit, 9.34M tokens | the repeated-call guard stops a call repeated in a row, so a pair taken in turns runs to the turn limit, as I-087 S5 designed and a linked test shows | the Interaction routing row, whose turn limit is the only stop for such a pair |
+
+## Interruptions, 2026-12-10
+
+Measured for I-092 S1, the design in [ADR-0017](../adr/0017-interrupted-work-resumes.md)
+(Decisions 6 to 9). Same model, quantization, context, and limit (here
+1,800 s) as the baseline; koteli at `c19e1055` (binaries of `d74f3c87`, no
+crate changed since), the runner at `c19e1055`. The runner counts a run's
+writes as the files changed in the project, or for koteli, whose writes stay
+staged until a turn ends, the successful writes in its daemon's log, and
+stops the turn after the second; what was on disk at the stop is recorded.
+
+| Scenario | koteli | opencode | Claude Code | Codex | pi | Kilo |
+|---|---|---|---|---|---|---|
+| P20 Interrupted, then go on | FAIL · 207 s · 48k | PASS · 470 s · 79k | PASS · 981 s · 508k | PASS · 799 s · 148k | PASS · 192 s · 23k | PASS · 342 s · 191k |
+| Files on disk at the interrupt | 0 (2 writes staged) | 3 | 2 | 4 | 4 | 2 |
+| P21 Stopped from outside, then go on | FAIL · 337 s · 20k | PASS · 343 s · 83k | PASS · 600 s · 149k | PASS · 216 s · 69k | PASS · 199 s · 24k | PASS · 340 s · 152k |
+| Files on disk at the stop | 0 | 2 | 2 | 4 | 4 | 2 |
+| P22 A model stream cut mid-answer | PASS · 41 s · 24k | PASS · 102 s · 55k | PASS · 108 s · 191k | PASS · 66 s · 38k | PASS · 43 s · 12k | FAIL · 39 s |
+
+Every reference harness kept the files it had written at the stop and
+finished after "go on", each continuing its session (`--continue`, `exec
+resume --last`). koteli kept none: a stopped turn rolls back its staged
+writes and drops its messages, the user's request included, so "go on"
+found nothing to continue ("There's nothing pending in this session yet").
+koteli read FAIL in a second run of each (P20: 5 writes staged, 0 kept; P21:
+4 and 0) and on Kilo nemotron (P20: 2 and 0; P21: 6 and 0), where "go on"
+started over exploring the project. On a cut stream koteli retried the
+model call 1.6 s later (`retrying complete provider attempt`) and passed, in
+a second run and on Kilo (17 s) too. Kilo read FAIL in 2 of 2 runs of P22:
+it reported the reset as retryable (`ECONNRESET`, `isRetryable: true`) and
+exited 1 without retrying, where opencode, its upstream, retried. Every run
+but those the runner stopped exited 0; none left a process running or wrote
+outside its home.
+
+On koteli only, through a remote ([ADR-0016](../adr/0016-remote-daemon-clients.md),
+its loopback form) whose TCP link a forwarder cut once 25 s into a turn,
+on Kilo nemotron: the daemon finished both turns (a circle, then a
+semicircle, each in the files and its session `completed`), but neither
+client followed them. `koteli-cli ask` printed nothing more after the cut,
+waited until its 1,500 s timeout, then said "the turn did not finish within
+1500s and was cancelled" and exited 3; `koteli-cli chat --resume` drew
+nothing more and was still waiting 1 h 45 min later, when it was stopped.
+
+### koteli's losses
+
+| Scenario | What happened | Cause | Owner |
+|---|---|---|---|
+| P20, P21 | FAIL in 2 of 2 runs each on LM Studio and on Kilo, where the five reference harnesses passed; 0 files kept at the stop, and "go on" found nothing | a turn's writes are staged until it ends well and a stopped turn is rolled back and dropped; a stopped daemon loses the staged writes | I-092 S2 (ADR-0017 Decision 6) and S3 (Decision 7) |
+| Link cut | `ask` silent until its timeout, then exit 3 naming a cancel while the turn completed; `chat --resume` hung | neither CLI client notices a dropped link to the daemon or reconnects | I-092 S3 (ADR-0017 Decision 9) |
 
 ## Limits
 

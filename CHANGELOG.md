@@ -32,6 +32,13 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **Parity scenarios that interrupt a run (I-092 S1)**: no scenario stopped a harness mid-turn. The
+  runner now stops a turn after the run's second write, by the harness's interrupt (SIGINT, as
+  Ctrl+C) or a stop from outside (SIGTERM, koteli's daemon included), records the files on disk at
+  the stop, and judges them with a `changed` check; a proxy in front of the model server cuts one
+  streamed response mid-answer. P20 (interrupted, then go on), P21 (stopped from outside, then go
+  on), and P22 (a cut stream) are recorded in `docs/quality/parity-baseline.md`: koteli kept nothing
+  at a stop where the five other harnesses kept their files, and passed a cut stream.
 - **Parity results say how a run worked (P78)**: each result records its tool calls by name, read from the harness's own session record, and the instruction or memory files it left in its scratch home, where I-090 S1 and I-093 S1 each needed a script of their own.
 - **Taught memory (I-093 S2)**: nothing the user said reached a later session. A turn that may
   write now has `remember`, which keeps one line the user wants remembered, confirmed as a write,

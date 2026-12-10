@@ -2046,3 +2046,12 @@ P1–P12, about 70 minutes, and the greenfield prompt).
   ("approve"). S1 starts (T-397): the runner's interrupt, stop, and cut
   stream, P20–P22, live on all six harnesses, a client link cut on koteli
   through a remote (ADR-0016), then the design in ADR-0017.
+- 2026-12-10 — S1 done (T-397). On LM Studio, P20 and P21 FAIL on koteli
+  in 2 of 2 runs (0 files kept at the stop; "go on" found nothing, the
+  stopped turn and its request dropped) and on Kilo, where the five
+  reference harnesses passed keeping 2 to 4 files; P22 PASS on koteli (a cut
+  stream retried, Decision 8 needing nothing built), FAIL on Kilo in 2 of 2.
+  Through a cut link `ask` waited silently until its timeout and reported
+  a cancel while the turn completed, and `chat --resume` hung, so D36 is
+  built in S3. ADR-0017 amended. Checkpoint: the user reads the numbers and
+  the design; S2 is built as designed, changed, or dropped.

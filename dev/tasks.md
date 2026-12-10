@@ -18,15 +18,20 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-397: I-092 S1 — interruptions measured on six harnesses, and the design
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: scripts (`scripts/parity/`, `scripts/tests/test_parity.py`), docs (`docs/quality/parity-baseline.md`, `docs/adr/0017-interrupted-work-resumes.md`), `dev/gaps.md`, dev and plan records
-- **Desc**: S1 of [I-092](../.agents/plans/2026-12-06-agentic-core-reset.md#i-092-interruptions-do-not-lose-a-session): the runner interrupts a run after its second write (the harness's interrupt, or a stop of the whole harness, koteli's daemon included) and cuts one model stream mid-answer through a proxy; P20 (interrupted, then go on), P21 (stopped from outside, then go on), P22 (a stream cut mid-answer). Acceptance: `run.py --self-test` judges their fixtures FAIL and references PASS; live on LM Studio on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page with what each harness left on disk at the stop; koteli's `ask` and `chat --resume` through a link cut once mid-turn, recorded; the design in ADR-0017 with D33–D36.
+None.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-092: interruptions do not lose a session
+
+#### T-397: I-092 S1 — interruptions measured on six harnesses, and the design
+- **Status**: ✅ done | **Priority**: high | **Area**: scripts (`scripts/parity/`, `scripts/tests/test_parity.py`), docs (`docs/quality/parity-baseline.md`, `docs/adr/0017-interrupted-work-resumes.md`), `dev/gaps.md`, dev and plan records
+- **Desc**: S1 of [I-092](../.agents/plans/2026-12-06-agentic-core-reset.md#i-092-interruptions-do-not-lose-a-session): the runner interrupts a run after its second write (the harness's interrupt, or a stop of the whole harness, koteli's daemon included) and cuts one model stream mid-answer through a proxy; P20 (interrupted, then go on), P21 (stopped from outside, then go on), P22 (a stream cut mid-answer). Acceptance: `run.py --self-test` judges their fixtures FAIL and references PASS; live on LM Studio on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page with what each harness left on disk at the stop; koteli's `ask` and `chat --resume` through a link cut once mid-turn, recorded; the design in ADR-0017 with D33–D36.
+- **Done** (2026-12-10): the runner's interrupt (after a run's second write: changed files, or koteli's logged writes), its stop from outside, and its stream-cut proxy, with a changed-after-turn check; P20–P22 (self-test: fixtures FAIL, references PASS; eight mutations each fail the runner's tests). Live on LM Studio: P20 and P21 FAIL on koteli in 2 of 2 runs (0 files kept at the stop, "go on" finding nothing) and on Kilo, PASS on the five reference harnesses (2 to 4 files kept); P22 PASS on koteli (2 of 2, and Kilo) and four reference harnesses, Kilo FAIL in 2 of 2 (no retry). A link cut through a remote: `ask` silent until its timeout, then exit 3 naming a cancel though the turn completed; `chat --resume` hung. ADR-0017 amended with Decisions 6 to 9 (D33–D36), Decision 8 seen live with nothing built; recorded in the [parity baseline](../docs/quality/parity-baseline.md#interruptions-2026-12-10).
 
 ### I-096: extensions and plugins
 
