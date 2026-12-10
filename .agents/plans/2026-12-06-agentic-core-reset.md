@@ -2078,3 +2078,7 @@ P1–P12, about 70 minutes, and the greenfield prompt).
   heartbeat on the attach stream (a wire addition). Next: S4, live.
 - 2026-12-10 — The user chose the heartbeat for silent links ("add heartbeat",
   D37); S3b starts (T-400) before S4, on S3's branch while #692 is open.
+- 2026-12-10 — S3b done (T-400). Heartbeats on the attach stream: a client
+  that hears nothing for 45 s reconnects, so S1's silent link is noticed; a
+  quiet turn on a live link is left alone. Additive (D37). the gate passed (3,674 tests, the GUI included). Next: S4,
+  live on both models.

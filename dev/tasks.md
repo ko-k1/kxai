@@ -18,9 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-400: I-092 S3b — a heartbeat on the attach stream, so a silent link is noticed
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `crates/protocol` (an additive feature, event name, and frame), `apps/kotelid/src/handler/chat.rs`, `crates/application/src/daemon/application.rs`, `crates/client/src/client.rs`, linked tests (`apps/cli/tests/end_to_end/`), docs (`docs/agents/interaction-model.md`, ADR-0017), `dev/gaps.md`, `CHANGELOG.md`
-- **Desc**: S3b of [I-092](../.agents/plans/2026-12-06-agentic-core-reset.md#i-092-interruptions-do-not-lose-a-session), D37, decided by the user ("add heartbeat"): S3's reconnect notices a link that errors or closes; one that goes silent, I-092 S1's case, needs the daemon to say it is alive. Acceptance: Linked: a client following a turn through a link that goes silent without closing (a forwarder that stops passing data, its sockets open) notices within 45 s, reconnects, and prints the turn's answer; a turn quiet for longer than that on a live link is not reconnected; the daemon advertises `heartbeats` and sends a heartbeat frame every 15 s only to an attach that asked; protocol fixtures pin the frame.
+None.
 
 ## Backlog
 
@@ -29,6 +27,11 @@ None.
 ## Completed
 
 ### I-092: interruptions do not lose a session
+
+#### T-400: I-092 S3b — a heartbeat on the attach stream, so a silent link is noticed
+- **Status**: ✅ done | **Priority**: high | **Area**: `crates/protocol` (an additive feature, event name, and frame), `apps/kotelid/src/handler/chat.rs`, `crates/application/src/daemon/application.rs`, `crates/client/src/client.rs`, linked tests (`apps/cli/tests/end_to_end/`), docs (`docs/agents/interaction-model.md`, ADR-0017), `dev/gaps.md`, `CHANGELOG.md`
+- **Desc**: S3b of [I-092](../.agents/plans/2026-12-06-agentic-core-reset.md#i-092-interruptions-do-not-lose-a-session), D37, decided by the user ("add heartbeat"): S3's reconnect notices a link that errors or closes; one that goes silent, I-092 S1's case, needs the daemon to say it is alive. Acceptance: Linked: a client following a turn through a link that goes silent without closing (a forwarder that stops passing data, its sockets open) notices within 45 s, reconnects, and prints the turn's answer; a turn quiet for longer than that on a live link is not reconnected; the daemon advertises `heartbeats` and sends a heartbeat frame every 15 s only to an attach that asked; protocol fixtures pin the frame.
+- **Done** (2026-12-10): `heartbeats` in `daemon_status.features`, the `heartbeat` attach event, and the frame `{"request_id": …, "heartbeat": 15}` (protocol fixtures); the daemon sends it every 15 s only to an attach that asked; the client asks only of a daemon that lists it, skips the frames, and takes 45 s with no frame as a dropped link, so `ask` and `chat --resume` reconnect (S3) and the TUI and GUI re-attach. A daemon unit test (a quiet stream beating only when asked; the decision pinned) and two linked tests (a forwarder gone silent, its sockets open: `ask` reconnects within 45 s and prints the answer; a turn quiet for 50 s on a live link left alone); five mutations each fail them; the gate passed (3,674 tests, the GUI included). UNVERIFIED: the TUI's and GUI's re-attach on a silent link on a real screen; live runs (S4).
 
 #### T-399: I-092 S3 — a stopping daemon keeps its turns' work; the CLI reconnects
 - **Status**: ✅ done | **Priority**: high | **Area**: `apps/kotelid/src/server.rs`, `crates/application/src/daemon/` (`application.rs`, `chat.rs`, `chat/session.rs`, `chat/agent.rs`), `apps/cli/src/gateway/daemon.rs`, linked tests (`apps/cli/tests/end_to_end/`), docs (`docs/agents/conversational-agent.md`, `docs/agents/interaction-model.md`, `docs/architecture/configuration.md`, ADR-0017), `dev/gaps.md`, `CHANGELOG.md`
