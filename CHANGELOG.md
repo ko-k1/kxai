@@ -32,6 +32,12 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **Heartbeats on the attach stream (I-092 S3b)**: a link that went silent without closing, as a
+  dropped network leaves one, left `ask` and `chat --resume` waiting for ever. A daemon now lists
+  `heartbeats` in `daemon_status.features` and sends `{"request_id": …, "heartbeat": 15}` every 15 s
+  on an attach whose `events` asks for `heartbeat`; a client that hears nothing for 45 s takes the
+  link as dropped and reconnects. Additive: an older client never asks, an older daemon never lists
+  it ([ADR-0017](docs/adr/0017-interrupted-work-resumes.md) Decision 9).
 - **Parity scenarios that interrupt a run (I-092 S1)**: no scenario stopped a harness mid-turn. The
   runner now stops a turn after the run's second write, by the harness's interrupt (SIGINT, as
   Ctrl+C) or a stop from outside (SIGTERM, koteli's daemon included), records the files on disk at

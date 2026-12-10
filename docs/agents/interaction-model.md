@@ -176,7 +176,7 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `model.list` | `provider?`, `refresh?` (default false) | `providers` sorted by name, each `provider`, `source` (`builtin`, `daemon`, `login`, `environment`), `default`, `models` (sorted ids), `origin` (`provider` when its own list was read, `known` when not), `error?` (why not, with no URL or key); `NotFound` naming `koteli-cli login` for a provider that is not usable ([models](../architecture/configuration.md#listing-models)) |
 | `chat_completion` / `chat_completion_stream` | conversation, backend | response / deltas |
 | `chat_session.start` | conversation | opaque session ID |
-| `chat_session.attach` | session ID, cursor, optional `events` (`user_message`, `prompt`, `prompt_resolved`; unknown names ignored) | replayed + live deltas; an agent turn opens with `UserMessage` (its messages and the sending connection's label, `client-<n>`), and a settled prompt is `PromptResolved` (answer, or none when it expired, and who: a label or `automation`); a prompt is the typed `Prompt` (`id`, `kind`: `tool_permission { tool }`, `merge_gate { task_id }`, or `worker_question { task_id }`, `title`, `details`, the `answers` that apply, `accepts_text`) for an attachment that names `prompt`, and the `ConfirmRequest` it always was for others; it is answered with `chat_agent.confirm`, text as `ask_agent`; an attachment that does not name one gets an empty delta at its cursor, so the sequence stays unbroken ([ADR-0015](../adr/0015-daemon-owned-conversations.md)) |
+| `chat_session.attach` | session ID, cursor, optional `events` (`user_message`, `prompt`, `prompt_resolved`, `heartbeat`; unknown names ignored) | replayed + live deltas; an agent turn opens with `UserMessage` (its messages and the sending connection's label, `client-<n>`), and a settled prompt is `PromptResolved` (answer, or none when it expired, and who: a label or `automation`); a prompt is the typed `Prompt` (`id`, `kind`: `tool_permission { tool }`, `merge_gate { task_id }`, or `worker_question { task_id }`, `title`, `details`, the `answers` that apply, `accepts_text`) for an attachment that names `prompt`, and the `ConfirmRequest` it always was for others; it is answered with `chat_agent.confirm`, text as `ask_agent`; an attachment that does not name one gets an empty delta at its cursor, so the sequence stays unbroken ([ADR-0015](../adr/0015-daemon-owned-conversations.md)) |
 | `chat_session.get` | session ID | retained terminal state |
 | `chat_session.resolve` | conversation UUID | newest provider stream |
 | `chat_session.cancel` | conversation ID | `cancelled` |
@@ -220,6 +220,16 @@ logged once by the daemon
 | `client_token.revoke` | `label` | the `revoked` summary; its connections close; `NotFound` for an unknown label; per-start token only |
 | `subscribe` | `filter`, optional next `cursor` | `subscription_id`, `start_cursor` |
 | `unsubscribe` | `subscription_id` | — |
+
+A daemon lists `heartbeats` in `daemon_status.features` when it sends
+heartbeats (I-092 S3b): an attach whose `events` names `heartbeat` then
+gets `{"request_id": <id>, "heartbeat": 15}` every 15 s besides its deltas,
+a frame with no session, run, or cursor that never enters the turn's replay;
+an attach that does not ask gets none, so an older client sees no new
+frame. A client asks only of a daemon that lists `heartbeats`, and takes 45
+s with no frame as a dropped link; `ask` and `chat --resume` then reconnect,
+and the TUI and GUI, which follow turns through the same client, re-attach
+as on any lost link.
 
 ### Event Streaming
 
@@ -367,8 +377,11 @@ or `koteli-cli chat --resume` follows a turn (a daemon's remote link, an
 from the last update it received, printing one retry line (`the link to the
 daemon dropped; reconnecting for up to 60 s`), and follows the turn to its
 end; past that it exits 3, as when no daemon answers (I-092 S3). A link
-that goes silent without closing is not noticed: that needs TCP keepalive
-or a heartbeat, a decision left to the user ([ADR-0017](../adr/0017-interrupted-work-resumes.md)). Exit status: 0 when the turn
+that goes silent without closing, as a dropped network can leave one, is
+noticed by the daemon's heartbeats (I-092 S3b,
+[ADR-0017](../adr/0017-interrupted-work-resumes.md)): a client that hears
+nothing for 45 s on an attach that asked for them takes the link as
+dropped and reconnects the same way. Exit status: 0 when the turn
 completed and none of its tasks failed, 2 for an empty prompt or bad root,
 3 when no daemon answers, the timeout passes, or no model is set up, 5 when the turn failed or
 one of its tasks did. A turn the daemon stopped (its turn limit, a repeated

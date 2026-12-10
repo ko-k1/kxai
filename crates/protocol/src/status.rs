@@ -198,6 +198,11 @@ pub struct DaemonStatusResult {
 /// replace.
 pub const SESSION_METHODS: &str = "session_methods";
 
+/// The daemon sends heartbeats on an attach stream that asks for
+/// [`crate::EVENT_HEARTBEAT`] (I-092, D37); without it a client cannot tell
+/// a silent link from a quiet turn.
+pub const HEARTBEATS: &str = "heartbeats";
+
 #[cfg(test)]
 mod tests {
     use super::*;

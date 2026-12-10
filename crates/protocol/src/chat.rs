@@ -416,6 +416,35 @@ pub struct ChatSessionDeltaFrame {
     pub delta: ChatSessionDelta,
 }
 
+/// The attach event name a client asks for to get heartbeats (I-092, D37),
+/// once the daemon lists [`crate::HEARTBEATS`] in its status features.
+pub const EVENT_HEARTBEAT: &str = "heartbeat";
+
+/// Seconds between heartbeats on an attach stream that asked for them; a
+/// client that hears nothing for three of them takes the link as dropped.
+pub const HEARTBEAT_INTERVAL_SECS: u64 = 15;
+
+/// A frame on an attach stream that says only that the daemon and the link
+/// are alive (I-092, D37): sent every `heartbeat` seconds to an attach that
+/// asked for [`EVENT_HEARTBEAT`], never to one that did not. It carries no
+/// session or run id and no cursor, so it never enters a turn's replay.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatSessionHeartbeatFrame {
+    pub request_id: u64,
+    /// Seconds until the next heartbeat.
+    pub heartbeat: u64,
+}
+
+impl ChatSessionHeartbeatFrame {
+    /// Whether a frame on an attach stream is a heartbeat: it has
+    /// `heartbeat` and names no session or run.
+    pub fn is_heartbeat(frame: &serde_json::Value) -> bool {
+        frame.get("heartbeat").is_some()
+            && frame.get("session_id").is_none()
+            && frame.get("run_id").is_none()
+    }
+}
+
 /// Point-in-time state returned by `chat_session.get`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatSessionResult {
@@ -571,6 +600,27 @@ mod tests {
         assert_eq!(decoded.profile_name.as_deref(), Some("build"));
         assert_eq!(decoded.messages[0].tool_calls[0].name, "read_file");
         assert_eq!(decoded.tools[0].name, "read_file");
+    }
+
+    #[test]
+    fn a_heartbeat_frame_is_pinned_and_told_from_a_delta() {
+        let frame = ChatSessionHeartbeatFrame {
+            request_id: 7,
+            heartbeat: HEARTBEAT_INTERVAL_SECS,
+        };
+        let value = serde_json::to_value(&frame).unwrap();
+        assert_eq!(value, serde_json::json!({"request_id": 7, "heartbeat": 15}));
+        assert_eq!(
+            serde_json::from_value::<ChatSessionHeartbeatFrame>(value.clone()).unwrap(),
+            frame
+        );
+        assert!(ChatSessionHeartbeatFrame::is_heartbeat(&value));
+        let delta =
+            serde_json::json!({"request_id": 7, "session_id": "s", "cursor": 0, "heartbeat": 1});
+        assert!(!ChatSessionHeartbeatFrame::is_heartbeat(&delta));
+        let run = serde_json::json!({"request_id": 7, "run_id": "s", "cursor": 0, "heartbeat": 1});
+        assert!(!ChatSessionHeartbeatFrame::is_heartbeat(&run));
+        assert_eq!(EVENT_HEARTBEAT, "heartbeat");
     }
 
     #[test]

@@ -4,7 +4,8 @@
 //! and `/undo` takes the turn back as one; a turn stopped before any write
 //! leaves the tree as it was. A daemon asked to stop keeps its running
 //! turns' work too (S3, Decision 7), and a client whose link to the daemon
-//! drops reconnects and follows the turn to its end (S3, Decision 9)
+//! drops reconnects and follows the turn to its end (S3, Decision 9), and
+//! notices a link that goes silent by the daemon's heartbeats (S3b, D37)
 //! ([testing strategy]).
 //!
 //! [testing strategy]: ../../../../docs/quality/testing-strategy.md#linked-tests
@@ -14,7 +15,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use super::fixture_model::{
-    CHAT_WRITE, FAIL_PROMPT, HANG_PROMPT, SLOW_DONE, SLOW_PROMPT, STOP_PROMPT,
+    CHAT_WRITE, FAIL_PROMPT, HANG_PROMPT, QUIET_DONE, QUIET_PROMPT, SLOW_DONE, SLOW_PROMPT,
+    STOP_PROMPT,
 };
 use super::{ASK_DEADLINE, READ_DEADLINE, append_marker, ask, turn};
 use crate::harness::{Run, Scenario};
@@ -329,6 +331,8 @@ fn a_daemon_killed_mid_turn_loses_the_turns_staged_writes() {
 struct LinkCutter {
     port: u16,
     links: std::sync::Arc<std::sync::Mutex<Vec<std::net::TcpStream>>>,
+    /// Each open link's flag: set, it passes nothing on, its sockets open.
+    freezes: std::sync::Arc<std::sync::Mutex<Vec<std::sync::Arc<std::sync::atomic::AtomicBool>>>>,
     /// Until when a new link is closed at once, as a network still down.
     down_until: std::sync::Arc<std::sync::Mutex<Option<Instant>>>,
 }
@@ -339,7 +343,8 @@ impl LinkCutter {
         let port = listener.local_addr().expect("its port").port();
         let links = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let down_until = std::sync::Arc::new(std::sync::Mutex::new(None::<Instant>));
-        let (kept, down) = (links.clone(), down_until.clone());
+        let freezes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (kept, down, flags) = (links.clone(), down_until.clone(), freezes.clone());
         std::thread::spawn(move || {
             for client in listener.incoming().flatten() {
                 if down
@@ -364,9 +369,26 @@ impl LinkCutter {
                     ),
                 ];
                 kept.lock().unwrap().extend([client, daemon]);
+                let frozen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                flags.lock().unwrap().push(frozen.clone());
                 for (mut from, mut to) in pairs {
+                    let frozen = frozen.clone();
                     std::thread::spawn(move || {
-                        let _ = std::io::copy(&mut from, &mut to);
+                        use std::io::{Read, Write};
+                        let mut buffer = [0u8; 16 * 1024];
+                        // WHY read on while frozen: the link swallows what
+                        // it gets, as a dead network does, and never closes.
+                        while let Ok(read) = from.read(&mut buffer) {
+                            if read == 0 {
+                                break;
+                            }
+                            if frozen.load(std::sync::atomic::Ordering::SeqCst) {
+                                continue;
+                            }
+                            if to.write_all(&buffer[..read]).is_err() {
+                                break;
+                            }
+                        }
                         let _ = to.shutdown(std::net::Shutdown::Both);
                     });
                 }
@@ -375,8 +397,20 @@ impl LinkCutter {
         Self {
             port,
             links,
+            freezes,
             down_until,
         }
+    }
+
+    /// Make every open link silent, as a dropped network leaves one: it
+    /// passes nothing on and never closes. New links pass as before.
+    fn freeze(&self) -> usize {
+        let open: Vec<_> = self.freezes.lock().unwrap().drain(..).collect();
+        for frozen in &open {
+            frozen.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        self.links.lock().unwrap().clear();
+        open.len()
     }
 
     /// Close every open link and refuse new ones for `down`; returns how
@@ -525,5 +559,61 @@ fn chat_resume_reconnects_when_its_link_drops() {
     assert!(
         printed.contains("reconnecting"),
         "one line says so: {resumed}"
+    );
+}
+
+/// I-092 S1's link cut, as it was: the link went silent without closing,
+/// and `ask` waited until its timeout. The daemon's heartbeats let the
+/// client notice within 45 s (D37).
+#[test]
+fn ask_notices_a_link_gone_silent_and_reconnects() {
+    let scenario = Scenario::start(append_marker);
+    let cutter = remote_through_a_cutter(&scenario);
+    let child = scenario.spawn_cli(&[
+        "--daemon",
+        "cut",
+        "ask",
+        "--yes",
+        "--timeout",
+        "150",
+        SLOW_PROMPT,
+    ]);
+    wait_for_model(&scenario, "chat slow");
+
+    assert!(cutter.freeze() > 0, "a link was open");
+    let run = finished(child, ASK_DEADLINE);
+
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert!(run.stdout.contains(SLOW_DONE), "the answer arrived: {run}");
+    assert_eq!(
+        run.stderr.matches("reconnecting").count(),
+        1,
+        "one line says so: {run}"
+    );
+}
+
+/// A turn quiet for longer than a client waits without a word is not a
+/// dropped link: the heartbeats keep it (D37).
+#[test]
+fn a_quiet_turn_on_a_live_link_is_not_reconnected() {
+    let scenario = Scenario::start(append_marker);
+
+    let run = ask(&scenario, QUIET_PROMPT);
+
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert!(run.stdout.contains(QUIET_DONE), "{run}");
+    assert!(
+        !run.stderr.contains("reconnecting"),
+        "the link stayed: {run}"
     );
 }
