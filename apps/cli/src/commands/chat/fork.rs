@@ -43,8 +43,10 @@ pub(super) fn forked_line(left: &str, fork: &str) -> String {
 }
 
 /// The line the in-process chat prints once it forked.
-pub(super) const FORKED_IN_PROCESS: &str = "Forked: this chat goes on in a copy of the conversation; the conversation before it \
-     stays as it was.";
+///
+/// WHY this short: one row of an 80-column terminal.
+pub(super) const FORKED_IN_PROCESS: &str =
+    "Forked: this chat goes on in a copy; the conversation before it is unchanged.";
 
 #[cfg(test)]
 mod tests {
@@ -61,6 +63,14 @@ mod tests {
         assert_eq!(fork_line("/forked-repo is wrong"), None);
         assert_eq!(fork_line("fork it"), None);
         assert_eq!(fork_line("/memory"), None);
+    }
+
+    #[test]
+    fn the_in_process_line_fits_one_row_of_a_small_terminal() {
+        assert!(
+            FORKED_IN_PROCESS.chars().count() < 80,
+            "{FORKED_IN_PROCESS}"
+        );
     }
 
     #[test]

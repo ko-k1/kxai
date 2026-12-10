@@ -1259,6 +1259,27 @@ mod tests {
         panic!("the daemon's answer never arrived");
     }
 
+    /// The whole screen as the app draws it at `width` by `height`, from the
+    /// buffer the draw returns (`.agents/rules/clients.md`).
+    fn drawn(app: &mut App, width: u16, height: u16) -> String {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+        let buffer = terminal
+            .draw(|frame| crate::view::draw(frame, app))
+            .unwrap()
+            .buffer
+            .clone();
+        (0..buffer.area.height)
+            .map(|y| {
+                let row: String = (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect();
+                row.trim_end().to_owned()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     fn focused_session(app: &App) -> Option<Uuid> {
         app.chat
             .workspace
@@ -1310,6 +1331,16 @@ mod tests {
         );
         assert!(copy_tab.has_queued_turn(), "and its turn queued");
         assert!(notified(&app, "Forked: this tab holds a copy"));
+        for (width, height) in [(80, 24), (120, 40)] {
+            let screen = drawn(&mut app, width, height);
+            println!("===== after /fork, {width}x{height} =====\n{screen}");
+            for shown in ["first", "one", "try it with a map", "Forked"] {
+                assert!(
+                    screen.contains(shown),
+                    "{shown:?} at {width}x{height}:\n{screen}"
+                );
+            }
+        }
         let kept = SessionStore::new(&root).load_messages(copy);
         assert_eq!(
             kept[0].message.content, "first",
