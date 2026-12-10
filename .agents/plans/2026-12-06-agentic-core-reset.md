@@ -2082,3 +2082,5 @@ P1–P12, about 70 minutes, and the greenfield prompt).
   that hears nothing for 45 s reconnects, so S1's silent link is noticed; a
   quiet turn on a live link is left alone. Additive (D37). the gate passed (3,674 tests, the GUI included). Next: S4,
   live on both models.
+- 2026-12-10 — S4 starts (T-401), the user saying "yes", on S3b's branch
+  while #692 and #693 are open: koteli with S2–S3b, live on both models.

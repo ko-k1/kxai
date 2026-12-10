@@ -18,7 +18,9 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-401: I-092 S4 — interruptions live on LM Studio and Kilo nemotron
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: live evidence, docs (`docs/quality/parity-baseline.md`, ADR-0017), `dev/gaps.md`, dev and plan records
+- **Desc**: S4 of [I-092](../.agents/plans/2026-12-06-agentic-core-reset.md#i-092-interruptions-do-not-lose-a-session). Acceptance: live on LM Studio `unsloth/qwen4-35b-a3b` and Kilo nemotron, P20–P22 rerun on koteli and compared with S1; koteli's P1–P12 rerun once and compared with the baseline, P12's work on disk when the hour stops it; the greenfield prompt judged by its rubric; the link-cut check of S1 repeated with a link that closes and one that goes silent; a client detached mid-turn re-attaches and follows the turn to its end; recorded in the parity page, each loss with its cause.
 
 ## Backlog
 
