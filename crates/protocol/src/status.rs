@@ -198,6 +198,10 @@ pub struct DaemonStatusResult {
 /// replace.
 pub const SESSION_METHODS: &str = "session_methods";
 
+/// The daemon answers `session.fork` (I-094, ADR-0022); without it a
+/// client says `/fork` needs a newer daemon and sends nothing.
+pub const SESSION_FORK: &str = "session_fork";
+
 /// The daemon sends heartbeats on an attach stream that asks for
 /// [`crate::EVENT_HEARTBEAT`] (I-092, D37); without it a client cannot tell
 /// a silent link from a quiet turn.

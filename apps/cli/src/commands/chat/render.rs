@@ -39,7 +39,9 @@ pub(super) fn help_text(resumed: bool) -> String {
          full, or fold it to one row\n/memory      List what koteli was taught; /memory remove <n> \
          removes item n\n\
          /skills      List the skills; /<name> <request> runs one\n\
-         /mcp         List the MCP servers and their tools\n/help        Show this message"
+         /mcp         List the MCP servers and their tools\n\
+         /fork        Go on in a copy of this conversation; /fork <request> sends one there\n\
+         /help        Show this message"
     )
 }
 

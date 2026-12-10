@@ -271,6 +271,19 @@ impl super::ConversationGateway for DaemonChatGateway {
         Ok(self.client.lock().await.session_send(params).await?)
     }
 
+    async fn fork_conversation(
+        &self,
+        conversation_id: &str,
+        title: Option<String>,
+    ) -> CliResult<koteli_protocol::SessionSummary> {
+        Ok(self
+            .client
+            .lock()
+            .await
+            .session_fork(conversation_id, title)
+            .await?)
+    }
+
     async fn latest_turn(&self, conversation_id: &str) -> CliResult<Option<super::LatestTurn>> {
         let resolved = self
             .client

@@ -204,10 +204,13 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `session.input` | `session_id`, `call_id`, `input` | `delivered` |
 | `session.undo` | `session_id`, `run_id` of the turn to take back | as `chat_agent.undo` |
 | `session.import` | as `chat_agent.start`, the session as `session_id`; idempotent with a key | `run_id` of the turn |
+| `session.fork` | `session_id`, `title?` (absent or blank: the source's title, marked `(fork)`) | the new session's summary, by `session_id`; `NotFound` for an unknown session. The copy holds the source's conversation as stored (while a turn runs, the conversation before it, the turn going on), the context it was built on, and its model, profile, and effort; not "allow for this session", the unattended mode, undo marks, or outcome; its record notes `forked_from`. The client sends its first turn with `session.send` (I-094 S2, [ADR-0022](../adr/0022-side-questions-and-forks.md)) |
 
 A daemon lists `session_methods` in `daemon_status.features` when it answers
 the `session.*` methods; a client uses them only then, and the names they
-replace otherwise. Those names (`conversation.*`, `chat_session.attach`,
+replace otherwise. It lists `session_fork` when it answers `session.fork`,
+which has no older name: a client calls it only then, and otherwise answers
+as an older daemon answers an unknown method, sending nothing. Those names (`conversation.*`, `chat_session.attach`,
 `.get`, `.resolve`, `.cancel`, `chat_agent.start`, `.confirm`, `.input`,
 `.undo`) keep their shapes and are answered for one migration release, each
 logged once by the daemon

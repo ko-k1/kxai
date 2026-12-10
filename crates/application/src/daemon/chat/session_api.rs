@@ -2,9 +2,10 @@
 
 use koteli_protocol::{
     ChatAgentStartParams, ChatFailedTurn, ChatSessionStartResult, SessionCompactParams,
-    SessionCompactResult, SessionCreateParams, SessionDeletedResult, SessionListResult,
-    SessionMessagesParams, SessionMessagesResult, SessionOutcome, SessionPermissionsParams,
-    SessionRenameParams, SessionSendParams, SessionSummary, UnattendedMode,
+    SessionCompactResult, SessionCreateParams, SessionDeletedResult, SessionForkParams,
+    SessionListResult, SessionMessagesParams, SessionMessagesResult, SessionOutcome,
+    SessionPermissionsParams, SessionRenameParams, SessionSendParams, SessionSummary,
+    UnattendedMode,
 };
 use tracing::warn;
 
@@ -29,6 +30,24 @@ impl ChatService {
         let store = self.conversations.clone();
         blocking(move || {
             let record = store.create(params.title, params.unattended)?;
+            let (record, size) = store.load(&record.session_id)?;
+            Ok(record.summary(size))
+        })
+        .await
+    }
+
+    /// Copy a stored session into a new one (`session.fork`, ADR-0022
+    /// Decision 3), which the client then sends its first turn to.
+    ///
+    /// WHY not refused while the source's turn runs: the copy takes the
+    /// conversation before that turn, and the turn goes on untouched.
+    pub async fn fork_conversation(
+        &self,
+        params: SessionForkParams,
+    ) -> Result<SessionSummary, SessionError> {
+        let store = self.conversations.clone();
+        blocking(move || {
+            let record = store.fork(&params.session_id, params.title)?;
             let (record, size) = store.load(&record.session_id)?;
             Ok(record.summary(size))
         })

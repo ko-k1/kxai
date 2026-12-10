@@ -155,6 +155,14 @@ pub trait ConversationGateway: Send + Sync {
 
     /// The conversation's newest agent turn; `None` when it has none.
     async fn latest_turn(&self, conversation_id: &str) -> CliResult<Option<LatestTurn>>;
+
+    /// Copy the conversation into a new one (`session.fork`, I-094) and
+    /// return its summary; a daemon that cannot fork is `Unsupported`.
+    async fn fork_conversation(
+        &self,
+        conversation_id: &str,
+        title: Option<String>,
+    ) -> CliResult<koteli_protocol::SessionSummary>;
 }
 
 /// Reads the tasks a turn delegated.

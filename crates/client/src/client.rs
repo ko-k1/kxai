@@ -47,6 +47,8 @@ pub struct DaemonClient {
     session_methods: bool,
     /// The daemon sends heartbeats on an attach that asks (I-092, D37).
     heartbeats: bool,
+    /// The daemon answers `session.fork` (I-094).
+    session_fork: bool,
 }
 
 impl DaemonClient {
@@ -132,6 +134,7 @@ impl DaemonClient {
                 endpoint,
                 session_methods: false,
                 heartbeats: false,
+                session_fork: false,
             };
             let status = client.daemon_status().await?;
             client.session_methods = status
@@ -142,6 +145,10 @@ impl DaemonClient {
                 .features
                 .iter()
                 .any(|feature| feature == koteli_protocol::HEARTBEATS);
+            client.session_fork = status
+                .features
+                .iter()
+                .any(|feature| feature == koteli_protocol::SESSION_FORK);
             Ok(client)
         };
 
@@ -778,6 +785,33 @@ impl DaemonClient {
         };
         self.call_session(RpcMethod::ConversationDelete, params)
             .await
+    }
+
+    /// Copy a stored session into a new one (`session.fork`, I-094) and
+    /// return the new session's summary; send its first turn with
+    /// [`Self::session_send`]. `title` absent or blank: the source's, marked
+    /// as a fork.
+    ///
+    /// WHY answered here for a daemon that does not list
+    /// [`koteli_protocol::SESSION_FORK`]: a client uses a feature only when
+    /// it is listed, and its callers then meet the refusal an older daemon
+    /// gives an unknown method, as for every other newer method.
+    pub async fn session_fork(
+        &mut self,
+        session_id: &str,
+        title: Option<String>,
+    ) -> Result<SessionSummary, ClientError> {
+        if !self.session_fork {
+            return Err(ClientError::Daemon {
+                code: Some(ProtocolErrorCode::MethodNotFound),
+                message: "this kotelid cannot fork a session; upgrade it".to_owned(),
+            });
+        }
+        let params = koteli_protocol::SessionForkParams {
+            session_id: session_id.to_owned(),
+            title,
+        };
+        self.call(RpcMethod::SessionFork, params).await
     }
 
     /// Run a turn on a stored session with only its new messages; the daemon
@@ -1422,6 +1456,82 @@ mod tests {
             }
         });
         (endpoint, seen_rx)
+    }
+
+    /// A fake daemon listing `features`, which answers `session.fork` with
+    /// a new session and reports each method it was asked besides its status.
+    async fn fork_daemon(
+        features: &'static [&'static str],
+    ) -> (
+        DaemonEndpoint,
+        tokio::sync::mpsc::Receiver<(String, serde_json::Value)>,
+    ) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
+        let (seen_tx, seen_rx) = tokio::sync::mpsc::channel(8);
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            while let Ok(Some(value)) = connection::recv_frame(&mut stream).await {
+                let request: RequestEnvelope = serde_json::from_value(value).unwrap();
+                let result = if request.method == RpcMethod::DaemonStatus.as_str() {
+                    let mut status = status_result();
+                    status["features"] = serde_json::json!(features);
+                    status
+                } else {
+                    seen_tx
+                        .send((request.method.clone(), request.params.clone()))
+                        .await
+                        .unwrap();
+                    serde_json::json!({"session_id": "s2", "title": "Parser (fork)",
+                        "created_at": "", "updated_at": "", "message_count": 2})
+                };
+                connection::send_frame(&mut stream, &ResponseEnvelope::ok(request.id, result))
+                    .await
+                    .unwrap();
+            }
+        });
+        (endpoint, seen_rx)
+    }
+
+    /// I-094: a daemon that lists `session_fork` is asked by `session.fork`.
+    #[tokio::test]
+    async fn a_daemon_that_forks_is_asked_to() {
+        let (endpoint, mut seen) = fork_daemon(&["session_methods", "session_fork"]).await;
+        let mut client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
+
+        let fork = client.session_fork("s1", None).await.unwrap();
+
+        assert_eq!(fork.session_id, "s2");
+        assert_eq!(
+            seen.recv().await.unwrap(),
+            (
+                "session.fork".to_owned(),
+                serde_json::json!({"session_id": "s1"})
+            )
+        );
+    }
+
+    /// One that does not is never sent the method: the client refuses as an
+    /// older daemon refuses an unknown method.
+    #[tokio::test]
+    async fn a_daemon_that_does_not_fork_is_never_asked() {
+        let (endpoint, mut seen) = fork_daemon(&["session_methods"]).await;
+        let mut client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
+
+        let refused = client.session_fork("s1", Some("Other way".into())).await;
+
+        assert!(
+            matches!(
+                refused,
+                Err(ClientError::Daemon {
+                    code: Some(ProtocolErrorCode::MethodNotFound),
+                    ..
+                })
+            ),
+            "{refused:?}"
+        );
+        drop(client);
+        assert!(seen.recv().await.is_none(), "nothing was sent");
     }
 
     /// Against a daemon that lists `session_methods`, the client asks by the
