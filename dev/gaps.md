@@ -1,7 +1,7 @@
 ---
 title: Implementation Gaps
 subtitle: What the docs describe vs. what actually exists
-last_updated: 2026-12-07
+last_updated: 2026-12-11
 ---
 
 # Implementation Gaps
@@ -154,6 +154,17 @@ The session's own list of work, which its root writes and its user steers by tal
 | Component | Status | Reality |
 |-----------|--------|---------|
 | Session task list | ⚪ Design | [ADR-0018](../docs/adr/0018-session-task-list.md) (I-090 S1): the root writes a list of tasks with one `update_tasks` tool, kept in the session's record (`schema_version` 3) and given to every turn, done evidenced by the files it committed and the last check on them, shown by every client and steered by talking. Nothing is built: the user deferred the build (I-090 S2–S4) on 2026-12-08, after S1. Measured in S1 (2026-12-08, [parity baseline](../docs/quality/parity-baseline.md#p13-and-p14-2026-12-08)): on P13 (six asks in one message) and P14 (planned, steered, then done) no harness called a list tool in 14 runs; koteli passed both on LM Studio and Kilo, opencode, Claude Code, and pi passed both, and Codex (the hour limit) and Kilo (its model's output limit) failed P14 for reasons a list does not touch. |
+
+## Side Questions and Forks
+
+Pages: [ADR-0022](../docs/adr/0022-side-questions-and-forks.md)
+
+Session operations that leave a session's conversation alone: a side question answered from it, and a fork copied from it (I-094).
+
+| Component | Status | Reality |
+|-----------|--------|---------|
+| Fork | ⚪ Design | [ADR-0022](../docs/adr/0022-side-questions-and-forks.md) (I-094 S1): `/fork <prompt>` copies a session's conversation, model, profile, and effort into a new one (`session.fork`, `forked_from` in the record), which starts on the prompt while the source goes on; the TUI opens it in a focused tab, `koteli-cli chat` continues in it. Nothing is built: nothing copies a session, and koteli read FAIL on P23 where the five reference harnesses passed, each with its own fork ([parity baseline](../docs/quality/parity-baseline.md#forks-2026-12-11)). |
+| Side question | ⚪ Design | [ADR-0022](../docs/adr/0022-side-questions-and-forks.md): `/btw <question>` answered by the session's model from its conversation and a running turn's completed tool batches, with no tools, streamed to the asking client only and never stored (`session.side_question`). Nothing is built: the TUI's `/btw` is a hint, and P24 waits for it (I-094 S3). |
 
 ## Skills
 

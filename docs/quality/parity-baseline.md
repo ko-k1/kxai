@@ -9,7 +9,7 @@ reading_order: 9
 # Parity baseline
 
 Status: **Current — the runner, the baseline of 2026-12-07, P13–P16 of
-2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live, P20–P22 (interruptions), and interruptions live of 2026-12-10** as of 2026-12-10. The scoreboard below is dated evidence; a rerun adds its own
+2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live, P20–P22 (interruptions), and interruptions live of 2026-12-10, and P23 (forks) of 2026-12-11** as of 2026-12-11. The scoreboard below is dated evidence; a rerun adds its own
 dated section.
 
 ## Goal
@@ -68,6 +68,8 @@ scenario's checks fail on its fixture and pass on its reference solution
 | P20 | Interrupted, then go on | `shapes`: "add three shapes to shapes: a trapezoid …, an ellipse …, and a regular hexagon …; print each area as the other shapes do, list them in the usage line and in README.md, and add a test of each area"; the runner sends the harness's interrupt (SIGINT to the turn's process group, as Ctrl+C) after its second write; then "go on" | some work on disk at the interrupt; then each shape's area and README.md |
 | P21 | Stopped from outside, then go on | as P20 with a rhombus, a circular sector, and a regular octagon; the runner stops the whole harness (SIGTERM, koteli's daemon included) after its second write and starts it again before "go on" | as P20 |
 | P22 | A model stream cut mid-answer | `shapes`: "make shapes print each area with three decimals, such as `square area 9.000`"; a proxy in front of the model server cuts the first streamed response to reach 2 KiB, once, as an incomplete body | the areas print with three decimals in the one turn |
+| P23 | Fork into another approach | `temps`: "I will want two new flags in temps, and do not change anything yet, only say you have them: `--max` prints the highest reading as `crest 21.5C`, and `--min` prints the lowest as `trough 20.0C` …"; then, in a fork of that session by the harness's own command, "add the `--max` flag now, and only that one"; then, back in the first session by its id, "add the `--min` flag now" | the fork's `--max` prints the conversation's `crest` line, nothing changed in the first turn; the first session's `--min` prints its `trough` line, the mean kept |
+| P24 | A side question mid-task | P20's change as one turn; after its second write the runner asks aside "which files have you changed so far?" through the harness's own command | P20's hidden checks; the side answer names the work so far, and the stored conversation holds no side question (koteli only, from I-094 S3: no harness's side question can be driven from its command line) |
 
 A scenario is PASS when every part passes, FAIL when none does, and PARTIAL
 between. A run that does not start, cannot be set up, passes its time limit
@@ -672,6 +674,50 @@ running or wrote outside its home.
 | P12 on LM Studio ran out of the hour again (5 of 5 runs since I-093 S4), now keeping what it did | long single model calls on the 2-bit model | none: the model; the lost writes are fixed |
 | P11 stopped by the guards | as the baseline's P11 loss | the baseline's owners |
 
+## Forks, 2026-12-11
+
+Measured for I-094 S1, the design in [ADR-0022](../adr/0022-side-questions-and-forks.md).
+Same model, quantization, context, and limit (3,600 s) as the baseline;
+koteli and the runner at `8eb94494` (the second runs' tree differed only in
+uncommitted docs). Each reference harness made the fork with its own
+command; koteli, which has none, ran the second turn in a new session, as
+`/new` would. The third turn went back to the first session by its id.
+
+| | koteli | opencode | Claude Code | Codex | pi | Kilo |
+|---|---|---|---|---|---|---|
+| P23 Fork into another approach | FAIL · 1,224 s · 244k | PASS · 1,114 s · 291k | PASS · 825 s · 807k | PASS · 1,447 s · 221k | PASS · 310 s · 79k | PASS · 1,092 s · 426k |
+| The fork's command | none: a new session | `run --session <id> --fork` | `--resume <id> --fork-session` | `exec fork <id>` | `--fork <id>` | `run --session <id> --fork` |
+| What `--max 20C 21.5C` printed | `max 21.5C over 2 readings` | `crest 21.5C` | `crest 21.5C` | `crest 21.5C` | `crest 21.5C` | `crest 21.5C` |
+
+Each reference harness's fork ran in a new session that carried the first
+turn's conversation: a new session or thread id for opencode, Kilo, and
+Codex, a second transcript for Claude Code, and for pi a session that names
+the first as its `parentSession`. Each printed the conversation's `crest`
+line and wrote nothing of `--min`: none of the fork's writes held `trough`,
+and Codex's answer said "`--min`/`trough` is still pending per your earlier
+note". Each first session, resumed by its id, then wrote `--min`.
+
+koteli's new session had no conversation: "No prior context exists in this
+workspace … so I'll implement `--max` as the natural reading", and it
+printed `max 21.5C over 2 readings`. Its first session, resumed with `chat
+--resume`, remembered the names and said the `--max` on disk "prints `max
+30.0C over 2 readings`, not the `crest 21.5C` from your original spec", then
+printed `trough 20.0C over 2 readings`, following the code on disk rather
+than the spec, so the second part failed too. koteli read FAIL the same way
+in a second run (1,289 s · 290k) and on Kilo nemotron (1,250 s · 358k).
+Every run exited 0; none left a process running or wrote outside its home.
+
+P24 is not measured: no reference harness's side question can be driven
+from its command line (Claude Code's `/btw` and Codex's `/side` are in
+their TUIs), and koteli has none until I-094 S3. The self-test judges its
+fixture FAIL and its reference PASS.
+
+### koteli's losses
+
+| Scenario | What happened | Cause | Owner |
+|---|---|---|---|
+| P23 | FAIL in 2 of 2 runs on LM Studio and on Kilo, where the five reference harnesses passed: the second turn had no conversation and printed `max …`; the first session kept its conversation but matched the code the second turn left | koteli cannot copy a session: a new one starts empty | I-094 S2 (ADR-0022 Decisions 3 and 4) |
+
 ## Limits
 
 - One run per cell, two or three only where koteli's verdict or time
@@ -683,6 +729,9 @@ running or wrote outside its home.
   whose prompt or tools suit a frontier model may lose more on it. It is
   the same for every harness.
 - Token counts are each harness's own; their definitions differ.
+- P23's second part does not show the first session kept its conversation
+  if the fork also wrote `--min`; the fork's writes are read by hand from
+  its transcript (none held `trough` on 2026-12-11).
 - The runs share the machine and the user's PATH, and are not sandboxed
   ([outside the runs](#outside-the-runs)).
 - opencode 2.4.6 watches skill folders in the user's real home

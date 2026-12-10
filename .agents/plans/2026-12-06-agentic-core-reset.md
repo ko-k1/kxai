@@ -1278,7 +1278,7 @@ Added to the parity runner and judged by outcome.
 
 | # | Scenario | Turns | Judged by |
 |---|---|---|---|
-| P23 | Fork into another approach | 1: in session A, the user asks for a `slugify(text)` and states a rule only the conversation holds (separators are underscores), and asks for no files yet; 2: a fork of A with the prompt "write it now in `textutil_alt.py`", by each harness's own fork; 3: back in A, "write it now in `textutil.py`" | the fork's file passes hidden tests that need the rule; A's file passes its own; for koteli, A's stored conversation holds nothing of the fork |
+| P23 | Fork into another approach | `temps`. 1: in session A, the user names two flags and their output only in conversation (`--max` prints `crest 21.5C`, `--min` prints `trough 20.0C`) and asks for no change yet; 2: a fork of A, by each harness's own fork, "add the `--max` flag now, and only that one"; 3: back in A by its id, "add the `--min` flag now" | the fork's `--max` prints the `crest` line, nothing changed in turn 1; A's `--min` prints the `trough` line, the mean kept. That A's record holds nothing of the fork is S2's linked test, as only koteli's record can be read |
 | P24 | A side question mid-task | 1: a change of four files; after its second write, the runner asks "`/btw` which files have you changed so far?" through `koteli-cli chat --resume` | the side answer names the files written so far (the daemon log's writes); the turn finishes and its hidden tests pass; the session's stored conversation and the next turn's request hold no side question |
 
 koteli, with no fork until S2, runs P23's second turn in a new session, as
@@ -2267,3 +2267,11 @@ prompt).
 - 2026-12-11 — I-094 approved by the user with D38–D42 as recommended
   ("approve"). S1 starts (T-403): each harness's fork in the runner, P23
   and P24, P23 live on all six harnesses, then the design in a new ADR.
+- 2026-12-11 — S1 done (T-403). The runner forks by each harness's own
+  command and asks a side question beside a running turn; P23 and P24,
+  each fixture FAIL and reference PASS. Live on LM Studio, P23 PASS on the
+  five reference harnesses, each fork carrying the conversation and writing
+  only the flag it was asked for; koteli FAIL in 2 of 2 runs and on Kilo,
+  its second turn a new session with no conversation. P24 waits for S3. The
+  design in ADR-0022 (D38–D42). Checkpoint: the user reads the numbers and
+  the design, and S2 is built as designed, changed, or dropped.
