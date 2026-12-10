@@ -198,7 +198,7 @@ recommended, next"); D4 and D12 were decided by the user on 2026-12-07 ("D4 and 
 recommended, approve I-088 and start S1"); D5 and D13 were decided by the user on
 2026-12-07 ("D5 and D13 as recommended, approve I-089 and start S1"); D6–D8
 are open; D14–D17 were decided by the user on 2026-12-08 ("yes", to
-approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were decided by the user on 2026-12-08 ("D18–D20 as recommended, approve I-093 and start S1"). D24–D27 were decided by the user on 2026-12-09 ("approve", to approving I-095 with D24–D27 as recommended and starting S1). D28–D32 were decided by the user on 2026-12-09 ("approve", to approving I-096 with D28–D32 as recommended and starting S1). D33–D36 were decided by the user on 2026-12-10 ("approve", to approving I-092 with D33–D36 as recommended and starting S1). D37 was decided by the user on 2026-12-10 ("add heartbeat").
+approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were decided by the user on 2026-12-08 ("D18–D20 as recommended, approve I-093 and start S1"). D24–D27 were decided by the user on 2026-12-09 ("approve", to approving I-095 with D24–D27 as recommended and starting S1). D28–D32 were decided by the user on 2026-12-09 ("approve", to approving I-096 with D28–D32 as recommended and starting S1). D33–D36 were decided by the user on 2026-12-10 ("approve", to approving I-092 with D33–D36 as recommended and starting S1). D37 was decided by the user on 2026-12-10 ("add heartbeat"). D38–D42 were decided by the user on 2026-12-11 ("approve", to approving I-094 with D38–D42 as recommended and starting S1).
 
 | # | Decision | Recommended |
 |---|---|---|
@@ -2264,3 +2264,6 @@ prompt).
   question, only in their TUIs. D38–D42 asked; S1 measures P23 (a fork)
   on all six harnesses and defines P24 (a side question mid-task) on
   koteli before anything is built; S5 is the review.
+- 2026-12-11 — I-094 approved by the user with D38–D42 as recommended
+  ("approve"). S1 starts (T-403): each harness's fork in the runner, P23
+  and P24, P23 live on all six harnesses, then the design in a new ADR.

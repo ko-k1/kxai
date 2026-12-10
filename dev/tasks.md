@@ -18,7 +18,9 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-403: I-094 S1 — a fork measured on six harnesses, a side question defined, and the design
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: scripts (`scripts/parity/`, `scripts/tests/test_parity.py`), docs (`docs/quality/parity-baseline.md`, a new ADR), `dev/gaps.md`, dev and plan records
+- **Desc**: S1 of [I-094](../.agents/plans/2026-12-06-agentic-core-reset.md#i-094-btw-and-fork): the runner forks a session by each harness's own command (Claude Code `--continue --fork-session`, Codex `exec fork`, opencode and Kilo `run --continue --fork`, pi `--fork`; koteli, with no fork yet, a new session); P23 (a fork into another approach) and P24 (a side question mid-task, koteli only, from S3). Acceptance: `run.py --self-test` judges their fixtures FAIL and references PASS; live on LM Studio, P23 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page; the design in a new ADR with D38–D42.
 
 ## Backlog
 
