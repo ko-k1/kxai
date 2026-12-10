@@ -15,30 +15,51 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-096
-- **Status**: approved (2026-12-09, the user: "approve", to approving I-096 with D28–D32 as recommended and starting S1)
-- **Outcome**: **extensions, MCP first**: the user configures a Model Context Protocol server once and its tools reach koteli's turns, confirmed and labelled, listed with `/mcp`; on a real model a task that needs a server's tool uses it; how extensions and plugins add skills, servers, and tools, how they are packaged, and how far they are trusted is designed for a later Initiative. The seventh Initiative of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#i-096-extensions-and-plugins).
-- **Why now**: [override](../docs/quality/agent-development-flow.md#overrides) 4 (below): next in the reset program, built on I-095 as its row says, and in the user's addendum ("plugins and extensions"; the plan's F11, "`/plugins` and `/mcp` print koteli has no … hints"). All five reference harnesses reach tools through MCP and koteli has no client. S1 measures how each harness uses a configured server before anything is built, as I-090, I-093, and I-095 did.
-- **Source gaps**: none yet; S1 adds an Extensions row to `dev/gaps.md` with the design. Owning pages: a new ADR and the [conversational agent](../docs/agents/conversational-agent.md).
-- **Scope**: S1, the runner's MCP server per harness, P19 on all six harnesses, and the design of extensions and the MCP client; S2, stdio servers from `[mcp_servers]` and their tools in root turns; S3, `/mcp` in the TUI and `koteli-cli chat`, and `koteli-cli mcp list`; S4, live on both models, with P1–P12 rerun on koteli with a server configured.
-- **Non-goals**: building packages, plugins, marketplaces, or installers; a project's MCP servers; streamable HTTP, OAuth, resources, and prompts; servers for a delegated task's workers.
+- **ID**: I-092
+- **Status**: proposed (2026-12-10)
+- **Outcome**: **interruptions do not lose a session**: a turn stopped before it ends (the user interrupting it, the daemon stopped, a provider still down) keeps on disk the work it made and continues on "go on"; a model stream cut mid-answer and a client link cut mid-turn leave the turn going to its end. The agents' part, peer agents going on after an interruption, waits for I-091. The eighth Initiative of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#i-092-interruptions-do-not-lose-a-session).
+- **Why now**: [override](../docs/quality/agent-development-flow.md#overrides) 4 (below): in the reset program and the user's addendum ("provider and network interruptions handled completely"), taken ahead of I-091 and restated without it, as its measured need is the program's largest: every koteli run stopped at the hour limit left nothing (P12 on LM Studio, 4 of 4, 0 files), while every reference run stopped there kept its work (Claude Code 8 files, Codex 17 and 5), as each writes its edits as it makes them. I-091 needs restating first (it depended on I-090's deferred task list); I-094 (`/btw`, `/fork`) is the alternative, ready on I-087 with no measured need. S1 measures before anything is built, as I-090, I-093, I-095, and I-096 did.
+- **Source gaps**: the [Cognitive state and cognitive transactions](gaps.md) row (a turn's writes commit when it ends); [daemon-owned conversations](gaps.md) (a restart lists the turn `interrupted`). Owning pages: [ADR-0017](../docs/adr/0017-interrupted-work-resumes.md), amended, and the [conversational agent](../docs/agents/conversational-agent.md).
+- **Scope**: S1, the runner's interruptions (an interrupt, a stop from outside, a cut model stream), P20–P22 on all six harnesses, a client link cut on koteli, and the design; S2, a stopped turn keeps its writes and its conversation; S3, a stopped daemon commits its turns, and a cut stream and a cut link go on where S1 shows they do not; S4, live on both models.
+- **Non-goals**: writing each write through to the working tree (giving up the turn's single commit and its transactional shell); recovering a turn after a kill or crash unless D34's alternative is chosen; peer agents' interruptions (I-091); remote access, built in ADR-0016; the repeated-call guard's alternating pairs (the Interaction routing row).
 - **First Vertical Slice**: S1.
-- **Dependencies**: decisions D28–D32 in the plan; the ask-first items there (a new ADR, `[mcp_servers]`, `mcp.list`, `mcp list`, the daemon starting user-configured programs, a dependency only if D32 chooses one); LM Studio at `192.168.0.200:1234` with `qwen4-35b-a3b` at 65536 (about 8 runs for S1); the Kilo gateway; the harnesses as installed (opencode 2.4.6, Claude Code 2.1.339, Codex 0.174.0, pi 1.8.0, Kilo 7.8.18).
-- **Verification**: `run.py --self-test` and the runner's unit tests (S1); linked tests on the fixture model with a fixture stdio server, each seen failing first, and the gate (S2, S3); drive-cli-chat and the TUI's harness for the screens; live runs judged by outcome (S1, S4), with the greenfield prompt and a re-attach (S4).
-- **Feedback checkpoint**: after S1, the user reads P19's numbers, whether each harness called the tool, and the design, and S2 is built as designed, changed, or dropped. Recorded 2026-12-09: the user chose S2 as designed ("yes").
-- **Exit criteria**: S1–S4 done: on both models koteli passes P19; `/mcp` lists the servers and their tools; koteli's P1–P12 with a server configured are no worse than the baseline; extensions and plugins designed in the ADR; or each blocker is named and deferred by the user.
-- **Deferred**: see the plan's I-096 Out list.
+- **Dependencies**: decisions D33–D36 in the plan; the ask-first items there (ADR-0017 amended; what a stopped turn keeps and what `/undo` reverts change); LM Studio at `192.168.0.200:1234` with `qwen4-35b-a3b` at 65536 (about 20 short runs for S1); the Kilo gateway; the harnesses as installed (opencode 2.4.6, Claude Code 2.1.339, Codex 0.174.0, pi 1.8.0, Kilo 7.8.18).
+- **Verification**: `run.py --self-test` and the runner's unit tests (S1); linked tests on the fixture model, each seen failing first, and the gate (S2, S3); live runs judged by outcome (S1, S4), with the greenfield prompt and a re-attach (S4).
+- **Feedback checkpoint**: after S1, the user reads what each harness kept and finished, and the design, and S2 is built as designed, changed, or dropped.
+- **Exit criteria**: S1–S4 done: on both models koteli keeps the work made before the stop in P20 and P21 and finishes after "go on", and passes P22; a client whose link is cut follows the turn to its end; P12 stopped at the hour leaves its work on disk; koteli's P1–P12 no worse than the baseline; or each blocker is named and deferred by the user.
+- **Deferred**: see the plan's I-092 Out list.
 
 ## Queue
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | `run.py --self-test` judges P19's fixture FAIL and its reference PASS; live on LM Studio, P19 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page with whether each harness called the tool; the design in a new ADR with D28–D32, extensions and plugins included. | T-393 | done |
-| S2 | On the fixture model with a fixture stdio server, linked: a configured server's tools offered as `mcp__<server>__<tool>`; a call confirmed and its result untrusted data; a server that exits restarted and one that fails reported without failing the turn; none without `bash`; with no server a turn unchanged. | T-394 | done |
-| S3 | `/mcp` in the TUI and `koteli-cli chat` lists each server with its state and tools; `koteli-cli mcp list` prints them; screens captured. | T-395 | done |
-| S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P19 rerun on koteli and compared with S1; koteli's P1–P12 rerun once with a server configured and compared with the baseline; the greenfield prompt judged by its rubric; a client detached mid-turn re-attaches and follows the turn to its end. | T-396 | done |
+| S1 | `run.py --self-test` judges P20–P22's fixtures FAIL and their references PASS; live on LM Studio, P20–P22 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page with what each harness left on disk at the stop; koteli's `ask` and `chat --resume` through a link cut once mid-turn, recorded; the design in ADR-0017 with D33–D36. | to create | pending |
+| S2 | On the fixture model, linked: a turn the user interrupts, or that fails after writing, leaves its writes on disk, its answer naming the stop and "go on"; the next turn's request holds the stopped turn's completed tool calls; `/undo` reverts the stopped turn; a turn stopped before any write leaves the tree unchanged. | to create | pending |
+| S3 | Linked: a daemon stopped (SIGTERM) mid-turn leaves the turn's writes on disk and the conversation `interrupted`, continued by "go on" after a restart; and, where S1 showed koteli failing them, a fixture model's stream cut mid-answer and a client link cut mid-turn each leave the turn going to its end. | to create | pending |
+| S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P20–P22 rerun on koteli and compared with S1; koteli's P1–P12 rerun once and compared with the baseline, P12's work on disk when the hour stops it; the greenfield prompt judged by its rubric; a client detached mid-turn re-attaches and follows the turn to its end. | to create | pending |
 
 ## Last closed
+
+I-096 (extensions and plugins, MCP first) closed 2026-12-10 by the user
+("close, and start next work") on its exit criteria: S1 (T-393) measured the need on P19 (a
+codename only a local stdio MCP server knows), where the five reference
+harnesses passed, each calling the tool once, and koteli, with no client,
+read FAIL in 3 of 3; S2 (T-394) built koteli's own MCP client
+(`[mcp_servers]`, stdio, tools as `mcp__<server>__<tool>` in root turns
+that grant `bash`, each call confirmed unless allowed, results untrusted,
+a server given only `PATH`, `HOME`, the locale, and its `env`); S3 (T-395)
+built `mcp.list`, `/mcp` in the TUI and `koteli-cli chat`, and `koteli-cli
+mcp list`; S4 (T-396), live, saw koteli pass P19 on LM Studio
+`unsloth/qwen4-35b-a3b` (43 s) and Kilo nemotron (82 s), P1–P10 pass with
+a server configured in less time than the baseline, each call about 108
+tokens larger and the server never called, and a client killed mid-turn
+re-attach and follow a turn that called the server's tool; extensions and
+a project's servers are designed in ADR-0021 for a later Initiative. Left
+with their owners by the user: P11's second run alternating two
+`grep_code` calls to the 250-call limit (9.34M tokens), on the Interaction
+routing row; P12 on LM Studio running out of the hour, with I-092. Left as
+found: a server's annotations in the confirmation; the TUI's `/mcp` not
+seen on a screen.
 
 I-095 (skills) closed 2026-12-09 by the user ("yes", to closing it with
 P12's loss left with I-092) on its exit criteria: S1 (T-389) measured the
