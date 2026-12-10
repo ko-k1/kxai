@@ -376,25 +376,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rolled_back_failure_keeps_its_work_log_across_reopen() {
+    async fn a_transactional_failure_after_a_tool_keeps_its_work_in_history() {
+        // WHY: since I-092 S2 (D33) a turn that fails after a completed tool
+        // call commits it and keeps it in history, as a non-transactional
+        // one always did, so its work renders once, from history, and no
+        // log is kept beside it.
         let mut chat = chat_with(ToolTurnBackend::new(AfterTool::Fail), true);
         chat.send("inspect the crate".into());
         drive(&mut chat, |chat| !chat.agent_busy).await;
 
-        assert_eq!(chat.messages, vec![ChatMessage::user("inspect the crate")]);
+        let roles: Vec<_> = chat.messages.iter().map(|message| message.role).collect();
+        assert_eq!(roles, [ChatRole::User, ChatRole::Assistant, ChatRole::Tool]);
+        assert!(chat.pending_turn_footers()[0].log.is_empty());
         let reopened = transcript(&reopen(&chat));
         assert_eq!(
-            reopened[..3],
-            [
-                "user:inspect the crate",
-                "thought:planning the probe",
-                "tool:true:probe output",
-            ]
+            reopened
+                .iter()
+                .filter(|row| row.starts_with("tool:"))
+                .count(),
+            1,
+            "{reopened:?}"
         );
+        let footer = reopened.last().expect("a footer");
         assert!(
-            reopened[3].starts_with("footer:error:") && reopened[3].contains("provider dropped"),
-            "unexpected footer: {}",
-            reopened[3]
+            footer.starts_with("footer:error:") && footer.contains("provider dropped"),
+            "unexpected footer: {footer}"
         );
     }
 

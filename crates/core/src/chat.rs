@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use koteli_shared::context::LlmCallTelemetry;
 use koteli_shared::id::TaskId;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 pub use crate::model::{
     ChatFailure, ChatResponse, ChatRetryStatus, ChatStreamDelta, LlmRequestContext,
@@ -409,6 +409,29 @@ pub const PROVIDER_COOLDOWNS: [Duration; 3] = [
     Duration::from_secs(60),
 ];
 
+/// The reason a turn stopped by [`TurnStop::request`] fails with. Clients
+/// read "chat session interrupted" as a stop, not a provider failure.
+pub const STOPPED_REASON: &str = "chat session interrupted";
+
+/// What a turn that stopped or failed after completed tool calls adds to
+/// its failure: its work is on disk and in the conversation (I-092, D33).
+pub const KEPT_NOTE: &str = "What this turn changed is kept; say \"go on\" to continue.";
+
+/// Asks a running turn to stop (I-092, D33): the turn ends at once,
+/// dropping the model call or tool call it waits on, keeps its completed
+/// tool calls, and commits their writes, where aborting its task would lose
+/// them. Cloned freely; asking twice is asking once.
+#[derive(Clone, Debug)]
+pub struct TurnStop(Arc<watch::Sender<bool>>);
+
+impl TurnStop {
+    /// Ask the turn to stop: the running one, or the next to start. A turn
+    /// clears the request as it ends, so a stop never outlives its turn.
+    pub fn request(&self) {
+        self.0.send_replace(true);
+    }
+}
+
 pub struct ConversationalAgent {
     backend: Arc<dyn ChatBackend>,
     tool_runtime: AgentToolRuntime,
@@ -417,6 +440,9 @@ pub struct ConversationalAgent {
     pub token_usage: u64,
     failed_turn: Option<FailedTurn>,
     provider_cooldowns: Vec<Duration>,
+    stop: Arc<watch::Sender<bool>>,
+    /// Whether the last turn ended because a [`TurnStop`] asked it to.
+    stopped: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -482,7 +508,19 @@ impl ConversationalAgent {
             token_usage: 0,
             failed_turn: None,
             provider_cooldowns: PROVIDER_COOLDOWNS.to_vec(),
+            stop: Arc::new(watch::channel(false).0),
+            stopped: false,
         }
+    }
+
+    /// A handle that stops this agent's running turn (I-092, D33).
+    pub fn stop_handle(&self) -> TurnStop {
+        TurnStop(self.stop.clone())
+    }
+
+    /// Whether the last turn ended because its [`TurnStop`] asked it to.
+    pub fn was_stopped(&self) -> bool {
+        self.stopped
     }
 
     /// Wait `cooldowns` instead of [`PROVIDER_COOLDOWNS`]; empty fails a
@@ -579,6 +617,22 @@ impl ConversationalAgent {
         prepared: Vec<ChatMessage>,
         events: mpsc::Sender<ChatEvent>,
     ) -> Result<(), ChatFailure> {
+        self.stopped = false;
+        let result = self.run_transaction(turn_start, prepared, events).await;
+        // WHY cleared as the turn ends, not as it starts: a stop asked while
+        // the turn was being prepared is this turn's, and one this turn
+        // answered is not the next's.
+        self.stop.send_replace(false);
+        result
+    }
+
+    async fn run_transaction(
+        &mut self,
+        turn_start: usize,
+        prepared: Vec<ChatMessage>,
+        events: mpsc::Sender<ChatEvent>,
+    ) -> Result<(), ChatFailure> {
+        let mut stop = self.stop.subscribe();
         if let Some(transaction) = self.tool_runtime.transaction()
             && let Err(error) = transaction.begin().await
         {
@@ -618,15 +672,26 @@ impl ConversationalAgent {
             if resumed {
                 config = config.resumed();
             }
-            let result = run_tool_loop(
-                self.backend.as_ref(),
-                self.tool_runtime.tools(),
-                &mut self.conversation,
-                config,
-                &mut observer,
-            )
-            .await;
+            // WHY dropped at its await: the model call or tool call the
+            // loop waits on ends with it, as the abort did, but the turn goes
+            // on to keep what it completed (I-092, D33).
+            // WHY biased: a stop asked wins over a loop ready to go on.
+            let result = tokio::select! {
+                biased;
+                () = stop_requested(&mut stop) => {
+                    self.stopped = true;
+                    Err(ChatFailure::invalid(STOPPED_REASON))
+                }
+                result = run_tool_loop(
+                    self.backend.as_ref(),
+                    self.tool_runtime.tools(),
+                    &mut self.conversation,
+                    config,
+                    &mut observer,
+                ) => result,
+            };
             let failure = match result {
+                Err(failure) if self.stopped => break Err(failure),
                 Err(failure) if failure.error.is_provider_unavailable() => failure,
                 other => break other,
             };
@@ -661,34 +726,21 @@ impl ConversationalAgent {
                 .starting_token_usage
                 .saturating_add(observer.run_tokens);
             observer.run_tokens = 0;
-            tokio::time::sleep(delay).await;
+            tokio::select! {
+                biased;
+                () = stop_requested(&mut stop) => {
+                    self.stopped = true;
+                    break Err(ChatFailure::invalid(STOPPED_REASON));
+                }
+                () = tokio::time::sleep(delay) => {}
+            }
             resumed = true;
         };
         self.config.allow_destructive = observer.allow_destructive;
         let outcome = match result {
             Ok(outcome) => outcome,
             Err(failure) => {
-                let transactional = self.tool_runtime.transaction().is_some();
-                if let Some(transaction) = self.tool_runtime.transaction()
-                    && let Err(error) = transaction.rollback().await
-                {
-                    tracing::error!("failed to roll back tool transaction: {error}");
-                }
-                let checkpoint_len = if !transactional
-                    && has_completed_tool_batch(&self.conversation.messages[turn_start..])
-                {
-                    self.conversation.messages.len()
-                } else {
-                    self.conversation.messages.truncate(turn_start);
-                    turn_start
-                };
-                self.failed_turn = Some(FailedTurn {
-                    prepared,
-                    turn_start,
-                    checkpoint_len,
-                    retry_allowed: true,
-                });
-                return Err(failure);
+                return Err(self.keep_stopped_turn(turn_start, prepared, failure).await);
             }
         };
         // WHY a turn at the turn limit commits like any other (I-087 S5,
@@ -718,6 +770,102 @@ impl ConversationalAgent {
     }
 }
 
+impl ConversationalAgent {
+    /// End a turn that stopped or failed (I-092, D33): with a completed tool
+    /// call, keep the prompt and every completed tool batch in the
+    /// conversation, commit the staged writes, and say so in the failure, so
+    /// "go on" continues from what is on disk; with none, roll back and
+    /// offer the prompt for retry, as before.
+    async fn keep_stopped_turn(
+        &mut self,
+        turn_start: usize,
+        prepared: Vec<ChatMessage>,
+        failure: ChatFailure,
+    ) -> ChatFailure {
+        let kept = turn_start + completed_prefix(&self.conversation.messages[turn_start..]);
+        let has_work = self.conversation.messages[turn_start..kept]
+            .iter()
+            .any(|message| !message.tool_calls.is_empty());
+        if has_work {
+            let committed = match self.tool_runtime.transaction() {
+                Some(transaction) => match transaction.commit().await {
+                    Ok(()) => true,
+                    Err(error) => {
+                        tracing::error!(
+                            "a stopped turn's tool transaction did not commit: {error}"
+                        );
+                        if let Err(error) = transaction.rollback().await {
+                            tracing::error!("failed to roll back tool transaction: {error}");
+                        }
+                        false
+                    }
+                },
+                None => true,
+            };
+            if committed {
+                // WHY trimmed to the completed prefix: a call without its
+                // result is a request no provider accepts next.
+                self.conversation.messages.truncate(kept);
+                self.failed_turn = Some(FailedTurn::checkpoint(turn_start, kept));
+                return with_kept_note(failure);
+            }
+        } else if let Some(transaction) = self.tool_runtime.transaction()
+            && let Err(error) = transaction.rollback().await
+        {
+            tracing::error!("failed to roll back tool transaction: {error}");
+        }
+        self.conversation.messages.truncate(turn_start);
+        self.failed_turn = Some(FailedTurn {
+            prepared,
+            turn_start,
+            checkpoint_len: turn_start,
+            retry_allowed: true,
+        });
+        failure
+    }
+}
+
+/// Resolve once `stop` asks the turn to stop; never, if its sender is gone.
+async fn stop_requested(stop: &mut watch::Receiver<bool>) {
+    if stop.wait_for(|stopped| *stopped).await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
+/// How many of a turn's messages form its completed prefix: the longest one
+/// in which every tool call has its result.
+fn completed_prefix(messages: &[ChatMessage]) -> usize {
+    let mut open: Vec<&str> = Vec::new();
+    let mut kept = 0;
+    for (index, message) in messages.iter().enumerate() {
+        open.extend(message.tool_calls.iter().map(|call| call.id.as_str()));
+        if message.role == crate::tool::ChatRole::Tool
+            && let Some(id) = message.tool_call_id.as_deref()
+        {
+            open.retain(|open_id| *open_id != id);
+        }
+        if open.is_empty() {
+            kept = index + 1;
+        }
+    }
+    kept
+}
+
+/// `failure` with [`KEPT_NOTE`] after its text, where it has text; its kind
+/// is unchanged, as clients classify by it.
+fn with_kept_note(mut failure: ChatFailure) -> ChatFailure {
+    match &mut failure.error {
+        koteli_shared::error::LLMError::InvalidResponse { reason } => {
+            *reason = format!("{reason}: {KEPT_NOTE}");
+        }
+        koteli_shared::error::LLMError::ProviderError(details) => {
+            details.message = format!("{}: {KEPT_NOTE}", details.message);
+        }
+        _ => {}
+    }
+    failure
+}
+
 /// The answer of a chat turn stopped by its turn limit of `limit` model
 /// turns: what happened to its work, and how to go on.
 fn turn_limit_message(limit: u32) -> String {
@@ -734,18 +882,6 @@ fn active_turn_start(messages: &[ChatMessage]) -> usize {
             message.role == crate::tool::ChatRole::Assistant && message.tool_calls.is_empty()
         })
         .map_or(0, |index| index + 1)
-}
-
-fn has_completed_tool_batch(messages: &[ChatMessage]) -> bool {
-    messages.iter().enumerate().any(|(index, message)| {
-        !message.tool_calls.is_empty()
-            && message.tool_calls.iter().all(|call| {
-                messages[index + 1..].iter().any(|candidate| {
-                    candidate.role == crate::tool::ChatRole::Tool
-                        && candidate.tool_call_id.as_deref() == Some(call.id.as_str())
-                })
-            })
-    })
 }
 
 struct ChatLoopObserver {

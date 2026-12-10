@@ -2055,3 +2055,13 @@ P1–P12, about 70 minutes, and the greenfield prompt).
   a cancel while the turn completed, and `chat --resume` hung, so D36 is
   built in S3. ADR-0017 amended. Checkpoint: the user reads the numbers and
   the design; S2 is built as designed, changed, or dropped.
+- 2026-12-10 — S2 starts (T-398), the user saying "yes, build S2 as
+  designed": the interrupt aborted the turn's task, so no rollback or commit
+  ran; S2 gives the turn a stop signal it obeys at its next await.
+- 2026-12-10 — S2 done (T-398). A stopped or failed turn with a completed
+  tool call commits its writes and keeps its request and completed calls;
+  one with none is rolled back as before; the daemon's interrupt gives the
+  turn 10 s before it aborts. Linked: the write on disk, "go on" carrying
+  it, `/undo` taking it back, a failure after a write keeping it, nothing
+  changed when nothing was done. eleven mutations each fail the tests; a first live P20 on LM Studio passed, 3 files on disk at the interrupt and the turn finished after "go on"; the gate passed (3,665 tests, the GUI included; its first run failed on a TUI test pinning the old rollback, updated). Next: S3, the daemon's
+  stop and the CLI's reconnect.

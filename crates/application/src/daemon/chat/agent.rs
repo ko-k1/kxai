@@ -202,6 +202,11 @@ impl PreparedAgentTurn {
         }
     }
 
+    /// What stops this turn and keeps its work (I-092, D33).
+    pub(super) fn stop_handle(&self) -> koteli_core::chat::TurnStop {
+        self.agent.stop_handle()
+    }
+
     /// Track the work this turn's `run_coding_task` delegates.
     pub(super) fn with_delegated_work(self, delegated: DelegatedWork) -> Self {
         Self { delegated, ..self }
@@ -429,9 +434,14 @@ pub(super) async fn run_turn(
     let failed_turn = agent.take_failed_turn().map(failed_turn_from_core);
     // WHY stored before the transcript is published: a client that sees the
     // turn end and reads the conversation must find this turn in it.
+    let stopped = agent.was_stopped();
     if let Some(recorder) = &recorder {
         let outcome = if outcome.is_ok() {
             koteli_protocol::SessionOutcome::Completed
+        } else if stopped {
+            // An interrupt asked it to stop (I-092, D33): its kept work and
+            // conversation are stored, the turn listed as a cancel.
+            koteli_protocol::SessionOutcome::Cancelled
         } else {
             koteli_protocol::SessionOutcome::Failed
         };
@@ -457,7 +467,11 @@ pub(super) async fn run_turn(
         }
         Err(failure) => Err(chat_failure_from_core(failure)),
     };
-    session.finish(terminal).await;
+    if stopped {
+        session.finish_interrupted(terminal).await;
+    } else {
+        session.finish(terminal).await;
+    }
 }
 
 /// Drop every confirmation `session_id` left parked.

@@ -416,6 +416,44 @@ impl Scenario {
         conversation
     }
 
+    /// Start a turn as [`Self::start_turn`] does and return its session,
+    /// the id `chat_agent.undo` takes.
+    pub fn start_turn_session(&self, mut params: koteli_protocol::ChatAgentStartParams) -> String {
+        params.root = self.project().to_string_lossy().into_owned();
+        self.with_client(|mut client| async move {
+            client
+                .chat_agent_start(params)
+                .await
+                .expect("turn started")
+                .session_id
+        })
+    }
+
+    /// Cancel `conversation`'s running turn, as a client's interrupt does;
+    /// whether a turn was running to cancel.
+    pub fn cancel_conversation(&self, conversation: &str) -> bool {
+        let conversation = conversation.to_owned();
+        self.with_client(|mut client| async move {
+            client
+                .chat_session_cancel(conversation)
+                .await
+                .expect("chat_session.cancel")
+                .cancelled
+        })
+    }
+
+    /// Undo `session`'s file changes in `conversation`, as `/undo` does.
+    pub fn undo_turn(&self, conversation: &str, session: &str) -> Result<(), String> {
+        let (conversation, session) = (conversation.to_owned(), session.to_owned());
+        self.with_client(|mut client| async move {
+            client
+                .chat_agent_undo(conversation, session)
+                .await
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        })
+    }
+
     /// Start a turn as [`Self::start_turn`] does, answering the daemon's
     /// refusal instead of panicking on it.
     pub fn try_start_turn(

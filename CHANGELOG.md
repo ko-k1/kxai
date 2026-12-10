@@ -1665,6 +1665,15 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **A stopped or failed chat turn keeps its work (I-092 S2)**: interrupting a turn (Alt+i in the TUI,
+  the GUI's Stop, Ctrl+C, `ask --timeout`) aborted it and threw away every file it had written, and dropped it and
+  its request from the conversation, so "go on" found nothing; a turn whose provider stayed down or
+  that failed for another reason was rolled back the same way. Such a turn now keeps its request
+  and its completed tool calls in the conversation and commits their writes, so the files are on
+  disk, "go on" continues, and `/undo` takes the turn back as one; one stopped before any tool call
+  changes nothing, as before. An interrupt waits up to 10 s for the turn to keep its work. `ask`'s
+  exit statuses are unchanged; its stop messages say what was kept and how to continue
+  ([ADR-0017](docs/adr/0017-interrupted-work-resumes.md) Decision 6).
 - **With no model set up, `chat`, the TUI, and the GUI say so (I-088 S2)**: `koteli-cli chat`'s
   banner says `no model set up` where it named `mock`, and `chat` then exits 3 with the setup
   line before its first prompt. The TUI's new-session page shows the line in place of its tips

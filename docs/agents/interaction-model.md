@@ -359,7 +359,7 @@ session's [unattended mode](conversational-agent.md#current-implementation)
 from this turn on: with `wait`, a prompt `ask` would deny is left waiting
 instead (`<prompt> waits for an answer from another client (session <id>)`),
 for a TUI or another client to answer; with `automate`, the daemon answers
-every prompt by policy, so none reaches `ask`. `--timeout` and Ctrl+C cancel the turn in the daemon,
+every prompt by policy, so none reaches `ask`. `--timeout` and Ctrl+C stop the turn in the daemon, which keeps the work it completed and is continued with `koteli-cli chat --resume <session>` and "go on" (I-092 S2),
 which cancels the task the turn was waiting on (and its split children), as
 an interrupt in the TUI does. Exit status: 0 when the turn
 completed and none of its tasks failed, 2 for an empty prompt or bad root,

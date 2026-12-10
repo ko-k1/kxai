@@ -84,6 +84,23 @@ pub const REMEMBER_PROMPT: &str = "REMEMBER ";
 /// What the answer to a `remember` result starts with.
 pub const REMEMBERED_PREFIX: &str = "remembered: ";
 
+/// `STOP: <path>`: a chat turn writes [`CHAT_WRITE`] to `<path>`, then its
+/// next model call stalls for [`STALL`], so the test stops the turn while it
+/// waits (I-092 S2).
+pub const STOP_PROMPT: &str = "STOP:";
+
+/// `FAIL: <path>`: a chat turn writes [`CHAT_WRITE`] to `<path>`, then its
+/// next model call is refused with HTTP 400, an error no retry fixes.
+pub const FAIL_PROMPT: &str = "FAIL:";
+
+/// `HANG`: a chat turn's first model call stalls for [`STALL`], before the
+/// turn does anything.
+pub const HANG_PROMPT: &str = "HANG";
+
+/// How long a stalled model call waits before it answers: longer than a
+/// test waits for the turn to stop.
+const STALL: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// How a worker rewrites a target: `(path, content) -> new content`.
 pub type WorkerEdit = fn(&str, &str) -> String;
 
@@ -334,7 +351,11 @@ fn serve(stream: TcpStream, edit: WorkerEdit, logs: &Logs) {
             .map(text_of)
             .collect(),
     };
-    let (answer, line) = decide(&request, edit);
+    let fault = fault_of(&request);
+    let (answer, line) = match &fault {
+        Some((_, line)) => (text(String::new()), line.clone()),
+        None => decide(&request, edit),
+    };
     // WHY one entry with its line: requests are served on their own threads,
     // so two logs pushed apart could pair one request's guidance with
     // another's line.
@@ -352,7 +373,105 @@ fn serve(stream: TcpStream, edit: WorkerEdit, logs: &Logs) {
     logs.seen.lock().expect("fixture log").push(line);
     // A broken pipe only means the daemon gave up on this call; the test's
     // own assertions report what that caused.
-    let _sent = write_answer(stream, &request, &answer);
+    let _sent = match fault {
+        Some((Fault::Stall, _)) => {
+            std::thread::sleep(STALL);
+            write_answer(stream, &request, &text("late".into()))
+        }
+        Some((Fault::Refuse, _)) => write_refusal(stream),
+        None => write_answer(stream, &request, &answer),
+    };
+}
+
+/// What a chat turn's model call meets instead of an answer (I-092 S2).
+enum Fault {
+    /// The call waits [`STALL`] before it answers.
+    Stall,
+    /// The call is refused with HTTP 400.
+    Refuse,
+}
+
+/// The fault a chat turn asked [`STOP_PROMPT`], [`FAIL_PROMPT`], or
+/// [`HANG_PROMPT`] meets, with its [`FixtureModel::seen`] line; `None` for
+/// any other request, and for a `STOP:` or `FAIL:` turn's first call, which
+/// writes (see [`faulting_write`]).
+fn fault_of(request: &Value) -> Option<(Fault, String)> {
+    let offers_write = request["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|tool| tool["function"]["name"].as_str() == Some("write_file"));
+    let messages = request["messages"].as_array()?;
+    let asked = messages
+        .iter()
+        .rev()
+        .find(|m| m["role"].as_str() == Some("user"))
+        .map(text_of)
+        .unwrap_or_default();
+    let asked = asked.trim();
+    let results = messages
+        .iter()
+        .filter(|m| m["role"].as_str() == Some("tool"))
+        .count();
+    if !offers_write {
+        return None;
+    }
+    if asked.starts_with(HANG_PROMPT) {
+        return Some((Fault::Stall, "chat stalls".into()));
+    }
+    match (results, asked) {
+        (0, _) => None,
+        (_, asked) if asked.starts_with(STOP_PROMPT) => {
+            Some((Fault::Stall, "chat stalls after its write".into()))
+        }
+        (_, asked) if asked.starts_with(FAIL_PROMPT) => {
+            Some((Fault::Refuse, "chat refused after its write".into()))
+        }
+        _ => None,
+    }
+}
+
+/// The first call of a chat turn asked [`STOP_PROMPT`] or [`FAIL_PROMPT`]:
+/// it writes [`CHAT_WRITE`] to the path named.
+fn faulting_write(
+    messages: &[Value],
+    role: &dyn Fn(&Value, &str) -> bool,
+) -> Option<(Answer, String)> {
+    let asked = messages
+        .iter()
+        .rev()
+        .find(|m| role(m, "user"))
+        .map(text_of)
+        .unwrap_or_default();
+    let rest = asked
+        .trim()
+        .strip_prefix(STOP_PROMPT)
+        .or_else(|| asked.trim().strip_prefix(FAIL_PROMPT))?;
+    if messages.iter().any(|m| role(m, "tool")) {
+        return None;
+    }
+    // WHY the first word: the routing note may follow the prompt.
+    let path = rest.split_whitespace().next()?.to_owned();
+    Some((
+        Answer {
+            content: String::new(),
+            calls: vec![("write_file", json!({"path": path, "content": CHAT_WRITE}))],
+        },
+        format!("chat writes {path:?}"),
+    ))
+}
+
+/// A model server's refusal of a request it cannot serve: HTTP 400, which
+/// no retry fixes.
+fn write_refusal(mut stream: TcpStream) -> std::io::Result<()> {
+    let body = json!({"error": {"message": "fixture refuses this request", "type": "invalid_request_error"}})
+        .to_string();
+    write!(
+        stream,
+        "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )?;
+    stream.flush()
 }
 
 /// What the daemon asked.
@@ -509,6 +628,9 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
         return (text(answer), "command result".into());
     }
     if let Some(answer) = endless_calls(messages, &role) {
+        return answer;
+    }
+    if let Some(answer) = faulting_write(messages, &role) {
         return answer;
     }
     let asked = messages
