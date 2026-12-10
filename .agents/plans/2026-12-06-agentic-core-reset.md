@@ -198,7 +198,7 @@ recommended, next"); D4 and D12 were decided by the user on 2026-12-07 ("D4 and 
 recommended, approve I-088 and start S1"); D5 and D13 were decided by the user on
 2026-12-07 ("D5 and D13 as recommended, approve I-089 and start S1"); D6–D8
 are open; D14–D17 were decided by the user on 2026-12-08 ("yes", to
-approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were decided by the user on 2026-12-08 ("D18–D20 as recommended, approve I-093 and start S1"). D24–D27 were decided by the user on 2026-12-09 ("approve", to approving I-095 with D24–D27 as recommended and starting S1). D28–D32 were decided by the user on 2026-12-09 ("approve", to approving I-096 with D28–D32 as recommended and starting S1). D33–D36 are asked with I-092's proposal (2026-12-10).
+approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were decided by the user on 2026-12-08 ("D18–D20 as recommended, approve I-093 and start S1"). D24–D27 were decided by the user on 2026-12-09 ("approve", to approving I-095 with D24–D27 as recommended and starting S1). D28–D32 were decided by the user on 2026-12-09 ("approve", to approving I-096 with D28–D32 as recommended and starting S1). D33–D36 were decided by the user on 2026-12-10 ("approve", to approving I-092 with D33–D36 as recommended and starting S1).
 
 | # | Decision | Recommended |
 |---|---|---|
@@ -2042,3 +2042,7 @@ P1–P12, about 70 minutes, and the greenfield prompt).
   harnesses' installed files; D33–D36 asked; S1 measures P20–P22 on all six
   harnesses before anything is built. The alternative is I-094 (`/btw`,
   `/fork`).
+- 2026-12-10 — I-092 approved by the user with D33–D36 as recommended
+  ("approve"). S1 starts (T-397): the runner's interrupt, stop, and cut
+  stream, P20–P22, live on all six harnesses, a client link cut on koteli
+  through a remote (ADR-0016), then the design in ADR-0017.
