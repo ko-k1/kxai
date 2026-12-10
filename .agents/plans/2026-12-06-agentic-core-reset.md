@@ -2275,3 +2275,6 @@ prompt).
   its second turn a new session with no conversation. P24 waits for S3. The
   design in ADR-0022 (D38–D42). Checkpoint: the user reads the numbers and
   the design, and S2 is built as designed, changed, or dropped.
+- 2026-12-11 — At S1's checkpoint the user said "continue": S2 is built as
+  ADR-0022 designs it. S2 starts (T-404) on S1's branch while #699 is
+  open: `session.fork`, then `/fork` in the TUI and `koteli-cli chat`.

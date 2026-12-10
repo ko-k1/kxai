@@ -18,7 +18,9 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-404: I-094 S2 — `/fork`: a session copied into a new one that starts on the prompt
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `crates/protocol` (`session.fork`, its params, the `session_fork` feature, `forked_from` in a session's summary), `crates/application/src/daemon/chat/` (`session_store.rs`, `session_api.rs`, `application.rs`'s features), `apps/kotelid/src/handler/`, `crates/client`, `apps/cli` (the chat's `/fork`, in-process and `--resume`), `apps/tui` (`/fork`), linked tests (`apps/cli/tests/end_to_end/`), docs (`docs/agents/interaction-model.md`, `docs/agents/conversational-agent.md`, ADR-0022, `docs/glossary.md`), `dev/gaps.md`, `CHANGELOG.md`
+- **Desc**: S2 of [I-094](../.agents/plans/2026-12-06-agentic-core-reset.md#i-094-btw-and-fork), built as ADR-0022 designs it (the user's "continue" at S1's checkpoint). Acceptance: on the fixture model, linked: `session.fork` makes a session with the source's conversation, model, profile, and effort, "allow for this session" not copied and `forked_from` recorded; the prompt runs as its first turn with the copied conversation in its request; the source's record and running turn are unchanged. `/fork <prompt>` opens a focused tab with the fork's turn in the TUI and continues in the fork in `koteli-cli chat`, screens captured.
 
 ## Backlog
 
