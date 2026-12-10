@@ -429,6 +429,78 @@ class Interrupter:
         }
 
 
+class SideAsker:
+    """Asks the scenario's side question once the turn has made `after_writes`
+    writes, counted as the Interrupter counts them, and leaves the turn
+    running (I-094, P24).
+
+    The question goes through the harness's own command, started beside the
+    turn; `finish` waits for its answer. A harness with no side question its
+    command line can drive is recorded as not asked.
+    """
+
+    ANSWER_LIMIT_S = 600
+
+    def __init__(self, spec: dict, harness: Harness, ctx: RunContext, project: Path) -> None:
+        self.question = str(spec["question"])
+        self.counter = Interrupter({"after_writes": spec.get("after_writes", 2)}, harness, ctx, project)
+        self.harness, self.ctx = harness, ctx
+        self.out = ctx.logs / "side.out"
+        self.process: subprocess.Popen | None = None
+        self.fired_at: float | None = None
+        self.asked = False
+        self.answer: str | None = None
+        self.seconds: float | None = None
+
+    def __call__(self, process: subprocess.Popen) -> None:
+        if self.fired_at is not None or process.poll() is not None:
+            return
+        self.counter.writes = self.counter.written()
+        if self.counter.writes < self.counter.after_writes:
+            return
+        self.fired_at = time.monotonic()
+        asked = self.harness.side_question(self.ctx, self.question)
+        if asked is None:
+            return
+        command, stdin = asked
+        with self.out.open("w") as out:
+            self.process = subprocess.Popen(
+                command,
+                cwd=self.ctx.project,
+                env=self.ctx.env,
+                stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                text=True,
+                start_new_session=True,
+            )
+        self.asked = True
+        if stdin is not None and self.process.stdin is not None:
+            self.process.stdin.write(stdin)
+            self.process.stdin.close()
+
+    def finish(self) -> None:
+        """Wait for the side question's answer, stopping its command at the limit."""
+        if self.process is None:
+            return
+        try:
+            self.process.wait(timeout=self.ANSWER_LIMIT_S)
+        except subprocess.TimeoutExpired:
+            stop_group(self.process, grace_s=10)
+        self.seconds = round(time.monotonic() - (self.fired_at or time.monotonic()), 1)
+        self.answer = self.harness.side_answer(self.out.read_text(errors="replace"))
+
+    def record(self) -> dict:
+        return {
+            "question": self.question,
+            "fired": self.fired_at is not None,
+            "asked": self.asked,
+            "writes_seen": self.counter.writes,
+            "answer": self.answer,
+            "seconds": self.seconds,
+        }
+
+
 def prune_build_output(project: Path) -> None:
     """Remove cargo's build output (a `target` holding `CACHEDIR.TAG`) under `project`.
 
@@ -568,6 +640,11 @@ def _run_one(
     setup_started = time.monotonic()
     turns: list[dict[str, str]] = []
     interrupt = scenario.get("interrupt")
+    side_spec = scenario.get("side_question")
+    side: SideAsker | None = None
+    # The session a fork was made from: its id, the index of its first turn
+    # in `ctx.outputs`, and how many turns it has had (I-094).
+    source: tuple[str, int, int] | None = None
     try:
         harness.setup(ctx)
         result["setup_seconds"] = round(time.monotonic() - setup_started, 1)
@@ -585,12 +662,34 @@ def _run_one(
                 result["setup_seconds"] = round(result["setup_seconds"] + time.monotonic() - restart_started, 1)
             left = limit_s - result["seconds"]
             out_path, err_path = run_dir / f"turn{turn + 1}.out", run_dir / f"turn{turn + 1}.err"
-            command = harness.command(ctx, prompt, session_turn)
+            if scenario.get("fork_before_turn") == turn + 1:
+                source = (harness.session_of(ctx), ctx.session_start, session_turn)
+                command = harness.fork(ctx, prompt, source[0])
+                # WHY a new session: what the user of a harness with no fork
+                # can do, as `/new` would (koteli before I-094 S2).
+                result["fork"] = "forked" if command is not None else "no fork: a new session"
+                if command is None:
+                    command = harness.command(ctx, prompt, 0)
+                ctx.session_start, session_turn = len(ctx.outputs), 0
+            elif scenario.get("source_before_turn") == turn + 1:
+                if source is None:
+                    raise SetupError("source_before_turn names a turn before any fork")
+                session, ctx.session_start, session_turn = source
+                command = harness.resume(ctx, prompt, session)
+            else:
+                command = harness.command(ctx, prompt, session_turn)
             stdin = harness.stdin(prompt, session_turn)
-            watch = Interrupter(interrupt, harness, ctx, judged) if interrupt and interrupt["turn"] == turn + 1 else None
+            watch: Interrupter | SideAsker | None = None
+            if interrupt and interrupt["turn"] == turn + 1:
+                watch = Interrupter(interrupt, harness, ctx, judged)
+            elif side_spec and side_spec["turn"] == turn + 1:
+                watch = side = SideAsker(side_spec, harness, ctx, judged)
             outcome = run_turn(command, ctx, out_path, err_path, max(left, 1), stdin, watch)
-            if watch is not None:
+            if isinstance(watch, Interrupter):
                 result["interrupt"] = watch.record()
+            elif isinstance(watch, SideAsker):
+                watch.finish()
+                result["side_question"] = watch.record()
             session_turn += 1
             turns.append(judging.snapshot(judged))
             result["exits"].append(outcome["exit"])
@@ -618,8 +717,11 @@ def _run_one(
     result["skills_read"] = skills_read(
         scenario, harness.transcripts(ctx), [Path(skill["folder"]).name for _, skill in installed or []]
     )
+    side_inputs = None
+    if side_spec:
+        side_inputs = {"answer": side.answer if side else None, "session": harness.stored_conversation(ctx)}
     try:
-        judgement = judging.judge(scenario, judged, result["answer"], before, folder, turns)
+        judgement = judging.judge(scenario, judged, result["answer"], before, folder, turns, side_inputs)
     except Exception as error:  # noqa: BLE001 - a judge that fails must read as FAIL, not stop the batch
         result["reason"] = f"no result: the judge failed: {error}"
         return result
@@ -630,6 +732,11 @@ def _run_one(
         result["reason"] = f"never interrupted: fewer than {interrupt.get('after_writes', 2)} writes seen in turn {interrupt['turn']}"
     if proxy is not None and not proxy.cuts and not result["reason"]:
         result["reason"] = "no stream was cut: none reached the cut's size"
+    if side_spec and not result["reason"]:
+        if side is None or side.fired_at is None:
+            result["reason"] = f"never asked: fewer than {side_spec.get('after_writes', 2)} writes seen in turn {side_spec['turn']}"
+        elif not side.asked:
+            result["reason"] = f"no side question: {harness.name} has none its command line can drive"
     if not result["reason"]:
         result["verdict"] = judgement.verdict
     else:
@@ -750,7 +857,15 @@ def self_test(selected: list[str] | None, work: Path) -> int:
                 turns = [judging.snapshot(project)] * len(scenario["turns"])
             else:
                 turns = [before] * (len(scenario["turns"]) - 1) + [judging.snapshot(project)]
-            judgement = judging.judge(scenario, project, answer, before, folder, turns)
+            side = None
+            if scenario.get("side_question"):
+                # WHY from the reference: what a harness that answered aside,
+                # and kept the question out of its session, would hand the judge.
+                given = scenario.get("reference", {})
+                side = {"answer": None, "session": None}
+                if reference:
+                    side = {"answer": given.get("side_answer"), "session": given.get("session")}
+            judgement = judging.judge(scenario, project, answer, before, folder, turns, side)
             ok = judgement.verdict == expected
             failures += not ok
             print(f"{'ok  ' if ok else 'BAD '} {scenario['id']} {label}: {judgement.verdict} (expected {expected})")

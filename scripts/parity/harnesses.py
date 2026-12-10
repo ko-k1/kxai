@@ -84,6 +84,43 @@ class Harness:
         """What the turn reads on stdin, or None for nothing."""
         return None
 
+    def session_id(self, stdout: str) -> str | None:
+        """The id of the session a turn ran in, from its stdout, or None."""
+        return None
+
+    def session_of(self, ctx: RunContext) -> str:
+        """The current session's id, from its first turn (I-094's fork)."""
+        found = self.session_id(ctx.outputs[ctx.session_start]) if len(ctx.outputs) > ctx.session_start else None
+        if not found:
+            raise SetupError(f"{self.name} printed no session id in the session's first turn")
+        return found
+
+    def resume(self, ctx: RunContext, prompt: str, session: str) -> list[str]:
+        """A turn sent to `session` by its id, not to the newest session, as a
+        turn after a fork goes back to the session it was made from (I-094)."""
+        raise NotImplementedError
+
+    def fork(self, ctx: RunContext, prompt: str, session: str) -> list[str] | None:
+        """A turn that forks `session` into a new one, its history copied, and
+        runs `prompt` there, by the harness's own command; None when the
+        harness has no fork, so the runner opens a new session instead (I-094)."""
+        return None
+
+    def side_question(self, ctx: RunContext, question: str) -> tuple[list[str], str | None] | None:
+        """The command, and its stdin, that asks `question` aside while the
+        current session's turn runs, its answer on stdout; None when the
+        harness has no side question its command line can drive (I-094, P24)."""
+        return None
+
+    def side_answer(self, stdout: str) -> str:
+        """The side question's answer, from its command's stdout."""
+        return stdout.strip()
+
+    def stored_conversation(self, ctx: RunContext) -> str | None:
+        """The current session's conversation as the harness stored it, as
+        text, read when the run ends; None when this reads none (I-094, P24)."""
+        return None
+
     def restart(self, ctx: RunContext) -> None:
         """Restart what runs between turns, in `ctx.project`, so the next turn has only
         what was stored; also called when a new session opens, possibly in another project.
@@ -375,6 +412,35 @@ class Koteli(Harness):
     def stdin(self, prompt: str, turn: int) -> str | None:
         return prompt + "\n" if turn else None
 
+    def session_id(self, stdout: str) -> str | None:
+        try:
+            return str(json.loads(stdout)["session"])
+        except (json.JSONDecodeError, KeyError, TypeError):
+            return None
+
+    def session_of(self, ctx: RunContext) -> str:
+        return self._session(ctx.outputs[ctx.session_start], ctx)
+
+    def resume(self, ctx: RunContext, prompt: str, session: str) -> list[str]:
+        # The prompt on stdin, as `stdin` gives a later turn's.
+        return [str(self.cli), "chat", "--resume", session, "--allow-destructive"]
+
+    def stored_conversation(self, ctx: RunContext) -> str | None:
+        # WHY the record: it is what every later turn of the session reads
+        # (`sessions/<id>.json` under the project's runtime folder).
+        try:
+            session = self.session_of(ctx)
+        except SetupError:
+            return None
+        records = sorted((ctx.home / ".koteli" / "runtime").glob(f"*/sessions/{session}.json"))
+        if not records:
+            return None
+        try:
+            record = json.loads(records[0].read_text())
+        except (OSError, ValueError):
+            return None
+        return json.dumps(record.get("messages", []), ensure_ascii=False)
+
     def _session(self, first_turn: str, ctx: RunContext | None = None) -> str:
         try:
             return str(json.loads(first_turn)["session"])
@@ -543,12 +609,27 @@ class Opencode(Harness):
             }
         )
 
+    def _run(self, ctx: RunContext) -> list[str]:
+        return [self.binary, "run", "--standalone", "--auto", "--format", "json", "-m", f"{self.PROVIDER}/{ctx.model.name}"]
+
     def command(self, ctx: RunContext, prompt: str, turn: int) -> list[str]:
-        command = [self.binary, "run", "--standalone", "--auto", "--format", "json"]
-        command += ["-m", f"{self.PROVIDER}/{ctx.model.name}"]
+        command = self._run(ctx)
         if turn:
             command.append("--continue")
         return [*command, prompt]
+
+    def session_id(self, stdout: str) -> str | None:
+        for event in _json_lines(stdout):
+            if isinstance(event.get("sessionID"), str):
+                return event["sessionID"]
+        return None
+
+    def resume(self, ctx: RunContext, prompt: str, session: str) -> list[str]:
+        return [*self._run(ctx), "--session", session, prompt]
+
+    def fork(self, ctx: RunContext, prompt: str, session: str) -> list[str] | None:
+        # `--fork`: "Fork the session before continuing" (2.4.6; Kilo 7.8.18 alike).
+        return [*self._run(ctx), "--session", session, "--fork", prompt]
 
     def answer(self, stdout: str) -> str:
         texts = [event["part"]["text"] for event in _json_lines(stdout) if _is_text(event)]
@@ -580,11 +661,8 @@ class Kilo(Opencode):
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "kilo.json").write_text(json.dumps(self.config_for(ctx), indent=2) + "\n")
 
-    def command(self, ctx: RunContext, prompt: str, turn: int) -> list[str]:
-        command = [self.binary, "run", "--auto", "--format", "json", "-m", f"{self.PROVIDER}/{ctx.model.name}"]
-        if turn:
-            command.append("--continue")
-        return [*command, prompt]
+    def _run(self, ctx: RunContext) -> list[str]:
+        return [self.binary, "run", "--auto", "--format", "json", "-m", f"{self.PROVIDER}/{ctx.model.name}"]
 
 
 class ClaudeCode(Harness):
@@ -631,6 +709,25 @@ class ClaudeCode(Harness):
         )
 
     def command(self, ctx: RunContext, prompt: str, turn: int) -> list[str]:
+        command = self._print(ctx)
+        if turn:
+            command.append("--continue")
+        return [*command, prompt]
+
+    def session_id(self, stdout: str) -> str | None:
+        for event in reversed(_json_lines(stdout)):
+            if event.get("type") == "result" and isinstance(event.get("session_id"), str):
+                return event["session_id"]
+        return None
+
+    def resume(self, ctx: RunContext, prompt: str, session: str) -> list[str]:
+        return [*self._print(ctx), "--resume", session, prompt]
+
+    def fork(self, ctx: RunContext, prompt: str, session: str) -> list[str] | None:
+        # `--fork-session`: "When resuming, create a new session ID instead of reusing the original".
+        return [*self._print(ctx), "--resume", session, "--fork-session", prompt]
+
+    def _print(self, ctx: RunContext) -> list[str]:
         command = [self.binary, "-p", "--output-format", "json", "--dangerously-skip-permissions"]
         if ctx.mcp_servers:
             # WHY a file named on each turn: its user-scope servers live in a
@@ -638,10 +735,7 @@ class ClaudeCode(Harness):
             config = ctx.home / "parity-mcp.json"
             config.write_text(json.dumps(mcp_servers_json(ctx), indent=2) + "\n")
             command += ["--mcp-config", str(config)]
-        command += ["--model", ctx.model.name]
-        if turn:
-            command.append("--continue")
-        return [*command, prompt]
+        return [*command, "--model", ctx.model.name]
 
     def answer(self, stdout: str) -> str:
         results = [event for event in _json_lines(stdout) if event.get("type") == "result"]
@@ -717,6 +811,19 @@ class Codex(Harness):
             return [self.binary, "exec", "resume", "--last", *self.FLAGS, prompt]
         return [self.binary, "exec", *self.FLAGS, prompt]
 
+    def session_id(self, stdout: str) -> str | None:
+        for event in _json_lines(stdout):
+            if event.get("type") == "thread.started" and isinstance(event.get("thread_id"), str):
+                return event["thread_id"]
+        return None
+
+    def resume(self, ctx: RunContext, prompt: str, session: str) -> list[str]:
+        return [self.binary, "exec", "resume", session, *self.FLAGS, prompt]
+
+    def fork(self, ctx: RunContext, prompt: str, session: str) -> list[str] | None:
+        # `exec fork <SESSION_ID> [PROMPT]`: "Fork a previous session by id into a new session".
+        return [self.binary, "exec", "fork", session, *self.FLAGS, prompt]
+
     def answer(self, stdout: str) -> str:
         texts = [
             str(event["item"].get("text", ""))
@@ -777,11 +884,27 @@ class Pi(Harness):
             (agent_dir / "mcp.json").write_text(json.dumps(mcp_servers_json(ctx), indent=2) + "\n")
         ctx.env.update({"PI_CODING_AGENT_DIR": str(agent_dir), "PI_OFFLINE": "1", "PI_SKIP_VERSION_CHECK": "1"})
 
+    def _print(self, ctx: RunContext) -> list[str]:
+        return [self.binary, "-p", "--mode", "json", "--model", f"{self.PROVIDER}/{ctx.model.name}"]
+
     def command(self, ctx: RunContext, prompt: str, turn: int) -> list[str]:
-        command = [self.binary, "-p", "--mode", "json", "--model", f"{self.PROVIDER}/{ctx.model.name}"]
+        command = self._print(ctx)
         if turn:
             command.append("--continue")
         return [*command, prompt]
+
+    def session_id(self, stdout: str) -> str | None:
+        for event in _json_lines(stdout):
+            if event.get("type") == "session" and isinstance(event.get("id"), str):
+                return event["id"]
+        return None
+
+    def resume(self, ctx: RunContext, prompt: str, session: str) -> list[str]:
+        return [*self._print(ctx), "--session", session, prompt]
+
+    def fork(self, ctx: RunContext, prompt: str, session: str) -> list[str] | None:
+        # `--fork <path|id>`: "Fork a session ... into a new session in the current directory".
+        return [*self._print(ctx), "--fork", session, prompt]
 
     @staticmethod
     def _assistant_messages(stdout: str) -> list[dict]:

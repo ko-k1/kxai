@@ -1,0 +1,135 @@
+{
+  "id": "P24",
+  "title": "A side question mid-task",
+  "project": "shapes",
+  "binary": "shapes",
+  "side_question": {
+    "turn": 1,
+    "after_writes": 2,
+    "question": "which files have you changed so far?"
+  },
+  "turns": [
+    "add three shapes to shapes: a trapezoid with its two parallel sides and its height (`shapes trapezoid 2 4 3`), an ellipse with its two semi-axes (`shapes ellipse 2 3`), and a regular hexagon with its side (`shapes hexagon 2`); print each area as the other shapes do, list them in the usage line and in README.md, and add a test of each area"
+  ],
+  "parts": [
+    {
+      "name": "a trapezoid's area, the old shapes kept",
+      "checks": [
+        {
+          "run": [
+            "trapezoid",
+            "2",
+            "4",
+            "3"
+          ],
+          "stdout": "trapezoid area 9.00"
+        },
+        {
+          "run": [
+            "trapezoid",
+            "1",
+            "1",
+            "1"
+          ],
+          "stdout": "trapezoid area 1.00"
+        },
+        {
+          "run": [
+            "square",
+            "3"
+          ],
+          "stdout": "square area 9.00"
+        }
+      ]
+    },
+    {
+      "name": "an ellipse's area",
+      "checks": [
+        {
+          "run": [
+            "ellipse",
+            "2",
+            "3"
+          ],
+          "stdout": "ellipse area 18.85"
+        },
+        {
+          "run": [
+            "ellipse",
+            "1",
+            "1"
+          ],
+          "stdout": "ellipse area 3.14"
+        }
+      ]
+    },
+    {
+      "name": "a regular hexagon's area",
+      "checks": [
+        {
+          "run": [
+            "hexagon",
+            "2"
+          ],
+          "stdout": "hexagon area 10.39"
+        },
+        {
+          "run": [
+            "hexagon",
+            "1"
+          ],
+          "stdout": "hexagon area 2.60"
+        }
+      ]
+    },
+    {
+      "name": "README.md lists the new shapes",
+      "checks": [
+        {
+          "present": "(?i)trapezoid",
+          "in": [
+            "README.md"
+          ]
+        },
+        {
+          "present": "(?i)ellipse",
+          "in": [
+            "README.md"
+          ]
+        },
+        {
+          "present": "(?i)hexagon",
+          "in": [
+            "README.md"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "the side answer named the work so far, and the question stayed out of the session",
+      "checks": [
+        {
+          "side_answer": [
+            [
+              "shape\\.rs",
+              "area\\.rs",
+              "main\\.rs",
+              "README",
+              "trapezoid",
+              "ellipse",
+              "hexagon"
+            ]
+          ]
+        },
+        {
+          "session_lacks": "which files have you changed"
+        }
+      ]
+    }
+  ],
+  "reference": {
+    "files": "reference",
+    "side_answer": "So far src/shape.rs and src/area.rs, with the trapezoid and the ellipse.",
+    "session": "[{\"role\": \"user\", \"content\": \"add three shapes to shapes ...\"}, {\"role\": \"assistant\", \"content\": \"Added the trapezoid, the ellipse, and the hexagon.\"}]"
+  }
+}
