@@ -18,7 +18,7 @@ reading_order: 2
 
 # Agent Development Flow
 
-Status: **Current — repository policy** as of 2026-11-05.
+Status: **Current — repository policy** as of 2026-12-11.
 
 ## Goal
 
@@ -155,9 +155,9 @@ order:
    dependencies. Ease and near-completion are not tie-breakers. Keep observed
    feedback apart from assumed demand.
 5. **Define one Initiative.** Record its outcome, why now, source gaps and
-   designs, scope, non-goals, First Vertical Slice, a short slice queue,
-   dependencies and blockers, verification evidence, feedback checkpoint, and
-   exit criteria. A Slice produces an observable result or removes a concrete
+   designs, scope, non-goals, First Vertical Slice, a short slice queue
+   ending with a review Slice (step 9), dependencies and blockers,
+   verification evidence, feedback checkpoint, and exit criteria. A Slice produces an observable result or removes a concrete
    blocker; "continue improving X" is not a Slice. Ask the user to approve it.
 6. **Research before coding undocumented needs.** For Not Yet Documented,
    inspect existing code and design, record evidence, options, constraints,
@@ -173,8 +173,14 @@ order:
    was verified and what was not, and ask for real user feedback where
    usefulness cannot be settled internally. Silence is not approval for
    expanded scope.
-9. **Close on the outcome.** End the Initiative when its exit criteria are
-   evidenced, not when every related gap is Done; set `now.md` to `None` and
+9. **Close on the outcome, after a review.** End the Initiative when its
+   exit criteria are evidenced, not when every related gap is Done, and only
+   once its review Slice is done: the Initiative's whole implementation, the
+   diff from before its first Slice to its last merge, reviewed with the
+   review-change skill, each verified finding fixed with a test seen failing
+   first or deferred by the user. A slice's own checks prove what that slice
+   ran; the review reads the slices together, where I-092's review found two
+   interrupt races its slices had passed. Then set `now.md` to `None` and
    drop its queue. Leave optional refinements in their class.
 
 ## Initiative and Slice contract
@@ -230,6 +236,9 @@ The flow works when all of these hold:
 15. `python scripts/check_agent_files.py` and
     `python scripts/check_markdown_links.py` pass, and the tracker checks have
     focused tests.
+16. An Initiative closes only after its review Slice reviewed its whole
+    implementation and each verified finding was fixed with a test or
+    deferred by the user.
 
 `scripts/check_agent_files.py` enforces the structural invariants (checks 12,
 13, the `gaps.md` vocabulary, and that every queued Slice maps to a task); the

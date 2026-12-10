@@ -91,7 +91,7 @@ Testing, error handling, failure modes, coding restrictions
 
 | Page | Status | As of | Priority | Order | Tags |
 |---|---|---|---|---|---|
-| [Agent Development Flow](quality/agent-development-flow.md) | Current | 2026-11-05 | required | 2 | agents, development-flow, prioritization, workflow |
+| [Agent Development Flow](quality/agent-development-flow.md) | Current | 2026-12-11 | required | 2 | agents, development-flow, prioritization, workflow |
 | [Coding Restrictions](quality/coding-restriction.md) | Partial | 2026-11-11 | required | 3 | restrictions, coding-rules, constraints, agent-behavior, scope |
 | [Error Handling](quality/error-handling.md) | Partial | 2026-11-12 | required | 7 | errors, recovery, logging, resilience, edge-cases |
 | [Failure Mode Catalog](quality/failure-mode.md) | Partial | 2026-11-12 | required | 6 | failure, errors, recovery, resilience, fault-tolerance |
