@@ -844,3 +844,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-10 | task | I-092 S3b: heartbeats on the attach stream; a silent link is noticed in 45 s and reconnected; a quiet live turn left alone | used: plan-change, verify-change | helped: verify-change | misled: - | changed: -
 - 2026-12-11 | review | approve change P79, applied by hand | used: - | helped: - | misled: - | changed: P79, plan-change
 - 2026-12-11 | task | Closing an Initiative requires a review Slice over its whole implementation (the user's request) | used: review-change, select-work | helped: review-change | misled: - | changed: select-work
+- 2026-12-10 | task | I-092 S4: interruptions live; P20/P21 pass on both models keeping their files, link-cut reconnects (silent and closing), P12 work kept at the hour | used: live-check-real-model, verify-change | helped: live-check-real-model | misled: - | changed: -

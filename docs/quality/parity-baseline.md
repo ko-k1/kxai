@@ -9,7 +9,7 @@ reading_order: 9
 # Parity baseline
 
 Status: **Current — the runner, the baseline of 2026-12-07, P13–P16 of
-2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live and P20–P22 (interruptions) of 2026-12-10** as of 2026-12-10. The scoreboard below is dated evidence; a rerun adds its own
+2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live, P20–P22 (interruptions), and interruptions live of 2026-12-10** as of 2026-12-10. The scoreboard below is dated evidence; a rerun adds its own
 dated section.
 
 ## Goal
@@ -622,6 +622,55 @@ nothing more and was still waiting 1 h 45 min later, when it was stopped.
 |---|---|---|---|
 | P20, P21 | FAIL in 2 of 2 runs each on LM Studio and on Kilo, where the five reference harnesses passed; 0 files kept at the stop, and "go on" found nothing | a turn's writes are staged until it ends well and a stopped turn is rolled back and dropped; a stopped daemon loses the staged writes | I-092 S2 (ADR-0017 Decision 6) and S3 (Decision 7) |
 | Link cut | `ask` silent until its timeout, then exit 3 naming a cancel while the turn completed; `chat --resume` hung | neither CLI client notices a dropped link to the daemon or reconnects | I-092 S3 (ADR-0017 Decision 9) |
+
+## Interruptions live, 2026-12-10
+
+I-092 S4: koteli with S2 (a stopped turn keeps its work), S3 (a stopping
+daemon keeps its turns' work; the CLI reconnects), and S3b (heartbeats),
+binaries of `12635897`, on the same model, context, and limits as S1.
+
+| Scenario | S1 | S4, LM Studio | S4, Kilo nemotron |
+|---|---|---|---|
+| P20 Interrupted, then go on | FAIL in 2 of 2 and on Kilo; 0 files kept | PASS · 296 s · 44k; 4 files on disk at the interrupt | PASS · 702 s · 53k; 4 files on disk |
+| P21 Stopped from outside, then go on | FAIL in 2 of 2 and on Kilo; 0 files kept | PASS · 336 s · 53k; 3 files on disk at the stop | PASS · 95 s · 43k; 4 files on disk |
+| P22 A model stream cut mid-answer | PASS | PASS · 50 s · 29k | PASS · 719 s · 39k |
+
+Every interrupted or stopped run kept the files written before the stop,
+as the five reference harnesses did in S1, and finished after "go on". At
+each daemon stop the daemon's log reads `stopped the running turns, keeping
+their work turns=1`.
+
+The link-cut check of S1, on Kilo through a remote: with the link frozen
+25 s into `ask` (open but passing nothing, S1's silent case) the client
+opened new links 36 s later, followed the turn to its end, printed its
+answer, and exited 0, where in S1 it waited 25 minutes and reported a
+cancel; with the link closed 25 s into `chat --resume`, the client
+reconnected 1 s later and finished the turn, exit 0, where in S1 it hung.
+Each printed one line, `retrying 1/60 in 1s · the link to the daemon
+dropped; reconnecting for up to 60 s`, and the files of both turns were in
+the project. A client killed 20 s into a turn re-attached with `chat
+--resume` and followed it to its end, its `--json` flag and tests working
+when built.
+
+With the build, P1–P10 all passed on LM Studio in 2,138 s and 452k tokens,
+against the baseline's 2,040 s and 518k (P4 took 987 s, against 334). P11
+read FAIL, stopped by the failed-rounds guard after a repeated `read_file`,
+the baseline's P11 cause and I-096 S4's; its second run read FAIL again (146 s, the same guard stop).
+
+| Greenfield (P12) | Verdict | What happened |
+|---|---|---|
+| LM Studio | FAIL · 3,600 s (limit) | 11 model calls, one of 913 s and the last still running at the hour; the daemon's stop kept what the turn had done, a `cargo new` skeleton (`qol`, printing "Hello, world!"), where the four runs before I-092 kept nothing |
+| Kilo | PASS · 991 s · 396k | `tqol` (`battery`, `note`, `pass`, `timer`): builds, each does what its help says under a throwaway `HOME`, 4 tests pass, Clippy clean. A first run under a 1,800 s limit, set by mistake, was stopped there, and its daemon kept a CLI of eight commands not yet building |
+
+Every run exited 0 but those the runner stopped; none left a process
+running or wrote outside its home.
+
+### Findings
+
+| Finding | Cause | Owner |
+|---|---|---|
+| P12 on LM Studio ran out of the hour again (5 of 5 runs since I-093 S4), now keeping what it did | long single model calls on the 2-bit model | none: the model; the lost writes are fixed |
+| P11 stopped by the guards | as the baseline's P11 loss | the baseline's owners |
 
 ## Limits
 

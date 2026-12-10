@@ -167,7 +167,7 @@ Architecture Decision Records (immutable once accepted)
 | [ADR-0014: Agents Run as Durable, Event-Driven Executions](adr/0014-durable-execution-runtime.md) | Partial | 2026-11-11 | required | 14 | adr, decision, runtime, lifecycle, persistence, events, async-tools |
 | [ADR-0015: The Daemon Owns Conversations, and Every Client Can Share One](adr/0015-daemon-owned-conversations.md) | Partial | 2026-11-24 | required | 15 | adr, decision, daemon, protocol, conversational-agent, clients, sessions |
 | [ADR-0016: Remote Daemon Clients](adr/0016-remote-daemon-clients.md) | Current | 2026-11-24 | required | 16 | adr, decision, security, daemon, authentication, protocol, remote |
-| [ADR-0017: Interrupted Work Resumes on Its Own](adr/0017-interrupted-work-resumes.md) | Partial | 2026-12-10 | required | 17 | adr, decision, runtime, lifecycle, recovery, snapshots, suspension |
+| [ADR-0017: Interrupted Work Resumes on Its Own](adr/0017-interrupted-work-resumes.md) | Current | 2026-12-10 | required | 17 | adr, decision, runtime, lifecycle, recovery, snapshots, suspension |
 | [ADR-0018: The Session's Task List](adr/0018-session-task-list.md) | Future | 2026-12-08 | recommended | 18 | adr, decision, sessions, tasks, conversation, work-list, evidence |
 | [ADR-0019: Taught Memory](adr/0019-taught-memory.md) | Current | 2026-12-09 | recommended | 19 | adr, decision, memory, sessions, preferences, instructions |
 | [ADR-0020: Skills](adr/0020-skills.md) | Current | 2026-12-09 | recommended | 20 | adr, decision, skills, instructions, tools, commands |
