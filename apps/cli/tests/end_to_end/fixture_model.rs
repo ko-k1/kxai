@@ -97,6 +97,17 @@ pub const FAIL_PROMPT: &str = "FAIL:";
 /// turn does anything.
 pub const HANG_PROMPT: &str = "HANG";
 
+/// `SLOW`: a chat turn reads `src/lib.rs`, then its model answers
+/// [`SLOW_DONE`] after [`SLOW_PAUSE`], time for a test to cut a client's link
+/// while the turn runs, after a line the client printed (I-092 S3).
+pub const SLOW_PROMPT: &str = "SLOW";
+
+/// What a [`SLOW_PROMPT`] turn answers.
+pub const SLOW_DONE: &str = "slow done";
+
+/// How long a [`SLOW_PROMPT`] turn's model call takes.
+const SLOW_PAUSE: std::time::Duration = std::time::Duration::from_secs(4);
+
 /// How long a stalled model call waits before it answers: longer than a
 /// test waits for the turn to stop.
 const STALL: std::time::Duration = std::time::Duration::from_secs(20);
@@ -219,6 +230,11 @@ impl FixtureModel {
     /// One line per request the model answered, naming who asked and what
     /// it answered: `chat answers …`, `chat delegates […]`, `gateway`,
     /// `worker writes […]`, `tool result`.
+    /// The log [`Self::seen`] reads, for a thread watching while a command runs.
+    pub fn seen_log(&self) -> Arc<Mutex<Vec<String>>> {
+        Arc::clone(&self.seen)
+    }
+
     pub fn seen(&self) -> Vec<String> {
         self.seen.lock().expect("fixture log").clone()
     }
@@ -379,6 +395,10 @@ fn serve(stream: TcpStream, edit: WorkerEdit, logs: &Logs) {
             write_answer(stream, &request, &text("late".into()))
         }
         Some((Fault::Refuse, _)) => write_refusal(stream),
+        Some((Fault::Slow, _)) => {
+            std::thread::sleep(SLOW_PAUSE);
+            write_answer(stream, &request, &text(SLOW_DONE.into()))
+        }
         None => write_answer(stream, &request, &answer),
     };
 }
@@ -389,6 +409,8 @@ enum Fault {
     Stall,
     /// The call is refused with HTTP 400.
     Refuse,
+    /// The call answers [`SLOW_DONE`] after [`SLOW_PAUSE`].
+    Slow,
 }
 
 /// The fault a chat turn asked [`STOP_PROMPT`], [`FAIL_PROMPT`], or
@@ -419,6 +441,9 @@ fn fault_of(request: &Value) -> Option<(Fault, String)> {
     if asked.starts_with(HANG_PROMPT) {
         return Some((Fault::Stall, "chat stalls".into()));
     }
+    if asked.starts_with(SLOW_PROMPT) && results > 0 {
+        return Some((Fault::Slow, "chat slow".into()));
+    }
     match (results, asked) {
         (0, _) => None,
         (_, asked) if asked.starts_with(STOP_PROMPT) => {
@@ -432,7 +457,8 @@ fn fault_of(request: &Value) -> Option<(Fault, String)> {
 }
 
 /// The first call of a chat turn asked [`STOP_PROMPT`] or [`FAIL_PROMPT`]:
-/// it writes [`CHAT_WRITE`] to the path named.
+/// it writes [`CHAT_WRITE`] to the path named; of one asked [`SLOW_PROMPT`],
+/// it reads `src/lib.rs`.
 fn faulting_write(
     messages: &[Value],
     role: &dyn Fn(&Value, &str) -> bool,
@@ -443,6 +469,15 @@ fn faulting_write(
         .find(|m| role(m, "user"))
         .map(text_of)
         .unwrap_or_default();
+    if asked.trim().starts_with(SLOW_PROMPT) && !messages.iter().any(|m| role(m, "tool")) {
+        return Some((
+            Answer {
+                content: String::new(),
+                calls: vec![("read_file", json!({"path": "src/lib.rs"}))],
+            },
+            "chat reads before it is slow".into(),
+        ));
+    }
     let rest = asked
         .trim()
         .strip_prefix(STOP_PROMPT)

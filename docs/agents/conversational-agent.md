@@ -63,7 +63,8 @@ record holds the conversation before it and the turn as its replay. An
 interrupt asks the turn to stop, and the turn stores its own end, what it
 kept, as `cancelled`; one that has not ended 10 s later is aborted and stored
 `cancelled` with nothing kept, as every interrupted turn was before I-092 S2.
-A daemon that stops mid-turn leaves it
+A daemon asked to stop stops its running turns the same way, each storing
+what it kept as `interrupted` (I-092 S3); one killed or crashed mid-turn leaves it
 `interrupted` on the next daemon's first session call (a task it
 delegated resumes on its own and its end arrives as a notice in the
 session, see [resuming at
@@ -682,10 +683,15 @@ when interrupted, 1 for a provider's error), saying what was kept and the
 reference harness kept the files written before a stop and finished after
 "go on", where koteli kept none and dropped the request
 ([parity baseline](../quality/parity-baseline.md#interruptions-2026-12-10)).
-Still lost: a write that landed in a call still waiting for its result is
-committed with the others though the conversation does not show it; a turn
-that does not end within 10 s of its interrupt is aborted; and a daemon that
-stops mid-turn loses the turn's staged writes until I-092 S3.
+A daemon asked to stop (Ctrl+C, or `SIGTERM` on Unix, which `kill` and
+service managers send) does the same for every running turn before it
+closes its connections, within one 10 s grace (I-092 S3, Decision 7): each
+turn stores what it kept as `interrupted`, and "go on" after the next start
+continues it. Still lost: a write that landed in a call still waiting for
+its result is committed with the others though the conversation does not
+show it; a turn that does not end within 10 s of its interrupt or stop is
+aborted; and a daemon killed (`SIGKILL`) or crashed mid-turn loses the
+turn's staged writes.
 
 ### Provider outages
 

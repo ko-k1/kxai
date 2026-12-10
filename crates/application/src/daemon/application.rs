@@ -703,6 +703,12 @@ impl DaemonApplication {
         (None, None, health)
     }
 
+    /// Stop the running chat turns before the daemon stops, each keeping
+    /// its work (I-092, D34); returns how many were running.
+    pub async fn stop_running_turns(&self) -> usize {
+        self.chat.stop_running_turns().await
+    }
+
     pub async fn shutdown(&self) -> Result<(), DaemonApplicationError> {
         self.runtime
             .shutdown()

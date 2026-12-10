@@ -1665,6 +1665,13 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **A stopping daemon keeps its running turns' work, and the CLI reconnects (I-092 S3)**: a daemon
+  stopped with Ctrl+C or `SIGTERM` closed its connections with turns still running, losing every file
+  they had written; it now stops each turn first, within 10 s, keeping its work as an interrupted
+  turn keeps it, so "go on" after the next start continues it. `koteli-cli ask` and `chat --resume`
+  gave up, or hung, when the link to the daemon dropped mid-turn; they now reconnect for up to 60 s
+  and follow the turn to its end, saying so in one line, then exit 3 as before
+  ([ADR-0017](docs/adr/0017-interrupted-work-resumes.md) Decisions 7 and 9).
 - **A stopped or failed chat turn keeps its work (I-092 S2)**: interrupting a turn (Alt+i in the TUI,
   the GUI's Stop, Ctrl+C, `ask --timeout`) aborted it and threw away every file it had written, and dropped it and
   its request from the conversation, so "go on" found nothing; a turn whose provider stayed down or

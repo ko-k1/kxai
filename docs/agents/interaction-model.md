@@ -361,7 +361,14 @@ instead (`<prompt> waits for an answer from another client (session <id>)`),
 for a TUI or another client to answer; with `automate`, the daemon answers
 every prompt by policy, so none reaches `ask`. `--timeout` and Ctrl+C stop the turn in the daemon, which keeps the work it completed and is continued with `koteli-cli chat --resume <session>` and "go on" (I-092 S2),
 which cancels the task the turn was waiting on (and its split children), as
-an interrupt in the TUI does. Exit status: 0 when the turn
+an interrupt in the TUI does. When the link to the daemon drops while `ask`
+or `koteli-cli chat --resume` follows a turn (a daemon's remote link, an
+`ssh -L` tunnel), the client reconnects to the same daemon for up to 60 s
+from the last update it received, printing one retry line (`the link to the
+daemon dropped; reconnecting for up to 60 s`), and follows the turn to its
+end; past that it exits 3, as when no daemon answers (I-092 S3). A link
+that goes silent without closing is not noticed: that needs TCP keepalive
+or a heartbeat, a decision left to the user ([ADR-0017](../adr/0017-interrupted-work-resumes.md)). Exit status: 0 when the turn
 completed and none of its tasks failed, 2 for an empty prompt or bad root,
 3 when no daemon answers, the timeout passes, or no model is set up, 5 when the turn failed or
 one of its tasks did. A turn the daemon stopped (its turn limit, a repeated

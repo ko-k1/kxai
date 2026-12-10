@@ -2,7 +2,10 @@
 //! (I-092 S2, ADR-0017 Decision 6): its completed tool calls stay in the
 //! conversation and their writes on disk, so "go on" continues from them,
 //! and `/undo` takes the turn back as one; a turn stopped before any write
-//! leaves the tree as it was ([testing strategy]).
+//! leaves the tree as it was. A daemon asked to stop keeps its running
+//! turns' work too (S3, Decision 7), and a client whose link to the daemon
+//! drops reconnects and follows the turn to its end (S3, Decision 9)
+//! ([testing strategy]).
 //!
 //! [testing strategy]: ../../../../docs/quality/testing-strategy.md#linked-tests
 
@@ -10,7 +13,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use super::fixture_model::{CHAT_WRITE, FAIL_PROMPT, HANG_PROMPT, STOP_PROMPT};
+use super::fixture_model::{
+    CHAT_WRITE, FAIL_PROMPT, HANG_PROMPT, SLOW_DONE, SLOW_PROMPT, STOP_PROMPT,
+};
 use super::{ASK_DEADLINE, READ_DEADLINE, append_marker, ask, turn};
 use crate::harness::{Run, Scenario};
 
@@ -235,5 +240,290 @@ fn a_turn_stopped_before_any_write_leaves_the_tree_as_it_was() {
     assert_eq!(
         session["retry_available"], true,
         "its retry is offered: {session}"
+    );
+}
+
+/// Wait until the fixture model has seen `line`.
+fn wait_for_model(scenario: &Scenario, line: &str) {
+    let started = Instant::now();
+    while !scenario.model.seen().iter().any(|seen| seen == line) {
+        assert!(
+            started.elapsed() < ASK_DEADLINE,
+            "the model never saw {line:?}: {:?}",
+            scenario.model.seen()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Live in I-092 S1, a daemon stopped mid-turn lost the turn's staged
+/// writes: it closed its connections and exited, the turn dropped with it.
+#[cfg(unix)]
+#[test]
+fn a_daemon_stopped_mid_turn_keeps_the_turns_work_and_go_on_continues_it() {
+    let mut scenario = Scenario::start(append_marker);
+    let conversation = "01a25f00-0000-7000-8000-000000000093";
+    scenario.start_turn(turn(
+        conversation,
+        Vec::new(),
+        &format!("{STOP_PROMPT} notes/stopped.md"),
+    ));
+    wait_for_model(&scenario, "chat stalls after its write");
+
+    scenario.restart_daemon_gracefully();
+
+    assert_eq!(
+        read(&scenario, "notes/stopped.md").as_deref(),
+        Some(CHAT_WRITE),
+        "daemon log:\n{}",
+        scenario.daemon_log()
+    );
+    let session = only_session(&scenario);
+    assert_eq!(session["last_outcome"], "interrupted", "{session}");
+    let resumed = scenario.cli_typed(
+        &["chat", "--resume", conversation, "--allow-destructive"],
+        "go on\n",
+        ASK_DEADLINE,
+    );
+    assert_eq!(
+        resumed.code,
+        Some(0),
+        "{resumed}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    let go_on = scenario
+        .model
+        .requests()
+        .pop()
+        .expect("go on reached the model");
+    assert!(
+        go_on
+            .tool_results
+            .iter()
+            .any(|result| result.contains("notes/stopped.md")),
+        "go on carries the stopped turn's write: {go_on:?}"
+    );
+}
+
+/// ADR-0017 Decision 7's limit: a kill leaves no time to keep anything.
+#[test]
+fn a_daemon_killed_mid_turn_loses_the_turns_staged_writes() {
+    let mut scenario = Scenario::start(append_marker);
+    let conversation = "01a25f00-0000-7000-8000-000000000094";
+    scenario.start_turn(turn(
+        conversation,
+        Vec::new(),
+        &format!("{STOP_PROMPT} notes/killed.md"),
+    ));
+    wait_for_model(&scenario, "chat stalls after its write");
+
+    scenario.restart_daemon();
+
+    assert_eq!(read(&scenario, "notes/killed.md"), None);
+    assert_eq!(only_session(&scenario)["last_outcome"], "interrupted");
+}
+
+/// A TCP forwarder to the daemon whose open links [`LinkCutter::cut`]
+/// closes at once, as a dropped tunnel or network does; new links are
+/// forwarded as before.
+struct LinkCutter {
+    port: u16,
+    links: std::sync::Arc<std::sync::Mutex<Vec<std::net::TcpStream>>>,
+    /// Until when a new link is closed at once, as a network still down.
+    down_until: std::sync::Arc<std::sync::Mutex<Option<Instant>>>,
+}
+
+impl LinkCutter {
+    fn start(upstream: u16) -> Self {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind the link");
+        let port = listener.local_addr().expect("its port").port();
+        let links = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let down_until = std::sync::Arc::new(std::sync::Mutex::new(None::<Instant>));
+        let (kept, down) = (links.clone(), down_until.clone());
+        std::thread::spawn(move || {
+            for client in listener.incoming().flatten() {
+                if down
+                    .lock()
+                    .unwrap()
+                    .is_some_and(|until| Instant::now() < until)
+                {
+                    let _ = client.shutdown(std::net::Shutdown::Both);
+                    continue;
+                }
+                let Ok(daemon) = std::net::TcpStream::connect(("127.0.0.1", upstream)) else {
+                    continue;
+                };
+                let pairs = [
+                    (
+                        client.try_clone().expect("clone"),
+                        daemon.try_clone().expect("clone"),
+                    ),
+                    (
+                        daemon.try_clone().expect("clone"),
+                        client.try_clone().expect("clone"),
+                    ),
+                ];
+                kept.lock().unwrap().extend([client, daemon]);
+                for (mut from, mut to) in pairs {
+                    std::thread::spawn(move || {
+                        let _ = std::io::copy(&mut from, &mut to);
+                        let _ = to.shutdown(std::net::Shutdown::Both);
+                    });
+                }
+            }
+        });
+        Self {
+            port,
+            links,
+            down_until,
+        }
+    }
+
+    /// Close every open link and refuse new ones for `down`; returns how
+    /// many sockets it closed.
+    fn cut_for(&self, down: Duration) -> usize {
+        *self.down_until.lock().unwrap() = Some(Instant::now() + down);
+        self.cut()
+    }
+
+    /// Close every open link; returns how many sockets it closed.
+    fn cut(&self) -> usize {
+        let open: Vec<_> = self.links.lock().unwrap().drain(..).collect();
+        for socket in &open {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
+        open.len()
+    }
+}
+
+/// A remote `cut` (ADR-0016's loopback form) reaching the scenario's daemon
+/// through a [`LinkCutter`].
+fn remote_through_a_cutter(scenario: &Scenario) -> LinkCutter {
+    let cutter = LinkCutter::start(scenario.daemon_port());
+    let paired = scenario.cli(
+        &["pair", "--name", "linkcut", "--output", "json"],
+        READ_DEADLINE,
+    );
+    assert_eq!(paired.code, Some(0), "{paired}");
+    let token = paired.json()["token"].as_str().expect("a token").to_owned();
+    let address = format!("127.0.0.1:{}", cutter.port);
+    let added = scenario.cli_typed(
+        &["remote", "add", "cut", &address, "--token", "-"],
+        &format!("{token}\n"),
+        READ_DEADLINE,
+    );
+    assert_eq!(added.code, Some(0), "{added}");
+    cutter
+}
+
+/// Wait for `child` to exit, killed past `deadline`.
+fn finished(mut child: std::process::Child, deadline: Duration) -> Run {
+    let started = Instant::now();
+    while child.try_wait().expect("poll koteli-cli").is_none() {
+        if started.elapsed() > deadline {
+            let _ = child.kill();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Run::from(child.wait_with_output().expect("koteli-cli output"))
+}
+
+/// Live in I-092 S1, `ask` through a remote whose link was cut waited
+/// silently until its timeout, then said the turn was cancelled though the
+/// daemon had finished it.
+#[test]
+fn ask_reconnects_when_its_link_drops_and_follows_the_turn_to_its_end() {
+    let scenario = Scenario::start(append_marker);
+    let cutter = remote_through_a_cutter(&scenario);
+    let child = scenario.spawn_cli(&[
+        "--daemon",
+        "cut",
+        "ask",
+        "--yes",
+        "--timeout",
+        "150",
+        SLOW_PROMPT,
+    ]);
+    wait_for_model(&scenario, "chat slow");
+
+    // WHY down for a while: the client tries several times, and says so once.
+    assert!(
+        cutter.cut_for(Duration::from_secs(3)) > 0,
+        "a link was open"
+    );
+    let run = finished(child, ASK_DEADLINE);
+
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert!(run.stdout.contains(SLOW_DONE), "the answer arrived: {run}");
+    assert!(
+        run.stderr
+            .contains("the link to the daemon dropped; reconnecting"),
+        "one line says so: {run}"
+    );
+    assert_eq!(run.stderr.matches("reconnecting").count(), 1, "{run}");
+    assert_eq!(
+        run.stderr.matches("read_file").count(),
+        1,
+        "the updates before the cut are not shown again: {run}"
+    );
+}
+
+#[test]
+fn chat_resume_reconnects_when_its_link_drops() {
+    let scenario = Scenario::start(append_marker);
+    let first = ask(&scenario, "what does helper do");
+    assert_eq!(first.code, Some(0), "{first}");
+    let session = only_session(&scenario);
+    let id = session["session_id"]
+        .as_str()
+        .expect("session_id")
+        .to_owned();
+    let cutter = remote_through_a_cutter(&scenario);
+    let cut = std::thread::spawn({
+        let seen = scenario.model.seen_log();
+        move || {
+            let started = Instant::now();
+            while !seen.lock().unwrap().iter().any(|line| line == "chat slow") {
+                assert!(
+                    started.elapsed() < ASK_DEADLINE,
+                    "the slow turn never started"
+                );
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            cutter.cut()
+        }
+    });
+
+    let resumed = scenario.cli_typed(
+        &[
+            "--daemon",
+            "cut",
+            "chat",
+            "--resume",
+            &id,
+            "--allow-destructive",
+        ],
+        &format!("{SLOW_PROMPT}\n"),
+        ASK_DEADLINE,
+    );
+
+    assert!(cut.join().expect("the cut") > 0, "a link was open");
+    assert_eq!(
+        resumed.code,
+        Some(0),
+        "{resumed}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    let printed = format!("{}{}", resumed.stdout, resumed.stderr);
+    assert!(printed.contains(SLOW_DONE), "the answer arrived: {resumed}");
+    assert!(
+        printed.contains("reconnecting"),
+        "one line says so: {resumed}"
     );
 }

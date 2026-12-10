@@ -1822,6 +1822,27 @@ impl ChatService {
         }
     }
 
+    /// Stop every running turn because the daemon stops (I-092, D34): each
+    /// agent turn keeps its work and stores itself `interrupted`, all within
+    /// one [`session::TURN_STOP_GRACE`]; returns how many were running.
+    pub async fn stop_running_turns(&self) -> usize {
+        let running: Vec<Arc<ChatSession>> = self
+            .sessions
+            .lock()
+            .await
+            .values()
+            .map(|entry| entry.session.clone())
+            .filter(|session| session.status() == ChatSessionStatus::Running)
+            .collect();
+        let count = running.len();
+        let mut stopping = tokio::task::JoinSet::new();
+        for session in running {
+            stopping.spawn(async move { session.stop_for_shutdown().await });
+        }
+        while stopping.join_next().await.is_some() {}
+        count
+    }
+
     /// Whether `session_id` is an agent turn that has not finished.
     async fn agent_turn_running(&self, session_id: &str) -> bool {
         let Ok(session) = self.session(session_id).await else {

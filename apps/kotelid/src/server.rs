@@ -122,6 +122,16 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
         }
     };
 
+    // WHY before the connections close: each running turn keeps its work
+    // and stores itself, and the clients following it see it end (I-092,
+    // D34).
+    let stopped = runtime.application().stop_running_turns().await;
+    if stopped > 0 {
+        info!(
+            turns = stopped,
+            "stopped the running turns, keeping their work"
+        );
+    }
     // WHY `send_replace`: it cannot fail; a server that already ended has
     // dropped its receiver, which is no reason to stop the others less.
     shutdown_tx.send_replace(true);

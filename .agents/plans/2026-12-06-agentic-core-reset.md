@@ -2065,3 +2065,12 @@ P1–P12, about 70 minutes, and the greenfield prompt).
   it, `/undo` taking it back, a failure after a write keeping it, nothing
   changed when nothing was done. eleven mutations each fail the tests; a first live P20 on LM Studio passed, 3 files on disk at the interrupt and the turn finished after "go on"; the gate passed (3,665 tests, the GUI included; its first run failed on a TUI test pinning the old rollback, updated). Next: S3, the daemon's
   stop and the CLI's reconnect.
+- 2026-12-10 — S3 starts (T-399), the user saying "yes": the daemon's stop
+  closed its connections with turns running; S1's link cut turned out to
+  leave a silent link (the forwarder's sockets stayed open), which no
+  reconnect can notice without keepalive or a heartbeat.
+- 2026-12-10 — S3 done (T-399). A stopping daemon stops each running turn
+  first, kept as `interrupted`; `ask` and `chat --resume` reconnect for up to
+  60 s when their link errors or closes. eight mutations each fail the linked tests; the gate passed (3,669 tests, the GUI included). For the user:
+  silent links, by TCP keepalive (`socket2`, a new dependency) or a
+  heartbeat on the attach stream (a wire addition). Next: S4, live.

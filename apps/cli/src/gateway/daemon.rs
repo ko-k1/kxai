@@ -147,6 +147,10 @@ impl ChatAgentGateway for DaemonChatGateway {
         Ok(self.client.lock().await.chat_agent_start(params).await?)
     }
 
+    /// Follow the turn; when the link to the daemon drops after it was
+    /// made, reconnect from the last update received for up to
+    /// [`RECONNECT_WINDOW`], saying so once as a retry line (I-092, D36),
+    /// then fail as an unreachable daemon.
     async fn attach(
         &self,
         session_id: &str,
@@ -154,13 +158,61 @@ impl ChatAgentGateway for DaemonChatGateway {
         events: &[&str],
         deltas: tokio::sync::mpsc::Sender<ChatSessionDelta>,
     ) -> CliResult<()> {
-        let stream = DaemonClient::connect_endpoint(self.endpoint.clone())
+        // WHY no retry for the first connection: a daemon that never
+        // answered is reported at once, as before.
+        let first = DaemonClient::connect_endpoint(self.endpoint.clone())
             .await
             .map_err(|error| map_stream_connection_error(&self.endpoint, error))?;
-        stream
-            .chat_session_attach_with_events(session_id, cursor, events, deltas)
-            .await?;
-        Ok(())
+        let mut next = cursor;
+        let mut lost: Option<std::time::Instant> = None;
+        let mut client = Some(first);
+        loop {
+            let attempt = match client.take() {
+                Some(client) => Ok(client),
+                None => match DaemonClient::connect_endpoint(self.endpoint.clone()).await {
+                    Ok(client) => {
+                        // WHY the control connection too: it rode the same
+                        // dropped link, and the turn's prompts are answered
+                        // and its tasks listed over it.
+                        if let Ok(control) =
+                            DaemonClient::connect_endpoint(self.endpoint.clone()).await
+                        {
+                            *self.client.lock().await = control;
+                        }
+                        Ok(client)
+                    }
+                    Err(error) => Err(error),
+                },
+            };
+            let (result, unreached) = match attempt {
+                Ok(client) => (
+                    follow_once(&client, session_id, &mut next, events, &deltas, &mut lost).await,
+                    false,
+                ),
+                Err(error) => (Err(error), true),
+            };
+            let error = match result {
+                Ok(()) => return Ok(()),
+                // WHY any failure to reach it: this daemon answered before,
+                // so within the window that is the link, however it fails.
+                Err(error) if unreached || link_dropped(&error) => error,
+                Err(error) => return Err(error.into()),
+            };
+            match lost {
+                None => {
+                    lost = Some(std::time::Instant::now());
+                    let notice = reconnect_notice(session_id, next);
+                    if deltas.send(notice).await.is_err() {
+                        return Ok(());
+                    }
+                }
+                Some(since) if since.elapsed() >= RECONNECT_WINDOW => {
+                    return Err(map_stream_connection_error(&self.endpoint, error));
+                }
+                Some(_) => {}
+            }
+            tokio::time::sleep(RECONNECT_PAUSE).await;
+        }
     }
 
     async fn confirm_agent_tool(
@@ -557,6 +609,73 @@ fn remote_connection_error(name: &str, authority: &str, error: ClientError) -> C
 
 /// A further connection to the daemon this gateway reached: a remote's
 /// failure says what to fix there, as its first connection's does.
+/// How long a client following a turn keeps reconnecting after its link to
+/// the daemon drops (I-092, D36), and how long it waits between tries.
+const RECONNECT_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
+const RECONNECT_PAUSE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Follow `session_id` from `next` on one connection until the turn ends or
+/// the link drops, passing each update on; `next` moves past each one, and
+/// an update clears `lost`, the link being back.
+async fn follow_once(
+    client: &DaemonClient,
+    session_id: &str,
+    next: &mut u64,
+    events: &[&str],
+    deltas: &tokio::sync::mpsc::Sender<ChatSessionDelta>,
+    lost: &mut Option<std::time::Instant>,
+) -> Result<(), ClientError> {
+    let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+    let from = *next;
+    let attach = client.chat_session_attach_with_events(session_id, from, events, tx);
+    let forward = async {
+        while let Some(delta) = rx.recv().await {
+            *next = delta.cursor.saturating_add(1);
+            *lost = None;
+            if deltas.send(delta).await.is_err() {
+                break;
+            }
+        }
+    };
+    let (result, ()) = tokio::join!(attach, forward);
+    result.map(|_| ())
+}
+
+/// Whether `error` says the link to the daemon dropped, not that the daemon
+/// refused or failed the turn.
+fn link_dropped(error: &ClientError) -> bool {
+    matches!(
+        error,
+        ClientError::Io(_) | ClientError::ConnectionClosed | ClientError::ConnectionRefused(_)
+    )
+}
+
+/// The one line a client shows when its link drops, as a retry line every
+/// client already draws.
+fn reconnect_notice(session_id: &str, next: u64) -> ChatSessionDelta {
+    let window = RECONNECT_WINDOW.as_secs();
+    let pause = RECONNECT_PAUSE.as_secs().max(1);
+    ChatSessionDelta {
+        session_id: session_id.to_owned(),
+        cursor: next.saturating_sub(1),
+        reasoning: String::new(),
+        content: String::new(),
+        retry: None,
+        event: Some(Box::new(koteli_protocol::ChatAgentEvent::Retry(
+            koteli_protocol::ChatRetryStatus {
+                attempt: 1,
+                max_attempts: usize::try_from(window / pause).unwrap_or(usize::MAX),
+                delay_ms: RECONNECT_PAUSE.as_millis().try_into().unwrap_or(u64::MAX),
+                kind: koteli_shared::error::ProviderErrorKind::Network,
+                message: format!(
+                    "the link to the daemon dropped; reconnecting for up to {window} s"
+                ),
+                reset_partial: false,
+            },
+        ))),
+    }
+}
+
 fn map_stream_connection_error(endpoint: &DaemonEndpoint, error: ClientError) -> CliError {
     match selected_remote() {
         Some(name) => remote_connection_error(name, &endpoint.authority(), error),
