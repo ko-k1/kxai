@@ -9,9 +9,10 @@ reading_order: 17
 
 # ADR-0017: Interrupted Work Resumes on Its Own
 
-Status: **Partial — accepted decision; Decisions 1 to 5 built and seen live
-on a scratch daemon (I-051 S2, S3, S3b); Decisions 6, 7, and 9 built
-(I-092 S2, S3, S3b); Decision 8 seen live (I-092 S1)** as of 2026-12-10.
+Status: **Current — accepted decision; Decisions 1 to 5 built and seen live
+on a scratch daemon (I-051 S2, S3, S3b); Decisions 6 to 9 built (I-092 S2,
+S3, S3b) and seen live on LM Studio and Kilo nemotron (I-092 S4)** as of
+2026-12-10.
 Amended 2026-12-10 (I-092 S3b, the user's D37): a silent link is noticed
 by heartbeats on the attach stream (Decision 9).
 Amended 2026-12-10 (I-092 S1, the user's D33–D36): a chat turn stopped
@@ -171,7 +172,9 @@ keeps nothing (S3). Decision 9: `ask` and `chat --resume` through a remote
 whose link a forwarder closes mid-turn reconnect, say so once, and print
 the turn's answer (S3); through one gone silent, `ask` notices within 45 s
 and reconnects, and a turn quiet for 50 s on a live link is left alone
-(S3b). All of them live in S4.
+(S3b). Live (S4, [parity baseline](../quality/parity-baseline.md#interruptions-live-2026-12-10)):
+P20 and P21 pass on both models, each stop keeping the files written; the
+link-cut check reconnects through a silent link and a closing one.
 
 ## Related documents
 

@@ -2084,3 +2084,10 @@ P1–P12, about 70 minutes, and the greenfield prompt).
   live on both models.
 - 2026-12-10 — S4 starts (T-401), the user saying "yes", on S3b's branch
   while #692 and #693 are open: koteli with S2–S3b, live on both models.
+- 2026-12-10 — S4 done (T-401). P20 and P21 pass on both models, each stop
+  keeping its files (S1: 0); the link-cut check reconnects through a silent
+  link and a closing one; the re-attach check passes; P1–P10 pass; P11 FAIL
+  then FAIL again (146 s, the same guard stop); P12 PASS on Kilo, on LM Studio stopped at the hour with
+  its work kept. Exit criteria: S1–S4 (and S3b) done, P20 and P21 kept and
+  finished on both models, P22 passes, a cut client link followed to its
+  end, P12's work on disk at the hour, P1–P10 no worse. Closing is the user's.
