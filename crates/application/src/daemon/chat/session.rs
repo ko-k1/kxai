@@ -529,7 +529,8 @@ impl ChatSession {
     /// An agent turn is asked to stop and given [`TURN_STOP_GRACE`] to keep
     /// its completed work and store its end itself (I-092, D33); a turn
     /// that has not ended by then, and any other turn, is aborted, losing
-    /// what it staged.
+    /// what it staged. A second interrupt meanwhile waits for that end, and
+    /// a task that ended without announcing one is ended here.
     pub(super) async fn interrupt(&self) -> bool {
         if self.status() != ChatSessionStatus::Running {
             return false;
@@ -544,23 +545,57 @@ impl ChatSession {
             (Some(stop), Some(mut handle)) => {
                 stop.request();
                 match tokio::time::timeout(TURN_STOP_GRACE, &mut handle).await {
-                    // WHY true: the turn ended on this request, keeping its
-                    // work, and announced its end as interrupted itself.
-                    Ok(_) => return self.status() != ChatSessionStatus::Completed,
+                    Ok(joined) => {
+                        if let Err(error) = joined {
+                            warn!(turn = %self.id, %error, "a stopped turn's task failed before it ended");
+                        }
+                        // WHY true: the turn ended on this request, keeping
+                        // its work, and announced its end as interrupted.
+                        if self.status() != ChatSessionStatus::Running {
+                            return self.status() != ChatSessionStatus::Completed;
+                        }
+                        // A task that ended without announcing its end (it
+                        // panicked) leaves the end to this call, below.
+                    }
                     Err(_) => {
                         warn!(turn = %self.id, "a stopped turn did not end in time; aborting it");
                         handle.abort();
                     }
                 }
             }
+            (Some(stop), None) => {
+                // WHY wait: another interrupt holds the task and waits for
+                // the turn to keep its work and announce its own end, the one
+                // naming what it kept; ending it here first would replace
+                // that end with a plain one (I-092 review).
+                stop.request();
+                if self.settled_within(TURN_STOP_GRACE).await {
+                    return self.status() != ChatSessionStatus::Completed;
+                }
+            }
             (None, Some(handle)) => handle.abort(),
-            (_, None) => {}
+            (None, None) => {}
         }
         self.finish_as(
             Err(ChatFailure::invalid("chat session interrupted")),
             ChatTurnOutcome::Interrupted,
         )
         .await
+    }
+
+    /// Whether the turn reached a terminal state within `limit`.
+    ///
+    /// WHY polled: an interrupt is rare and short, and a poll cannot miss a
+    /// terminal state announced before it started watching.
+    async fn settled_within(&self, limit: Duration) -> bool {
+        let deadline = tokio::time::Instant::now() + limit;
+        while self.status() == ChatSessionStatus::Running {
+            if tokio::time::Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        true
     }
 
     async fn replay_from(
@@ -1178,6 +1213,100 @@ mod tests {
         assert_eq!(
             session.snapshot().await.status,
             ChatSessionStatus::Completed
+        );
+    }
+
+    /// A model that never answers, so a turn waits until it is stopped.
+    struct SilentBackend;
+
+    #[async_trait::async_trait]
+    impl koteli_core::chat::ChatBackend for SilentBackend {
+        async fn chat(
+            &self,
+            _: &[koteli_core::tool::ChatMessage],
+            _: Option<&str>,
+            _: &[koteli_core::tool::ToolDef],
+        ) -> Result<koteli_core::chat::ChatResponse, koteli_core::chat::ChatFailure> {
+            std::future::pending().await
+        }
+    }
+
+    /// A session running an agent turn on [`SilentBackend`] whose task,
+    /// once stopped, runs `end` before it ends, as `run_turn` stores and
+    /// announces its end.
+    async fn stoppable_turn<F>(
+        end: impl FnOnce(Arc<ChatSession>) -> F + Send + 'static,
+    ) -> Arc<ChatSession>
+    where
+        F: std::future::Future<Output = ()> + Send,
+    {
+        let mut agent = koteli_core::chat::ConversationalAgent::new(
+            Arc::new(SilentBackend),
+            Vec::new(),
+            koteli_core::chat::ChatConfig::default(),
+        );
+        let session = Arc::new(ChatSession::new("stoppable".into(), request()));
+        session.store_stop(agent.stop_handle());
+        let task_session = session.clone();
+        session
+            .store_task(tokio::spawn(async move {
+                let (tx, mut rx) = mpsc::channel(16);
+                tokio::spawn(async move { while rx.recv().await.is_some() {} });
+                let _ = agent.process_turn("x".into(), tx).await;
+                end(task_session).await;
+            }))
+            .await;
+        session
+    }
+
+    /// I-092 review: a second interrupt, while the first waited for the turn
+    /// to keep its work, finished the session at once with the plain failure,
+    /// so clients never got the turn's own end, the one naming what it kept.
+    #[tokio::test]
+    async fn a_second_interrupt_waits_for_the_turn_to_end_itself() {
+        let own_end_won = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = own_end_won.clone();
+        let session = stoppable_turn(move |session| async move {
+            // The turn's end path: storing its record and transcript.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let won = session
+                .finish_interrupted(Err(ChatFailure::invalid(
+                    "chat session interrupted: what this turn changed is kept",
+                )))
+                .await;
+            flag.store(won, std::sync::atomic::Ordering::SeqCst);
+        })
+        .await;
+
+        let (first, second) = tokio::join!(session.interrupt(), async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            session.interrupt().await
+        });
+
+        assert!(first && second, "both answer that the turn was interrupted");
+        assert!(
+            own_end_won.load(std::sync::atomic::Ordering::SeqCst),
+            "the turn announced its own end"
+        );
+        let terminal = session.state.lock().await.terminal.clone();
+        let Some(Err(failure)) = terminal else {
+            panic!("no failure stored: {terminal:?}");
+        };
+        assert!(failure.to_string().contains("kept"), "{failure}");
+    }
+
+    /// I-092 review: a turn whose task panicked while an interrupt waited
+    /// for it was never ended, the session left running for ever.
+    #[tokio::test]
+    async fn a_turn_that_fails_after_its_stop_is_still_ended() {
+        let session = stoppable_turn(|_| async { panic!("the turn's end path failed") }).await;
+
+        assert!(session.interrupt().await);
+
+        assert_eq!(
+            session.status(),
+            ChatSessionStatus::Failed,
+            "the turn was ended"
         );
     }
 }

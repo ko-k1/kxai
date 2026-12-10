@@ -1839,7 +1839,11 @@ impl ChatService {
         for session in running {
             stopping.spawn(async move { session.stop_for_shutdown().await });
         }
-        while stopping.join_next().await.is_some() {}
+        while let Some(joined) = stopping.join_next().await {
+            if let Err(error) = joined {
+                warn!(%error, "stopping a turn for the daemon's stop failed");
+            }
+        }
         count
     }
 
