@@ -115,6 +115,8 @@ pub struct ChatWorkspaceState {
     pub(super) pending_skills: Option<chat::PendingSkills>,
     /// An `/mcp` listing in flight (I-096 S3).
     pub(super) pending_mcp: Option<chat::PendingMcp>,
+    /// A `/fork` the daemon is making (I-094 S2).
+    pub(super) pending_fork: Option<chat::PendingFork>,
     /// The daemon's model list for an open `/models` pane (I-082 S8).
     pub(super) pending_model_list: Option<chat::PendingModelList>,
 }
