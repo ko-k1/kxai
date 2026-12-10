@@ -1879,3 +1879,8 @@ koteli's P1–P12, about 70 minutes, and the greenfield prompt).
   Exit criteria: S1–S4 done, P19 passes on both models, `/mcp` lists the
   servers and tools, P1–P11 no worse, extensions and plugins designed in
   ADR-0021; P12 on LM Studio as in I-095. Closing is the user's.
+- 2026-12-10 — I-096 closed by the user ("close, and start next work") on its exit criteria;
+  P11's alternating calls stay on the Interaction routing row and P12's lost
+  writes with I-092. Left in the program: I-094 (`/btw` and `/fork`), ready
+  on I-087; I-091, to be restated as it depended on I-090's deferred task
+  list; I-092, after I-091.
