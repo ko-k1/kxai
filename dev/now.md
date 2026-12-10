@@ -15,7 +15,28 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-092
+- **Status**: proposed (2026-12-10)
+- **Outcome**: **interruptions do not lose a session**: a turn stopped before it ends (the user interrupting it, the daemon stopped, a provider still down) keeps on disk the work it made and continues on "go on"; a model stream cut mid-answer and a client link cut mid-turn leave the turn going to its end. The agents' part, peer agents going on after an interruption, waits for I-091. The eighth Initiative of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#i-092-interruptions-do-not-lose-a-session).
+- **Why now**: [override](../docs/quality/agent-development-flow.md#overrides) 4 (below): in the reset program and the user's addendum ("provider and network interruptions handled completely"), taken ahead of I-091 and restated without it, as its measured need is the program's largest: every koteli run stopped at the hour limit left nothing (P12 on LM Studio, 4 of 4, 0 files), while every reference run stopped there kept its work (Claude Code 8 files, Codex 17 and 5), as each writes its edits as it makes them. I-091 needs restating first (it depended on I-090's deferred task list); I-094 (`/btw`, `/fork`) is the alternative, ready on I-087 with no measured need. S1 measures before anything is built, as I-090, I-093, I-095, and I-096 did.
+- **Source gaps**: the [Cognitive state and cognitive transactions](gaps.md) row (a turn's writes commit when it ends); [daemon-owned conversations](gaps.md) (a restart lists the turn `interrupted`). Owning pages: [ADR-0017](../docs/adr/0017-interrupted-work-resumes.md), amended, and the [conversational agent](../docs/agents/conversational-agent.md).
+- **Scope**: S1, the runner's interruptions (an interrupt, a stop from outside, a cut model stream), P20–P22 on all six harnesses, a client link cut on koteli, and the design; S2, a stopped turn keeps its writes and its conversation; S3, a stopped daemon commits its turns, and a cut stream and a cut link go on where S1 shows they do not; S4, live on both models.
+- **Non-goals**: writing each write through to the working tree (giving up the turn's single commit and its transactional shell); recovering a turn after a kill or crash unless D34's alternative is chosen; peer agents' interruptions (I-091); remote access, built in ADR-0016; the repeated-call guard's alternating pairs (the Interaction routing row).
+- **First Vertical Slice**: S1.
+- **Dependencies**: decisions D33–D36 in the plan; the ask-first items there (ADR-0017 amended; what a stopped turn keeps and what `/undo` reverts change); LM Studio at `192.168.0.200:1234` with `qwen4-35b-a3b` at 65536 (about 20 short runs for S1); the Kilo gateway; the harnesses as installed (opencode 2.4.6, Claude Code 2.1.339, Codex 0.174.0, pi 1.8.0, Kilo 7.8.18).
+- **Verification**: `run.py --self-test` and the runner's unit tests (S1); linked tests on the fixture model, each seen failing first, and the gate (S2, S3); live runs judged by outcome (S1, S4), with the greenfield prompt and a re-attach (S4).
+- **Feedback checkpoint**: after S1, the user reads what each harness kept and finished, and the design, and S2 is built as designed, changed, or dropped.
+- **Exit criteria**: S1–S4 done: on both models koteli keeps the work made before the stop in P20 and P21 and finishes after "go on", and passes P22; a client whose link is cut follows the turn to its end; P12 stopped at the hour leaves its work on disk; koteli's P1–P12 no worse than the baseline; or each blocker is named and deferred by the user.
+- **Deferred**: see the plan's I-092 Out list.
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | `run.py --self-test` judges P20–P22's fixtures FAIL and their references PASS; live on LM Studio, P20–P22 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page with what each harness left on disk at the stop; koteli's `ask` and `chat --resume` through a link cut once mid-turn, recorded; the design in ADR-0017 with D33–D36. | to create | pending |
+| S2 | On the fixture model, linked: a turn the user interrupts, or that fails after writing, leaves its writes on disk, its answer naming the stop and "go on"; the next turn's request holds the stopped turn's completed tool calls; `/undo` reverts the stopped turn; a turn stopped before any write leaves the tree unchanged. | to create | pending |
+| S3 | Linked: a daemon stopped (SIGTERM) mid-turn leaves the turn's writes on disk and the conversation `interrupted`, continued by "go on" after a restart; and, where S1 showed koteli failing them, a fixture model's stream cut mid-answer and a client link cut mid-turn each leave the turn going to its end. | to create | pending |
+| S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P20–P22 rerun on koteli and compared with S1; koteli's P1–P12 rerun once and compared with the baseline, P12's work on disk when the hour stops it; the greenfield prompt judged by its rubric; a client detached mid-turn re-attaches and follows the turn to its end. | to create | pending |
 
 ## Last closed
 

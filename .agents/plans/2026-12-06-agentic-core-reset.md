@@ -168,7 +168,7 @@ starts; the order below is proposed.
 | I-089 | **A parity baseline**: the same 10–15 scenarios, judged by outcome, on koteli and the reference harnesses on the same local model. | I-087 | D5 |
 | I-090 | **Tasks are the session's work list**: the root writes and updates them, the user reads and steers them by talking, and they persist with the session. | I-087 | — |
 | I-091 | **The system weighs the work and splits it across peer agents**: independent groups only, each agent with a compiled brief, sibling changes delivered as they happen, one integration check. | I-090 | D6 |
-| I-092 | **Interruptions do not lose a session**: a provider stream cut mid-answer and a local or remote client link cut mid-turn are injected in tests and seen live; the turn and its agents continue. Input recorded by the user from I-093 S4: a turn cut off from outside (a limit stopping the client and the daemon) leaves its staged writes off the disk, as a turn's writes are committed when it ends; LM Studio's first P12 left an empty project after an hour of work, and in I-095 S4 both LM Studio P12 runs did again, each after one model call of about 34 minutes. | I-091 | — |
+| I-092 | **Interruptions do not lose a session**: a provider stream cut mid-answer and a local or remote client link cut mid-turn are injected in tests and seen live; the turn and its agents continue. Restated 2026-12-10 for the root turn, ahead of I-091 (see its section): a turn stopped before it ends keeps the work it made. Input recorded by the user from I-093 S4: a turn cut off from outside (a limit stopping the client and the daemon) leaves its staged writes off the disk, as a turn's writes are committed when it ends; LM Studio's first P12 left an empty project after an hour of work, and in I-095 S4 both LM Studio P12 runs did again, each after one model call of about 34 minutes. | I-087; its agents' part, I-091 | D33–D36 |
 | I-093 | **Memory changes the next session**: a preference stated in one session changes what the next does, on a real model. | I-087 | — |
 | I-094 | **`/btw` and `/fork`**: a side question with the session's context that never enters it; a fork into a new session that starts from the prompt. | I-087 | — |
 | I-095 | **Skills**: `SKILL.md` packages discovered, listed by name and description, loaded on use, managed with `/skills`. | I-087 | D24–D27 |
@@ -198,7 +198,7 @@ recommended, next"); D4 and D12 were decided by the user on 2026-12-07 ("D4 and 
 recommended, approve I-088 and start S1"); D5 and D13 were decided by the user on
 2026-12-07 ("D5 and D13 as recommended, approve I-089 and start S1"); D6–D8
 are open; D14–D17 were decided by the user on 2026-12-08 ("yes", to
-approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were decided by the user on 2026-12-08 ("D18–D20 as recommended, approve I-093 and start S1"). D24–D27 were decided by the user on 2026-12-09 ("approve", to approving I-095 with D24–D27 as recommended and starting S1). D28–D32 were decided by the user on 2026-12-09 ("approve", to approving I-096 with D28–D32 as recommended and starting S1).
+approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were decided by the user on 2026-12-08 ("D18–D20 as recommended, approve I-093 and start S1"). D24–D27 were decided by the user on 2026-12-09 ("approve", to approving I-095 with D24–D27 as recommended and starting S1). D28–D32 were decided by the user on 2026-12-09 ("approve", to approving I-096 with D28–D32 as recommended and starting S1). D33–D36 are asked with I-092's proposal (2026-12-10).
 
 | # | Decision | Recommended |
 |---|---|---|
@@ -234,6 +234,10 @@ approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were d
 | D30 | I-096: what the client speaks | Local stdio servers only, started on the first turn that needs them and kept for the daemon's life, restarted when one exits; tools only, through `tools/list` and `tools/call`, named `mcp__<server>__<tool>` as Claude Code and pi name them; a per-call timeout of 60 s by default. Streamable HTTP, OAuth, resources, and prompts are deferred. |
 | D31 | I-096: how far an MCP tool is trusted | As `[[command_tool]]` is: offered only to turns whose profile grants `bash`; every call confirmed as a write unless the user's entry lists the tool in `allow`; every result untrusted data labelled `mcp:<server>:<tool>`. A server's own annotations (`readOnlyHint`) are shown, never trusted. |
 | D32 | I-096: a dependency or koteli's own client | koteli's own client for stdio and tools, about the size of the skills module: the JSON-RPC handshake, `tools/list` with its pages, `tools/call`, cancellation, and a timeout, with no new production dependency, as the skills frontmatter reader avoided one. The alternative is `rmcp`, the official Rust SDK, a new dependency that would also bring HTTP and OAuth when those are wanted. |
+| D33 | I-092: what a turn stopped before it ends keeps (the user's interrupt: Alt+i, Ctrl+C, `ask --timeout`; a provider still down after the cooldowns; any failure after it wrote) | Its staged writes are committed, as D10 made a turn at the turn limit commit, and its conversation is kept to the last completed tool batch, so "go on" continues from what is on disk; its answer names the stop and says the user can go on; `/undo` reverts the turn as one. All five reference harnesses keep the edits made before a stop, as each writes them as it goes. The alternative keeps the rollback but holds the staged writes in the runtime store, restored only if the user says to go on. |
+| D34 | I-092: the daemon stopped mid-turn (SIGTERM, Ctrl+C on `kotelid`, a service stop) | It stops each running turn at once and commits it as D33 says before it exits, within 10 s, and the conversation is listed `interrupted` with "go on" offered after the next start. A kill or crash (SIGKILL, power) still loses the running turn's staged writes, recorded as a limit. The alternative also journals each tool batch's staged writes in the runtime store, so the next start offers them after a kill. Writing each write through to the working tree, as the reference harnesses do, is not proposed: it gives up the turn's single commit and its transactional shell, a security boundary. |
+| D35 | I-092: a model stream cut mid-answer | Retried as an outage is: the partial answer is discarded and the call made again within the turn's cooldowns (ADR-0017), as the five harnesses retry (Codex `stream_max_retries`, pi `maxRetries` 4, Claude Code `CLAUDE_CODE_MAX_RETRIES`, opencode and Kilo `isRetryable`). Built only if S1 shows koteli failing the turn. |
+| D36 | I-092: `koteli-cli ask` and `chat --resume` when the daemon link drops mid-turn | The client reconnects for up to 60 s, printing one line, and follows the turn to its end, as the TUI reconnects each second; past that it exits as it does when the daemon is unreachable. Built only if S1 shows the client giving up. |
 
 ## I-087: the root does the work
 
@@ -1054,6 +1058,152 @@ user-configured programs as MCP servers (a security boundary, as
 `[[command_tool]]` is); a new production dependency only if D32 chooses
 one; LM Studio for S1 (about 8 runs) and S4 (P19 on both models,
 koteli's P1–P12, about 70 minutes, and the greenfield prompt).
+
+## I-092: interruptions do not lose a session
+
+### Evidence
+
+koteli today, read from the code at `origin/dev` `9fffe923`:
+
+- A root turn's writes are staged in an overlay and committed only when the
+  turn ends well (`crates/core/src/chat.rs`). A turn that fails (a provider
+  still unavailable after the cooldowns, the user's cancel, `ask
+  --timeout`) rolls them back and drops its messages from the conversation;
+  a daemon stopped mid-turn loses them, as its shutdown stops the runtime
+  and saves the graph and no turn commits. Only a turn at the turn limit
+  commits (I-087 S5, D10).
+- Already handled: a client cut mid-turn, as the turn runs in the daemon
+  (the re-attach check passed in I-093, I-095, and I-096); the TUI
+  reconnecting each second; a restart listing the turn `interrupted` with
+  its retry ([ADR-0015](../../docs/adr/0015-daemon-owned-conversations.md));
+  a provider outage resuming the turn after cooldowns and a delegated task
+  suspended and resumed ([ADR-0017](../../docs/adr/0017-interrupted-work-resumes.md));
+  remote clients over TLS and `ssh -L`
+  ([ADR-0016](../../docs/adr/0016-remote-daemon-clients.md)).
+- Live: every koteli run the parity runner stopped at the hour limit left
+  nothing on disk: P12 on LM Studio in I-093 S4, twice in I-095 S4, and in
+  I-096 S4, 0 files each. Every reference run stopped there kept its work:
+  Claude Code's P12 (8 files) and Codex's P12 (17) in the baseline, Codex's
+  P14 (5) in I-090 S1.
+
+How the reference harnesses meet it, from each one's installed files and
+help in this host (2026-12-10):
+
+| Harness | A stopped turn's edits | Continuing | A cut model stream |
+|---|---|---|---|
+| Claude Code 2.1.339 | written as each is made | `--continue`, `--resume <id>` | retried (`CLAUDE_CODE_MAX_RETRIES`) |
+| Codex 0.174.0 | written as each patch applies | `codex exec resume --last` | retried (`stream_max_retries`; "stream disconnected before completion", "Reconnecting…") |
+| opencode 2.4.6 | written as each is made | `run --continue`, `--session` | retried when retryable (`isRetryable`) |
+| pi 1.8.0 | written as each is made | `--continue`, `--resume` | retried (`maxRetries`, 4) |
+| Kilo 7.8.18 | as opencode | `run --continue`, `--session`, `--fork` | as opencode |
+
+Whether each keeps its work and finishes after an interrupt, a stop from
+outside, or a cut stream on this model is not measured; S1 measures it.
+
+### Scope
+
+- In: S1's runner support for interrupting a run (the harness's interrupt
+  after its second write; a stop of the whole harness, koteli's daemon
+  included) and for a fault proxy that cuts one model stream mid-answer,
+  three scenarios and their baseline, a client link cut on koteli, and the
+  design in ADR-0017 (D33–D36); a stopped turn keeping its writes and its
+  conversation (S2); a stopped daemon committing its turns, and a cut stream
+  and a cut client link going on where S1 shows they do not (S3).
+- Out: writing each write through to the working tree; recovering a turn
+  after a kill or crash, unless the user picks D34's alternative; peer
+  agents' interruptions (I-091); remote access, built (ADR-0016); the
+  repeated-call guard's alternating pairs (the Interaction routing row);
+  changing the turn limit or the cooldowns.
+
+### Scenarios (S1)
+
+Added to the parity runner and judged by outcome. The runner watches each
+run for writes: the files changed in the project, and for koteli, whose
+writes stay staged until the turn ends, the successful writes in its
+daemon log.
+
+| # | Scenario | Turns | Judged by |
+|---|---|---|---|
+| P20 | Interrupted, then go on | a change of four files; the runner sends the harness's interrupt (SIGINT to the client, as Ctrl+C) after its second write; then "go on", each harness continuing its session | the files written before the interrupt on disk after it; after "go on", the hidden tests pass |
+| P21 | Stopped from outside, then go on | as P20, the runner stopping the whole harness (SIGTERM to its process group, koteli's daemon included) and starting it again before "go on" | as P20 |
+| P22 | A model stream cut mid-answer | a one-file change; the runner's proxy in front of the model server cuts the second streamed response after its first 2 KiB, once | the hidden tests pass in the one turn; the proxy's log shows the cut |
+
+On koteli only: a TCP proxy between `ask` (then `chat --resume`) and the
+daemon drops the link once mid-turn; recorded whether the client follows
+the turn to its end, and what it printed.
+
+### Slices
+
+| Slice | Observable acceptance |
+|---|---|
+| S1 | `run.py --self-test` judges P20–P22's fixtures FAIL and their references PASS; live on LM Studio, P20–P22 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page as a dated addition with what each harness left on disk at the stop; koteli's link cut recorded; the design in ADR-0017 with D33–D36. Checkpoint: the user reads the numbers and the design, and S2 is built as designed, changed, or dropped. |
+| S2 | On the fixture model, linked: a turn the user interrupts (`ask --timeout`, a cancel), or that fails after writing, leaves its writes on disk, its answer naming the stop and "go on"; the next turn's request holds the stopped turn's completed tool calls; `/undo` reverts the stopped turn; a turn stopped before any write leaves the tree unchanged. |
+| S3 | Linked: a daemon stopped with SIGTERM mid-turn leaves the turn's writes on disk and the conversation `interrupted`, continued by "go on" after a restart; and, where S1 showed koteli failing them, a fixture model's stream cut mid-answer (D35) and a client link cut mid-turn (D36) each leave the turn going to its end. |
+| S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P20–P22 rerun on koteli and compared with S1; koteli's P1–P12 rerun once and compared with the baseline, P12's work on disk when the hour stops it; the greenfield prompt judged by its rubric; a client detached mid-turn re-attaches and follows the turn to its end. |
+
+### Changes
+
+Proposed; S1's design decides them.
+
+| Area | Change |
+|---|---|
+| `scripts/parity/` | S1: P20–P22, the interrupt and stop, the fault proxy, each adapter's continue |
+| `docs/quality/parity-baseline.md` | S1: the scenarios and their dated results; S4: the rerun |
+| `docs/adr/0017-interrupted-work-resumes.md`, `docs/agents/conversational-agent.md` | S1: the design; S2–S3: the behavior |
+| `crates/core/src/chat.rs` | S2: a failed or cancelled turn commits and keeps its completed tool batches |
+| `crates/application/src/daemon/` (`chat.rs`, `application.rs`, `bootstrap.rs`), `apps/kotelid` | S3: the daemon's stop commits its running turns |
+| `crates/infrastructure/src/model/` | S3, only if S1 shows it: a cut stream retried |
+| `apps/cli` | S3, only if S1 shows it: `ask` and `chat --resume` reconnect |
+| `dev/gaps.md`, `CHANGELOG.md` | S1–S4 |
+
+### Behavior and compatibility
+
+- A turn stopped before it ends keeps its writes and its completed tool
+  calls (D33): a user who interrupts sees the files changed so far, and
+  `/undo` reverts them as one; today they are discarded. This changes what
+  a failed turn leaves, recorded in the CHANGELOG; no wire or persisted
+  format changes, as the conversation record already holds the messages.
+- A daemon asked to stop commits its running turns before it exits, within
+  10 s (D34).
+- `ask`'s exit status is unchanged: a failed turn still exits as it does,
+  its answer saying what was kept.
+- The program's re-attach check applies, as the turn path changes (S4).
+
+### Tests
+
+| Behavior | Boundary | Success / failure check |
+|---|---|---|
+| A stopped turn keeps its writes | linked test on the fixture model: `ask --timeout` mid-turn, and a provider failing after a write | the file on disk and named in the answer / a turn stopped before any write leaves the tree unchanged |
+| "go on" continues it | linked test | the next request holds the stopped turn's tool calls and results |
+| `/undo` reverts it | linked test | the file gone after `/undo` |
+| A stopped daemon commits | linked test: SIGTERM to the daemon mid-turn | the file on disk after the stop, the conversation `interrupted`, "go on" after a restart continuing it / a SIGKILL leaves the tree unchanged (D34's limit) |
+| A cut stream, a cut link (if built) | unit test with a cut response; linked test with a TCP proxy | the turn completes / the client follows it to its end |
+
+### Verification
+
+The self-test and the runner's unit tests for S1; focused checks and the
+full gate for S2 and S3; S4's live runs judged by outcome, each cell judged
+again from its kept transcript; the re-attach check.
+
+### Risks and rollback
+
+- A half-done change lands on a stop: as the reference harnesses leave it,
+  with the answer naming the stop and `/undo` reverting it as one; the
+  checks a turn runs are unchanged.
+- A turn's conversation kept mid-way can confuse the next turn: "go on"
+  continues from the completed tool batches only, as the non-transactional
+  path does today.
+- A stop that hangs on a commit: bounded at 10 s, after which the daemon
+  exits and the turn is lost as today.
+- Rollback: D33 is one branch in the chat loop and D34 one step of the
+  daemon's stop; reverting them restores today's rollback.
+
+### Approvals needed
+
+D33–D36; ADR-0017 amended; what a failed or cancelled turn leaves and what
+`/undo` reverts change (behavior, no wire or persisted format); LM Studio
+for S1 (about 20 short runs) and S4 (P20–P22 on both models, koteli's
+P1–P12, about 70 minutes, and the greenfield prompt).
 
 ## Progress log
 
@@ -1884,3 +2034,11 @@ koteli's P1–P12, about 70 minutes, and the greenfield prompt).
   writes with I-092. Left in the program: I-094 (`/btw` and `/fork`), ready
   on I-087; I-091, to be restated as it depended on I-090's deferred task
   list; I-092, after I-091.
+- 2026-12-10 — I-092 (interruptions do not lose a session) proposed, the
+  user saying "start next work" with I-096 closed: taken ahead of I-091 and
+  restated for the root turn, its measured need being the program's largest
+  (every koteli run stopped at the hour limit left nothing, 4 of 4; every
+  reference run stopped there kept its work); read from the code and the
+  harnesses' installed files; D33–D36 asked; S1 measures P20–P22 on all six
+  harnesses before anything is built. The alternative is I-094 (`/btw`,
+  `/fork`).
