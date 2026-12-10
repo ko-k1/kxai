@@ -18,7 +18,9 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-400: I-092 S3b — a heartbeat on the attach stream, so a silent link is noticed
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `crates/protocol` (an additive feature, event name, and frame), `apps/kotelid/src/handler/chat.rs`, `crates/application/src/daemon/application.rs`, `crates/client/src/client.rs`, linked tests (`apps/cli/tests/end_to_end/`), docs (`docs/agents/interaction-model.md`, ADR-0017), `dev/gaps.md`, `CHANGELOG.md`
+- **Desc**: S3b of [I-092](../.agents/plans/2026-12-06-agentic-core-reset.md#i-092-interruptions-do-not-lose-a-session), D37, decided by the user ("add heartbeat"): S3's reconnect notices a link that errors or closes; one that goes silent, I-092 S1's case, needs the daemon to say it is alive. Acceptance: Linked: a client following a turn through a link that goes silent without closing (a forwarder that stops passing data, its sockets open) notices within 45 s, reconnects, and prints the turn's answer; a turn quiet for longer than that on a live link is not reconnected; the daemon advertises `heartbeats` and sends a heartbeat frame every 15 s only to an attach that asked; protocol fixtures pin the frame.
 
 ## Backlog
 
