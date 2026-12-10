@@ -77,6 +77,9 @@ pub(super) struct ChatSession {
     /// Asks an agent turn to stop and keep its work; `None` for other turns,
     /// which an interrupt aborts.
     stop: std::sync::Mutex<Option<koteli_core::chat::TurnStop>>,
+    /// Set when the daemon's stop, not a client, stops the turn, which then
+    /// stores itself `interrupted` (I-092, D34).
+    stopping_for_shutdown: std::sync::atomic::AtomicBool,
     /// Set for agent turns, which announce their end on the event bus.
     announcer: Option<TurnAnnouncer>,
     started: Instant,
@@ -189,6 +192,7 @@ impl ChatSession {
             status: AtomicU8::new(STATUS_RUNNING),
             task: Mutex::new(None),
             stop: std::sync::Mutex::new(None),
+            stopping_for_shutdown: std::sync::atomic::AtomicBool::new(false),
             announcer: None,
             started: Instant::now(),
             attached: watch::channel(0).0,
@@ -213,6 +217,20 @@ impl ChatSession {
             .stop
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(stop);
+    }
+
+    /// Stop the turn because the daemon stops (I-092, D34): as
+    /// [`Self::interrupt`], the turn storing itself `interrupted`.
+    pub(super) async fn stop_for_shutdown(&self) -> bool {
+        self.stopping_for_shutdown
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.interrupt().await
+    }
+
+    /// Whether the daemon's stop, not a client, stopped the turn.
+    pub(super) fn stopping_for_shutdown(&self) -> bool {
+        self.stopping_for_shutdown
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// End a turn that a stop ended, as an interrupt ends one.

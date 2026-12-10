@@ -438,6 +438,10 @@ pub(super) async fn run_turn(
     if let Some(recorder) = &recorder {
         let outcome = if outcome.is_ok() {
             koteli_protocol::SessionOutcome::Completed
+        } else if stopped && session.stopping_for_shutdown() {
+            // The daemon's stop stopped it (I-092, D34): its kept work is
+            // stored, the turn listed as one the daemon interrupted.
+            koteli_protocol::SessionOutcome::Interrupted
         } else if stopped {
             // An interrupt asked it to stop (I-092, D33): its kept work and
             // conversation are stored, the turn listed as a cancel.

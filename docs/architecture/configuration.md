@@ -724,7 +724,7 @@ as the `repository_mode` key does.
 detaches from the terminal, appends its output to `~/.koteli/kotelid.log`, and
 the command returns once the daemon answers `GET /healthz`, printing its pid,
 ports, log, and how to stop it. A daemon stops gracefully on Ctrl+C, and on
-Unix also on `SIGTERM` (`kill <pid>`), removing its endpoint and token files;
+Unix also on `SIGTERM` (`kill <pid>`), first stopping each running chat turn so it keeps its work, within 10 s (I-092 S3), then removing its endpoint and token files;
 each shutdown step has a deadline. The running daemon's pid is recorded in
 `daemon.json` (`pid`), which serves as its PID file.
 

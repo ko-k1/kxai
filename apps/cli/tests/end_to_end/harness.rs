@@ -352,6 +352,34 @@ impl Scenario {
 
     /// Stop the daemon and start it again on the same home and project, as a
     /// user's restart does, so only what it stored carries over (I-093 S2).
+    /// The port the scenario's daemon serves its clients on.
+    pub fn daemon_port(&self) -> u16 {
+        koteli_client::discovery::read_endpoint_file(&self.home().join(".koteli/daemon.json"))
+            .expect("daemon.json")
+            .port
+    }
+
+    /// Stop the daemon as `kill` or a service manager does (SIGTERM), wait
+    /// for it to exit on its own, and start it again (I-092 S3).
+    #[cfg(unix)]
+    pub fn restart_daemon_gracefully(&mut self) {
+        let sent = Command::new("kill")
+            .args(["-TERM", &self.daemon.id().to_string()])
+            .status()
+            .expect("send SIGTERM");
+        assert!(sent.success(), "kill -TERM failed");
+        let started = Instant::now();
+        while self.daemon.try_wait().expect("poll kotelid").is_none() {
+            assert!(
+                started.elapsed() < Duration::from_secs(30),
+                "kotelid did not stop on SIGTERM\n{}",
+                self.daemon_log()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        self.start_daemon_again();
+    }
+
     pub fn restart_daemon(&mut self) {
         if let Err(error) = self.daemon.kill()
             && error.kind() != std::io::ErrorKind::InvalidInput
@@ -359,6 +387,11 @@ impl Scenario {
             panic!("could not stop kotelid: {error}");
         }
         self.daemon.wait().expect("reap kotelid");
+        self.start_daemon_again();
+    }
+
+    /// Start the daemon after it stopped, once its endpoint records are gone.
+    fn start_daemon_again(&mut self) {
         // WHY removed: a killed daemon leaves its endpoint records, and the
         // wait below takes a record's presence for the new daemon serving.
         let koteli = self.home().join(".koteli");

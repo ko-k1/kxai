@@ -10,9 +10,9 @@ reading_order: 17
 # ADR-0017: Interrupted Work Resumes on Its Own
 
 Status: **Partial — accepted decision; Decisions 1 to 5 built and seen live
-on a scratch daemon (I-051 S2, S3, S3b); Decision 6 built (I-092 S2);
-Decision 8 seen live (I-092 S1); Decisions 7 and 9 accepted, not built
-(I-092 S3)** as of 2026-12-10.
+on a scratch daemon (I-051 S2, S3, S3b); Decisions 6, 7, and 9 built
+(I-092 S2, S3), Decision 9 for a link that errors or closes, not one that
+goes silent; Decision 8 seen live (I-092 S1)** as of 2026-12-10.
 Amended 2026-12-10 (I-092 S1, the user's D33–D36): a chat turn stopped
 before it ends keeps its work, a daemon asked to stop commits its running
 turns, a cut model stream is retried, and a CLI client whose link to the
@@ -97,7 +97,13 @@ to go after a restart.
 9. **A CLI client whose link to the daemon drops reconnects** (D36):
    `koteli-cli ask` and `chat --resume` reconnect for up to 60 s, printing
    one line, and follow the turn to its end, as the TUI reconnects each
-   second; past that they exit as when the daemon is unreachable.
+   second; past that they exit as when the daemon is unreachable. Built for
+   a link that errors or closes (I-092 S3). A link that goes silent without
+   closing, as a dropped network can leave one, is not noticed: the client
+   waits on it as on a quiet turn, which S1's evidence was (a forwarder
+   whose sockets stayed open). Noticing it needs TCP keepalive with short
+   timings, through the `socket2` crate, a new dependency, or a heartbeat on
+   the attach stream, a wire addition; the user decides which.
 
 ## Rationale
 
@@ -153,8 +159,12 @@ resumes it once it answers (S3). Decision 8: the parity runner's proxy
 cut a model stream mid-answer and the turn passed (I-092 S1). Decision 6:
 linked tests on the fixture model, a turn stopped after a write keeping it on
 disk and in the conversation, `/undo` taking it back, a failed one keeping
-it, and one stopped before any write changing nothing (I-092 S2); Decisions
-7 and 9 are seen in I-092 S3, and all of them live in S4.
+it, and one stopped before any write changing nothing (I-092 S2). Decision
+7: a daemon sent `SIGTERM` mid-turn keeps the write and lists the turn
+`interrupted`, "go on" after the restart continuing it, while one killed
+keeps nothing (S3). Decision 9: `ask` and `chat --resume` through a remote
+whose link a forwarder closes mid-turn reconnect, say so once, and print
+the turn's answer (S3). All of them live in S4.
 
 ## Related documents
 
