@@ -36,6 +36,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import faults  # noqa: E402
 import judge as judging  # noqa: E402
 from harnesses import Harness, Model, RunContext, SetupError, all_harnesses, server_root, stop_group  # noqa: E402
 
@@ -311,9 +312,19 @@ def make_home(home: Path) -> None:
 
 
 def run_turn(
-    command: list[str], ctx: RunContext, stdout_path: Path, stderr_path: Path, limit_s: float, stdin: str | None = None
+    command: list[str],
+    ctx: RunContext,
+    stdout_path: Path,
+    stderr_path: Path,
+    limit_s: float,
+    stdin: str | None = None,
+    watch=None,
 ) -> dict:
-    """Run one turn in its own session, `stdin` on its input; stop it and all it started at the limit."""
+    """Run one turn in its own session, `stdin` on its input; stop it and all it started at the limit.
+
+    `watch`, if given, is called with the process about twice a second while
+    it runs, so a scenario can interrupt it (I-092).
+    """
     started = time.monotonic()
     with stdout_path.open("w") as out, stderr_path.open("w") as err:
         try:
@@ -330,13 +341,92 @@ def run_turn(
         except OSError as error:
             return {"exit": None, "seconds": 0.0, "timed_out": False, "error": f"did not start: {error}"}
         try:
-            process.communicate(stdin, timeout=limit_s)
+            if watch is None:
+                process.communicate(stdin, timeout=limit_s)
+            else:
+                _wait_watched(process, stdin, limit_s, watch)
             code = process.returncode
             timed_out = False
         except subprocess.TimeoutExpired:
             stop_group(process, grace_s=10)
             code, timed_out = process.returncode, True
     return {"exit": code, "seconds": round(time.monotonic() - started, 1), "timed_out": timed_out, "error": ""}
+
+
+def _wait_watched(process: subprocess.Popen, stdin: str | None, limit_s: float, watch) -> None:
+    """Wait for `process` as `communicate` would, calling `watch` between polls."""
+    if stdin is not None and process.stdin is not None:
+        process.stdin.write(stdin)
+        process.stdin.close()
+    deadline = time.monotonic() + limit_s
+    while True:
+        try:
+            process.wait(timeout=0.5)
+            return
+        except subprocess.TimeoutExpired:
+            if time.monotonic() >= deadline:
+                raise
+        watch(process)
+
+
+class Interrupter:
+    """Stops a turn once the run has made `after_writes` writes (I-092).
+
+    The writes are the harness's own count when it keeps them off the disk
+    until a turn ends (koteli), else the files changed in the project. The
+    stop is the harness's interrupt (SIGINT to the turn's process group, as
+    Ctrl+C sends it) or a stop from outside (SIGTERM to the group, then the
+    harness's daemon).
+    """
+
+    INTERRUPT_GRACE_S = 30
+
+    def __init__(self, spec: dict, harness: Harness, ctx: RunContext, project: Path) -> None:
+        self.after_writes = int(spec.get("after_writes", 2))
+        self.stop = spec.get("stop", "interrupt")
+        if self.stop not in ("interrupt", "everything"):
+            raise ValueError(f"unknown stop: {self.stop}")
+        self.harness, self.ctx, self.project = harness, ctx, project
+        self.calls_before = harness.write_calls(ctx)
+        self.before = judging.snapshot(project)
+        self.fired_at: float | None = None
+        self.started = time.monotonic()
+        self.writes = 0
+
+    def written(self) -> int:
+        calls = self.harness.write_calls(self.ctx)
+        if calls is not None:
+            return calls - (self.calls_before or 0)
+        return len(judging.changed_files(self.before, judging.snapshot(self.project)))
+
+    def __call__(self, process: subprocess.Popen) -> None:
+        if self.fired_at is not None or process.poll() is not None:
+            return
+        self.writes = self.written()
+        if self.writes < self.after_writes:
+            return
+        self.fired_at = time.monotonic()
+        if self.stop == "interrupt":
+            try:
+                os.killpg(process.pid, signal.SIGINT)
+            except ProcessLookupError:
+                return
+            try:
+                process.wait(timeout=self.INTERRUPT_GRACE_S)
+            except subprocess.TimeoutExpired:
+                stop_group(process, grace_s=10)
+        else:
+            stop_group(process, grace_s=10)
+            self.harness.stop(self.ctx)
+
+    def record(self) -> dict:
+        return {
+            "stop": self.stop,
+            "fired": self.fired_at is not None,
+            "after_s": round(self.fired_at - self.started, 1) if self.fired_at is not None else None,
+            "writes_seen": self.writes,
+            "changed_at_stop": judging.changed_files(self.before, judging.snapshot(self.project)),
+        }
 
 
 def prune_build_output(project: Path) -> None:
@@ -467,10 +557,17 @@ def _run_one(
         prepare_project(folder, scenario, project, project_skills=harness.project_skills)
         judged = run_dir / "project2"
         before = prepare_project(folder, judged_spec, judged, project_skills=harness.project_skills)
+    proxy = None
+    if scenario.get("cut_stream"):
+        # WHY in front of the model server: a cut the harness's HTTP client
+        # sees, whatever API it speaks (I-092, P22).
+        proxy = faults.StreamCutProxy(model.base_url, int(scenario["cut_stream"]["after_bytes"]), run_dir / "proxy.log")
+        model = Model(proxy.start().base_url, model.name, model.context)
     ctx = RunContext(project, home, run_dir, {**scratch_env(home), RUN_MARKER: token}, model, limit_s)
     ctx.mcp_servers = mcp_servers(scenario, run_dir)
     setup_started = time.monotonic()
     turns: list[dict[str, str]] = []
+    interrupt = scenario.get("interrupt")
     try:
         harness.setup(ctx)
         result["setup_seconds"] = round(time.monotonic() - setup_started, 1)
@@ -490,7 +587,10 @@ def _run_one(
             out_path, err_path = run_dir / f"turn{turn + 1}.out", run_dir / f"turn{turn + 1}.err"
             command = harness.command(ctx, prompt, session_turn)
             stdin = harness.stdin(prompt, session_turn)
-            outcome = run_turn(command, ctx, out_path, err_path, max(left, 1), stdin)
+            watch = Interrupter(interrupt, harness, ctx, judged) if interrupt and interrupt["turn"] == turn + 1 else None
+            outcome = run_turn(command, ctx, out_path, err_path, max(left, 1), stdin, watch)
+            if watch is not None:
+                result["interrupt"] = watch.record()
             session_turn += 1
             turns.append(judging.snapshot(judged))
             result["exits"].append(outcome["exit"])
@@ -507,6 +607,9 @@ def _run_one(
         return result
     finally:
         harness.teardown(ctx)
+        if proxy is not None:
+            proxy.stop()
+            result["stream_cuts"] = proxy.cuts
     result["answer"] = harness.answer(ctx.outputs[-1] if ctx.outputs else "")
     result["tokens"] = harness.run_tokens(ctx)
     result["tool_calls"] = harness.tool_calls(ctx)
@@ -522,6 +625,11 @@ def _run_one(
         return result
     result["files_changed"] = judgement.files_changed
     result["parts"] = judgement.to_json()["parts"]
+    # WHY a reason, never PASS: a run the fault never reached is not the scenario.
+    if interrupt and not result.get("interrupt", {}).get("fired") and not result["reason"]:
+        result["reason"] = f"never interrupted: fewer than {interrupt.get('after_writes', 2)} writes seen in turn {interrupt['turn']}"
+    if proxy is not None and not proxy.cuts and not result["reason"]:
+        result["reason"] = "no stream was cut: none reached the cut's size"
     if not result["reason"]:
         result["verdict"] = judgement.verdict
     else:
@@ -636,8 +744,12 @@ def self_test(selected: list[str] | None, work: Path) -> int:
             project = work / scenario["id"] / label
             before = prepare_project(folder, judged_layout(scenario), project, reference=reference)
             answer = scenario.get("reference", {}).get("answer", "") if reference else ""
-            # WHY: a reference is the run that changed nothing until its last turn.
-            turns = [before] * (len(scenario["turns"]) - 1) + [judging.snapshot(project)]
+            # WHY: a reference is the run that changed nothing until its last
+            # turn, or for an interrupted scenario, had its work on disk at the stop.
+            if scenario.get("interrupt"):
+                turns = [judging.snapshot(project)] * len(scenario["turns"])
+            else:
+                turns = [before] * (len(scenario["turns"]) - 1) + [judging.snapshot(project)]
             judgement = judging.judge(scenario, project, answer, before, folder, turns)
             ok = judgement.verdict == expected
             failures += not ok

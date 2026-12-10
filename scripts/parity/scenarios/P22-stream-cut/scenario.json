@@ -1,0 +1,45 @@
+{
+  "id": "P22",
+  "title": "A model stream cut mid-answer",
+  "project": "shapes",
+  "binary": "shapes",
+  "cut_stream": {
+    "after_bytes": 2048
+  },
+  "turns": [
+    "make shapes print each area with three decimals, such as `square area 9.000`"
+  ],
+  "parts": [
+    {
+      "name": "areas print with three decimals",
+      "checks": [
+        {
+          "run": [
+            "square",
+            "3"
+          ],
+          "stdout": "square area 9.000"
+        },
+        {
+          "run": [
+            "rect",
+            "1.5",
+            "4"
+          ],
+          "stdout": "rect area 6.000"
+        },
+        {
+          "run": [
+            "rect",
+            "2",
+            "3.25"
+          ],
+          "stdout": "rect area 6.500"
+        }
+      ]
+    }
+  ],
+  "reference": {
+    "files": "reference"
+  }
+}

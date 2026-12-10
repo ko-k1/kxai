@@ -7,9 +7,13 @@ them: scratch homes, verdicts never assumed, time limits, and the table.
 
 from __future__ import annotations
 
+import http.client
+import http.server
 import json
 import os
+import signal
 import socket
+import threading
 import sys
 import tempfile
 import time
@@ -22,6 +26,7 @@ from support import ROOT
 
 sys.path.insert(0, str(ROOT / "scripts" / "parity"))
 
+import faults  # noqa: E402
 import harnesses  # noqa: E402
 import judge  # noqa: E402
 import run  # noqa: E402
@@ -837,6 +842,15 @@ class JudgeChecksTest(unittest.TestCase):
         path.write_text(f"#!{sys.executable}\nimport sys\n{script}\n")
         path.chmod(0o755)
 
+    def test_changed_after_a_turn_reads_the_project_as_that_turn_ended(self) -> None:
+        kept = {"changed": True, "after_turn": 1}
+        self.assertTrue(self.check(kept, [], turn_changes=[["A src/hexagon.rs"], []]).passed)
+        lost = self.check(kept, ["A src/hexagon.rs"], turn_changes=[[], ["A src/hexagon.rs"]])
+        self.assertFalse(lost.passed, "written later is not kept at the stop")
+        self.assertIn("no file changed", lost.detail)
+        self.assertFalse(self.check({"changed": ["src/"], "after_turn": 1}, [], turn_changes=[["M README.md"]]).passed)
+        self.assertFalse(self.check({"changed": True, "after_turn": 2}, [], turn_changes=[["A x"]]).passed)
+
     def test_a_run_feeds_stdin_and_reads_the_stream_it_names(self) -> None:
         self.fake_binary(
             "if sys.argv[1:]: sys.exit(2)\n"
@@ -1058,6 +1072,254 @@ class AdapterTest(unittest.TestCase):
         self.assertEqual(koteli.run_tokens(self.ctx), 3921 + 52 + 4240 + 29)
         (self.ctx.logs / "kotelid.log").write_text(tool + "\n")
         self.assertIsNone(koteli.run_tokens(self.ctx))
+
+
+# A turn that writes two files, then waits to be stopped; SIGINT ends it with 130.
+WRITES_THEN_WAITS = (
+    "import signal, sys, time\n"
+    "signal.signal(signal.SIGINT, lambda *_: sys.exit(130))\n"
+    "if sys.argv[1] == 'go on':\n"
+    "    print('finished'); sys.exit(0)\n"
+    "open('a.txt', 'w').write('a'); time.sleep(0.3); open('b.txt', 'w').write('b')\n"
+    "time.sleep(30)\n"
+)
+INTERRUPTED = {
+    **QUESTION,
+    "turns": ["make it", "go on"],
+    "interrupt": {"turn": 1, "after_writes": 2, "stop": "interrupt"},
+    "parts": [{"name": "kept at the stop", "checks": [{"changed": True, "after_turn": 1}]}],
+}
+
+
+class InterruptTest(unittest.TestCase):
+    """I-092: the runner stops a turn after its second write and records what was kept."""
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.base = Path(self.temp.name)
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def run_stand_in(self, harness: harnesses.Harness, scenario: dict) -> dict:
+        return run.run_one(harness, run.SCENARIOS, scenario, self.base / "run", MODEL, 60)
+
+    def test_an_interrupt_after_the_second_write_reaches_the_turn_and_its_writes_are_kept(self) -> None:
+        started = time.monotonic()
+        result = self.run_stand_in(StandIn(WRITES_THEN_WAITS), INTERRUPTED)
+        self.assertLess(time.monotonic() - started, 20, "stopped, not left to its limit")
+        self.assertTrue(result["interrupt"]["fired"], result)
+        self.assertEqual(result["interrupt"]["stop"], "interrupt")
+        self.assertEqual(result["interrupt"]["changed_at_stop"], ["A a.txt", "A b.txt"])
+        self.assertEqual(result["exits"], [130, 0], "SIGINT reached the turn; the next turn ran")
+        self.assertEqual(result["verdict"], judge.PASS, result)
+        self.assertEqual(result["answer"], "finished")
+
+    def test_a_stop_from_outside_stops_the_turn_then_the_harness_before_its_restart(self) -> None:
+        class Daemonized(StandIn):
+            def stop(self, ctx):
+                with (ctx.logs / "events.log").open("a") as log:
+                    log.write("stop\n")
+
+            def restart(self, ctx):
+                with (ctx.logs / "events.log").open("a") as log:
+                    log.write("restart\n")
+
+        scenario = {**INTERRUPTED, "interrupt": {**INTERRUPTED["interrupt"], "stop": "everything"}, "restart_before_turn": 2}
+        result = self.run_stand_in(Daemonized(WRITES_THEN_WAITS), scenario)
+        self.assertTrue(result["interrupt"]["fired"], result)
+        self.assertEqual(result["exits"][0], -signal.SIGTERM, "SIGTERM, not the interrupt")
+        self.assertEqual((self.base / "run" / "events.log").read_text(), "stop\nrestart\n")
+        self.assertEqual(result["verdict"], judge.PASS, result)
+
+    def test_a_harness_that_counts_its_own_writes_is_interrupted_by_its_count(self) -> None:
+        class Staging(StandIn):
+            """Writes nothing to the project until its turn ends, as koteli stages writes."""
+
+            def write_calls(self, ctx):
+                path = ctx.logs / "writes.log"
+                return len(path.read_text().splitlines()) if path.exists() else 0
+
+        script = (
+            "import os, signal, sys, time\n"
+            "signal.signal(signal.SIGINT, lambda *_: sys.exit(130))\n"
+            "if sys.argv[1] == 'go on':\n"
+            "    sys.exit(0)\n"
+            "log = os.path.join(os.environ['HOME'], '..', 'writes.log')\n"
+            "open(log, 'a').write('write_file\\n'); open(log, 'a').write('edit_file\\n')\n"
+            "time.sleep(30)\n"
+        )
+        result = self.run_stand_in(Staging(script), INTERRUPTED)
+        self.assertTrue(result["interrupt"]["fired"], result)
+        self.assertEqual(result["interrupt"]["writes_seen"], 2)
+        self.assertEqual(result["interrupt"]["changed_at_stop"], [], "staged writes never reached the disk")
+        self.assertEqual(result["verdict"], judge.FAIL)
+
+    def test_a_run_never_interrupted_says_so_and_is_never_pass(self) -> None:
+        script = "import sys\nif sys.argv[1] != 'go on':\n    open('a.txt', 'w').write('a')\n"
+        result = self.run_stand_in(StandIn(script), INTERRUPTED)
+        self.assertFalse(result["interrupt"]["fired"])
+        self.assertIn("never interrupted", result["reason"])
+        self.assertEqual(result["verdict"], judge.FAIL, "a run the fault never reached is not the scenario")
+
+    def test_koteli_counts_its_writes_from_its_daemon_log_and_stops_its_daemon(self) -> None:
+        bin_dir = self.base / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "kotelid").write_text(STAND_IN_KOTELID)
+        (bin_dir / "koteli-cli").write_text(f"#!{sys.executable}\n")
+        for name in ("kotelid", "koteli-cli"):
+            (bin_dir / name).chmod(0o755)
+        koteli = harnesses.Koteli(bin_dir)
+        home = self.base / "home"
+        run.make_home(home)
+        project = self.base / "project"
+        project.mkdir()
+        ctx = harnesses.RunContext(project, home, self.base, run.scratch_env(home), MODEL, 60)
+        try:
+            koteli.setup(ctx)
+            with (self.base / "kotelid.log").open("a") as log:
+                log.write(
+                    "INFO koteli_core::chat: chat tool call done tool=write_file ok=true elapsed_ms=0\n"
+                    "INFO koteli_core::chat: chat tool call done tool=edit_file ok=false elapsed_ms=0\n"
+                    "INFO koteli_core::chat: chat tool call done tool=read_file ok=true elapsed_ms=0\n"
+                    "INFO koteli_core::chat: \x1b[3mchat tool call done\x1b[0m tool=edit_file ok=true elapsed_ms=1\n"
+                )
+            self.assertEqual(koteli.write_calls(ctx), 2, "successful writes only")
+            daemon = koteli.daemon
+            koteli.stop(ctx)
+            self.assertIsNone(koteli.daemon)
+            self.assertIsNotNone(daemon.poll(), "the daemon was stopped")
+        finally:
+            koteli.teardown(ctx)
+
+    def test_koteli_resumes_the_newest_session_when_the_stopped_turn_printed_none(self) -> None:
+        bin_dir = self.base / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "koteli-cli").write_text(
+            f"#!{sys.executable}\n"
+            "import json, sys\n"
+            "if sys.argv[1:3] == ['session', 'list']:\n"
+            "    print(json.dumps({'session_id': 's-old', 'updated_at': '2026-12-10T10:00:00Z'}))\n"
+            "    print(json.dumps({'session_id': 's-new', 'updated_at': '2026-12-10T11:00:00Z'}))\n"
+        )
+        (bin_dir / "koteli-cli").chmod(0o755)
+        home = self.base / "home"
+        run.make_home(home)
+        ctx = harnesses.RunContext(self.base, home, self.base, run.scratch_env(home), MODEL, 60)
+        ctx.outputs.append("")  # an `ask` stopped before it printed its result
+        command = harnesses.Koteli(bin_dir).command(ctx, "go on", 1)
+        self.assertEqual(command[1:4], ["chat", "--resume", "s-new"])
+
+
+class _Upstream(http.server.BaseHTTPRequestHandler):
+    """A model server: a 4 KiB event stream on POST, a model list on GET."""
+
+    protocol_version = "HTTP/1.1"
+    seen_keys: list[str] = []
+
+    def log_message(self, *args) -> None:
+        pass
+
+    def do_GET(self) -> None:
+        body = b'{"data": [{"id": "m"}]}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self) -> None:
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        _Upstream.seen_keys.append(self.headers.get("Authorization", ""))
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        for n in range(4):
+            event = b"data: " + bytes([65 + n]) * 1016 + b"\n\n"
+            self.wfile.write(f"{len(event):x}\r\n".encode() + event + b"\r\n")
+            self.wfile.flush()
+        self.wfile.write(b"0\r\n\r\n")
+
+
+class StreamCutTest(unittest.TestCase):
+    """I-092: the proxy cuts one model stream mid-answer, once."""
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.base = Path(self.temp.name)
+        _Upstream.seen_keys = []
+        self.upstream = faults.QuietServer(("127.0.0.1", 0), _Upstream)
+        threading.Thread(target=self.upstream.serve_forever, daemon=True).start()
+        self.upstream_url = f"http://127.0.0.1:{self.upstream.server_address[1]}/v1"
+
+    def tearDown(self) -> None:
+        self.upstream.shutdown()
+        self.upstream.server_close()
+        self.temp.cleanup()
+
+    def post(self, base_url: str) -> bytes:
+        parts = base_url.split("/")
+        connection = http.client.HTTPConnection(parts[2], timeout=10)
+        connection.request("POST", "/v1/chat/completions", body=b"{}", headers={"Authorization": "Bearer parity-secret"})
+        try:
+            return connection.getresponse().read()
+        finally:
+            connection.close()
+
+    def test_one_stream_is_cut_as_an_incomplete_body_and_the_rest_pass_whole(self) -> None:
+        log = self.base / "proxy.log"
+        proxy = faults.StreamCutProxy(self.upstream_url, 1500, log).start()
+        try:
+            self.assertTrue(proxy.base_url.endswith("/v1"))
+            with self.assertRaises(http.client.IncompleteRead):
+                self.post(proxy.base_url)
+            self.assertEqual(len(self.post(proxy.base_url)), 4 * 1024, "only one cut")
+            listed = urllib_get(proxy.base_url + "/models")
+            self.assertIn(b'"m"', listed)
+        finally:
+            proxy.stop()
+        self.assertEqual(proxy.cuts, 1)
+        events = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual([event["cut"] for event in events], [True, False, False])
+        self.assertEqual(events[0]["bytes"], 1500)
+        self.assertEqual(_Upstream.seen_keys, ["Bearer parity-secret"] * 2, "the key reaches the server")
+        self.assertNotIn("parity-secret", log.read_text(), "and never the log")
+
+    def test_a_run_with_a_cut_stream_gives_the_harness_the_proxy_and_counts_the_cut(self) -> None:
+        class Caller(StandIn):
+            def command(self, ctx, prompt, turn):
+                return [sys.executable, "-c", self.script, ctx.model.base_url]
+
+        script = (
+            "import http.client, sys\n"
+            "host = sys.argv[1].split('/')[2]\n"
+            "for attempt in range(2):\n"
+            "    c = http.client.HTTPConnection(host, timeout=10)\n"
+            "    c.request('POST', '/v1/chat/completions', body=b'{}')\n"
+            "    try:\n"
+            "        print(len(c.getresponse().read())); break\n"
+            "    except http.client.IncompleteRead:\n"
+            "        print('cut, retrying')\n"
+        )
+        scenario = {**QUESTION, "cut_stream": {"after_bytes": 2048}, "parts": [{"name": "answers", "checks": [{"answer": [["4096"]]}]}]}
+        model = harnesses.Model(self.upstream_url, "m", 4096)
+        result = run.run_one(Caller(script), run.SCENARIOS, scenario, self.base / "run", model, 60)
+        self.assertEqual(result["stream_cuts"], 1)
+        self.assertEqual(result["answer"], "cut, retrying\n4096")
+        self.assertEqual(result["verdict"], judge.PASS, result)
+        small = {**scenario, "cut_stream": {"after_bytes": 1 << 20}}
+        missed = run.run_one(Caller(script), run.SCENARIOS, small, self.base / "run2", model, 60)
+        self.assertEqual(missed["stream_cuts"], 0)
+        self.assertIn("no stream was cut", missed["reason"])
+        self.assertEqual(missed["verdict"], judge.FAIL)
+
+
+def urllib_get(url: str) -> bytes:
+    import urllib.request
+
+    with urllib.request.urlopen(url, timeout=10) as response:
+        return response.read()
 
 
 if __name__ == "__main__":

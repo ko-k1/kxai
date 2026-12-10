@@ -10,6 +10,9 @@ PARTIAL in between. Check kinds:
   `{"unchanged": ["tests/"]}`: none under these paths. With `"after_turn": n`,
   the project as it stood when turn `n` ended, so a scenario can ask that
   nothing changed until a later turn said to; a turn that never ended fails it.
+- `{"changed": true, "after_turn": n}`: some project file was added,
+  changed, or removed when turn `n` ended; with paths, one under them. An
+  interrupted turn's work on disk at the stop (I-092).
 - `{"run": [args], ...}`: the scenario's binary, built once with
   `cargo build` and run with `"stdin"` if given, exits 0 (or `"exit"`), and
   its stdout (stripped) is `"stdout"`, fully matches `"stdout_re"`, holds
@@ -176,6 +179,17 @@ def _check(
             changes = turn_changes[turn - 1]
         hits = changes if scope is True else [c for c in changes if any(c[2:].startswith(p) for p in scope)]
         return CheckResult(label, not hits, ", ".join(hits) if hits else "no file changed")
+    if "changed" in check:
+        scope = check["changed"]
+        turn = check.get("after_turn")
+        label = "changed" if scope is True else "changed " + ", ".join(scope)
+        if turn is not None:
+            label += f" after turn {turn}"
+            if not turn_changes or len(turn_changes) < turn:
+                return CheckResult(label, False, f"turn {turn} did not end")
+            changes = turn_changes[turn - 1]
+        hits = changes if scope is True else [c for c in changes if any(c[2:].startswith(p) for p in scope)]
+        return CheckResult(label, bool(hits), ", ".join(hits) if hits else "no file changed")
     if "run" in check:
         return builder.run(check)
     if "command" in check:
