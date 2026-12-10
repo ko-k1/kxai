@@ -28,6 +28,11 @@ None.
 
 ### I-092: interruptions do not lose a session
 
+#### T-402: I-092 review — its whole implementation reviewed before closing
+- **Status**: ✅ done | **Priority**: high | **Area**: review of `crates/` and `apps/` from the #690 merge to the #693 merge; fixes in `crates/application/src/daemon/chat/session.rs` and `chat.rs`
+- **Desc**: Asked by the user before closing I-092 ("approve P79, before close review implementation"); the review Slice the development flow now requires before any Initiative closes (the user's rule, #695).
+- **Done** (2026-12-11): review-change over S2, S3, and S3b's production diff against the architecture, rust, and compatibility rules. Two findings, each confirmed by a probe: a second interrupt, while the first waited for the stopped turn, ended the session at once with the plain failure, before the turn's own end naming what it kept; and a stopped turn whose task panicked left the session running for ever, its join result discarded. Both fixed (#696): the second interrupt waits for the turn's own end within the same grace, a task that ended without announcing its end is ended, and the daemon's stop logs its join errors; two session tests seen failing first; the gate passed (3,676 tests, the GUI included). Nothing else flagged: the turn's stop and commit, the daemon's stop, the heartbeat (only to an attach that asks, never after the final response, pinned by fixtures), and the CLI's reconnect.
+
 #### T-401: I-092 S4 — interruptions live on LM Studio and Kilo nemotron
 - **Status**: ✅ done | **Priority**: high | **Area**: live evidence, docs (`docs/quality/parity-baseline.md`, ADR-0017), `dev/gaps.md`, dev and plan records
 - **Desc**: S4 of [I-092](../.agents/plans/2026-12-06-agentic-core-reset.md#i-092-interruptions-do-not-lose-a-session). Acceptance: live on LM Studio `unsloth/qwen4-35b-a3b` and Kilo nemotron, P20–P22 rerun on koteli and compared with S1; koteli's P1–P12 rerun once and compared with the baseline, P12's work on disk when the hour stops it; the greenfield prompt judged by its rubric; the link-cut check of S1 repeated with a link that closes and one that goes silent; a client detached mid-turn re-attaches and follows the turn to its end; recorded in the parity page, each loss with its cause.
