@@ -1,7 +1,7 @@
 ---
 title: Now
 description: The single active development Initiative and its slice queue, or None.
-last_updated: 2026-12-09
+last_updated: 2026-12-11
 ---
 
 # Now
@@ -15,7 +15,29 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-094
+- **Status**: proposed (2026-12-11)
+- **Outcome**: **`/btw` and `/fork`**: `/btw <question>` answers from the session's conversation, a running turn's work so far included, without stopping the turn and without entering the session; `/fork <prompt>` copies the session into a new one, which starts on the prompt while the source goes on. The ninth Initiative of the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#i-094-btw-and-fork).
+- **Why now**: [override](../docs/quality/agent-development-flow.md#overrides) 4 (below): in the reset program and the user's addendum ("`/fork <prompt>` and `/btw <prompt>`"), and the one program Initiative ready now: it depends only on I-087, while I-091 needs restating first (it depended on I-090's deferred task list). All five reference harnesses fork a session with its history, from their command lines too, and Claude Code and Codex have a side question; koteli forks nothing and answers `/btw` with a hint. S1 measures the fork on all six harnesses before anything is built, as I-090, I-093, I-095, I-096, and I-092 did. The alternative is to restate I-091 first.
+- **Source gaps**: none yet; S1 adds a row for side questions and forks to `dev/gaps.md` with the design. Owning pages: a new ADR, the [conversational agent](../docs/agents/conversational-agent.md), and the [interaction model](../docs/agents/interaction-model.md) (the `session.*` methods, the TUI's `/btw` hint).
+- **Scope**: S1, the runner's fork per harness, P23 (a fork) on all six harnesses, P24 (a side question mid-task) defined on koteli, and the design; S2, `/fork` in the daemon, the TUI, and `koteli-cli chat`; S3, `/btw` there too, between turns or mid-turn; S4, live on both models; S5, the review.
+- **Non-goals**: forking from an earlier message, `/branch`, `/tree`, `/rewind`; a side question with tools; the GUI and the web dashboard; forks for workers or peer agents (I-091); non-chat commands (`ask --fork`, `koteli-cli btw`).
+- **First Vertical Slice**: S1.
+- **Dependencies**: decisions D38–D42 in the plan; the ask-first items there (a new ADR, `session.fork` and `session.side_question` with their feature entries, the optional `forked_from` record field, `/btw` changing from a hint to a command); LM Studio at `192.168.0.200:1234` with `qwen4-35b-a3b` at 65536 (about 8 three-turn runs for S1); the Kilo gateway; the harnesses as installed (opencode 2.4.6, Claude Code 2.1.339, Codex 0.174.0, pi 1.8.0, Kilo 7.8.18).
+- **Verification**: `run.py --self-test` and the runner's unit tests (S1); linked tests on the fixture model, each seen failing first, the TUI's reducer and view tests, drive-cli-chat, and the gate (S2, S3); live runs judged by outcome (S1, S4), with the greenfield prompt and a re-attach (S4); review-change over the whole implementation (S5).
+- **Feedback checkpoint**: after S1, the user reads what each harness's fork carried, and the design, and S2 is built as designed, changed, or dropped.
+- **Exit criteria**: S1–S5 done: on both models koteli passes P23 (the fork carries the conversation and the source goes on untouched) and P24 (the side answer names the work so far, the turn finishes, and the session holds no trace of it); koteli's P1–P10 no worse than the baseline; each verified review finding fixed or deferred by the user; or each blocker is named and deferred by the user.
+- **Deferred**: see the plan's I-094 Out list.
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | `run.py --self-test` judges P23's and P24's fixtures FAIL and their references PASS; live on LM Studio, P23 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page; the design in a new ADR with D38–D42. | to create | pending |
+| S2 | On the fixture model, linked: `session.fork` makes a session with the source's conversation, model, profile, and effort, "allow for this session" not copied and `forked_from` recorded; the prompt runs as its first turn with the copied conversation in its request; the source's record and running turn are unchanged. `/fork <prompt>` opens a focused tab with the fork's turn in the TUI and continues in the fork in `koteli-cli chat`, screens captured. | to create | pending |
+| S3 | On the fixture model, linked: `session.side_question` sends the conversation, a running turn's request and completed tool batches, the panel's earlier questions and answers, and the question, with no tools; the answer streams to the asking client only; the record, the next turn's request, a compaction, and another client hold no trace; asked mid-turn, the turn ends as it would have. `/btw` shows the answer apart from the transcript in the TUI and `koteli-cli chat`, the hint gone, screens captured. | to create | pending |
+| S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P23 rerun on koteli and compared with S1; P24 on koteli; koteli's P1–P10 rerun once and compared with the baseline; the greenfield prompt judged by its rubric; a client detached mid-turn re-attaches and follows the turn to its end. | to create | pending |
+| S5 | review-change over the Initiative's whole implementation (the diff from before S1 to S4's merge); each verified finding fixed with a test seen failing first or deferred by the user, recorded in its task. | to create | pending |
 
 ## Last closed
 

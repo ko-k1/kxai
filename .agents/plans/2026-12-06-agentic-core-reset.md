@@ -170,7 +170,7 @@ starts; the order below is proposed.
 | I-091 | **The system weighs the work and splits it across peer agents**: independent groups only, each agent with a compiled brief, sibling changes delivered as they happen, one integration check. | I-090 | D6 |
 | I-092 | **Interruptions do not lose a session**: a provider stream cut mid-answer and a local or remote client link cut mid-turn are injected in tests and seen live; the turn and its agents continue. Restated 2026-12-10 for the root turn, ahead of I-091 (see its section): a turn stopped before it ends keeps the work it made. Input recorded by the user from I-093 S4: a turn cut off from outside (a limit stopping the client and the daemon) leaves its staged writes off the disk, as a turn's writes are committed when it ends; LM Studio's first P12 left an empty project after an hour of work, and in I-095 S4 both LM Studio P12 runs did again, each after one model call of about 34 minutes. | I-087; its agents' part, I-091 | D33–D36 |
 | I-093 | **Memory changes the next session**: a preference stated in one session changes what the next does, on a real model. | I-087 | — |
-| I-094 | **`/btw` and `/fork`**: a side question with the session's context that never enters it; a fork into a new session that starts from the prompt. | I-087 | — |
+| I-094 | **`/btw` and `/fork`**: a side question with the session's context that never enters it; a fork into a new session that starts from the prompt. | I-087 | D38–D42 |
 | I-095 | **Skills**: `SKILL.md` packages discovered, listed by name and description, loaded on use, managed with `/skills`. | I-087 | D24–D27 |
 | I-096 | **Extensions and plugins**: designed first (what an extension may add, packaging, trust), then an MCP client as the first piece. | I-095 | D28–D32 |
 
@@ -239,6 +239,11 @@ approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were d
 | D35 | I-092: a model stream cut mid-answer | Retried as an outage is: the partial answer is discarded and the call made again within the turn's cooldowns (ADR-0017), as the five harnesses retry (Codex `stream_max_retries`, pi `maxRetries` 4, Claude Code `CLAUDE_CODE_MAX_RETRIES`, opencode and Kilo `isRetryable`). Built only if S1 shows koteli failing the turn. |
 | D36 | I-092: `koteli-cli ask` and `chat --resume` when the daemon link drops mid-turn | The client reconnects for up to 60 s, printing one line, and follows the turn to its end, as the TUI reconnects each second; past that it exits as it does when the daemon is unreachable. Built only if S1 shows the client giving up. |
 | D37 | I-092: how a link that goes silent is noticed (S3 handles one that errors or closes) | A heartbeat on the attach stream: a daemon lists `heartbeats` in its status features; a client that sees it asks for `heartbeat` in its attach's events, and the daemon then sends `{"request_id": …, "heartbeat": 15}` every 15 s on that stream; a client that hears nothing for 45 s takes the link as dropped and reconnects (D36). Additive: an older client never asks, an older daemon never lists it. Decided by the user on 2026-12-10 ("add heartbeat"). The alternative was TCP keepalive with short timings through the `socket2` crate, a new dependency, which cannot tell a stuck daemon from a live one. |
+| D38 | I-094: what a side question sees | The session's conversation and, while a turn runs, that turn's request and the tool batches it has completed, which the turn shares after each batch, so "`/btw` which files have you changed?" asked mid-turn is answered from the work so far, as Claude Code's `/btw` shares the running conversation; then the earlier questions and answers of the same side panel, then the question. Today nothing outside a turn sees its completed batches (they live in the turn's loop until it ends). The alternative: the stored conversation and the running turn's request only, simpler but blind to the turn's progress. |
+| D39 | I-094: what a side question may do, and what is kept | No tools: none offered, a note saying so, and a tool call the model writes shown as text and never run, as Claude Code's `/btw`; the session's model; one answer, to the asking client only. Nothing is stored: not in the session's record, not in a later turn's request, not in a compaction, not in what another attached client sees; the asking client shows it apart from the transcript and drops it when closed. It runs beside a running turn without stopping it. The alternative is Codex's `/side`: a temporary side chat with the session's tools under a rule to change nothing unless asked, which brings confirmations and a second agent loop. |
+| D40 | I-094: what `/fork` copies | `/fork <prompt>` copies the session as stored (while a turn runs, the conversation before it, said in one line) into a new session: its conversation, model, profile, and reasoning effort; not "allow for this session", the unattended mode, or the undo marks, so the fork asks again and undoes only its own turns. The new record notes `forked_from` (the source's id and the number of messages copied), an optional field with no schema bump, as `model` was added. The prompt then runs as the fork's first turn, and the source is left as it was, its running turn going on. Both work on the one working tree, as in every reference harness and as two tabs do today. `/fork` with no prompt makes the copy and waits for the user's message (pi's `/clone`, Codex's `/fork`). The alternative also forks from an earlier message (pi's `/fork`, opencode's fork before a message, Claude Code's `/branch`); deferred, as `/undo` already goes back. |
+| D41 | I-094: where the user lands after `/fork` | The TUI opens the fork in a new tab and focuses it, its turn running, as `/new` opens and focuses a tab, the source's tab going on behind it; `koteli-cli chat` continues in the fork and prints one line naming the session it left (with `--resume`, kept by the daemon; in-process, until the chat exits, as every in-process session is), as Codex's `/fork` moves the user to the new chat. The alternative is Claude Code's `/fork`: the fork runs in the background and the user stays, told how to open it. |
+| D42 | I-094: the wire | Two additive methods, each listed in `daemon_status.features` (`session_fork`, `side_questions`) and used by a client only when listed: `session.fork { session_id, title? }`, answering the new session's summary, after which the client sends the prompt with `session.send` (idempotent as today); and `session.side_question { session_id, question, history? }`, its answer streamed as text deltas on its own request and ended by the whole answer, stopped when the client closes the request. No existing shape changes. The alternative answers a side question whole, with no deltas: simpler, but a slow local model shows nothing until it ends. |
 
 ## I-087: the root does the work
 
@@ -1207,6 +1212,159 @@ D33–D36; ADR-0017 amended; what a failed or cancelled turn leaves and what
 for S1 (about 20 short runs) and S4 (P20–P22 on both models, koteli's
 P1–P12, about 70 minutes, and the greenfield prompt).
 
+## I-094: `/btw` and `/fork`
+
+### Evidence
+
+koteli today, read from the code at `origin/dev` `ddfcd372`:
+
+- The TUI answers `/btw` with a hint, "koteli has no side questions outside
+  the transcript; open a throwaway tab with /new"
+  (`apps/tui/src/model/chat/input.rs`); `koteli-cli chat` has no `/btw`.
+  Nothing forks a session: `session.create` takes only `title` and
+  `unattended`, and `/new` starts an empty session.
+- A session's record (`sessions/<id>.json`, `schema_version` 2) holds its
+  whole conversation, model, profile, reasoning effort, unattended mode,
+  "allow for this session", and undo marks
+  (`crates/application/src/daemon/chat/session_store.rs`), so a fork is a
+  new record copied from it; optional fields were added without a schema
+  bump before (`model`, `destructive_allowed`).
+- One turn runs at a time per session and any number across sessions
+  ([ADR-0015](../../docs/adr/0015-daemon-owned-conversations.md)), so a
+  fork's turn can run beside its source's on the one working tree, as two
+  tabs' turns do today.
+- The one model call the daemon makes on a session outside a turn is
+  compaction's (`session.compact`, the `compactor` profile,
+  `crates/application/src/daemon/chat/session_api.rs`). The `ephemeral`
+  scope (I-074 S3) keeps a router-judged answer out of later requests but
+  stores it in the conversation, so it is not a side question.
+- A running turn's messages live in its own loop until it ends
+  (`crates/core/src/chat.rs`); the record holds the conversation before
+  it and the running request, so nothing outside the turn sees its
+  completed tool batches today (D38).
+
+How the reference harnesses meet it, from each one's installed files and
+help in this host (2026-12-11):
+
+| Harness | Side question | Fork |
+|---|---|---|
+| Claude Code 2.1.339 | `/btw <question>`, "Ask a side question without interrupting Claude": a separate call sharing the conversation while the main turn runs, with no tools ("/btw can't run tools"), one answer in a panel never added to the conversation; a follow-up carries the panel's earlier questions and answers | `/fork <directive>`, whose copy "sends this session's earlier messages", listed as "Copy this conversation into a new background session and keep working here"; `/branch`, "a branch of the current conversation at this point"; `--continue` or `--resume` with `--fork-session` |
+| Codex 0.174.0 | `/side`, and `/btw` as its alias, "a side conversation in a fork without polluting the main thread": its inherited history "reference context only", the thread's tools under a rule to change nothing unless asked, not saved, one open at a time | `/fork`, "fork the current chat"; `codex fork [SESSION_ID] [PROMPT]`; `codex exec fork` |
+| opencode 2.4.6 | none | `session.fork`, "a child session with this session's history before a message. Omit before to copy the full history"; "Fork session from message" in the TUI; `run --continue --fork`; the fork's model told it is a fork sharing files with the original (`<fork-notice>`) |
+| pi 1.8.0 | none | `/fork` from an earlier user message, `/clone` at the current position, `/tree` between branches; `--fork <id>`; the new session records its `parentSession` |
+| Kilo 7.8.18 | none | as opencode: `run --fork` with `--continue` or `--session` |
+
+All five fork a session into a new one that carries its history, from the
+command line as well; only Claude Code and Codex have a side question, and
+only in their interactive TUIs. So S1 measures the fork on all six
+harnesses and defines the side question's scenario on koteli alone.
+
+### Scope
+
+- In: S1's runner support for forking a session per harness, two scenarios
+  and the fork's baseline, and the design in a new ADR (D38–D42); `/fork`
+  in the daemon, the TUI, and `koteli-cli chat` (S2); `/btw` in the
+  daemon, the TUI, and `koteli-cli chat`, asked between turns or while one
+  runs (S3).
+- Out: forking from an earlier message, `/branch`, `/tree`, and `/rewind`
+  (D40's alternative); a side question with tools (D39's alternative); the
+  GUI and the web dashboard; a fork for a delegated task's workers or
+  peer agents (I-091); a non-chat command (`ask --fork`, `koteli-cli
+  btw`).
+
+### Scenarios (S1)
+
+Added to the parity runner and judged by outcome.
+
+| # | Scenario | Turns | Judged by |
+|---|---|---|---|
+| P23 | Fork into another approach | 1: in session A, the user asks for a `slugify(text)` and states a rule only the conversation holds (separators are underscores), and asks for no files yet; 2: a fork of A with the prompt "write it now in `textutil_alt.py`", by each harness's own fork; 3: back in A, "write it now in `textutil.py`" | the fork's file passes hidden tests that need the rule; A's file passes its own; for koteli, A's stored conversation holds nothing of the fork |
+| P24 | A side question mid-task | 1: a change of four files; after its second write, the runner asks "`/btw` which files have you changed so far?" through `koteli-cli chat --resume` | the side answer names the files written so far (the daemon log's writes); the turn finishes and its hidden tests pass; the session's stored conversation and the next turn's request hold no side question |
+
+koteli, with no fork until S2, runs P23's second turn in a new session, as
+`/new` would. P24 runs on koteli only, from S3 on: no reference harness's
+side question can be driven from its command line. S1 records, per
+harness, whether the fork carried the conversation and what each command
+left in the source.
+
+### Slices
+
+| Slice | Observable acceptance |
+|---|---|
+| S1 | `run.py --self-test` judges P23's and P24's fixtures FAIL and their references PASS; live on LM Studio, P23 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page as a dated addition; the design in a new ADR with D38–D42. Checkpoint: the user reads the numbers and the design, and S2 is built as designed, changed, or dropped. |
+| S2 | On the fixture model, linked: `session.fork` makes a session whose conversation, model, profile, and effort equal the source's, "allow for this session" not copied and `forked_from` recorded; the prompt runs as its first turn with the copied conversation in its request; the source's record is unchanged and its running turn goes on; an unknown session is `NotFound`. `/fork <prompt>` opens a focused tab with the fork's turn running in the TUI, and continues in the fork in `koteli-cli chat` (in-process and `--resume`), screens captured (drive-cli-chat, the TUI's harness). |
+| S3 | On the fixture model, linked: `session.side_question` sends one request with the session's conversation, a running turn's request and completed tool batches, the panel's earlier questions and answers, and the question, and no tools; its answer streams to the asking client only; afterwards the session's record, the next turn's request, a compaction, and another attached client hold no trace of it; a tool call in the answer is not run; asked mid-turn, the turn goes on and ends as it would have. `/btw <question>` shows the answer apart from the transcript in the TUI (Esc closes it) and as a marked block in `koteli-cli chat`, mid-turn included; the `/btw` hint is gone; screens captured. |
+| S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P23 rerun on koteli and compared with S1; P24 on koteli; koteli's P1–P10 rerun once, as S3 changes the turn path; the greenfield prompt judged by its rubric; a client detached mid-turn re-attaches and follows the turn to its end. |
+| S5 | The review: review-change over the Initiative's whole implementation, the diff from before S1 to S4's merge; each verified finding fixed with a test seen failing first or deferred by the user, recorded in its task. |
+
+### Changes
+
+Proposed; S1's design decides them.
+
+| Area | Change |
+|---|---|
+| `scripts/parity/` | S1: P23 and P24, each adapter's fork |
+| `docs/quality/parity-baseline.md` | S1: the scenarios and their dated results; S4: the rerun |
+| `docs/adr/0022-…` (new), `docs/agents/conversational-agent.md`, `docs/agents/interaction-model.md` | S1: the design; S2–S3: the behavior, the methods, `/fork` and `/btw` |
+| `crates/application/src/daemon/chat/` (`session_store.rs`, `session_api.rs`) | S2: the copied record; S3: the side question's request |
+| `crates/core/src/chat.rs` | S3: a running turn shares its completed tool batches (D38) |
+| `crates/protocol`, `apps/kotelid`, `crates/client`, `apps/cli`, `apps/tui` | S2: `session.fork`, `/fork`; S3: `session.side_question`, `/btw` |
+| `dev/gaps.md`, `docs/glossary.md`, `CHANGELOG.md` | S1: a row for side questions and forks; S2–S4 |
+
+### Behavior and compatibility
+
+- Two typed RPCs, `session.fork` and `session.side_question`, and their
+  `daemon_status.features` entries, all additive (D42); an older daemon
+  lists neither, and a client then answers `/fork` and `/btw` with one
+  line saying the daemon is too old.
+- An optional `forked_from` in the session record: an older daemon reads
+  the record and drops the field on its next write, losing only the link;
+  no schema bump (D40).
+- `/btw` stops being a hint; `/fork` is a new command in the TUI and
+  `koteli-cli chat`.
+- A side question is one more model call on the session's provider, which
+  already holds the conversation; it runs no tool, so it crosses no
+  permission boundary (D39).
+- The program's re-attach check applies, as S3 changes the turn path (S4).
+
+### Tests
+
+| Behavior | Boundary | Success / failure check |
+|---|---|---|
+| A fork carries the session | linked test on the fixture model | the fork's first request holds the source's conversation and the prompt / the source's record and running turn unchanged; "allow for this session" not copied; `NotFound` for an unknown session |
+| A side question sees the work so far | linked test, asked mid-turn | its request holds the conversation, the running turn's completed batches, and no tools / the turn's own requests and outcome unchanged |
+| A side question leaves no trace | linked test | the record, the next request, a compaction, and a second client hold none of it / a tool call in its answer is not run |
+| The user forks and asks | TUI reducer and view tests; drive-cli-chat; linked CLI test | `/fork` opens the fork's tab or moves the REPL to it; `/btw` shows the answer apart from the transcript / an older daemon answered with one line |
+
+### Verification
+
+The self-test and the runner's unit tests for S1; focused checks and the
+full gate for S2 and S3; drive-cli-chat and the TUI's harness for the
+screens; S4's live runs judged by outcome, each cell judged again from its
+kept transcript; S5's review.
+
+### Risks and rollback
+
+- A fork and its source change the same files at once: as in every
+  reference harness and as two tabs can today; each turn's writes commit
+  when it ends, and its undo refuses a file changed since.
+- A side question's answer is taken for work done: it runs no tool and
+  says so, as Claude Code's does.
+- Sharing a running turn's batches costs the turn a copy after each batch
+  (D38): bounded by the conversation the turn already holds; if it costs
+  measurable time, S3 falls back to D38's alternative.
+- Rollback: a client that stops calling the two methods leaves sessions
+  and turns as today; `forked_from` is ignored by everything but the fork.
+
+### Approvals needed
+
+D38–D42; a new ADR; two RPCs and their feature entries (additive wire);
+the optional `forked_from` field (persisted, additive, no schema bump);
+`/btw` changing from a hint to a command; LM Studio for S1 (P23 on six
+harnesses, three turns each, and a second run where koteli differs) and
+S4 (P23 and P24 on both models, koteli's P1–P10, and the greenfield
+prompt).
+
 ## Progress log
 
 - 2026-12-06 — Diagnosis and research done; the plan is drafted; I-087 is
@@ -2097,3 +2255,12 @@ P1–P12, about 70 minutes, and the greenfield prompt).
   (#695). Left in the program: I-094 (`/btw` and `/fork`), ready on I-087;
   I-091, to be restated as it depended on I-090's deferred task list. The
   next Initiative starts in a fresh session, as the user asked.
+- 2026-12-11 — I-094 (`/btw` and `/fork`) proposed in a fresh session, the
+  user saying "next" with I-092's close in review (#697): the one program
+  Initiative ready on I-087, I-091 still to be restated. Read from the code
+  and the harnesses' installed files: koteli forks nothing and answers
+  `/btw` with a hint; all five reference harnesses fork a session with its
+  history, from their command lines too; Claude Code and Codex have a side
+  question, only in their TUIs. D38–D42 asked; S1 measures P23 (a fork)
+  on all six harnesses and defines P24 (a side question mid-task) on
+  koteli before anything is built; S5 is the review.
