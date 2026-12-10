@@ -2091,3 +2091,9 @@ P1–P12, about 70 minutes, and the greenfield prompt).
   its work kept. Exit criteria: S1–S4 (and S3b) done, P20 and P21 kept and
   finished on both models, P22 passes, a cut client link followed to its
   end, P12's work on disk at the hour, P1–P10 no worse. Closing is the user's.
+- 2026-12-11 — I-092 closed by the user ("next with clear session") on its exit criteria,
+  after the review the user asked for (T-402), whose two findings are fixed
+  (#696); from now on an Initiative's queue ends with such a review Slice
+  (#695). Left in the program: I-094 (`/btw` and `/fork`), ready on I-087;
+  I-091, to be restated as it depended on I-090's deferred task list. The
+  next Initiative starts in a fresh session, as the user asked.
