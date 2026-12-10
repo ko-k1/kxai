@@ -133,6 +133,12 @@ def mcp_servers(scenario: dict, run_dir: Path) -> list[dict]:
     ]
 
 
+def servers_from(ids: list[str]) -> list[dict]:
+    """Every MCP server of the scenarios `ids`, for runs that get them too
+    (`--mcp-from`)."""
+    return [server for _, scenario in load_scenarios(ids) for server in scenario.get("mcp_servers", [])]
+
+
 def mcp_calls(scenario: dict, run_dir: Path) -> dict[str, int]:
     """How many tool calls each of the scenario's MCP servers logged."""
     calls = {}
@@ -389,6 +395,7 @@ def run_one(
     model: Model,
     limit_s: int,
     installed: list[tuple[Path, dict]] | None = None,
+    extra_servers: list[dict] | None = None,
 ) -> dict:
     """One scenario on one harness; never raises, and never reports PASS without a judgement.
 
@@ -402,6 +409,12 @@ def run_one(
     before = listing(watched)
     result: dict = {}
     try:
+        # WHY merged into the scenario: its servers are given and counted the
+        # same way, whoever named them.
+        if extra_servers:
+            names = {server["name"] for server in scenario.get("mcp_servers", [])}
+            merged = scenario.get("mcp_servers", []) + [server for server in extra_servers if server["name"] not in names]
+            scenario = {**scenario, "mcp_servers": merged}
         result = _run_one(harness, folder, scenario, run_dir, model, limit_s, token, installed or [])
         return result
     finally:
@@ -672,7 +685,9 @@ def run_batch(args: argparse.Namespace, out: Path) -> int:
         "limit_s": args.limit,
         "versions": versions_of(chosen, out / "version-home"),
         "user_skills": getattr(args, "user_skills", None).split(",") if getattr(args, "user_skills", None) else [],
+        "mcp_from": getattr(args, "mcp_from", None).split(",") if getattr(args, "mcp_from", None) else [],
     }
+    extra_servers = servers_from(meta["mcp_from"]) if meta["mcp_from"] else []
     installed = installed_skills(meta["user_skills"]) if meta["user_skills"] else []
     results: list[dict] = []
     print(f"results in {out}", flush=True)
@@ -693,7 +708,7 @@ def run_batch(args: argparse.Namespace, out: Path) -> int:
                 break
             run_dir = out / "runs" / f"{scenario['id']}-{harness.name}-{attempt}"
             print(f"{scenario['id']} on {harness.name} (run {attempt}) ...", flush=True)
-            result = run_one(harness, folder, scenario, run_dir, model, args.limit, installed)
+            result = run_one(harness, folder, scenario, run_dir, model, args.limit, installed, extra_servers)
             result["attempt"] = attempt
             if not server_answers(model.base_url):
                 result["verdict"] = judging.FAIL
@@ -751,6 +766,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--koteli-bin", default=str(ROOT / "target" / "debug"), help="where kotelid and koteli-cli are")
     parser.add_argument("--out", help="results directory (default: a new one under the system temp directory)")
     parser.add_argument("--no-load", action="store_true", help="never load or unload the model in LM Studio")
+    parser.add_argument(
+        "--mcp-from",
+        help="comma-separated scenario ids whose MCP servers every run gets",
+    )
     parser.add_argument(
         "--user-skills",
         help="comma-separated scenario ids whose skills every run gets as the user's",

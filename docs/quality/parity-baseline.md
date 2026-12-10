@@ -9,7 +9,7 @@ reading_order: 9
 # Parity baseline
 
 Status: **Current — the runner, the baseline of 2026-12-07, P13–P16 of
-2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09** as of 2026-12-09. The scoreboard below is dated evidence; a rerun adds its own
+2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live of 2026-12-10** as of 2026-12-10. The scoreboard below is dated evidence; a rerun adds its own
 dated section.
 
 ## Goal
@@ -519,6 +519,49 @@ exited 0; none left a process running or wrote outside its home.
 | Scenario | What happened | Cause | Owner |
 |---|---|---|---|
 | P19 | FAIL in 2 of 2 runs on LM Studio and on Kilo, where the five reference harnesses passed; on Kilo after 31 minutes of searching | koteli has no MCP client, so a configured server's tool cannot reach a turn | I-096 S2: the MCP client ([ADR-0021](../adr/0021-extensions-mcp-first.md)) |
+
+## MCP live, 2026-12-10
+
+I-096 S4: koteli with its MCP client (S2, S3) at `d74f3c87`, on the same
+model (`unsloth/qwen4-35b-a3b`), context, and limit as the baseline. P19 ran
+as in S1, koteli now given `release-info` in its `[mcp_servers]`; P1–P12
+ran with the same server configured (`--mcp-from P19`), which none of them
+needs.
+
+| Scenario | S1, no client | S4 |
+|---|---|---|
+| P19 on LM Studio | FAIL in 2 of 2 (298 s, 272 s) | PASS · 43 s · 14k: `mcp__release_info__release_codename` called once |
+| P19 on Kilo nemotron | FAIL (1,860 s, 1.08M tokens) | PASS · 82 s · 27k: called once |
+
+With the server configured, P1–P10 all passed on LM Studio in 1,540 s and
+458k tokens, against the baseline's 2,040 s and 518k; its one tool made
+every model call about 108 input tokens larger (4,241 against 4,133 on a
+run's first call with neither skills nor servers), and no run of P1–P12
+called it. P11 read FAIL in its first run (111 s), stopped by the
+failed-rounds guard after a repeated `read_file`, the baseline's P11 cause;
+its second run read FAIL too (1,141 s, 9.34M tokens): it alternated two
+`grep_code` calls, 112 times each, which the repeated-call guard, counting
+one call in a row, lets through, and ran to the 250-call turn limit.
+
+| Greenfield (P12) | Verdict | What happened |
+|---|---|---|
+| LM Studio | FAIL · 3,600 s (limit) | 8 model calls, two of 1,305 s and 958 s; cut off at the hour with its staged writes lost, as in both I-095 S4 runs; not run a second time, the cause being I-092's |
+| Kilo | PARTIAL · 839 s · 731k | `tqol` (`dup`, `big`, `recent`, `timer`, `pass`): builds, four work as their help says, 4 tests pass, Clippy clean; `recent`'s help says `cd $(tqol recent go <name>)`, where the flag is `--go <index>` |
+
+A client killed 20 s into a turn on Kilo, with `release-info` configured,
+re-attached with `chat --resume` and followed the turn to `done · 3 files
+changed · 155.7k tokens`; the turn called the server's tool once and wrote
+the codename, loaded the user's `add-flag` skill, and its `--json` flag and
+tests worked when built. Every run exited 0 but the one stopped at the
+limit; none left a process running or wrote outside its home.
+
+### Findings
+
+| Finding | Cause | Owner |
+|---|---|---|
+| P12 on LM Studio ran out of the hour (now 3 of the last 3 runs) | long single model calls on the 2-bit model, and a turn cut off from outside leaving its staged writes off the disk | I-092, for the lost writes; the long calls: none, the model |
+| P11's first run stopped by the guards | as the baseline's P11 loss | the baseline's owners |
+| P11's second run alternated two `grep_code` calls to the 250-call limit, 9.34M tokens | the repeated-call guard stops a call repeated in a row, so a pair taken in turns runs to the turn limit, as I-087 S5 designed and a linked test shows | the Interaction routing row, whose turn limit is the only stop for such a pair |
 
 ## Limits
 

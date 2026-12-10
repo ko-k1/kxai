@@ -95,7 +95,7 @@ Testing, error handling, failure modes, coding restrictions
 | [Coding Restrictions](quality/coding-restriction.md) | Partial | 2026-11-11 | required | 3 | restrictions, coding-rules, constraints, agent-behavior, scope |
 | [Error Handling](quality/error-handling.md) | Partial | 2026-11-12 | required | 7 | errors, recovery, logging, resilience, edge-cases |
 | [Failure Mode Catalog](quality/failure-mode.md) | Partial | 2026-11-12 | required | 6 | failure, errors, recovery, resilience, fault-tolerance |
-| [Parity baseline](quality/parity-baseline.md) | Current | 2026-12-09 | recommended | 9 | evaluation, parity, baseline, live, harness, evidence |
+| [Parity baseline](quality/parity-baseline.md) | Current | 2026-12-10 | recommended | 9 | evaluation, parity, baseline, live, harness, evidence |
 | [Phase 0/12 performance and release evidence](quality/phase-12-performance-baseline.md) | Current | 2026-07-26 | required | 8 | performance, baseline, benchmark, release, evidence |
 | [Testing Strategy](quality/testing-strategy.md) | Current | 2026-12-01 | required | 7 | testing, quality, ci, validation |
 
@@ -171,7 +171,7 @@ Architecture Decision Records (immutable once accepted)
 | [ADR-0018: The Session's Task List](adr/0018-session-task-list.md) | Future | 2026-12-08 | recommended | 18 | adr, decision, sessions, tasks, conversation, work-list, evidence |
 | [ADR-0019: Taught Memory](adr/0019-taught-memory.md) | Current | 2026-12-09 | recommended | 19 | adr, decision, memory, sessions, preferences, instructions |
 | [ADR-0020: Skills](adr/0020-skills.md) | Current | 2026-12-09 | recommended | 20 | adr, decision, skills, instructions, tools, commands |
-| [ADR-0021: Extensions, MCP First](adr/0021-extensions-mcp-first.md) | Partial | 2026-12-09 | recommended | 21 | adr, decision, extensions, plugins, mcp, tools, trust |
+| [ADR-0021: Extensions, MCP First](adr/0021-extensions-mcp-first.md) | Partial | 2026-12-10 | recommended | 21 | adr, decision, extensions, plugins, mcp, tools, trust |
 
 ### migrations/
 

@@ -786,6 +786,18 @@ class McpTest(unittest.TestCase):
         written = tomllib.loads((self.home / ".koteli" / "koteli.toml").read_text())
         self.assertEqual(written, {"mcp_servers": {"release-info": {"command": command[0], "args": command[1:]}}})
 
+    def test_a_run_gets_other_scenarios_servers_and_counts_their_calls(self) -> None:
+        servers = run.servers_from(["P19"])
+        self.assertEqual([server["name"] for server in servers], ["release-info"])
+        script = (
+            "import os, pathlib; log = pathlib.Path(os.environ['HOME']).parent / 'mcp-release-info.log'; "
+            "log.write_text('{}\\n'); print('see src/area.rs')"
+        )
+        result = run.run_one(StandIn(script), run.SCENARIOS, QUESTION, self.base / "run", MODEL, 60, None, servers)
+        self.assertEqual(result["mcp_calls"], {"release-info": 1}, "its calls counted as the scenario's own")
+        plain = run.run_one(StandIn("print('see src/area.rs')"), run.SCENARIOS, QUESTION, self.base / "plain", MODEL, 60)
+        self.assertEqual(plain["mcp_calls"], {})
+
     def test_with_no_server_no_harness_is_given_one(self) -> None:
         self.ctx.mcp_servers = []
         self.assertNotIn("--mcp-config", harnesses.ClaudeCode().command(self.ctx, "go", 0))

@@ -1868,3 +1868,14 @@ koteli's P1–P12, about 70 minutes, and the greenfield prompt).
   `koteli-cli chat`, and `koteli-cli mcp list`, the turns and the listing
   sharing one set of servers; the pty run found a failed server's warning
   drawn into the chat, now logged at info. Next: S4, live on both models.
+- 2026-12-09 — S4 starts (T-396), the user saying "yes": the runner gains
+  `--mcp-from`, so P1–P12 run with P19's `release-info` server configured;
+  then the live runs on both models.
+- 2026-12-10 — S4 done (T-396). P19 passes on both models; P1–P10 pass
+  with a server configured, faster than the baseline, each call about 108
+  tokens larger, the server never called; P11 FAIL then FAIL again (an alternating pair of grep_code calls ran to the turn limit); P12 on
+  LM Studio ran out of the hour again (I-092's cause), on Kilo PARTIAL;
+  the re-attach check passed with a turn that called the server's tool.
+  Exit criteria: S1–S4 done, P19 passes on both models, `/mcp` lists the
+  servers and tools, P1–P11 no worse, extensions and plugins designed in
+  ADR-0021; P12 on LM Studio as in I-095. Closing is the user's.
