@@ -33,7 +33,7 @@ pub(super) async fn complete_stream(
     let params = parse_chat_params(request)?;
     let (output, deltas) = mpsc::channel(STREAM_BUFFER_CAPACITY);
     let completion = service.complete_stream(request.id, params, output);
-    let result = forward_deltas(completion, deltas, writer, request.id, Ok).await;
+    let result = forward_deltas(completion, deltas, writer, request.id, None, Ok).await;
     Ok(provider_reply(request.id, result))
 }
 
@@ -131,7 +131,8 @@ pub(super) async fn attach_session(
         &params.events,
     );
     let request_id = request.id;
-    let result = forward_deltas(completion, deltas, writer, request_id, |delta| {
+    let heartbeat = heartbeat_for(&params.events);
+    let result = forward_deltas(completion, deltas, writer, request_id, heartbeat, |delta| {
         let frame = serde_json::to_value(ChatSessionDeltaFrame { request_id, delta })?;
         Ok(if run_id_frames {
             koteli_protocol::session_wire::delta_frame_from_legacy(frame)
@@ -144,8 +145,9 @@ pub(super) async fn attach_session(
 }
 
 /// Run `completion` while sending each delta it produces to `writer` as
-/// `frame(delta)`, and return its result. Sending stops at the first frame
-/// that cannot be encoded or written.
+/// `frame(delta)`, and with `heartbeat`, a heartbeat frame each period, and
+/// return its result. Sending stops at the first frame that cannot be
+/// encoded or written.
 ///
 /// WHY the receiver is dropped when sending stops: the producer awaits room
 /// in the channel and stops only when a send fails. Kept open, the channel
@@ -157,15 +159,33 @@ async fn forward_deltas<R, D, F: Serialize>(
     mut deltas: mpsc::Receiver<D>,
     writer: &SharedWriter,
     request_id: u64,
+    heartbeat: Option<std::time::Duration>,
     frame: impl Fn(D) -> Result<F, serde_json::Error>,
 ) -> R {
     let forward = async move {
-        while let Some(delta) = deltas.recv().await {
-            let sent = match frame(delta) {
-                Ok(frame) => send_message(writer, &frame)
-                    .await
-                    .map_err(|error| error.to_string()),
-                Err(error) => Err(format!("could not encode a delta: {error}")),
+        let mut beats = heartbeat.map(|period| {
+            let mut beats = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+            beats.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            beats
+        });
+        loop {
+            let sent = tokio::select! {
+                delta = deltas.recv() => match delta {
+                    Some(delta) => match frame(delta) {
+                        Ok(frame) => send_message(writer, &frame)
+                            .await
+                            .map_err(|error| error.to_string()),
+                        Err(error) => Err(format!("could not encode a delta: {error}")),
+                    },
+                    None => break,
+                },
+                () = next_beat(&mut beats) => {
+                    let beat = koteli_protocol::ChatSessionHeartbeatFrame {
+                        request_id,
+                        heartbeat: heartbeat.map_or(0, |period| period.as_secs()),
+                    };
+                    send_message(writer, &beat).await.map_err(|error| error.to_string())
+                }
             };
             if let Err(error) = sent {
                 warn!(request_id, %error, "failed to forward a streamed delta");
@@ -175,6 +195,28 @@ async fn forward_deltas<R, D, F: Serialize>(
     };
     let (result, ()) = tokio::join!(completion, forward);
     result
+}
+
+/// How often an attach that named `events` gets a heartbeat; never, unless
+/// it asked for [`koteli_protocol::EVENT_HEARTBEAT`].
+///
+/// WHY only when asked: an older client would read a heartbeat as the
+/// attach's final response (I-092, D37).
+fn heartbeat_for(events: &[String]) -> Option<std::time::Duration> {
+    events
+        .iter()
+        .any(|event| event == koteli_protocol::EVENT_HEARTBEAT)
+        .then(|| std::time::Duration::from_secs(koteli_protocol::HEARTBEAT_INTERVAL_SECS))
+}
+
+/// The next heartbeat's time; never, with none asked for.
+async fn next_beat(beats: &mut Option<tokio::time::Interval>) {
+    match beats {
+        Some(beats) => {
+            beats.tick().await;
+        }
+        None => std::future::pending().await,
+    }
 }
 
 fn parse_chat_params(
@@ -287,7 +329,7 @@ mod tests {
 
         let stopped = tokio::time::timeout(
             Duration::from_secs(5),
-            forward_deltas(producer(output, count), deltas, &writer, 1, Ok),
+            forward_deltas(producer(output, count), deltas, &writer, 1, None, Ok),
         )
         .await
         .expect("the producer was left blocked on a full channel nobody reads");
@@ -301,7 +343,7 @@ mod tests {
         let writer: SharedWriter = Arc::new(Mutex::new(Box::new(server)));
         let (output, deltas) = mpsc::channel(STREAM_BUFFER_CAPACITY);
 
-        let stopped = forward_deltas(producer(output, 10), deltas, &writer, 1, Ok).await;
+        let stopped = forward_deltas(producer(output, 10), deltas, &writer, 1, None, Ok).await;
 
         assert_eq!(stopped, None);
         let mut client = tokio::io::BufReader::new(client);
@@ -309,5 +351,79 @@ mod tests {
             let delta = frame::recv_frame(&mut client).await.unwrap().unwrap();
             assert_eq!(delta, serde_json::json!(expected));
         }
+    }
+    /// Sends one delta, waits as a quiet turn does, then sends another.
+    async fn quiet_producer(output: mpsc::Sender<usize>, quiet: Duration) -> Option<usize> {
+        let _ = output.send(0).await;
+        tokio::time::sleep(quiet).await;
+        let _ = output.send(1).await;
+        None
+    }
+
+    async fn frames_of(heartbeat: Option<Duration>, quiet: Duration) -> Vec<serde_json::Value> {
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let writer: SharedWriter = Arc::new(Mutex::new(Box::new(server)));
+        let (output, deltas) = mpsc::channel(STREAM_BUFFER_CAPACITY);
+        forward_deltas(
+            quiet_producer(output, quiet),
+            deltas,
+            &writer,
+            3,
+            heartbeat,
+            Ok,
+        )
+        .await;
+        drop(writer);
+        let mut client = tokio::io::BufReader::new(client);
+        let mut frames = Vec::new();
+        while let Ok(Some(frame)) = frame::recv_frame(&mut client).await {
+            frames.push(frame);
+        }
+        frames
+    }
+
+    #[test]
+    fn only_an_attach_that_asks_for_heartbeats_gets_them() {
+        assert_eq!(heartbeat_for(&[]), None, "an older client asks for none");
+        assert_eq!(
+            heartbeat_for(&["prompt".into(), "user_message".into()]),
+            None
+        );
+        assert_eq!(
+            heartbeat_for(&["prompt".into(), "heartbeat".into()]),
+            Some(Duration::from_secs(15))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_quiet_stream_that_asked_gets_heartbeats_and_one_that_did_not_gets_none() {
+        // WHY a short period: the beat's own period is the daemon's choice;
+        // this is about a quiet stream beating, and only when asked.
+        let period = Duration::from_millis(30);
+        let quiet = Duration::from_millis(110);
+
+        let asked = frames_of(Some(period), quiet).await;
+        let beats: Vec<_> = asked
+            .iter()
+            .filter(|frame| koteli_protocol::ChatSessionHeartbeatFrame::is_heartbeat(frame))
+            .collect();
+        assert!(
+            beats.len() >= 2,
+            "beats while the stream is quiet: {asked:?}"
+        );
+        assert_eq!(beats[0]["request_id"], 3);
+        assert_eq!(asked.first(), Some(&serde_json::json!(0)));
+        assert_eq!(
+            asked.last(),
+            Some(&serde_json::json!(1)),
+            "the deltas still in order"
+        );
+
+        let unasked = frames_of(None, quiet).await;
+        assert_eq!(
+            unasked,
+            [serde_json::json!(0), serde_json::json!(1)],
+            "none unasked"
+        );
     }
 }

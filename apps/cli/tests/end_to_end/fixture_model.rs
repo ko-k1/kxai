@@ -108,6 +108,18 @@ pub const SLOW_DONE: &str = "slow done";
 /// How long a [`SLOW_PROMPT`] turn's model call takes.
 const SLOW_PAUSE: std::time::Duration = std::time::Duration::from_secs(4);
 
+/// `QUIET`: a chat turn's model answers [`QUIET_DONE`] after
+/// [`QUIET_PAUSE`], longer than a client waits without a word before it
+/// takes its link as dropped, which heartbeats must keep it from (I-092 S3b).
+pub const QUIET_PROMPT: &str = "QUIET";
+
+/// What a [`QUIET_PROMPT`] turn answers.
+pub const QUIET_DONE: &str = "quiet done";
+
+/// How long a [`QUIET_PROMPT`] turn's model call takes: past the 45 s a
+/// client waits with no word.
+const QUIET_PAUSE: std::time::Duration = std::time::Duration::from_secs(50);
+
 /// How long a stalled model call waits before it answers: longer than a
 /// test waits for the turn to stop.
 const STALL: std::time::Duration = std::time::Duration::from_secs(20);
@@ -399,6 +411,10 @@ fn serve(stream: TcpStream, edit: WorkerEdit, logs: &Logs) {
             std::thread::sleep(SLOW_PAUSE);
             write_answer(stream, &request, &text(SLOW_DONE.into()))
         }
+        Some((Fault::Quiet, _)) => {
+            std::thread::sleep(QUIET_PAUSE);
+            write_answer(stream, &request, &text(QUIET_DONE.into()))
+        }
         None => write_answer(stream, &request, &answer),
     };
 }
@@ -411,6 +427,8 @@ enum Fault {
     Refuse,
     /// The call answers [`SLOW_DONE`] after [`SLOW_PAUSE`].
     Slow,
+    /// The call answers [`QUIET_DONE`] after [`QUIET_PAUSE`].
+    Quiet,
 }
 
 /// The fault a chat turn asked [`STOP_PROMPT`], [`FAIL_PROMPT`], or
@@ -443,6 +461,9 @@ fn fault_of(request: &Value) -> Option<(Fault, String)> {
     }
     if asked.starts_with(SLOW_PROMPT) && results > 0 {
         return Some((Fault::Slow, "chat slow".into()));
+    }
+    if asked.starts_with(QUIET_PROMPT) && results == 0 {
+        return Some((Fault::Quiet, "chat quiet".into()));
     }
     match (results, asked) {
         (0, _) => None,

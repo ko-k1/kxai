@@ -45,6 +45,8 @@ pub struct DaemonClient {
     /// renamed methods go by their `session.*` names. An older daemon is
     /// asked by the names it knows.
     session_methods: bool,
+    /// The daemon sends heartbeats on an attach that asks (I-092, D37).
+    heartbeats: bool,
 }
 
 impl DaemonClient {
@@ -129,12 +131,17 @@ impl DaemonClient {
                 next_id: AtomicU64::new(1),
                 endpoint,
                 session_methods: false,
+                heartbeats: false,
             };
             let status = client.daemon_status().await?;
             client.session_methods = status
                 .features
                 .iter()
                 .any(|feature| feature == koteli_protocol::SESSION_METHODS);
+            client.heartbeats = status
+                .features
+                .iter()
+                .any(|feature| feature == koteli_protocol::HEARTBEATS);
             Ok(client)
         };
 
@@ -1063,10 +1070,17 @@ impl DaemonClient {
         let session_id = session_id.into();
         let request_id = 1;
         let mut stream = open_socket(&self.endpoint).await?;
+        let mut events: Vec<String> = events.iter().map(|name| (*name).to_owned()).collect();
+        // WHY asked only of a daemon that lists them: with none coming, a
+        // quiet turn would read as a silent link (I-092, D37).
+        let silence = self.heartbeats.then(|| {
+            events.push(koteli_protocol::EVENT_HEARTBEAT.to_owned());
+            std::time::Duration::from_secs(3 * koteli_protocol::HEARTBEAT_INTERVAL_SECS)
+        });
         let params = serde_json::to_value(ChatSessionAttachParams {
             session_id: session_id.clone(),
             cursor: Some(cursor),
-            events: events.iter().map(|name| (*name).to_owned()).collect(),
+            events,
         })?;
         // WHY the run is still `session_id` here: this call takes the run id
         // `chat_agent.start` returned; `session.attach` names it `run_id`.
@@ -1085,9 +1099,23 @@ impl DaemonClient {
         let mut next_cursor = cursor;
 
         loop {
-            let Some(value) = connection::recv_frame(&mut stream).await? else {
+            let received = match silence {
+                Some(limit) => tokio::time::timeout(limit, connection::recv_frame(&mut stream))
+                    .await
+                    .map_err(|_| {
+                        ClientError::Io(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            format!("no word from the daemon for {} s", limit.as_secs()),
+                        ))
+                    })?,
+                None => connection::recv_frame(&mut stream).await,
+            };
+            let Some(value) = received? else {
                 return Err(ClientError::ConnectionClosed);
             };
+            if koteli_protocol::ChatSessionHeartbeatFrame::is_heartbeat(&value) {
+                continue;
+            }
             if value.get("session_id").is_some() || value.get("run_id").is_some() {
                 let value = koteli_protocol::session_wire::delta_frame_to_legacy(value);
                 let frame =
