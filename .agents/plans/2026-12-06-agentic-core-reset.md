@@ -2320,3 +2320,6 @@ prompt).
   on LM Studio and Kilo nemotron; P1–P10 no worse than the baseline (1,702
   s against 2,040 s); each review finding fixed or deferred by the user.
   Closing is the user's.
+- 2026-12-12 — I-094 closed by the user ("close it") on its exit criteria,
+  after its review Slice (T-407). Left in the program: I-091, to be
+  restated as it depended on I-090's deferred task list.
