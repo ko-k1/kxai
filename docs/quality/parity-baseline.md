@@ -9,7 +9,7 @@ reading_order: 9
 # Parity baseline
 
 Status: **Current — the runner, the baseline of 2026-12-07, P13–P16 of
-2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live, P20–P22 (interruptions), and interruptions live of 2026-12-10, and P23 (forks) of 2026-12-11** as of 2026-12-11. The scoreboard below is dated evidence; a rerun adds its own
+2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live, P20–P22 (interruptions), and interruptions live of 2026-12-10, and P23 (forks), and side questions and forks live of 2026-12-11** as of 2026-12-11. The scoreboard below is dated evidence; a rerun adds its own
 dated section.
 
 ## Goal
@@ -717,6 +717,57 @@ fixture FAIL and its reference PASS.
 | Scenario | What happened | Cause | Owner |
 |---|---|---|---|
 | P23 | FAIL in 2 of 2 runs on LM Studio and on Kilo, where the five reference harnesses passed: the second turn had no conversation and printed `max …`; the first session kept its conversation but matched the code the second turn left | koteli cannot copy a session: a new one starts empty | I-094 S2 (ADR-0022 Decisions 3 and 4) |
+
+## Side questions and forks live, 2026-12-11
+
+I-094 S4: koteli with S2 (`/fork`) and S3 (`/btw`), binaries of `3f734e82`
+(the runner's koteli fork at `d56ffac7`, no crate changed), on the same model,
+context, and limit as the baseline. koteli forks P23 as a user does, typing
+`/fork <request>` into `koteli-cli chat --resume`; it asks P24's side question
+by typing `/btw <question>` into a `chat --resume` on the running session.
+
+| Scenario | S1 | S4, LM Studio | S4, Kilo nemotron |
+|---|---|---|---|
+| P23 Fork into another approach | FAIL in 2 of 2 and on Kilo; the second turn a new session with no conversation | PASS · 977 s · 260k | PASS · 280 s · 210k |
+| P24 A side question mid-task | not measured (no `/btw`) | PASS · 285 s · 43k; asked after 4 writes | PASS · 360 s · 171k; asked after 2 writes |
+
+On both models the fork carried the conversation: it printed the `crest`
+line and wrote nothing of `--min`, LM Studio's answering "`--min`/`trough`
+is untouched — say when you want it", as Codex's did in S1; the first
+session, resumed by its id, then printed the `trough` line. A first run of
+P23 on each model ran with the runner's koteli adapter still forking
+nothing, as before S2, and read PARTIAL on Kilo (125 s) and FAIL on LM
+Studio, the fork's turn a new session again; the adapter was given its
+fork (`d56ffac7`) and both reruns above passed.
+
+Each side answer named the work the running turn had done: on LM Studio
+the four files edited so far and what each change was; on Kilo "So far
+I've only changed one file: `src/shape.rs`" and the steps still to do. Each
+turn then finished and passed P20's hidden checks, and neither session's
+stored conversation held the side question. Kilo's answer ended with a line
+of the transcript's own notation, `[called bash {"command":"cat
+src/shape.rs"]}`, a tool call the model wrote as text; nothing ran.
+
+With the build, P1–P10 all passed on LM Studio in 1,702 s and 524k tokens,
+against the baseline's 2,040 s and 518k and I-092 S4's 2,138 s and 452k.
+
+| Greenfield (P12) | Verdict | What happened |
+|---|---|---|
+| LM Studio | PARTIAL · 2,863 s · 1.72M | `qol` (`port`, `big`, `recent`, `env`) builds, 11 tests pass, and each command does what its help says under a throwaway `HOME` (`port` names a listening process and `--kill` stops it; `big` with `--dirs` and `--min`; `recent` with `-e` and `--since`); Clippy is clean on the binary but finds three lints in its tests (`--all-targets`). The first LM Studio P12 to end within the hour since I-093 S4, the four before it stopped there |
+| Kilo | PASS · 582 s · 621k | `qol` (`mark`, `go`, `list`, `rm`, `edit`, `here`, `take`, `find`, `init-shell`): builds, each does what its help says under a throwaway `HOME`, 5 tests pass, Clippy clean |
+
+A client killed 20 s into a turn on Kilo, its session listed `running`,
+re-attached with `chat --resume` and followed the turn to `done · 3 files
+changed`, exit 0; the `isodate` tool it made builds, its 2 tests pass, and
+it prints the date. Every run exited 0; none left a process running or
+wrote outside its home.
+
+### Findings
+
+| Finding | Evidence | Owner |
+|---|---|---|
+| A side answer can copy the transcript's notation for tool calls | Kilo's P24 answer ended `[called bash {...}]`, written as text and never run | I-094 S5 (the review), or the user |
+| The parity adapter of a harness must follow what the harness gained | koteli's adapter forked nothing after S2 built `/fork`, until `d56ffac7` | fixed in S4 |
 
 ## Limits
 

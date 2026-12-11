@@ -2299,3 +2299,10 @@ prompt).
 - 2026-12-11 — S4 starts (T-406), the user saying "continue", on S3's
   branch while #700 and #701 are open (#699 merged): P23, P24, P1–P10, and
   P12 on koteli live, and a client detached mid-turn re-attaching.
+- 2026-12-11 — S4 done (T-406). P23 and P24 pass on LM Studio and Kilo
+  nemotron (P23 after the runner's koteli adapter was given its fork);
+  P1–P10 pass on LM Studio faster than the baseline; P12 PARTIAL on LM
+  Studio within the hour (three Clippy lints in its tests) and PASS on
+  Kilo; a client killed mid-turn re-attached and followed the turn to its
+  end. Finding for S5: a side answer copied the transcript's `[called ...]`
+  notation as text. Next: S5, the review.

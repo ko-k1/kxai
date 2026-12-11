@@ -18,9 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-406: I-094 S4 — `/fork` and `/btw` live on LM Studio and Kilo nemotron
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: live evidence, docs (`docs/quality/parity-baseline.md`, ADR-0022), `dev/gaps.md`, dev and plan records
-- **Desc**: S4 of [I-094](../.agents/plans/2026-12-06-agentic-core-reset.md#i-094-btw-and-fork). Acceptance: live on LM Studio `unsloth/qwen4-35b-a3b` and Kilo nemotron, P23 rerun on koteli and compared with S1; P24 on koteli; koteli's P1–P10 rerun once and compared with the baseline; the greenfield prompt judged by its rubric; a client detached mid-turn re-attaches and follows the turn to its end.
+None.
 
 ## Backlog
 
@@ -29,6 +27,11 @@ None.
 ## Completed
 
 ### I-094: `/btw` and `/fork`
+
+#### T-406: I-094 S4 — `/fork` and `/btw` live on LM Studio and Kilo nemotron
+- **Status**: ✅ done | **Priority**: high | **Area**: live evidence, docs (`docs/quality/parity-baseline.md`, ADR-0022), `dev/gaps.md`, dev and plan records
+- **Desc**: S4 of [I-094](../.agents/plans/2026-12-06-agentic-core-reset.md#i-094-btw-and-fork). Acceptance: live on LM Studio `unsloth/qwen4-35b-a3b` and Kilo nemotron, P23 rerun on koteli and compared with S1; P24 on koteli; koteli's P1–P10 rerun once and compared with the baseline; the greenfield prompt judged by its rubric; a client detached mid-turn re-attaches and follows the turn to its end.
+- **Live** (2026-12-11): P23 PASS on LM Studio (977 s) and Kilo (280 s), each fork carrying the conversation and writing only `--max` (S1: FAIL in 2 of 2 and on Kilo); a first run on each read PARTIAL or FAIL with the runner's koteli adapter still forking nothing, fixed (`d56ffac7`) and rerun. P24 PASS on LM Studio (285 s) and Kilo (360 s), each side answer naming the running turn's work, the turn finishing, the session holding no side question; Kilo's answer ended with an imitated `[called bash ...]` line, not run (a finding for S5). P1–P10 PASS on LM Studio, 1,702 s and 524k (baseline 2,040 s and 518k). P12 by the rubric: LM Studio PARTIAL within the hour (2,863 s; builds, 11 tests, each command works, three Clippy lints in its tests), the first LM Studio P12 under the hour since I-093 S4; Kilo PASS (582 s). A client killed 20 s into a turn on Kilo re-attached with `chat --resume` and followed it to its end; the tool it made builds, tests, and runs.
 
 #### T-405: I-094 S3 — `/btw`: a side question answered from the session, kept out of it
 - **Status**: ✅ done | **Priority**: high | **Area**: `crates/core/src/chat.rs` (a running turn's progress), `crates/protocol` (`session.side_question`, its params, result, and the `side_questions` feature), `crates/application/src/daemon/` (the side question's request), `apps/kotelid/src/handler/`, `crates/client`, `apps/cli` (the chat's `/btw`), `apps/tui` (`/btw`, its panel), `scripts/parity/harnesses.py` (koteli's side question for P24), linked tests (`apps/cli/tests/end_to_end/`), docs (`docs/agents/interaction-model.md`, `docs/agents/conversational-agent.md`, ADR-0022, `docs/glossary.md`), `dev/gaps.md`, `CHANGELOG.md`
