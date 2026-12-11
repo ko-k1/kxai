@@ -18,7 +18,9 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-409: I-097 S1 — a package and a project's server measured on six harnesses, and the design
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: scripts (`scripts/parity/`, `scripts/tests/test_parity.py`), docs (`docs/quality/parity-baseline.md`, a new ADR), `dev/gaps.md`, dev and plan records
+- **Desc**: S1 of [I-097](../.agents/plans/2026-12-06-agentic-core-reset.md#i-097-extensions-and-a-projects-servers): the runner installs one package, `release-tools` (a `release-notes` skill and the `release-info` server), by each harness's own command, and gives a project's server in each harness's own project file, approved by each harness's own means; `release-info` logs its start; P25 (a package the task needs) and P26 (a project's server, approved). Acceptance: `run.py --self-test` judges their fixtures FAIL and references PASS; live on LM Studio, P25 and P26 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page with what each package carried, whether the tool was called, and whether a project's server started before approval; the design in a new ADR with D43–D47.
 
 ## Backlog
 

@@ -199,7 +199,7 @@ recommended, next"); D4 and D12 were decided by the user on 2026-12-07 ("D4 and 
 recommended, approve I-088 and start S1"); D5 and D13 were decided by the user on
 2026-12-07 ("D5 and D13 as recommended, approve I-089 and start S1"); D6–D8
 are open; D14–D17 were decided by the user on 2026-12-08 ("yes", to
-approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were decided by the user on 2026-12-08 ("D18–D20 as recommended, approve I-093 and start S1"). D24–D27 were decided by the user on 2026-12-09 ("approve", to approving I-095 with D24–D27 as recommended and starting S1). D28–D32 were decided by the user on 2026-12-09 ("approve", to approving I-096 with D28–D32 as recommended and starting S1). D33–D36 were decided by the user on 2026-12-10 ("approve", to approving I-092 with D33–D36 as recommended and starting S1). D37 was decided by the user on 2026-12-10 ("add heartbeat"). D38–D42 were decided by the user on 2026-12-11 ("approve", to approving I-094 with D38–D42 as recommended and starting S1).
+approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were decided by the user on 2026-12-08 ("D18–D20 as recommended, approve I-093 and start S1"). D24–D27 were decided by the user on 2026-12-09 ("approve", to approving I-095 with D24–D27 as recommended and starting S1). D28–D32 were decided by the user on 2026-12-09 ("approve", to approving I-096 with D28–D32 as recommended and starting S1). D33–D36 were decided by the user on 2026-12-10 ("approve", to approving I-092 with D33–D36 as recommended and starting S1). D37 was decided by the user on 2026-12-10 ("add heartbeat"). D38–D42 were decided by the user on 2026-12-11 ("approve", to approving I-094 with D38–D42 as recommended and starting S1). D43–D47 were decided by the user on 2026-12-12 ("approve", to approving I-097 with D43–D47 as recommended and starting S1).
 
 | # | Decision | Recommended |
 |---|---|---|
@@ -2524,3 +2524,7 @@ P1–P10, and the greenfield prompt).
   project's server unasked. D43–D47 asked; S1 measures P25 (a package the
   task needs) and P26 (a project's server, approved) on all six harnesses
   before anything is built; S5 is the review.
+- 2026-12-12 — I-097 approved by the user with D43–D47 as recommended
+  ("approve"). S1 starts (T-409): each harness's package and project server
+  in the runner, P25 and P26 live on all six harnesses, then the design in
+  a new ADR.
