@@ -1365,6 +1365,18 @@ class ForkTest(unittest.TestCase):
         self.assertEqual(result["fork"], "forked")
         self.assertEqual(result["verdict"], judge.PASS, result)
 
+    def test_a_fork_typed_into_a_chat_reads_its_command_on_stdin(self) -> None:
+        class Typed(Sessions):
+            def fork(self, ctx, prompt, session):
+                return [sys.executable, "-c", "import sys; print('session=F typed', sys.stdin.read().strip())"]
+
+            def fork_stdin(self, prompt):
+                return f"/fork {prompt}\n"
+
+        result = run.run_one(Typed(""), run.SCENARIOS, FORKED, self.base / "run", MODEL, 60)
+        self.assertEqual(self.outputs()[1], "session=F typed /fork make one now")
+        self.assertEqual(result["fork"], "forked")
+
     def test_a_harness_with_no_fork_opens_a_new_session_and_the_source_still_resumes(self) -> None:
         class NoFork(Sessions):
             def fork(self, ctx, prompt, session):
@@ -1440,11 +1452,13 @@ class ForkAdapterTest(unittest.TestCase):
         at = command.index(flags[0])
         self.assertEqual(command[at : at + len(flags)], flags, command)
 
-    def test_koteli_has_no_fork_yet_and_resumes_its_session_by_id(self) -> None:
+    def test_koteli_forks_by_typing_fork_into_its_resumed_chat(self) -> None:
         koteli = harnesses.Koteli(self.home)
         self.ctx.outputs = ['{"session": "s-1", "reply": "noted"}']
         self.assertEqual(koteli.session_of(self.ctx), "s-1")
-        self.assertIsNone(koteli.fork(self.ctx, "make one now", "s-1"), "koteli forks nothing before I-094 S2")
+        fork = koteli.fork(self.ctx, "make one now", "s-1")
+        self.assertEqual(fork[1:], ["chat", "--resume", "s-1", "--allow-destructive"])
+        self.assertEqual(koteli.fork_stdin("make one now"), "/fork make one now\n")
         self.assertEqual(koteli.resume(self.ctx, "make the other now", "s-1")[1:], ["chat", "--resume", "s-1", "--allow-destructive"])
 
     def test_koteli_asks_aside_through_a_resumed_chat_and_reads_the_block(self) -> None:

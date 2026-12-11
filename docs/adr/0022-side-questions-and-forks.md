@@ -13,8 +13,10 @@ Status: **Current — accepted decision; built: the fork, `session.fork` and
 `/fork` in the TUI and `koteli-cli chat` (I-094 S2,
 [forks](../agents/conversational-agent.md#forks)), and the side question,
 `session.side_question` and `/btw` in both (I-094 S3,
-[side questions](../agents/conversational-agent.md#side-questions))** as of
-2026-12-11. D38–D42 of the
+[side questions](../agents/conversational-agent.md#side-questions)); seen live
+on both models, P23 and P24 passing
+([parity baseline](../quality/parity-baseline.md#side-questions-and-forks-live-2026-12-11), S4)**
+as of 2026-12-11. D38–D42 of the
 [agentic core reset](../../.agents/plans/2026-12-06-agentic-core-reset.md#decisions-for-the-user)
 were decided by the user on 2026-12-11, and at S1's checkpoint the user
 chose to build S2 as designed ("continue"). Built as decided, with these
