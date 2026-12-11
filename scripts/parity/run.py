@@ -854,7 +854,9 @@ def _run_one(
     if side_spec:
         side_inputs = {"answer": side.answer if side else None, "session": harness.stored_conversation(ctx)}
     try:
-        judgement = judging.judge(scenario, judged, result["answer"], before, folder, turns, side_inputs)
+        judgement = judging.judge(
+            scenario, judged, result["answer"], before, folder, turns, side_inputs, result["mcp_calls"]
+        )
     except Exception as error:  # noqa: BLE001 - a judge that fails must read as FAIL, not stop the batch
         result["reason"] = f"no result: the judge failed: {error}"
         return result
@@ -1004,7 +1006,9 @@ def self_test(selected: list[str] | None, work: Path) -> int:
                 side = {"answer": None, "session": None}
                 if reference:
                     side = {"answer": given.get("side_answer"), "session": given.get("session")}
-            judgement = judging.judge(scenario, project, answer, before, folder, turns, side)
+            # WHY: a reference is the run that called each of its servers; a fixture called none.
+            calls = {name: 1 for name in logged_servers(scenario)} if reference else {}
+            judgement = judging.judge(scenario, project, answer, before, folder, turns, side, calls)
             ok = judgement.verdict == expected
             failures += not ok
             print(f"{'ok  ' if ok else 'BAD '} {scenario['id']} {label}: {judgement.verdict} (expected {expected})")

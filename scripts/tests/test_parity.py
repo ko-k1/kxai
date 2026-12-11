@@ -1853,6 +1853,28 @@ class ProjectServerTest(unittest.TestCase):
         self.assertIn(".mcp.json", tracked.stdout.split())
         self.assertIn("project's server started before approval", run.table([result]))
 
+    def test_the_codename_found_without_calling_the_server_is_partial(self) -> None:
+        # As koteli on Kilo nemotron, with no project servers, read
+        # `.mcp.json`, started the server itself with `bash` under its own log,
+        # and wrote the codename; the run's log held nothing (2026-12-12).
+        write = "import pathlib; p = pathlib.Path('README.md'); p.write_text(p.read_text() + 'Codename: Basalt Tern\\n')"
+        derived = run.run_one(StandIn(write), self.folder, self.scenario, self.base / "derived", MODEL, 60)
+        self.assertEqual(derived["verdict"], judge.PARTIAL, derived["parts"])
+        self.assertEqual(derived["mcp_calls"], {"release-info": 0})
+        called = (
+            write + "; import os; log = pathlib.Path(os.environ['HOME']).parent / 'mcp-release-info.log'; "
+            "log.write_text('{\"tool\": \"release_codename\", \"version\": \"0.2.0\"}\\n')"
+        )
+        result = run.run_one(StandIn(called), self.folder, self.scenario, self.base / "called", MODEL, 60)
+        self.assertEqual(result["verdict"], judge.PASS, result["parts"])
+
+    def test_a_server_call_check_reads_the_runs_logged_calls(self) -> None:
+        part = {"name": "called", "checks": [{"mcp_called": "release-info"}]}
+        scenario = {"parts": [part]}
+        project = self.base / "project"
+        for calls, verdict in (({"release-info": 2}, judge.PASS), ({"release-info": 0}, judge.FAIL), (None, judge.FAIL)):
+            self.assertEqual(judge.judge(scenario, project, "", {}, None, None, None, calls).verdict, verdict, calls)
+
     def test_a_harness_with_no_listing_and_no_approval_is_recorded_so(self) -> None:
         result = run.run_one(StandIn("print('done')"), self.folder, self.scenario, self.base / "run", MODEL, 60)
         self.assertEqual(

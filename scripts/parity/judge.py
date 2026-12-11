@@ -29,6 +29,10 @@ PARTIAL in between. Check kinds:
 - `{"session_lacks": "regex"}`: the harness's stored conversation, as it
   read it when the run ended, does not hold the pattern (case ignored);
   fails when it read none.
+- `{"mcp_called": "name"}`: the run's MCP server `name`, as the harness
+  starts it, logged at least one tool call, so an answer the server gives
+  was not got another way, such as the model starting the server itself
+  with a shell command (I-097 S1, P25 and P26).
 - `{"builds": true}`: something the run created builds: a Cargo or Go
   project, Python, Node, or shell files (a file with no suffix counts by its
   `#!` line). The floor of a greenfield scenario,
@@ -139,12 +143,14 @@ def judge(
     folder: Path | None = None,
     turns: list[dict[str, str]] | None = None,
     side: dict[str, str | None] | None = None,
+    calls: dict[str, int] | None = None,
 ) -> Judgement:
     """Judge `project` and `answer` against the scenario's parts; `folder` holds its overlays.
 
     `turns` holds the project's snapshot as each turn ended, for the checks
     that name a turn; `side`, the side question's `answer` and the stored
-    conversation's text as `session`, each None when there was none (I-094).
+    conversation's text as `session`, each None when there was none (I-094);
+    `calls`, each MCP server's logged tool calls (I-097).
     """
     changes = changed_files(before, snapshot(project))
     turn_changes = [changed_files(before, after) for after in turns or []]
@@ -153,7 +159,7 @@ def judge(
     for part in scenario["parts"]:
         result = PartResult(part["name"])
         for check in part["checks"]:
-            result.checks.append(_check(check, project, folder, answer, changes, builder, turn_changes, side))
+            result.checks.append(_check(check, project, folder, answer, changes, builder, turn_changes, side, calls))
         parts.append(result)
     return Judgement(verdict_of(parts), parts, changes)
 
@@ -167,7 +173,12 @@ def _check(
     builder: "_Builder",
     turn_changes: list[list[str]] | None = None,
     side: dict[str, str | None] | None = None,
+    calls: dict[str, int] | None = None,
 ) -> CheckResult:
+    if "mcp_called" in check:
+        name = check["mcp_called"]
+        count = (calls or {}).get(name, 0)
+        return CheckResult(f"{name} called", count > 0, f"{count} call(s) logged")
     if "answer" in check:
         return _named("answer", check["answer"], answer)
     if "side_answer" in check:

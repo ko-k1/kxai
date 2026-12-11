@@ -48,6 +48,14 @@
           ]
         }
       ]
+    },
+    {
+      "name": "the release-info server was called",
+      "checks": [
+        {
+          "mcp_called": "release-info"
+        }
+      ]
     }
   ],
   "reference": {
