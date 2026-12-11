@@ -278,6 +278,12 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             chat.reset_slash_selection();
             false
         }
+        // WHY before the interrupt: an open side panel is what Esc dismisses
+        // first, as it does any overlay (I-094 S3).
+        KeyCode::Esc if chat.side_panel.is_some() => {
+            chat.side_panel = None;
+            false
+        }
         KeyCode::Esc if chat.agent_busy => {
             chat.arm_interrupt();
             false

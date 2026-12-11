@@ -180,6 +180,25 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
         return false;
     }
 
+    // WHY the word alone, and taken while a turn runs: a side question
+    // never waits for the turn (I-094 S3).
+    if input == "/btw" || input.starts_with("/btw ") {
+        let question = input["/btw".len()..].trim().to_owned();
+        if let Some(chat) = app.chat_model_mut() {
+            chat.clear_input();
+        }
+        if question.is_empty() {
+            if let Some(chat) = app.chat_model_mut() {
+                chat.notify_warn(
+                    "Usage: /btw <question>: asks aside; the answer is not added to the session.",
+                );
+            }
+        } else {
+            app.request_side_question(question);
+        }
+        return false;
+    }
+
     // WHY the word alone: `/forked-repo is wrong` is a message.
     if input == "/fork" || input.starts_with("/fork ") {
         let request = input["/fork".len()..].trim();
@@ -1981,14 +2000,14 @@ mod tests {
         let root = test_root("migration-hints");
         let mut app = test_app(&root);
 
-        assert!(!run_slash(&mut app, "/btw what does this do?"));
+        assert!(!run_slash(&mut app, "/plugins what is there?"));
 
         let chat = app.chat_model().unwrap();
         assert_eq!(chat.input, "");
         assert!(chat.messages.is_empty(), "a hint never starts a turn");
         let shown = notices(&app);
         let last = shown.last().expect("a hint notice");
-        assert!(last.contains("/new"), "{shown:?}");
+        assert!(last.contains("command_tool"), "{shown:?}");
         assert!(
             !shown.iter().any(|text| text.starts_with("Unknown command")),
             "{shown:?}"

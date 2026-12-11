@@ -106,6 +106,50 @@ pub(crate) async fn fork_session(
     Ok(Forked { summary, stored })
 }
 
+/// Ask `question` aside of session `conversation_id`
+/// (`session.side_question`, I-094 S3): the answer's text goes to `answer`
+/// as it is made, and the whole answer is returned.
+pub(crate) async fn side_question(
+    endpoint: DaemonEndpoint,
+    conversation_id: String,
+    question: String,
+    history: Vec<(String, String)>,
+    answer: tokio::sync::mpsc::Sender<String>,
+) -> Result<String, String> {
+    let mut client = DaemonClient::connect_endpoint(endpoint)
+        .await
+        .map_err(|error| error.to_string())?;
+    let params = koteli_protocol::SessionSideQuestionParams {
+        session_id: conversation_id,
+        question,
+        history: history
+            .into_iter()
+            .map(|(question, answer)| koteli_protocol::SideQuestionExchange { question, answer })
+            .collect(),
+    };
+    let (deltas, mut received) = tokio::sync::mpsc::channel::<koteli_protocol::ChatStreamDelta>(64);
+    let forward = async move {
+        while let Some(delta) = received.recv().await {
+            if !delta.content.is_empty() && answer.send(delta.content).await.is_err() {
+                break;
+            }
+        }
+    };
+    let (answered, ()) = tokio::join!(client.session_side_question(params, deltas), forward);
+    match answered {
+        Ok(result) => Ok(result.answer),
+        Err(ClientError::Daemon {
+            code: Some(ProtocolErrorCode::MethodNotFound),
+            ..
+        }) => Err("this kotelid cannot answer a side question; upgrade it".to_owned()),
+        Err(ClientError::Daemon {
+            code: Some(ProtocolErrorCode::NotFound),
+            ..
+        }) => Err("the daemon keeps no copy of this session yet".to_owned()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 /// The conversations the daemon keeps for its project; `None` from a
 /// daemon without `conversation.list`.
 pub(crate) async fn list_daemon_conversations(

@@ -39,6 +39,17 @@ pub(in crate::app) struct PendingFork {
     _task: OwnedTask,
 }
 
+/// A `/btw` the daemon is answering for a tab (I-094 S3).
+pub(in crate::app) struct PendingSide {
+    /// The answer's text as it is made.
+    ///
+    /// WHY bounded: the TUI's rules forbid unbounded chat channels; a full
+    /// one holds the daemon's stream back until the next poll drains it.
+    answer: tokio::sync::mpsc::Receiver<String>,
+    rx: tokio::sync::oneshot::Receiver<Result<String, String>>,
+    _task: OwnedTask,
+}
+
 /// The longest title a fork's request gives it, in characters, as the
 /// daemon derives a session's title from its first message.
 const FORK_TITLE_CHARS: usize = 80;
@@ -381,6 +392,102 @@ impl App {
         self.notify_focused_chat("Forking this session…");
     }
 
+    /// Ask `question` aside of the focused tab's session (`/btw`, I-094 S3):
+    /// the answer fills the tab's side panel as it is made; the transcript,
+    /// and a turn running in it, are left alone.
+    pub(crate) fn request_side_question(&mut self, question: String) {
+        let Some((tab, session)) = self.chat.workspace.as_ref().and_then(|workspace| {
+            let tab = workspace.focused_tab()?;
+            Some((workspace.focused_tab_id(), tab.session_id))
+        }) else {
+            return;
+        };
+        let Some(session) = session else {
+            self.notify_focused_chat("Nothing to ask about yet: send a message first.");
+            return;
+        };
+        let Some(endpoint) = self.connection.chat_daemon_endpoint.current() else {
+            self.notify_focused_chat("Cannot ask: not connected to the daemon.");
+            return;
+        };
+        if self.chat.pending_side.contains_key(&tab) {
+            self.notify_focused_chat("Wait for the side answer to finish.");
+            return;
+        }
+        let Some(chat) = self.chat_model_mut() else {
+            return;
+        };
+        let panel = chat.side_panel.get_or_insert_with(Default::default);
+        let history = panel.history();
+        panel.ask(question.clone());
+        let (answer_tx, answer) = tokio::sync::mpsc::channel(64);
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            let _ = tx.send(
+                crate::daemon::side_question(
+                    endpoint,
+                    session.to_string(),
+                    question,
+                    history,
+                    answer_tx,
+                )
+                .await,
+            );
+        });
+        self.chat.pending_side.insert(
+            tab,
+            PendingSide {
+                answer,
+                rx,
+                _task: OwnedTask::new(task),
+            },
+        );
+    }
+
+    /// Fill each tab's side panel with what the daemon answered so far.
+    fn poll_side(&mut self) -> bool {
+        let tabs: Vec<ChatTabId> = self.chat.pending_side.keys().copied().collect();
+        let mut changed = false;
+        for tab in tabs {
+            let Some(pending) = self.chat.pending_side.get_mut(&tab) else {
+                continue;
+            };
+            let mut streamed = String::new();
+            while let Ok(text) = pending.answer.try_recv() {
+                streamed.push_str(&text);
+            }
+            let settled = match pending.rx.try_recv() {
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => None,
+                Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
+                    Some(Err("the side question's task ended".to_owned()))
+                }
+                Ok(answer) => Some(answer),
+            };
+            if settled.is_some() {
+                self.chat.pending_side.remove(&tab);
+            }
+            if streamed.is_empty() && settled.is_none() {
+                continue;
+            }
+            changed = true;
+            let panel = self
+                .chat
+                .workspace
+                .as_mut()
+                .and_then(|workspace| workspace.tab_mut(tab))
+                .and_then(|tab| tab.chat.side_panel.as_mut());
+            // WHY nothing kept when the panel is gone: Esc closed it, and the
+            // answer was the panel's alone.
+            if let Some(panel) = panel {
+                panel.stream(&streamed);
+                if let Some(answer) = settled {
+                    panel.settle(answer);
+                }
+            }
+        }
+        changed
+    }
+
     /// Open the copy the daemon made for `/fork`, or say why it made none.
     fn poll_fork(&mut self) -> bool {
         let answer = match self
@@ -653,6 +760,7 @@ impl App {
         changed |= self.poll_skills();
         changed |= self.poll_mcp();
         changed |= self.poll_fork();
+        changed |= self.poll_side();
         if let Some(pending) = self.chat.pending_daemon_list.as_mut() {
             match pending.rx.try_recv() {
                 Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {}
@@ -1379,6 +1487,172 @@ mod tests {
 
         assert!(app.chat.pending_fork.is_none());
         assert!(notified(&app, "Nothing to fork yet"));
+    }
+
+    /// A fake daemon listing `side_questions` when `answers`, which answers
+    /// each side question with two deltas and the whole answer, naming how
+    /// many earlier exchanges it carried; it records each method asked.
+    async fn serve_side(listener: TcpListener, answers: bool, seen: Seen) {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                while let Ok(Some(frame)) = transport::recv_frame(&mut stream).await {
+                    let request: RequestEnvelope = serde_json::from_value(frame).unwrap();
+                    if request.method == RpcMethod::DaemonStatus.as_str() {
+                        let features: &[&str] = if answers { &["side_questions"] } else { &[] };
+                        let status = serde_json::json!({"running_tasks": 0, "queued_tasks": 0,
+                            "total_events": 0, "uptime_secs": 0, "features": features});
+                        transport::send_frame(
+                            &mut stream,
+                            &ResponseEnvelope::ok(request.id, status),
+                        )
+                        .await
+                        .unwrap();
+                        continue;
+                    }
+                    seen.lock()
+                        .unwrap()
+                        .push((request.method.clone(), request.params.clone()));
+                    let earlier = request.params["history"].as_array().map_or(0, Vec::len);
+                    for part in ["src/a.rs ", "so far"] {
+                        let delta = serde_json::json!({"request_id": request.id, "content": part});
+                        transport::send_frame(&mut stream, &delta).await.unwrap();
+                    }
+                    let answer = serde_json::json!({
+                        "answer": format!("src/a.rs so far ({earlier} earlier)"),
+                        "token_usage": 1
+                    });
+                    transport::send_frame(&mut stream, &ResponseEnvelope::ok(request.id, answer))
+                        .await
+                        .unwrap();
+                }
+            });
+        }
+    }
+
+    async fn side_app(
+        answers: bool,
+    ) -> (App, Seen, tokio::task::JoinHandle<()>, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!("koteli-daemon-side-{}", Uuid::now_v7()));
+        let mut app = App::new_disconnected();
+        app.session.store = SessionStore::new(&root);
+        app.create_blank_chat_tab();
+        let source = Uuid::now_v7();
+        app.session
+            .store
+            .try_create_session_with_id(source, "Build", "stub", "Parser")
+            .unwrap();
+        let (_, error) = app.session.store.append_chat_messages(
+            source,
+            vec![koteli_core::tool::ChatMessage::user("fix the parser")],
+            "Build",
+            "stub",
+            0,
+        );
+        assert!(error.is_none());
+        app.switch_chat_session(source);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint =
+            koteli_protocol::DaemonEndpoint::loopback(listener.local_addr().unwrap().port());
+        app.connection.chat_daemon_endpoint.replace(Some(endpoint));
+        let seen = Seen::default();
+        let server = tokio::spawn(serve_side(listener, answers, seen.clone()));
+        (app, seen, server, root)
+    }
+
+    async fn settle_side(app: &mut App) {
+        for _ in 0..500 {
+            app.poll_daemon_conversations();
+            if app.chat.pending_side.is_empty() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        panic!("the side answer never arrived");
+    }
+
+    /// I-094 S3: `/btw` fills the tab's side panel with the answer, the
+    /// transcript untouched; a follow-up carries the earlier exchange; the
+    /// panel is drawn apart from the transcript.
+    #[tokio::test]
+    async fn btw_answers_in_the_side_panel_and_leaves_the_transcript_alone() {
+        let (mut app, seen, server, root) = side_app(true).await;
+        let transcript = app.chat_model().unwrap().messages.clone();
+
+        app.request_side_question("which files?".into());
+        settle_side(&mut app).await;
+        app.request_side_question("and tests?".into());
+        settle_side(&mut app).await;
+
+        let chat = app.chat_model().unwrap();
+        assert_eq!(chat.messages, transcript, "nothing added to the session");
+        let panel = chat.side_panel.as_ref().expect("the panel is open");
+        let answers: Vec<_> = panel
+            .exchanges
+            .iter()
+            .map(|exchange| (exchange.question.as_str(), exchange.answer.as_str()))
+            .collect();
+        assert_eq!(
+            answers,
+            vec![
+                ("which files?", "src/a.rs so far (0 earlier)"),
+                ("and tests?", "src/a.rs so far (1 earlier)"),
+            ]
+        );
+        let asked = sent(&seen);
+        assert_eq!(asked[0].0, "session.side_question");
+        assert_eq!(asked[1].1["history"][0]["question"], "which files?");
+        for (width, height) in [(80, 24), (120, 40)] {
+            let screen = drawn(&mut app, width, height);
+            println!("===== after /btw, {width}x{height} =====\n{screen}");
+            for shown in [
+                "btw · Esc closes",
+                "› which files?",
+                "src/a.rs so far (1 earlier)",
+                "fix the parser",
+            ] {
+                assert!(
+                    screen.contains(shown),
+                    "{shown:?} at {width}x{height}:\n{screen}"
+                );
+            }
+        }
+        server.abort();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A daemon that does not list `side_questions` is never asked; the
+    /// panel says why.
+    #[tokio::test]
+    async fn an_older_daemon_is_not_asked_a_side_question() {
+        let (mut app, seen, server, root) = side_app(false).await;
+
+        app.request_side_question("which files?".into());
+        settle_side(&mut app).await;
+
+        assert!(sent(&seen).is_empty());
+        let panel = app.chat_model().unwrap().side_panel.clone().unwrap();
+        assert!(
+            panel.exchanges[0]
+                .answer
+                .contains("cannot answer a side question"),
+            "{panel:?}"
+        );
+        assert!(panel.history().is_empty());
+        server.abort();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn a_tab_with_no_session_has_nothing_to_ask_about() {
+        let mut app = App::new_disconnected();
+        app.create_blank_chat_tab();
+
+        app.request_side_question("anything?".into());
+
+        assert!(app.chat.pending_side.is_empty());
+        assert!(app.chat_model().unwrap().side_panel.is_none());
+        assert!(notified(&app, "Nothing to ask about yet"));
     }
 
     /// Deleting a conversation only the daemon has deletes it there, so it

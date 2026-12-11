@@ -10,7 +10,7 @@ use std::time::Duration;
 use unicode_width::UnicodeWidthStr;
 
 use crate::markdown;
-use crate::model::chat::{AgentType, ChatModel, ChatNotification};
+use crate::model::chat::{AgentType, ChatModel, ChatNotification, SidePanel};
 use crate::theme::*;
 
 use super::{pad_line_to_width, wrap_line};
@@ -444,6 +444,75 @@ pub(super) fn render_notification_pane(
 
     clear(f, pane_area);
     f.render_widget(Paragraph::new(Text::from(content)).block(block), pane_area);
+}
+
+/// The widest the `/btw` panel grows.
+const SIDE_PANEL_MAX_WIDTH: u16 = 76;
+
+/// Draw the open `/btw` panel at the bottom of `area`, apart from the
+/// transcript (I-094 S3): each question, then its answer as it arrives, the
+/// newest rows kept when they do not fit in half the area.
+pub(super) fn render_side_panel(f: &mut Frame, panel: Option<&SidePanel>, area: Rect) {
+    let Some(panel) = panel else {
+        return;
+    };
+    if area.width < 12 || area.height < 4 {
+        return;
+    }
+    let width = area.width.min(SIDE_PANEL_MAX_WIDTH);
+    let content_width = width.saturating_sub(2) as usize;
+    let question_style = Style::default()
+        .fg(theme().accent)
+        .add_modifier(Modifier::BOLD);
+    let answer_style = Style::default().fg(theme().text);
+    let mut lines = Vec::new();
+    let last = panel.exchanges.len().saturating_sub(1);
+    for (index, exchange) in panel.exchanges.iter().enumerate() {
+        lines.extend(wrap_line(
+            &Line::from(Span::styled(
+                format!(
+                    "› {}",
+                    markdown::strip_terminal_controls(&exchange.question)
+                ),
+                question_style,
+            )),
+            content_width,
+        ));
+        let answer = if exchange.answer.is_empty() && panel.waiting && index == last {
+            "…".to_owned()
+        } else {
+            markdown::strip_terminal_controls(&exchange.answer)
+        };
+        for line in answer.lines() {
+            lines.extend(wrap_line(
+                &Line::from(Span::styled(line.to_owned(), answer_style)),
+                content_width,
+            ));
+        }
+    }
+    let cap = (area.height / 2).max(4).saturating_sub(2) as usize;
+    if lines.len() > cap {
+        lines.drain(..lines.len() - cap);
+    }
+    let height = (lines.len() as u16 + 2).min(area.height);
+    let pane_area = Rect {
+        x: area.x + area.width.saturating_sub(width),
+        y: area.y + area.height.saturating_sub(height),
+        width,
+        height,
+    };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(theme().muted))
+        .title(" btw · Esc closes ")
+        .title_style(
+            Style::default()
+                .fg(theme().muted_light)
+                .add_modifier(Modifier::BOLD),
+        );
+    clear(f, pane_area);
+    f.render_widget(Paragraph::new(Text::from(lines)).block(block), pane_area);
 }
 
 /// The footer's text pieces and styles: the agent, then each status part.

@@ -35,7 +35,9 @@ use crate::model::graph::GraphNode;
 use crate::theme::*;
 
 use confirmation::{confirmation_pane_height, render_confirmation_pane};
-use messages::{render_notification_pane, render_sticky_user_line, sticky_hover_bg};
+use messages::{
+    render_notification_pane, render_side_panel, render_sticky_user_line, sticky_hover_bg,
+};
 use overlays::{
     render_chat_overlays, render_history_search_pane, render_input_with_focus, render_mention_pane,
     render_search_bar, render_slash_pane, render_transcript_mode_bar, should_show_mention_pane,
@@ -568,6 +570,7 @@ fn draw_chat_pane(
     }
 
     render_notification_pane(f, &chat.notifications, notice_area);
+    render_side_panel(f, chat.side_panel.as_ref(), notice_area);
 
     if let Some(confirmation_area) = confirmation_area {
         render_confirmation_pane(f, chat, confirmation_area);
