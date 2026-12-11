@@ -9,12 +9,17 @@ reading_order: 22
 
 # ADR-0022: Side Questions and Forks
 
-Status: **Future — accepted decision; nothing built: I-094 S2 builds
-`session.fork` and `/fork`, and S3 `session.side_question` and `/btw`, in
-the TUI and `koteli-cli chat`** as of 2026-12-11. D38–D42 of the
+Status: **Partial — accepted decision; built: the fork, `session.fork` and
+`/fork` in the TUI and `koteli-cli chat` (I-094 S2, decisions 3 and 4 and
+the fork's half of 5, [conversational agent](../agents/conversational-agent.md#forks));
+not built: the side question (decisions 1 and 2, `session.side_question`,
+and `/btw`, I-094 S3)** as of 2026-12-11. D38–D42 of the
 [agentic core reset](../../.agents/plans/2026-12-06-agentic-core-reset.md#decisions-for-the-user)
-were decided by the user on 2026-12-11; whether S2 is built as designed is
-the user's, at S1's checkpoint.
+were decided by the user on 2026-12-11, and at S1's checkpoint the user
+chose to build S2 as designed ("continue"). Built as decided, with two
+placements: `forked_from` is kept in the record only, not in a session's
+summary, so no client type changed; and a fork its client gives no title is
+named after its source, marked `(fork)`.
 
 **Date:** 2026-12-11
 

@@ -2278,3 +2278,10 @@ prompt).
 - 2026-12-11 — At S1's checkpoint the user said "continue": S2 is built as
   ADR-0022 designs it. S2 starts (T-404) on S1's branch while #699 is
   open: `session.fork`, then `/fork` in the TUI and `koteli-cli chat`.
+- 2026-12-11 — S2 done (T-404). `session.fork` copies a session under the
+  store's lock, the source unchanged and a turn running in it going on;
+  `/fork [request]` opens the copy in a new focused tab in the TUI and goes
+  on in it in `koteli-cli chat`, in-process and with `--resume`. Linked on
+  the fixture model; nine mutations each fail a test; a pty run of the chat
+  cut the forked line to one row. Two placements: `forked_from` in the
+  record only; an untitled fork named after its source. Next: S3, `/btw`.

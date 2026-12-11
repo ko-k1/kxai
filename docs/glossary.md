@@ -191,7 +191,7 @@ not depend on live event delivery.
 
 **Fallback Chain** — The ordered list of models to try when a call or a task fails: a profile's `fallback` for a call its provider could not serve and its `escalate` for a rejected attempt ([configuration](architecture/configuration.md#agentstoml-and-prompts)), and the tier chain in the design of the [model router](operations/model-router.md).
 
-**Fork** — A new session copied from another's conversation, model, and profile, which starts on a prompt of its own while the session it came from goes on; `/fork <prompt>` (designed, not built). See [ADR-0022](adr/0022-side-questions-and-forks.md).
+**Fork** — A new session copied from another's conversation, model, and profile, which starts on a request of its own while the session it came from goes on: `/fork [request]` in the TUI and `koteli-cli chat`, `session.fork` on the wire. See [forks](agents/conversational-agent.md#forks) and [ADR-0022](adr/0022-side-questions-and-forks.md).
 
 ## G
 

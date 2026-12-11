@@ -690,6 +690,11 @@ composer unsent. `Ctrl+W`, `Ctrl+B`,
 sidebar, find, focus).
 Names for features koteli lacks (`/btw`, `/plugins`)
 answer with a notice naming koteli's way instead of an unknown command.
+`/fork [request]` copies the focused tab's session in the daemon and opens
+the copy in a new focused tab, sending the request there; the source's tab,
+and a turn running in it, go on; so does `/fork` in `koteli-cli chat`,
+which goes on in the copy, in-process and with `--resume`
+([forks](conversational-agent.md#forks), I-094 S2).
 `/memory` lists what the user taught koteli, numbered, one notice a line,
 and `/memory remove <n>` removes item n, sending the text `/memory`
 showed so an item edited since is refused rather than another removed

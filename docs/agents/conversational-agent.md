@@ -8,7 +8,7 @@ reading_order: 4
 
 # Conversational Agent
 
-Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-12-09.
+Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-12-11.
 
 ## Current implementation
 
@@ -496,6 +496,34 @@ contents of project files. A daemon without a koteli home, such as
 delegated coding task merged through the task pipeline and is not undone
 (ADR-0006); the result says so. The TUI's and `koteli-cli chat`'s `/undo` use this; see the
 [interaction model](interaction-model.md).
+
+## Forks
+
+`/fork [request]` goes on in a copy of the session, the session it came
+from left as it was (I-094 S2, [ADR-0022](../adr/0022-side-questions-and-forks.md)
+Decisions 3 to 5). The daemon makes the copy (`session.fork`) under its
+session store's lock: a new session holding the source's conversation as
+stored, the context that conversation was built on, and its model, profile,
+and reasoning effort, titled after the request (or the source's title,
+marked `(fork)`), its record noting `forked_from` (the source's id and the
+number of messages copied). It does not copy "allow for this session", so
+the copy asks again before a destructive tool; nor the unattended mode, the
+undo marks, the outcome, or a pending retry, so `/undo` in the copy reaches
+only its own turns. While a turn runs in the source, its record holds the
+conversation before that turn, which is what the copy gets; the turn goes on
+in the source. The request, if any, is the copy's first turn, sent with
+`session.send`. Both sessions work on the one working tree, as two tabs do:
+each turn's writes commit when it ends, and an undo refuses a file changed
+since.
+
+The TUI opens the copy in a new focused tab, the source's tab and its turn
+going on behind it. `koteli-cli chat --resume` goes on in the copy and prints
+the source's id with how to return to it; the in-process `koteli-cli chat`,
+whose runtime keeps no session to copy, goes on under a new conversation id
+over the same history. A tab or chat no message reached has nothing to fork,
+and a daemon that does not list `session_fork` is never sent the method: the
+client says it cannot fork. Forking from an earlier message, the GUI, and
+the web dashboard are not built.
 
 ## Non-code writing recipes
 
