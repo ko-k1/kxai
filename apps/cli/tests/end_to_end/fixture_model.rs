@@ -124,6 +124,23 @@ const QUIET_PAUSE: std::time::Duration = std::time::Duration::from_secs(50);
 /// test waits for the turn to stop.
 const STALL: std::time::Duration = std::time::Duration::from_secs(20);
 
+/// `SIDE_SLOW`: a side question whose answer streams one chunk every
+/// [`SIDE_SLOW_EVERY`] for [`SIDE_SLOW_CHUNKS`] chunks, then logs
+/// [`SIDE_SLOW_FINISHED`], or [`SIDE_SLOW_ABANDONED`] once the daemon stops
+/// reading it (ADR-0022 Decision 5: closing the request stops it).
+pub const SIDE_SLOW_PROMPT: &str = "SIDE_SLOW";
+
+/// Logged when a [`SIDE_SLOW_PROMPT`] answer was written to its end.
+pub const SIDE_SLOW_FINISHED: &str = "side slow finished";
+
+/// Logged when the daemon closed a [`SIDE_SLOW_PROMPT`] call before its end.
+pub const SIDE_SLOW_ABANDONED: &str = "side slow abandoned";
+
+const SIDE_SLOW_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// 10 s of answer: longer than a test waits for the daemon to stop it.
+const SIDE_SLOW_CHUNKS: usize = 100;
+
 /// How a worker rewrites a target: `(path, content) -> new content`.
 pub type WorkerEdit = fn(&str, &str) -> String;
 
@@ -403,6 +420,11 @@ fn serve(stream: TcpStream, edit: WorkerEdit, logs: &Logs) {
             ..seen
         });
     logs.seen.lock().expect("fixture log").push(line);
+    if is_slow_side_question(&request) {
+        let outcome = write_slow_side(stream);
+        logs.seen.lock().expect("fixture log").push(outcome.into());
+        return;
+    }
     // A broken pipe only means the daemon gave up on this call; the test's
     // own assertions report what that caused.
     let _sent = match fault {
@@ -421,6 +443,53 @@ fn serve(stream: TcpStream, edit: WorkerEdit, logs: &Logs) {
         }
         None => write_answer(stream, &request, &answer),
     };
+}
+
+/// Whether `request` is a side question asking [`SIDE_SLOW_PROMPT`].
+fn is_slow_side_question(request: &Value) -> bool {
+    let messages = request["messages"].as_array().cloned().unwrap_or_default();
+    let side = messages.iter().any(|m| {
+        m["role"].as_str() == Some("system") && text_of(m).starts_with("This is a side question")
+    });
+    side && messages
+        .iter()
+        .rev()
+        .find(|m| m["role"].as_str() == Some("user"))
+        .is_some_and(|m| text_of(m).contains(SIDE_SLOW_PROMPT))
+}
+
+/// Stream a [`SIDE_SLOW_PROMPT`] answer a chunk at a time; what became of
+/// it: [`SIDE_SLOW_FINISHED`], or [`SIDE_SLOW_ABANDONED`] when a write
+/// failed because the daemon closed the call.
+///
+/// WHY no `Content-Length`: the body ends when the connection does, so each
+/// chunk is written, and fails, on its own.
+fn write_slow_side(mut stream: TcpStream) -> &'static str {
+    let mut send = |text: &str| {
+        stream
+            .write_all(text.as_bytes())
+            .and_then(|()| stream.flush())
+    };
+    if send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")
+        .is_err()
+    {
+        return SIDE_SLOW_ABANDONED;
+    }
+    for _ in 0..SIDE_SLOW_CHUNKS {
+        let chunk =
+            json!({"choices": [{"index": 0, "delta": {"content": "."}, "finish_reason": null}]});
+        if send(&format!("data: {chunk}\n\n")).is_err() {
+            return SIDE_SLOW_ABANDONED;
+        }
+        std::thread::sleep(SIDE_SLOW_EVERY);
+    }
+    let usage = json!({"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15});
+    let end =
+        json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "usage": usage});
+    if send(&format!("data: {end}\n\ndata: [DONE]\n\n")).is_err() {
+        return SIDE_SLOW_ABANDONED;
+    }
+    SIDE_SLOW_FINISHED
 }
 
 /// What a chat turn's model call meets instead of an answer (I-092 S2).

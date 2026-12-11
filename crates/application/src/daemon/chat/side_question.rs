@@ -81,23 +81,48 @@ impl ChatService {
             &context,
             stream,
         );
+        // Whether every delta reached the asker: false once it closed the
+        // request.
         let forward = async move {
-            while let Some(delta) = deltas.recv().await {
-                let delta = chat_stream_delta_from_core(delta);
-                let sent = output
-                    .send(ChatCompletionDelta {
-                        request_id,
-                        reasoning: delta.reasoning,
-                        content: delta.content,
-                        retry: delta.retry,
-                    })
-                    .await;
-                if sent.is_err() {
-                    break;
+            loop {
+                tokio::select! {
+                    delta = deltas.recv() => {
+                        let Some(delta) = delta else { return true };
+                        let delta = chat_stream_delta_from_core(delta);
+                        let sent = output
+                            .send(ChatCompletionDelta {
+                                request_id,
+                                reasoning: delta.reasoning,
+                                content: delta.content,
+                                retry: delta.retry,
+                            })
+                            .await;
+                        if sent.is_err() {
+                            return false;
+                        }
+                    }
+                    () = output.closed() => return false,
                 }
             }
         };
-        let (response, ()) = tokio::join!(call, forward);
+        tokio::pin!(call);
+        tokio::pin!(forward);
+        // WHY raced, not joined: a provider's stream reads on past a closed
+        // receiver, so only dropping the call stops the model once the asker
+        // has closed the request (ADR-0022 Decision 5).
+        let response = tokio::select! {
+            response = &mut call => {
+                // The call ended and dropped its sender: deliver the rest.
+                (&mut forward).await;
+                response
+            }
+            delivered = &mut forward => {
+                if !delivered {
+                    return Err(ChatSessionError::Detached);
+                }
+                call.await
+            }
+        };
         let response = response
             .map_err(|failure| ChatSessionError::Provider(chat_failure_from_core(failure)))?;
         let mut answer = response.content;
