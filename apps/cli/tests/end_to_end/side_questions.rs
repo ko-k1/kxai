@@ -12,7 +12,10 @@ use std::time::{Duration, Instant};
 
 use koteli_protocol::SideQuestionExchange;
 
-use super::fixture_model::{CHAT_WRITE, SIDE_ANSWER_PREFIX, STOP_PROMPT};
+use super::fixture_model::{
+    CHAT_WRITE, SIDE_ANSWER_PREFIX, SIDE_SLOW_ABANDONED, SIDE_SLOW_FINISHED, SIDE_SLOW_PROMPT,
+    STOP_PROMPT,
+};
 use super::{ASK_DEADLINE, READ_DEADLINE, append_marker, ask, turn};
 use crate::harness::Scenario;
 
@@ -342,5 +345,54 @@ fn chat_resume_answers_a_side_question_while_a_turn_runs() {
     assert!(
         run.stdout.contains("● done"),
         "the turn was followed to its end: {run}"
+    );
+}
+
+/// ADR-0022 Decision 5 (D42): a side question whose asker closes the request
+/// stops its model call; before, the daemon read the answer to its end.
+#[test]
+fn a_side_question_closed_by_its_asker_stops_its_model_call() {
+    let scenario = Scenario::start(append_marker);
+    let first = ask(&scenario, "the codename is quokka");
+    assert_eq!(first.code, Some(0), "{first}");
+    let session = sessions(&scenario)[0]["session_id"]
+        .as_str()
+        .expect("the asked session")
+        .to_owned();
+
+    let arrived = scenario
+        .side_question_then_leave(
+            &session,
+            &format!("{SIDE_SLOW_PROMPT} what is the codename?"),
+        )
+        .expect("the answer began to stream");
+    assert!(!arrived.is_empty());
+
+    // The fixture streams for 10 s; a daemon that stops the call is seen
+    // to hang up well within it.
+    let started = Instant::now();
+    let outcome = loop {
+        let seen = scenario.model.seen();
+        if let Some(outcome) = seen
+            .iter()
+            .find(|line| *line == SIDE_SLOW_ABANDONED || *line == SIDE_SLOW_FINISHED)
+        {
+            break (outcome.clone(), started.elapsed());
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "the side question's call never ended: {seen:?}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(
+        outcome.0, SIDE_SLOW_ABANDONED,
+        "the model call went on after its asker left ({:?})",
+        outcome.1
+    );
+    assert!(
+        outcome.1 < Duration::from_secs(5),
+        "stopped only after {:?}",
+        outcome.1
     );
 }

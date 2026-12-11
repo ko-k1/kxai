@@ -546,21 +546,24 @@ it writes is run, and a tool call it returns anyway is shown in the answer
 as `[not run: ...]`. The answer streams to the asking client on its own
 request; nothing is written to the session's record, bound to the session,
 or sent with a later turn, so another client following the session sees none
-of it and a compaction never meets it.
+of it and a compaction never meets it. A client that closes the request
+stops the answer: once a piece of it can no longer be delivered, the daemon
+drops the model call instead of reading the answer to its end.
 
 The TUI shows the answer in the tab's side panel at the bottom of the
 transcript, titled `btw · Esc closes`, as it streams; Esc closes the panel
-before it would arm an interrupt, and a follow-up carries the panel's
-answered questions. `koteli-cli chat` prints the answer under a `btw ›` row,
-its lines indented; a follow-up carries the side questions since the last
-message sent to the session. `/btw` is taken while a turn runs in the TUI
-and in `koteli-cli chat --resume`, the turn going on; the in-process
-`koteli-cli chat` takes it between turns only, its input box being closed
-while a turn runs; after a bare `/fork` it asks about the conversation its
-runtime last stored a turn of, which the copy holds too until its first
-turn. A session no turn reached has nothing to ask about, and a
-daemon that does not list `side_questions` is never sent the method. Not
-built: `/btw` in the GUI and the web dashboard.
+before it would arm an interrupt, stopping an answer still being made, and
+a follow-up carries the panel's answered questions. `koteli-cli chat`
+prints the answer under a `btw ›` row, its lines indented; a follow-up
+carries the side questions since the last message sent to the session.
+`/btw` is taken while a turn runs in the TUI and in `koteli-cli chat
+--resume`, the turn going on; the in-process `koteli-cli chat` takes it
+between turns only, its input box being closed while a turn runs; after a
+bare `/fork` it asks about the conversation its runtime last stored a turn
+of, which the copy holds too until its first turn. A session no turn
+reached has nothing to ask about, and a daemon that does not list
+`side_questions` is never sent the method. Not built: `/btw` in the GUI and
+the web dashboard.
 
 ## Non-code writing recipes
 

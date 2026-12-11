@@ -2387,6 +2387,12 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **Closing a side question stops it**: a `/btw` answer whose asker closed the request kept its
+  model call running to the end of the answer, spending tokens and holding a local model's slot
+  ahead of the running turn's next call; the daemon now stops the call once the answer can no
+  longer be delivered ([ADR-0022](docs/adr/0022-side-questions-and-forks.md) Decision 5). In the
+  TUI, Esc on a side answer still being made now stops it too, so the tab takes the next `/btw` at
+  once instead of answering "Wait for the side answer to finish."
 - **A coding task over the whole project (`.`) runs again**: `run_coding_task` offers `.` as the
   whole project, but since 2026-10-13 the daemon refused it before the task started ("path targets
   repository-internal storage"), whether a model or the router chose it. `.`, `./`, and `.//` are

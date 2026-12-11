@@ -592,6 +592,43 @@ impl Scenario {
         })
     }
 
+    /// Ask `question` aside of `session`, then close the request once the
+    /// first piece of the answer arrives, as a client that dismisses it does.
+    /// The text that arrived, or the refusal.
+    pub fn side_question_then_leave(
+        &self,
+        session: &str,
+        question: &str,
+    ) -> Result<String, String> {
+        let params = koteli_protocol::SessionSideQuestionParams {
+            session_id: session.to_owned(),
+            question: question.to_owned(),
+            history: Vec::new(),
+        };
+        self.with_client(|mut client| async move {
+            let (tx, mut rx) = tokio::sync::mpsc::channel::<koteli_protocol::ChatStreamDelta>(64);
+            let asked = client.session_side_question(params, tx);
+            tokio::pin!(asked);
+            loop {
+                tokio::select! {
+                    answered = &mut asked => {
+                        return Err(match answered {
+                            Ok(result) => format!("answered whole before any delta: {}", result.answer),
+                            Err(error) => error.to_string(),
+                        });
+                    }
+                    delta = rx.recv() => match delta {
+                        Some(delta) if !delta.content.is_empty() => return Ok(delta.content),
+                        Some(_) => {}
+                        None => return Err("the answer's stream closed".to_owned()),
+                    },
+                }
+            }
+            // WHY returned here: the client, and with it the request's
+            // connection, is dropped as this closure ends.
+        })
+    }
+
     /// The id of `session`'s newest run, as a client following it finds it.
     pub fn newest_run(&self, session: &str) -> Option<String> {
         let session = session.to_owned();
