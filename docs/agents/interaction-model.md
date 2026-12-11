@@ -690,8 +690,13 @@ narrows it, `Ctrl+R` or `↑` steps to an older match and `↓` to a newer one,
 composer unsent. `Ctrl+W`, `Ctrl+B`,
 `Ctrl+F`, and `Ctrl+H/J/K/L` keep their workspace meaning (close tab,
 sidebar, find, focus).
-Names for features koteli lacks (`/btw`, `/plugins`)
+Names for features koteli lacks (`/plugins`)
 answer with a notice naming koteli's way instead of an unknown command.
+`/btw <question>` asks about the focused tab's session aside, a running turn
+included and not stopped, and shows the answer as it streams in the tab's
+side panel, apart from the transcript; Esc closes the panel; so does
+`/btw` in `koteli-cli chat`, which prints the answer under a `btw ›` row
+([side questions](conversational-agent.md#side-questions), I-094 S3).
 `/fork [request]` copies the focused tab's session in the daemon and opens
 the copy in a new focused tab, sending the request there; the source's tab,
 and a turn running in it, go on; so does `/fork` in `koteli-cli chat`,

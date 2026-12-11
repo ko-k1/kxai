@@ -32,6 +32,12 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **`/btw` (I-094 S3)**: `/btw <question>` in the TUI and `koteli-cli chat` asks about the session
+  without stopping or entering it: the session's model answers from the conversation and a running
+  turn's work so far, with no tools, and the answer streams into the TUI's side panel (Esc closes
+  it) or under a `btw ›` row, never added to the session or shown to its other clients. The TUI's
+  `/btw` hint is gone. A new typed RPC, `session.side_question`, listed as `side_questions` in
+  `daemon_status.features` ([ADR-0022](docs/adr/0022-side-questions-and-forks.md)).
 - **`/fork` (I-094 S2)**: `/fork [request]` in the TUI and `koteli-cli chat` goes on in a copy of
   the session, the session it came from left as it was; the TUI opens the copy in a new focused tab,
   and the request, if any, is its first turn. The copy carries the conversation, model, profile, and

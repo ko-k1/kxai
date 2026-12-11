@@ -2289,3 +2289,10 @@ prompt).
   while #699 and #700 are open: a running turn shares its completed tool
   batches, `session.side_question`, then `/btw` in the TUI and
   `koteli-cli chat`.
+- 2026-12-11 — S3 done (T-405). A running turn shares its completed tool
+  batches; `session.side_question` answers with one call and no tools,
+  storing nothing; `/btw` in the TUI's side panel and `koteli-cli chat`,
+  mid-turn in the TUI and `chat --resume`. Linked on the fixture model;
+  nine mutations each fail a test. Placements: tool traffic as text; the
+  in-process chat takes `/btw` between turns only. Midway the disk filled
+  (this worktree's incremental cache, 24 GB, removed). Next: S4, live.

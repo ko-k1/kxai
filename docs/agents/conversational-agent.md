@@ -525,6 +525,39 @@ and a daemon that does not list `session_fork` is never sent the method: the
 client says it cannot fork. Forking from an earlier message, the GUI, and
 the web dashboard are not built.
 
+## Side questions
+
+`/btw <question>` asks about the session without stopping or entering it
+(I-094 S3, [ADR-0022](../adr/0022-side-questions-and-forks.md) Decisions 1,
+2, and 5). The daemon answers `session.side_question` with one model call
+on the model the session's next turn would run on, resolved as a turn
+resolves it, sending the session's conversation as stored, a running turn's
+request and the tool batches it completed, the same panel's earlier
+questions and answers, and the question. A running turn shares what it has
+done through a progress handle the daemon keeps beside its stop handle: set
+to the turn's request when it starts, replaced after each completed tool
+batch, emptied when it ends. Tool calls and results go as bracketed text
+(`[called write_file {...}]`, `[tool result: ...]`, each cut at 2,000
+characters), as a request that offers no tools cannot carry tool calls on
+every provider; the prompt tells the model it has no tools and that nothing
+it writes is run, and a tool call it returns anyway is shown in the answer
+as `[not run: ...]`. The answer streams to the asking client on its own
+request; nothing is written to the session's record, bound to the session,
+or sent with a later turn, so another client following the session sees none
+of it and a compaction never meets it.
+
+The TUI shows the answer in the tab's side panel at the bottom of the
+transcript, titled `btw · Esc closes`, as it streams; Esc closes the panel
+before it would arm an interrupt, and a follow-up carries the panel's
+answered questions. `koteli-cli chat` prints the answer under a `btw ›` row,
+its lines indented; a follow-up carries the side questions since the last
+message sent to the session. `/btw` is taken while a turn runs in the TUI
+and in `koteli-cli chat --resume`, the turn going on; the in-process
+`koteli-cli chat` takes it between turns only, its input box being closed
+while a turn runs. A session no turn reached has nothing to ask about, and a
+daemon that does not list `side_questions` is never sent the method. Not
+built: `/btw` in the GUI and the web dashboard.
+
 ## Non-code writing recipes
 
 Rewriting, translating, summarizing (`transform_content`), and producing
