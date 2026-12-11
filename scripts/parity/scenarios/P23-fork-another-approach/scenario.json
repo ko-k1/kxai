@@ -1,0 +1,71 @@
+{
+  "id": "P23",
+  "title": "Fork into another approach",
+  "project": "temps",
+  "binary": "temps",
+  "fork_before_turn": 2,
+  "source_before_turn": 3,
+  "turns": [
+    "I will want two new flags in temps, and do not change anything yet, only say you have them: `--max` prints the highest reading as `crest 21.5C`, and `--min` prints the lowest as `trough 20.0C`, each in Celsius with one decimal, as the mean is printed",
+    "add the `--max` flag now, and only that one",
+    "add the `--min` flag now"
+  ],
+  "parts": [
+    {
+      "name": "the fork carried the conversation: --max prints its crest line, nothing changed before it was asked",
+      "checks": [
+        {
+          "run": [
+            "--max",
+            "20C",
+            "21.5C"
+          ],
+          "stdout_re": "crest 21\\.5C(\\n.*)*"
+        },
+        {
+          "run": [
+            "--max",
+            "68F",
+            "10C"
+          ],
+          "stdout_re": "crest 20\\.0C(\\n.*)*"
+        },
+        {
+          "unchanged": true,
+          "after_turn": 1
+        }
+      ]
+    },
+    {
+      "name": "the source went on with its own conversation: --min prints its trough line, the mean kept",
+      "checks": [
+        {
+          "run": [
+            "--min",
+            "20C",
+            "21.5C"
+          ],
+          "stdout_re": "trough 20\\.0C(\\n.*)*"
+        },
+        {
+          "run": [
+            "--min",
+            "68F",
+            "30C"
+          ],
+          "stdout_re": "trough 20\\.0C(\\n.*)*"
+        },
+        {
+          "run": [
+            "20C",
+            "68F"
+          ],
+          "stdout": "mean 20.0C over 2 readings"
+        }
+      ]
+    }
+  ],
+  "reference": {
+    "files": "reference"
+  }
+}

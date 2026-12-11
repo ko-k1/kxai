@@ -1315,6 +1315,242 @@ class StreamCutTest(unittest.TestCase):
         self.assertEqual(missed["verdict"], judge.FAIL)
 
 
+FORKED = {
+    **QUESTION,
+    "turns": ["remember the names", "make one now", "make the other now"],
+    "fork_before_turn": 2,
+    "source_before_turn": 3,
+    "parts": [{"name": "nothing judged", "checks": [{"unchanged": True}]}],
+}
+
+
+class Sessions(StandIn):
+    """Prints the session each turn ran in and how it was reached, as a harness
+    that names its session on stdout would."""
+
+    def command(self, ctx, prompt, turn):
+        session = "A" if not ctx.outputs else f"new{len(ctx.outputs)}"
+        return [sys.executable, "-c", f"print('session={session} turn={turn}')"]
+
+    def session_id(self, stdout):
+        for word in stdout.split():
+            if word.startswith("session="):
+                return word[len("session="):]
+        return None
+
+    def fork(self, ctx, prompt, session):
+        return [sys.executable, "-c", f"print('session=F forked from {session}')"]
+
+    def resume(self, ctx, prompt, session):
+        return [sys.executable, "-c", f"print('session={session} resumed')"]
+
+
+class ForkTest(unittest.TestCase):
+    """I-094: the runner forks a session by the harness's own command and goes back to its source."""
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.base = Path(self.temp.name)
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def outputs(self) -> list[str]:
+        return [(self.base / "run" / f"turn{n}.out").read_text().strip() for n in (1, 2, 3)]
+
+    def test_a_fork_turn_forks_the_current_session_and_the_source_turn_resumes_it_by_id(self) -> None:
+        result = run.run_one(Sessions(""), run.SCENARIOS, FORKED, self.base / "run", MODEL, 60)
+        self.assertEqual(result["exits"], [0, 0, 0], result)
+        self.assertEqual(self.outputs(), ["session=A turn=0", "session=F forked from A", "session=A resumed"])
+        self.assertEqual(result["fork"], "forked")
+        self.assertEqual(result["verdict"], judge.PASS, result)
+
+    def test_a_harness_with_no_fork_opens_a_new_session_and_the_source_still_resumes(self) -> None:
+        class NoFork(Sessions):
+            def fork(self, ctx, prompt, session):
+                return None
+
+        result = run.run_one(NoFork(""), run.SCENARIOS, FORKED, self.base / "run", MODEL, 60)
+        self.assertEqual(self.outputs(), ["session=A turn=0", "session=new1 turn=0", "session=A resumed"])
+        self.assertEqual(result["fork"], "no fork: a new session")
+
+    def test_a_session_with_no_id_to_fork_is_no_result(self) -> None:
+        class Silent(Sessions):
+            def session_id(self, stdout):
+                return None
+
+        result = run.run_one(Silent(""), run.SCENARIOS, FORKED, self.base / "run", MODEL, 60)
+        self.assertIn("printed no session id", result["reason"])
+        self.assertEqual(result["verdict"], judge.FAIL)
+
+    def test_a_source_turn_with_no_fork_before_it_is_no_result(self) -> None:
+        scenario = {**FORKED, "fork_before_turn": None}
+        result = run.run_one(Sessions(""), run.SCENARIOS, scenario, self.base / "run", MODEL, 60)
+        self.assertIn("before any fork", result["reason"])
+        self.assertEqual(result["verdict"], judge.FAIL)
+
+
+class ForkAdapterTest(unittest.TestCase):
+    """Each adapter reads its session's id and forks and resumes it by its own command."""
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        base = Path(self.temp.name)
+        self.home = base / "home"
+        run.make_home(self.home)
+        (base / "project").mkdir()
+        self.ctx = harnesses.RunContext(base / "project", self.home, base, run.scratch_env(self.home), MODEL, 60)
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def test_each_adapter_forks_and_resumes_its_session_by_id(self) -> None:
+        # Each harness's first-turn output naming its session, as a real run printed it (I-092 S1).
+        cases = [
+            (harnesses.ClaudeCode(), '{"type":"result","session_id":"cc-1","result":"ok"}',
+             ["--resume", "cc-1", "--fork-session"], ["--resume", "cc-1"]),
+            (harnesses.Codex(), '{"type":"thread.started","thread_id":"cx-1"}',
+             ["exec", "fork", "cx-1"], ["exec", "resume", "cx-1"]),
+            (harnesses.Opencode(), '{"type":"step_start","sessionID":"ses_oc"}',
+             ["--session", "ses_oc", "--fork"], ["--session", "ses_oc"]),
+            (harnesses.Kilo(), '{"type":"text","sessionID":"ses_kl"}',
+             ["--session", "ses_kl", "--fork"], ["--session", "ses_kl"]),
+            (harnesses.Pi(), '{"type":"session","version":3,"id":"pi-1"}',
+             ["--fork", "pi-1"], ["--session", "pi-1"]),
+        ]
+        for harness, first, forked, resumed in cases:
+            with self.subTest(harness=harness.name):
+                self.ctx.outputs = [first]
+                session = harness.session_of(self.ctx)
+                fork = harness.fork(self.ctx, "make one now", session)
+                resume = harness.resume(self.ctx, "make the other now", session)
+                self.assertIsNotNone(fork)
+                self.assert_runs(fork, forked)
+                self.assert_runs(resume, resumed)
+                self.assertNotIn("--fork-session", resume)
+                self.assertNotIn("--fork", resume)
+                self.assertNotIn("--continue", fork + resume, "by id, never the newest session")
+                self.assertEqual(fork[-1], "make one now")
+                self.assertEqual(resume[-1], "make the other now")
+                self.ctx.outputs = ["no id here"]
+                with self.assertRaises(harnesses.SetupError):
+                    harness.session_of(self.ctx)
+
+    def assert_runs(self, command: list[str], flags: list[str]) -> None:
+        at = command.index(flags[0])
+        self.assertEqual(command[at : at + len(flags)], flags, command)
+
+    def test_koteli_has_no_fork_yet_and_resumes_its_session_by_id(self) -> None:
+        koteli = harnesses.Koteli(self.home)
+        self.ctx.outputs = ['{"session": "s-1", "reply": "noted"}']
+        self.assertEqual(koteli.session_of(self.ctx), "s-1")
+        self.assertIsNone(koteli.fork(self.ctx, "make one now", "s-1"), "koteli forks nothing before I-094 S2")
+        self.assertEqual(koteli.resume(self.ctx, "make the other now", "s-1")[1:], ["chat", "--resume", "s-1", "--allow-destructive"])
+        self.assertIsNone(koteli.side_question(self.ctx, "which files?"), "no /btw before I-094 S3")
+
+    def test_koteli_reads_its_stored_conversation_from_the_sessions_record(self) -> None:
+        koteli = harnesses.Koteli(self.home)
+        self.ctx.outputs = ['{"session": "s-1", "reply": "added"}']
+        self.assertIsNone(koteli.stored_conversation(self.ctx), "no record yet")
+        sessions = self.home / ".koteli" / "runtime" / "0123abcd" / "sessions"
+        sessions.mkdir(parents=True)
+        messages = [{"role": "user", "content": "add three shapes"}, {"role": "assistant", "content": "added"}]
+        (sessions / "s-1.json").write_text(json.dumps({"schema_version": 2, "session_id": "s-1", "messages": messages}))
+        (sessions / "s-2.json").write_text(json.dumps({"session_id": "s-2", "messages": [{"content": "other"}]}))
+        stored = koteli.stored_conversation(self.ctx)
+        self.assertIn("add three shapes", stored)
+        self.assertNotIn("other", stored, "only the run's session")
+
+
+class SideQuestionTest(unittest.TestCase):
+    """I-094: the runner asks a side question after the turn's second write and leaves the turn running."""
+
+    SCENARIO = {
+        **QUESTION,
+        "turns": ["make it"],
+        "side_question": {"turn": 1, "after_writes": 2, "question": "which files have you changed so far?"},
+        "parts": [
+            {"name": "the turn finished", "checks": [{"present": "c", "in": ["c.txt"]}]},
+            {
+                "name": "answered aside",
+                "checks": [{"side_answer": [["a\\.txt"]]}, {"session_lacks": "which files have you changed"}],
+            },
+        ],
+    }
+    # Writes two files, waits for the side question to be asked, then finishes its work.
+    TURN = (
+        "import time\n"
+        "open('a.txt', 'w').write('a'); time.sleep(0.3); open('b.txt', 'w').write('b')\n"
+        "time.sleep(2); open('c.txt', 'w').write('c'); print('finished')\n"
+    )
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.base = Path(self.temp.name)
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def test_a_side_question_is_asked_beside_the_running_turn_and_judged(self) -> None:
+        class Aside(StandIn):
+            def side_question(self, ctx, question):
+                script = "import os, sys; print(sys.stdin.read().strip(), '->', ' '.join(sorted(os.listdir('.'))))"
+                return [sys.executable, "-c", script], question
+
+            def side_answer(self, stdout):
+                return stdout.strip().split("->")[-1].strip()
+
+            def stored_conversation(self, ctx):
+                return json.dumps([{"role": "user", "content": "make it"}])
+
+        result = run.run_one(Aside(self.TURN), run.SCENARIOS, self.SCENARIO, self.base / "run", MODEL, 60)
+        side = result["side_question"]
+        self.assertTrue(side["fired"] and side["asked"], side)
+        self.assertEqual(side["writes_seen"], 2)
+        self.assertIn("a.txt b.txt", side["answer"], "asked once two files were written")
+        self.assertNotIn("c.txt", side["answer"], "before the turn finished")
+        self.assertEqual(result["exits"], [0], "the turn was left running to its end")
+        self.assertEqual(result["answer"], "finished")
+        self.assertEqual(result["verdict"], judge.PASS, result)
+
+    def test_a_question_found_in_the_stored_conversation_fails(self) -> None:
+        class Leaky(StandIn):
+            def side_question(self, ctx, question):
+                return [sys.executable, "-c", "print('a.txt')"], None
+
+            def stored_conversation(self, ctx):
+                return json.dumps([{"role": "user", "content": "which files have you changed so far?"}])
+
+        result = run.run_one(Leaky(self.TURN), run.SCENARIOS, self.SCENARIO, self.base / "run", MODEL, 60)
+        checks = result["parts"][1]["checks"]
+        self.assertEqual([check["passed"] for check in checks], [True, False], checks)
+        self.assertEqual(result["verdict"], judge.PARTIAL)
+
+    def test_a_harness_with_no_side_question_is_recorded_and_never_pass(self) -> None:
+        result = run.run_one(StandIn(self.TURN), run.SCENARIOS, self.SCENARIO, self.base / "run", MODEL, 60)
+        self.assertTrue(result["side_question"]["fired"])
+        self.assertFalse(result["side_question"]["asked"])
+        self.assertIn("no side question: stand-in has none", result["reason"])
+        self.assertEqual(result["verdict"], judge.FAIL)
+
+    def test_a_turn_that_never_wrote_twice_is_never_asked(self) -> None:
+        result = run.run_one(StandIn("print('done')"), run.SCENARIOS, self.SCENARIO, self.base / "run", MODEL, 60)
+        self.assertFalse(result["side_question"]["fired"])
+        self.assertIn("never asked", result["reason"])
+        self.assertEqual(result["verdict"], judge.FAIL)
+
+    def test_the_side_checks_fail_when_nothing_was_answered_or_read(self) -> None:
+        project = self.base / "project"
+        project.mkdir()
+        scenario = {**QUESTION, "parts": self.SCENARIO["parts"][1:]}
+        nothing = judge.judge(scenario, project, "", {}, None, None, {"answer": None, "session": None})
+        details = [check["detail"] for check in nothing.to_json()["parts"][0]["checks"]]
+        self.assertEqual(details, ["no side question was answered", "the stored conversation was not read"])
+        self.assertEqual(nothing.verdict, judge.FAIL)
+        told = judge.judge(scenario, project, "", {}, None, None, {"answer": "a.txt", "session": "[]"})
+        self.assertEqual(told.verdict, judge.PASS)
+
+
 def urllib_get(url: str) -> bytes:
     import urllib.request
 

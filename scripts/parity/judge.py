@@ -24,6 +24,11 @@ PARTIAL in between. Check kinds:
   `dir` laid over it, so hidden tests never touch the run's own files.
 - `{"absent": "regex", "in": ["glob", ...]}`: no file the globs match holds
   the pattern; `{"present": ...}`: one does.
+- `{"side_answer": [[alt, ...], ...]}`: as `answer`, in the answer to the
+  scenario's side question (I-094, P24); fails when none was answered.
+- `{"session_lacks": "regex"}`: the harness's stored conversation, as it
+  read it when the run ended, does not hold the pattern (case ignored);
+  fails when it read none.
 - `{"builds": true}`: something the run created builds: a Cargo or Go
   project, Python, Node, or shell files (a file with no suffix counts by its
   `#!` line). The floor of a greenfield scenario,
@@ -133,11 +138,13 @@ def judge(
     before: dict[str, str],
     folder: Path | None = None,
     turns: list[dict[str, str]] | None = None,
+    side: dict[str, str | None] | None = None,
 ) -> Judgement:
     """Judge `project` and `answer` against the scenario's parts; `folder` holds its overlays.
 
     `turns` holds the project's snapshot as each turn ended, for the checks
-    that name a turn.
+    that name a turn; `side`, the side question's `answer` and the stored
+    conversation's text as `session`, each None when there was none (I-094).
     """
     changes = changed_files(before, snapshot(project))
     turn_changes = [changed_files(before, after) for after in turns or []]
@@ -146,7 +153,7 @@ def judge(
     for part in scenario["parts"]:
         result = PartResult(part["name"])
         for check in part["checks"]:
-            result.checks.append(_check(check, project, folder, answer, changes, builder, turn_changes))
+            result.checks.append(_check(check, project, folder, answer, changes, builder, turn_changes, side))
         parts.append(result)
     return Judgement(verdict_of(parts), parts, changes)
 
@@ -159,15 +166,22 @@ def _check(
     changes: list[str],
     builder: "_Builder",
     turn_changes: list[list[str]] | None = None,
+    side: dict[str, str | None] | None = None,
 ) -> CheckResult:
     if "answer" in check:
-        missing = [
-            "|".join(group)
-            for group in check["answer"]
-            if not any(re.search(alternative, answer, re.IGNORECASE) for alternative in group)
-        ]
-        detail = "missing: " + "; ".join(missing) if missing else "every group named"
-        return CheckResult("answer", not missing, detail)
+        return _named("answer", check["answer"], answer)
+    if "side_answer" in check:
+        said = (side or {}).get("answer")
+        if said is None:
+            return CheckResult("side answer", False, "no side question was answered")
+        return _named("side answer", check["side_answer"], said)
+    if "session_lacks" in check:
+        stored = (side or {}).get("session")
+        label = f"session lacks {check['session_lacks']}"
+        if stored is None:
+            return CheckResult(label, False, "the stored conversation was not read")
+        found = re.search(check["session_lacks"], stored, re.IGNORECASE)
+        return CheckResult(label, not found, f"found: {found.group(0)!r}" if found else "not in the stored conversation")
     if "unchanged" in check:
         scope = check["unchanged"]
         turn = check.get("after_turn")
@@ -199,6 +213,16 @@ def _check(
     if "builds" in check:
         return _builds(project)
     raise ValueError(f"unknown check: {sorted(check)}")
+
+
+def _named(label: str, groups: list[list[str]], text: str) -> CheckResult:
+    """Every group has an alternative (a regular expression, case ignored) in `text`."""
+    missing = [
+        "|".join(group)
+        for group in groups
+        if not any(re.search(alternative, text, re.IGNORECASE) for alternative in group)
+    ]
+    return CheckResult(label, not missing, "missing: " + "; ".join(missing) if missing else "every group named")
 
 
 def _command(check: dict, project: Path, folder: Path | None) -> CheckResult:

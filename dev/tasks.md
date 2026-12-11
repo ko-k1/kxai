@@ -26,6 +26,13 @@ None.
 
 ## Completed
 
+### I-094: `/btw` and `/fork`
+
+#### T-403: I-094 S1 — a fork measured on six harnesses, a side question defined, and the design
+- **Status**: ✅ done | **Priority**: high | **Area**: scripts (`scripts/parity/`, `scripts/tests/test_parity.py`), docs (`docs/quality/parity-baseline.md`, a new ADR), `dev/gaps.md`, dev and plan records
+- **Desc**: S1 of [I-094](../.agents/plans/2026-12-06-agentic-core-reset.md#i-094-btw-and-fork): the runner forks a session by each harness's own command (Claude Code `--continue --fork-session`, Codex `exec fork`, opencode and Kilo `run --continue --fork`, pi `--fork`; koteli, with no fork yet, a new session); P23 (a fork into another approach) and P24 (a side question mid-task, koteli only, from S3). Acceptance: `run.py --self-test` judges their fixtures FAIL and references PASS; live on LM Studio, P23 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page; the design in a new ADR with D38–D42.
+- **Done** (2026-12-11): the runner forks a session by each harness's own command and sends a later turn back to its source by id (`fork_before_turn`, `source_before_turn`), and asks a side question beside a running turn (`side_question`, judged by `side_answer` and `session_lacks`); P23 (`temps`: two flags named in conversation, the fork asked for one, the source then for the other) and P24 (P20's change with a side question after its second write); `run.py --self-test` judges both fixtures FAIL and both references PASS; 12 new runner tests (76 in all), the fork tests seen failing on a mutated fork turn and a mutated source turn. Live on LM Studio, P23 PASS on opencode (1,114 s), Claude Code (825 s), Codex (1,447 s), pi (310 s), and Kilo (1,092 s), each fork carrying the conversation and writing only `--max`; koteli FAIL in 2 of 2 runs and on Kilo nemotron, its second turn a new session with no conversation (`max 21.5C over 2 readings`). P24 not measured: no harness's side question can be driven from its command line. The design in ADR-0022 (D38–D42); a Side Questions and Forks section in `dev/gaps.md`; the scenarios and results in the parity page.
+
 ### I-092: interruptions do not lose a session
 
 #### T-402: I-092 review — its whole implementation reviewed before closing

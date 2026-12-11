@@ -191,6 +191,8 @@ not depend on live event delivery.
 
 **Fallback Chain** — The ordered list of models to try when a call or a task fails: a profile's `fallback` for a call its provider could not serve and its `escalate` for a rejected attempt ([configuration](architecture/configuration.md#agentstoml-and-prompts)), and the tier chain in the design of the [model router](operations/model-router.md).
 
+**Fork** — A new session copied from another's conversation, model, and profile, which starts on a prompt of its own while the session it came from goes on; `/fork <prompt>` (designed, not built). See [ADR-0022](adr/0022-side-questions-and-forks.md).
+
 ## G
 
 **Global Memory** — *(Superseded by [ADR-0010](adr/0010-semantic-world-direction.md))* The top layer of the withdrawn memory hierarchy. See Semantic Memory.
@@ -326,6 +328,8 @@ client and server. It is distinct from the future MCP design documents.
 **Session Task List** — The tasks a session's root agent writes and updates (`pending`, `in_progress`, `done`, `dropped`), kept with the session and shown to its user, who steers it by talking; a task marked done keeps the files it changed and the last check on them. Not the delegated task records `koteli-cli task` lists, which new text calls jobs. See [ADR-0018](adr/0018-session-task-list.md).
 
 **Shared State & Evidence Store** — Where state history, artifact references, verification results, and audit records live, so agent messages carry references instead of copies; built on the Semantic World state. See [core/adaptive-orchestration.md](core/adaptive-orchestration.md#state-delta-protocol).
+
+**Side Question** — A question asked with `/btw` that the session's model answers from the conversation, a running turn's work so far included, with no tools, its answer kept out of the session; the turn is not stopped (designed, not built). See [ADR-0022](adr/0022-side-questions-and-forks.md).
 
 **Skill** — A folder whose `SKILL.md` names it and says when to use it, followed by instructions, the package the reference harnesses read from shared folders; koteli lists each skill's name and description to the root and loads one with the `skill` tool. See [ADR-0020](adr/0020-skills.md).
 
