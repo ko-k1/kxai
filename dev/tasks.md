@@ -18,7 +18,9 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-407: I-094 S5 — the review of I-094's whole implementation
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: review of `crates/`, `apps/`, and `scripts/parity/` from before S1 (`9ecadbbd`) to S4; fixes where a finding is verified
+- **Desc**: S5 of [I-094](../.agents/plans/2026-12-06-agentic-core-reset.md#i-094-btw-and-fork), the review Slice an Initiative closes on. Acceptance: review-change over the Initiative's whole implementation (the diff from before S1 to S4's merge); each verified finding fixed with a test seen failing first or deferred by the user, recorded here. Known from S4: a side answer copied the transcript's `[called ...]` notation as text.
 
 ## Backlog
 

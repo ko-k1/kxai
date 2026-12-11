@@ -2306,3 +2306,5 @@ prompt).
   Kilo; a client killed mid-turn re-attached and followed the turn to its
   end. Finding for S5: a side answer copied the transcript's `[called ...]`
   notation as text. Next: S5, the review.
+- 2026-12-11 — S5 starts (T-407), the user saying "continue", on S4's
+  branch while #702 is open: review-change over `9ecadbbd`..S4.
