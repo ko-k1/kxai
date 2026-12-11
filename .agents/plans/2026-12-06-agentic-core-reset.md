@@ -2285,3 +2285,7 @@ prompt).
   the fixture model; nine mutations each fail a test; a pty run of the chat
   cut the forked line to one row. Two placements: `forked_from` in the
   record only; an untitled fork named after its source. Next: S3, `/btw`.
+- 2026-12-11 — S3 starts (T-405), the user saying "next", on S2's branch
+  while #699 and #700 are open: a running turn shares its completed tool
+  batches, `session.side_question`, then `/btw` in the TUI and
+  `koteli-cli chat`.

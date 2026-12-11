@@ -18,7 +18,9 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-405: I-094 S3 — `/btw`: a side question answered from the session, kept out of it
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `crates/core/src/chat.rs` (a running turn's progress), `crates/protocol` (`session.side_question`, its params, result, and the `side_questions` feature), `crates/application/src/daemon/` (the side question's request), `apps/kotelid/src/handler/`, `crates/client`, `apps/cli` (the chat's `/btw`), `apps/tui` (`/btw`, its panel), `scripts/parity/harnesses.py` (koteli's side question for P24), linked tests (`apps/cli/tests/end_to_end/`), docs (`docs/agents/interaction-model.md`, `docs/agents/conversational-agent.md`, ADR-0022, `docs/glossary.md`), `dev/gaps.md`, `CHANGELOG.md`
+- **Desc**: S3 of [I-094](../.agents/plans/2026-12-06-agentic-core-reset.md#i-094-btw-and-fork), D38, D39, and the side question's half of D42. Acceptance: on the fixture model, linked: `session.side_question` sends one request with the session's conversation, a running turn's request and completed tool batches, the panel's earlier questions and answers, and the question, with no tools; the answer streams to the asking client only; the record, the next turn's request, a compaction, and another client hold no trace; asked mid-turn, the turn ends as it would have. `/btw` shows the answer apart from the transcript in the TUI and `koteli-cli chat`, the hint gone, screens captured.
 
 ## Backlog
 
