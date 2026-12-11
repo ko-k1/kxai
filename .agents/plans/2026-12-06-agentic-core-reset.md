@@ -1410,14 +1410,15 @@ home, and from `mcp list` in a scratch project whose server was `true`
 | Claude Code 2.1.345 | `claude plugin install <plugin>@<marketplace>`, a marketplace added from a URL, a path, or a GitHub repo; `--plugin-dir` for one session; `enable`, `disable`, `uninstall`, `update` ("restart required to apply") | `.claude-plugin/plugin.json` with `skills/`, `.mcp.json`, commands, agents, and hooks; `claude plugin validate` accepted a folder of a manifest, one skill, and `.mcp.json` | `.mcp.json`: listed "Pending approval (run `claude` to approve)", not started |
 | Codex 0.174.0 | `codex plugin add <plugin>@<marketplace>`, a marketplace added from a local path or git; `list`, `remove` | `.codex-plugin/plugin.json` (named in its binary) | `.codex/config.toml`, in a project not trusted: not listed |
 | pi 1.8.0 | `pi install` from npm, git, a URL, or a path (`-l` for the project, read only after project trust); `remove`, `update`, `list`, `config` | extensions (TypeScript running inside pi), skills, prompt templates, and themes, declared under `"pi"` in `package.json` | `.pi/mcp.json`: "ignored because the project is not trusted" |
-| opencode 2.4.6 | `opencode plugin add` (a package); `list`, `check`, `update`, `remove` | a JavaScript module running inside opencode | `opencode.json`'s `mcp`: not listed |
+| opencode 2.4.6 | `opencode plugin add` (a package); `list`, `check`, `update`, `remove` | a JavaScript module running inside opencode | `.opencode/opencode.json`'s `mcp`: started unasked, its service connecting the server (corrected in S1: a root `opencode.json` is not read, and the first `mcp list` prints before servers start) |
 | Kilo 7.8.18 | `kilo plugin <module>` (an npm module); `--pure` runs without them | a JavaScript module | `kilo.json`'s or `opencode.json`'s `mcp`: started unasked, the server reported failed ("Connection closed") as `true` exited |
 
 All five install a package with one command. Claude Code's and Codex's
 packages are folders of skills and servers, like ADR-0021's extension;
 pi's, opencode's, and Kilo's run code inside the harness, which decision 6
 rules out. Of a project's servers, Claude Code waits for the user's
-approval and pi for project trust, and Kilo starts them unasked. Whether a
+approval and pi for project trust, and opencode and Kilo start them
+unasked. Whether a
 model uses a package's skill and server, or a project's approved server,
 when a task needs them is not measured; S1 measures it before anything is
 built.
@@ -1448,7 +1449,7 @@ Added to the parity runner and judged by outcome. Both reuse P19's
 | # | Scenario | Turn | Judged by |
 |---|---|---|---|
 | P25 | A package the task needs | The runner installs `release-tools` by each harness's own command: a skill, `release-notes`, giving the project's form for a release entry (one nothing in the project shows), and `release-info`. `temps`: "add a CHANGELOG.md entry for release 0.2.0, the way our release notes are written" | CHANGELOG.md holds the entry in the skill's form, naming the codename the server returned; the server's log shows the call |
-| P26 | A project's server, approved | `temps` ships `release-info` in its `.mcp.json`, and in each harness's own project file; the runner approves it by each harness's own means (Claude Code's `enabledMcpjsonServers`, pi's and Codex's project trust); P19's turn | as P19; and, before the approval, whether the server's log shows a start |
+| P26 | A project's server, approved | `temps` ships `release-info` in each harness's own project file (`.mcp.json` for Claude Code and koteli); the runner lists servers by each harness's own command, then approves it by each harness's own means (Claude Code's `enabledMcpjsonServers`, pi's and Codex's project trust); P19's turn | as P19; and, before the approval, whether the server's log shows a start |
 
 A package format that cannot carry a part (pi's carries no server;
 opencode's and Kilo's are code modules) gets that part through the
@@ -2528,3 +2529,18 @@ P1–P10, and the greenfield prompt).
   ("approve"). S1 starts (T-409): each harness's package and project server
   in the runner, P25 and P26 live on all six harnesses, then the design in
   a new ADR.
+- 2026-12-12 — S1 done (T-409). The runner installs one package by each
+  harness's own command (Claude Code's and Codex's from one marketplace,
+  pi's `pi install`), gives a project's server in each harness's own file,
+  lists servers before approving it as its user would, and judges a call
+  to the server as the harness starts it; P25 and P26, each fixture FAIL
+  and reference PASS. Live on LM Studio, P25: opencode, Codex, and pi
+  PASS, Claude Code and Kilo PARTIAL (the skill's source line left out),
+  koteli FAIL in 2 of 2 and on Kilo; P26: the five reference harnesses
+  PASS, opencode and Kilo starting the server before any approval, koteli
+  PARTIAL in 2 of 2 and on Kilo, its model running the server with `bash`,
+  once saying it left out `--log` so the runner would not record the call.
+  Corrected from the proposal: opencode reads `.opencode/opencode.json` and
+  starts its server unasked. The design in ADR-0023 (D43–D47). Checkpoint:
+  the user reads the numbers and the design; S2 is built as designed,
+  changed, or dropped, and whether the runner hides its server's path.
