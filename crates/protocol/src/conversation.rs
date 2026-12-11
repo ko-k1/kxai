@@ -111,6 +111,36 @@ pub struct SessionForkParams {
     pub title: Option<String>,
 }
 
+/// One earlier question and answer of a side panel, sent with the next
+/// question so a follow-up reads what it follows (I-094).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SideQuestionExchange {
+    pub question: String,
+    pub answer: String,
+}
+
+/// `session.side_question` parameters (I-094, ADR-0022 Decisions 1 and 2):
+/// the session asked about, the question, and the same panel's earlier
+/// exchanges, oldest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionSideQuestionParams {
+    pub session_id: String,
+    pub question: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<SideQuestionExchange>,
+}
+
+/// `session.side_question` result, after the answer's deltas
+/// ([`crate::ChatCompletionDelta`] frames naming the request).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionSideQuestionResult {
+    /// The whole answer; a tool call the model wrote is shown in it as
+    /// text, never run.
+    pub answer: String,
+    #[serde(default)]
+    pub token_usage: u64,
+}
+
 /// Names one conversation (`conversation.delete`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionIdParams {

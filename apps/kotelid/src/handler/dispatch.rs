@@ -209,7 +209,8 @@ async fn answer(
         | RpcMethod::SessionConfirm
         | RpcMethod::SessionInput
         | RpcMethod::SessionUndo
-        | RpcMethod::SessionImport => ResponseEnvelope::coded_err(
+        | RpcMethod::SessionImport
+        | RpcMethod::SessionSideQuestion => ResponseEnvelope::coded_err(
             id,
             ProtocolErrorCode::Internal,
             "connection-scoped method reached regular dispatch",

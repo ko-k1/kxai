@@ -432,6 +432,32 @@ impl TurnStop {
     }
 }
 
+/// What a running turn has done so far, for a side question asked while it
+/// runs (I-094, ADR-0022 Decision 1): its request, then every tool batch it
+/// completed, as the turn holds them; empty when no turn runs.
+///
+/// WHY a shared copy: a turn's messages live in its own loop until it ends,
+/// and its session's record holds only the conversation before it.
+#[derive(Debug, Clone, Default)]
+pub struct TurnProgress(Arc<std::sync::Mutex<Vec<ChatMessage>>>);
+
+impl TurnProgress {
+    /// The running turn's messages so far; empty when none runs.
+    pub fn snapshot(&self) -> Vec<ChatMessage> {
+        self.lock().clone()
+    }
+
+    fn set(&self, messages: Vec<ChatMessage>) {
+        *self.lock() = messages;
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<ChatMessage>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 pub struct ConversationalAgent {
     backend: Arc<dyn ChatBackend>,
     tool_runtime: AgentToolRuntime,
@@ -443,6 +469,7 @@ pub struct ConversationalAgent {
     stop: Arc<watch::Sender<bool>>,
     /// Whether the last turn ended because a [`TurnStop`] asked it to.
     stopped: bool,
+    progress: TurnProgress,
 }
 
 #[derive(Debug, Clone)]
@@ -510,12 +537,18 @@ impl ConversationalAgent {
             provider_cooldowns: PROVIDER_COOLDOWNS.to_vec(),
             stop: Arc::new(watch::channel(false).0),
             stopped: false,
+            progress: TurnProgress::default(),
         }
     }
 
     /// A handle that stops this agent's running turn (I-092, D33).
     pub fn stop_handle(&self) -> TurnStop {
         TurnStop(self.stop.clone())
+    }
+
+    /// A handle that reads what this agent's running turn did so far (I-094).
+    pub fn progress_handle(&self) -> TurnProgress {
+        self.progress.clone()
     }
 
     /// Whether the last turn ended because its [`TurnStop`] asked it to.
@@ -618,7 +651,11 @@ impl ConversationalAgent {
         events: mpsc::Sender<ChatEvent>,
     ) -> Result<(), ChatFailure> {
         self.stopped = false;
+        self.progress.set(prepared.clone());
         let result = self.run_transaction(turn_start, prepared, events).await;
+        // WHY emptied as the turn ends: the session's record holds the turn
+        // from now on, and a side question must not read it twice.
+        self.progress.set(Vec::new());
         // WHY cleared as the turn ends, not as it starts: a stop asked while
         // the turn was being prepared is this turn's, and one this turn
         // answered is not the next's.
@@ -643,6 +680,8 @@ impl ConversationalAgent {
             )));
         }
         let mut observer = ChatLoopObserver {
+            progress: self.progress.clone(),
+            turn_start,
             events: events.clone(),
             allow_destructive: self.config.allow_destructive,
             starting_token_usage: self.token_usage,
@@ -885,6 +924,9 @@ fn active_turn_start(messages: &[ChatMessage]) -> usize {
 }
 
 struct ChatLoopObserver {
+    /// Where the turn's completed batches are shared, from `turn_start` on.
+    progress: TurnProgress,
+    turn_start: usize,
     events: mpsc::Sender<ChatEvent>,
     allow_destructive: bool,
     starting_token_usage: u64,
@@ -922,6 +964,16 @@ impl ChatLoopObserver {
 
 #[async_trait]
 impl ToolLoopObserver for ChatLoopObserver {
+    /// Share the turn so far: every call has its result here.
+    async fn after_tool_results(&mut self, conversation: &Conversation, _tokens: u64) {
+        let turn = conversation
+            .messages
+            .get(self.turn_start..)
+            .map(<[ChatMessage]>::to_vec)
+            .unwrap_or_default();
+        self.progress.set(turn);
+    }
+
     async fn before_model_turn(&mut self, turn: u32) -> Result<(), ChatFailure> {
         self.model_turn_started_at = Some(Instant::now());
         self.model_turn = Some((turn, Instant::now()));
@@ -1129,6 +1181,115 @@ mod tests {
 
     use super::*;
 
+    /// Asks for `probe` once, then answers; records what the agent's
+    /// progress held at each call.
+    struct ProbingBackend {
+        progress: std::sync::Mutex<Option<TurnProgress>>,
+        seen: std::sync::Mutex<Vec<Vec<ChatMessage>>>,
+    }
+
+    #[async_trait]
+    impl ChatBackend for ProbingBackend {
+        async fn chat(
+            &self,
+            messages: &[ChatMessage],
+            _system_prompt: Option<&str>,
+            _tools: &[ToolDef],
+        ) -> Result<ChatResponse, ChatFailure> {
+            let snapshot = self
+                .progress
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(TurnProgress::snapshot)
+                .unwrap_or_default();
+            self.seen.lock().unwrap().push(snapshot);
+            let asked = messages
+                .iter()
+                .any(|message| !message.tool_calls.is_empty());
+            Ok(ChatResponse {
+                content: if asked { "done".into() } else { String::new() },
+                reasoning: String::new(),
+                reasoning_signature: None,
+                provider_state: None,
+                tool_calls: if asked {
+                    Vec::new()
+                } else {
+                    vec![ToolCall {
+                        id: "call-1".into(),
+                        name: "probe".into(),
+                        args: json!({}),
+                    }]
+                },
+                token_usage: 1,
+                telemetry: None,
+            })
+        }
+    }
+
+    struct Probe;
+
+    #[async_trait]
+    impl crate::tool::Tool for Probe {
+        fn def(&self) -> ToolDef {
+            ToolDef {
+                name: "probe".into(),
+                description: "probe".into(),
+                input_schema: json!({"type": "object", "properties": {}}),
+                is_destructive: false,
+            }
+        }
+
+        async fn call(&self, _args: serde_json::Value) -> ToolResult {
+            ToolResult::Text("probed".into())
+        }
+    }
+
+    /// I-094 S3, ADR-0022 Decision 1: while a turn runs its progress holds
+    /// its request and each completed batch; once it ends, nothing.
+    #[tokio::test]
+    async fn a_running_turn_shares_its_request_and_completed_batches() {
+        let backend = Arc::new(ProbingBackend {
+            progress: std::sync::Mutex::new(None),
+            seen: std::sync::Mutex::new(Vec::new()),
+        });
+        let mut agent = ConversationalAgent::new(
+            backend.clone(),
+            vec![Arc::new(Probe)],
+            ChatConfig::default(),
+        );
+        let progress = agent.progress_handle();
+        *backend.progress.lock().unwrap() = Some(progress.clone());
+        let (events, mut rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        tokio::spawn(async move { while rx.recv().await.is_some() {} });
+
+        agent.process_turn("look".into(), events).await.unwrap();
+
+        let seen = backend.seen.lock().unwrap().clone();
+        let roles = |messages: &[ChatMessage]| -> Vec<crate::tool::ChatRole> {
+            messages.iter().map(|message| message.role).collect()
+        };
+        assert_eq!(
+            roles(&seen[0]),
+            [crate::tool::ChatRole::User],
+            "the request first"
+        );
+        assert_eq!(seen[0][0].content, "look");
+        assert_eq!(
+            roles(&seen[1]),
+            [
+                crate::tool::ChatRole::User,
+                crate::tool::ChatRole::Assistant,
+                crate::tool::ChatRole::Tool,
+            ],
+            "then the completed batch"
+        );
+        assert!(
+            progress.snapshot().is_empty(),
+            "nothing once the turn ended"
+        );
+    }
+
     /// The next live snapshot, or a panic naming what arrived instead.
     fn live_event(rx: &mut mpsc::Receiver<ChatEvent>) -> (String, String, u64) {
         match rx.try_recv().expect("a live output event") {
@@ -1267,6 +1428,8 @@ mod tests {
     async fn tool_success_event_keeps_the_complete_output() {
         let (events, mut rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
         let mut observer = ChatLoopObserver {
+            progress: TurnProgress::default(),
+            turn_start: 0,
             events,
             allow_destructive: false,
             starting_token_usage: 0,

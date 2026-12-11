@@ -49,6 +49,8 @@ pub struct DaemonClient {
     heartbeats: bool,
     /// The daemon answers `session.fork` (I-094).
     session_fork: bool,
+    /// The daemon answers `session.side_question` (I-094).
+    side_questions: bool,
 }
 
 impl DaemonClient {
@@ -135,6 +137,7 @@ impl DaemonClient {
                 session_methods: false,
                 heartbeats: false,
                 session_fork: false,
+                side_questions: false,
             };
             let status = client.daemon_status().await?;
             client.session_methods = status
@@ -149,6 +152,10 @@ impl DaemonClient {
                 .features
                 .iter()
                 .any(|feature| feature == koteli_protocol::SESSION_FORK);
+            client.side_questions = status
+                .features
+                .iter()
+                .any(|feature| feature == koteli_protocol::SIDE_QUESTIONS);
             Ok(client)
         };
 
@@ -812,6 +819,64 @@ impl DaemonClient {
             title,
         };
         self.call(RpcMethod::SessionFork, params).await
+    }
+
+    /// Ask `params.question` aside of a stored session
+    /// (`session.side_question`, I-094): the answer's text goes to
+    /// `stream_tx` as it is made, and the whole answer is returned. Nothing
+    /// of it is stored in the session.
+    ///
+    /// WHY answered here for a daemon that does not list
+    /// [`koteli_protocol::SIDE_QUESTIONS`]: as [`Self::session_fork`].
+    pub async fn session_side_question(
+        &mut self,
+        params: koteli_protocol::SessionSideQuestionParams,
+        stream_tx: tokio::sync::mpsc::Sender<ChatStreamDelta>,
+    ) -> Result<koteli_protocol::SessionSideQuestionResult, ClientError> {
+        if !self.side_questions {
+            return Err(ClientError::Daemon {
+                code: Some(ProtocolErrorCode::MethodNotFound),
+                message: "this kotelid cannot answer a side question; upgrade it".to_owned(),
+            });
+        }
+        let request_id = self.next_id();
+        let request = RequestEnvelope::new(
+            request_id,
+            RpcMethod::SessionSideQuestion.to_string(),
+            serde_json::to_value(params)?,
+        );
+        connection::send_frame(&mut self.stream, &request).await?;
+        loop {
+            let Some(value) = connection::recv_frame(&mut self.stream).await? else {
+                return Err(ClientError::ConnectionClosed);
+            };
+            if value.get("request_id").is_some() {
+                let delta = serde_json::from_value::<ChatCompletionDelta>(value).map_err(|_| {
+                    ProtocolViolation::UnexpectedFrame {
+                        expected: "side answer delta or final response",
+                    }
+                })?;
+                if delta.request_id != request_id {
+                    return Err(ProtocolViolation::ChatDeltaIdMismatch {
+                        expected: request_id,
+                        received: delta.request_id,
+                    }
+                    .into());
+                }
+                // A closed presentation receiver does not change the answer;
+                // the connection is drained to its final frame.
+                let _ = stream_tx
+                    .send(ChatStreamDelta {
+                        reasoning: delta.reasoning,
+                        content: delta.content,
+                        retry: delta.retry,
+                    })
+                    .await;
+                continue;
+            }
+            let response = connection::decode_response(value, request_id)?;
+            return connection::response_result(response, RpcMethod::SessionSideQuestion);
+        }
     }
 
     /// Run a turn on a stored session with only its new messages; the daemon
@@ -1519,6 +1584,98 @@ mod tests {
         let mut client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
 
         let refused = client.session_fork("s1", Some("Other way".into())).await;
+
+        assert!(
+            matches!(
+                refused,
+                Err(ClientError::Daemon {
+                    code: Some(ProtocolErrorCode::MethodNotFound),
+                    ..
+                })
+            ),
+            "{refused:?}"
+        );
+        drop(client);
+        assert!(seen.recv().await.is_none(), "nothing was sent");
+    }
+
+    /// A fake daemon listing `features` that answers `session.side_question`
+    /// with two deltas and the whole answer, reporting each method asked.
+    async fn side_daemon(
+        features: &'static [&'static str],
+    ) -> (
+        DaemonEndpoint,
+        tokio::sync::mpsc::Receiver<(String, serde_json::Value)>,
+    ) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
+        let (seen_tx, seen_rx) = tokio::sync::mpsc::channel(8);
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            while let Ok(Some(value)) = connection::recv_frame(&mut stream).await {
+                let request: RequestEnvelope = serde_json::from_value(value).unwrap();
+                if request.method == RpcMethod::DaemonStatus.as_str() {
+                    let mut status = status_result();
+                    status["features"] = serde_json::json!(features);
+                    connection::send_frame(&mut stream, &ResponseEnvelope::ok(request.id, status))
+                        .await
+                        .unwrap();
+                    continue;
+                }
+                seen_tx
+                    .send((request.method.clone(), request.params.clone()))
+                    .await
+                    .unwrap();
+                for part in ["src/a.rs ", "so far"] {
+                    let delta = serde_json::json!({"request_id": request.id, "content": part});
+                    connection::send_frame(&mut stream, &delta).await.unwrap();
+                }
+                let answer = serde_json::json!({"answer": "src/a.rs so far", "token_usage": 3});
+                connection::send_frame(&mut stream, &ResponseEnvelope::ok(request.id, answer))
+                    .await
+                    .unwrap();
+            }
+        });
+        (endpoint, seen_rx)
+    }
+
+    /// I-094: a daemon that lists `side_questions` is asked, and its answer's
+    /// deltas reach the caller before the whole answer.
+    #[tokio::test]
+    async fn a_side_question_streams_its_answer() {
+        let (endpoint, mut seen) = side_daemon(&["side_questions"]).await;
+        let mut client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let params = koteli_protocol::SessionSideQuestionParams {
+            session_id: "s1".into(),
+            question: "which files?".into(),
+            history: Vec::new(),
+        };
+
+        let answered = client.session_side_question(params, tx).await.unwrap();
+
+        assert_eq!(answered.answer, "src/a.rs so far");
+        let mut streamed = String::new();
+        while let Ok(delta) = rx.try_recv() {
+            streamed.push_str(&delta.content);
+        }
+        assert_eq!(streamed, "src/a.rs so far");
+        assert_eq!(seen.recv().await.unwrap().0, "session.side_question");
+    }
+
+    /// One that does not is never sent the method.
+    #[tokio::test]
+    async fn a_daemon_without_side_questions_is_never_asked() {
+        let (endpoint, mut seen) = side_daemon(&["session_methods"]).await;
+        let mut client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::channel(8);
+        let params = koteli_protocol::SessionSideQuestionParams {
+            session_id: "s1".into(),
+            question: "which files?".into(),
+            history: Vec::new(),
+        };
+
+        let refused = client.session_side_question(params, tx).await;
 
         assert!(
             matches!(

@@ -77,6 +77,9 @@ pub(super) struct ChatSession {
     /// Asks an agent turn to stop and keep its work; `None` for other turns,
     /// which an interrupt aborts.
     stop: std::sync::Mutex<Option<koteli_core::chat::TurnStop>>,
+    /// What an agent turn did so far, for a side question asked while it
+    /// runs (I-094); `None` for other turns.
+    progress: std::sync::Mutex<Option<koteli_core::chat::TurnProgress>>,
     /// Set when the daemon's stop, not a client, stops the turn, which then
     /// stores itself `interrupted` (I-092, D34).
     stopping_for_shutdown: std::sync::atomic::AtomicBool,
@@ -192,6 +195,7 @@ impl ChatSession {
             status: AtomicU8::new(STATUS_RUNNING),
             task: Mutex::new(None),
             stop: std::sync::Mutex::new(None),
+            progress: std::sync::Mutex::new(None),
             stopping_for_shutdown: std::sync::atomic::AtomicBool::new(false),
             announcer: None,
             started: Instant::now(),
@@ -217,6 +221,25 @@ impl ChatSession {
             .stop
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(stop);
+    }
+
+    /// Let a side question read what this agent turn did so far (I-094).
+    pub(super) fn store_progress(&self, progress: koteli_core::chat::TurnProgress) {
+        *self
+            .progress
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(progress);
+    }
+
+    /// This agent turn's request and completed tool batches so far; empty
+    /// for a turn that shares none or has ended.
+    pub(super) fn progress_snapshot(&self) -> Vec<koteli_core::tool::ChatMessage> {
+        self.progress
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(koteli_core::chat::TurnProgress::snapshot)
+            .unwrap_or_default()
     }
 
     /// Stop the turn because the daemon stops (I-092, D34): as

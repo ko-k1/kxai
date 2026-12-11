@@ -207,6 +207,10 @@ impl PreparedAgentTurn {
         self.agent.stop_handle()
     }
 
+    pub(super) fn progress_handle(&self) -> koteli_core::chat::TurnProgress {
+        self.agent.progress_handle()
+    }
+
     /// Track the work this turn's `run_coding_task` delegates.
     pub(super) fn with_delegated_work(self, delegated: DelegatedWork) -> Self {
         Self { delegated, ..self }

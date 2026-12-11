@@ -141,6 +141,10 @@ pub enum RpcMethod {
     /// turn to (I-094, ADR-0022); answered by a daemon that lists
     /// [`crate::SESSION_FORK`].
     SessionFork,
+    /// Ask a side question of a session, answered as deltas on its own
+    /// request and stored nowhere (I-094, ADR-0022); answered by a daemon
+    /// that lists [`crate::SIDE_QUESTIONS`].
+    SessionSideQuestion,
     /// Fetch a coherent daemon status snapshot.
     DaemonStatus,
     /// Issue a named client token with an expiry (ADR-0016); answered only
@@ -231,6 +235,7 @@ impl RpcMethod {
             Self::SessionUndo => "session.undo",
             Self::SessionImport => "session.import",
             Self::SessionFork => "session.fork",
+            Self::SessionSideQuestion => "session.side_question",
             Self::DaemonStatus => "daemon_status",
             Self::ClientTokenIssue => "client_token.issue",
             Self::ClientTokenList => "client_token.list",
@@ -340,6 +345,7 @@ impl FromStr for RpcMethod {
             "session.undo" => Ok(Self::SessionUndo),
             "session.import" => Ok(Self::SessionImport),
             "session.fork" => Ok(Self::SessionFork),
+            "session.side_question" => Ok(Self::SessionSideQuestion),
             "daemon_status" => Ok(Self::DaemonStatus),
             "client_token.issue" => Ok(Self::ClientTokenIssue),
             "client_token.list" => Ok(Self::ClientTokenList),
@@ -424,6 +430,7 @@ mod tests {
             RpcMethod::SessionUndo,
             RpcMethod::SessionImport,
             RpcMethod::SessionFork,
+            RpcMethod::SessionSideQuestion,
             RpcMethod::DaemonStatus,
             RpcMethod::ClientTokenIssue,
             RpcMethod::ClientTokenList,

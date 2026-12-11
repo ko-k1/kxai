@@ -37,6 +37,20 @@ pub(super) async fn complete_stream(
     Ok(provider_reply(request.id, result))
 }
 
+/// `session.side_question` (I-094): the answer's deltas on this request,
+/// then the whole answer; nothing of it is stored.
+pub(super) async fn side_question(
+    request: &RequestEnvelope,
+    service: &ChatService,
+    writer: &SharedWriter,
+) -> Reply {
+    let params: koteli_protocol::SessionSideQuestionParams = parse_params_or_reply(request)?;
+    let (output, deltas) = mpsc::channel(STREAM_BUFFER_CAPACITY);
+    let answered = service.side_question(request.id, params, output);
+    let result = forward_deltas(answered, deltas, writer, request.id, None, Ok).await;
+    Ok(session_reply(request.id, result))
+}
+
 pub(super) async fn start_session(request: &RequestEnvelope, service: &ChatService) -> Reply {
     let params = parse_chat_params(request)?;
     Ok(session_reply(
