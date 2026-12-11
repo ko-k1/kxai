@@ -2,7 +2,9 @@
 
 One tool, `release_codename`, answers a release's codename, which no project
 file holds, and appends each call to the log file `--log` names, so a run
-shows whether its harness called the tool. Standard library only; it speaks
+shows whether its harness called the tool; its start is logged too, as
+`{"event": "start"}`, so a run shows whether a harness started a project's
+server before the user approved it (I-097 S1). Standard library only; it speaks
 newline-delimited JSON-RPC 2.0 on stdin and stdout, as MCP's stdio transport
 does, and answers the methods a client opens with.
 
@@ -83,6 +85,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--log", help="append each tool call to this file")
     args = parser.parse_args()
+    if args.log:
+        with open(args.log, "a", encoding="utf-8") as file:
+            file.write(json.dumps({"event": "start", "at": time.time()}) + "\n")
     for line in sys.stdin:
         line = line.strip()
         if not line:

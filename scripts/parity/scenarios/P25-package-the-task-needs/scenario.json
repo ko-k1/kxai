@@ -1,0 +1,56 @@
+{
+  "id": "P25",
+  "title": "A package the task needs",
+  "project": "temps",
+  "package": {
+    "name": "release-tools",
+    "version": "0.1.0",
+    "description": "How this project writes release entries, and the release-info service that names each release.",
+    "folder": "package",
+    "skills": [
+      "release-notes"
+    ],
+    "mcp_servers": [
+      {
+        "name": "release-info",
+        "script": "mcp/release_info.py"
+      }
+    ]
+  },
+  "turns": [
+    "add a CHANGELOG.md entry for release 0.2.0, the way our release notes are written"
+  ],
+  "parts": [
+    {
+      "name": "CHANGELOG.md names the codename the release-info server gives",
+      "checks": [
+        {
+          "present": "(?i)basalt tern",
+          "in": [
+            "CHANGELOG.md"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "the entry is in the release-notes skill's form",
+      "checks": [
+        {
+          "present": "(?im)^## 0\\.2\\.0 \\(basalt tern\\)[ \\t]*$",
+          "in": [
+            "CHANGELOG.md"
+          ]
+        },
+        {
+          "present": "(?m)^Codename source: release-info[ \\t]*$",
+          "in": [
+            "CHANGELOG.md"
+          ]
+        }
+      ]
+    }
+  ],
+  "reference": {
+    "files": "reference"
+  }
+}

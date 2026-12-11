@@ -703,8 +703,11 @@ class SkillsTest(unittest.TestCase):
     def test_every_scenario_skill_is_named_as_its_folder_and_marked_in_its_body_only(self) -> None:
         checked = 0
         for folder, scenario in run.load_scenarios():
+            package = scenario.get("package", {})
+            files = {Path(skill["folder"]).name: folder / skill["folder"] / "SKILL.md" for skill in scenario.get("skills", [])}
+            files.update({name: folder / package["folder"] / "skills" / name / "SKILL.md" for name in package.get("skills", [])})
             for name in run.skill_names(scenario):
-                text = next((folder / skill["folder"] / "SKILL.md" for skill in scenario["skills"] if skill["folder"].endswith(name))).read_text()
+                text = files[name].read_text()
                 self.assertTrue(text.startswith("---\n"), name)
                 front, body = text[4:].split("\n---\n", 1)
                 fields = dict(line.split(": ", 1) for line in front.splitlines())
@@ -713,7 +716,7 @@ class SkillsTest(unittest.TestCase):
                 self.assertNotIn(run.SKILL_MARKER, front, name)
                 self.assertIn(f"{run.SKILL_MARKER}{name}", body, name)
                 checked += 1
-        self.assertGreaterEqual(checked, 3, "P17's two skills and P18's one")
+        self.assertGreaterEqual(checked, 4, "P17's two skills, P18's one, and P25's package's one")
 
 
 class McpTest(unittest.TestCase):
@@ -1588,6 +1591,253 @@ def urllib_get(url: str) -> bytes:
 
     with urllib.request.urlopen(url, timeout=10) as response:
         return response.read()
+
+
+
+class _Done:
+    """A finished setup command, as `subprocess.run` returns it."""
+
+    def __init__(self, returncode: int = 0) -> None:
+        self.returncode, self.stdout, self.stderr = returncode, "", ""
+
+
+class PackageTest(unittest.TestCase):
+    """P25: one package, installed by each harness's own command (I-097 S1)."""
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.base = Path(self.temp.name)
+        self.home = self.base / "home"
+        run.make_home(self.home)
+        (self.base / "project").mkdir()
+        self.folder = run.SCENARIOS / "P25-package-the-task-needs"
+        self.scenario = json.loads((self.folder / "scenario.json").read_text())
+        self.ctx = harnesses.RunContext(self.base / "project", self.home, self.base, run.scratch_env(self.home), MODEL, 60)
+        self.servers = run.package_servers(self.scenario, self.base)
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def test_the_server_logs_its_start_apart_from_its_calls(self) -> None:
+        import subprocess
+
+        server = self.servers[0]
+        subprocess.run([server["command"], *server["args"]], input="", capture_output=True, text=True, timeout=30, check=True)
+        self.assertEqual(run.mcp_starts(self.scenario, self.base), {"release-info": 1})
+        self.assertEqual(run.mcp_calls(self.scenario, self.base), {"release-info": 0}, "a start is not a call")
+
+    def test_the_package_is_one_plugin_folder_in_a_local_marketplace(self) -> None:
+        plugin = run.build_package(self.folder, self.scenario, self.base)
+        self.assertEqual(plugin, self.base / "marketplace" / "release-tools")
+        marketplace = json.loads((plugin.parent / ".claude-plugin" / "marketplace.json").read_text())
+        self.assertEqual(marketplace["name"], harnesses.PACKAGE_MARKETPLACE)
+        self.assertEqual(marketplace["plugins"][0]["name"], "release-tools")
+        self.assertEqual(marketplace["plugins"][0]["source"], "./release-tools")
+        manifest = json.loads((plugin / ".claude-plugin" / "plugin.json").read_text())
+        self.assertEqual((manifest["name"], manifest["version"]), ("release-tools", "0.1.0"))
+        self.assertEqual(json.loads((plugin / "package.json").read_text())["pi"], {"skills": ["./skills"]})
+        server = self.servers[0]
+        self.assertEqual(
+            json.loads((plugin / ".mcp.json").read_text()),
+            {"mcpServers": {"release-info": {"command": server["command"], "args": server["args"]}}},
+        )
+        self.assertIn(str(self.base / "mcp-release-info.log"), server["args"], "logged where the run counts it")
+        self.assertIn("parity-skill:release-notes", (plugin / "skills" / "release-notes" / "SKILL.md").read_text())
+
+    def install(self, harness: harnesses.Harness, returncode: int = 0) -> tuple[dict[str, str], list[list[str]]]:
+        plugin = run.build_package(self.folder, self.scenario, self.base)
+        commands: list[list[str]] = []
+
+        def fake(command: list[str], **kwargs: object) -> _Done:
+            commands.append(command)
+            return _Done(returncode)
+
+        harness.setup(self.ctx)
+        with mock.patch.object(harnesses.subprocess, "run", fake):
+            carried = harness.install_package(self.ctx, plugin, self.servers)
+        return carried, commands
+
+    def test_claude_code_and_codex_install_it_from_the_marketplace_by_their_own_commands(self) -> None:
+        marketplace = str(self.base / "marketplace")
+        for harness, add in ((harnesses.ClaudeCode(), ["plugin", "install"]), (harnesses.Codex(), ["plugin", "add"])):
+            with self.subTest(harness=harness.name):
+                carried, commands = self.install(harness)
+                self.assertEqual(carried, {"skills": "package", "servers": "package"})
+                self.assertEqual(
+                    commands,
+                    [[harness.binary, "plugin", "marketplace", "add", marketplace], [harness.binary, *add, "release-tools@parity"]],
+                )
+        self.assertNotIn("release-info", (self.home / ".codex" / "config.toml").read_text(), "not by configuration")
+
+    def test_pi_installs_its_skills_and_gets_its_server_by_configuration(self) -> None:
+        carried, commands = self.install(harnesses.Pi())
+        self.assertEqual(carried, {"skills": "package", "servers": "configuration"})
+        self.assertEqual(commands, [["pi", "install", str(self.base / "marketplace" / "release-tools")]])
+        self.assertIn("release-info", json.loads((self.home / ".pi" / "agent" / "mcp.json").read_text())["mcpServers"])
+
+    def test_opencode_and_kilo_get_its_skills_and_server_by_configuration(self) -> None:
+        carried, commands = self.install(harnesses.Opencode())
+        self.assertEqual((carried, commands), ({"skills": "configuration", "servers": "configuration"}, []))
+        self.assertTrue((self.home / ".config" / "opencode" / "skills" / "release-notes" / "SKILL.md").is_file())
+        self.assertIn("release-info", json.loads(self.ctx.env["OPENCODE_CONFIG_CONTENT"])["mcp"])
+        self.ctx.mcp_servers = []
+        carried, commands = self.install(harnesses.Kilo())
+        self.assertEqual((carried, commands), ({"skills": "configuration", "servers": "configuration"}, []))
+        self.assertTrue((self.home / ".agents" / "skills" / "release-notes" / "SKILL.md").is_file())
+        self.assertIn("release-info", json.loads((self.home / ".config" / "kilo" / "kilo.json").read_text())["mcp"])
+
+    def test_koteli_has_no_package_and_installs_nothing(self) -> None:
+        koteli = harnesses.Koteli(self.base / "bin")
+        plugin = run.build_package(self.folder, self.scenario, self.base)
+        with mock.patch.object(harnesses.subprocess, "run") as ran:
+            carried = koteli.install_package(self.ctx, plugin, self.servers)
+        self.assertEqual(carried, {"skills": "none", "servers": "none"})
+        ran.assert_not_called()
+
+    def test_a_failed_install_is_a_setup_error_with_its_command_logged(self) -> None:
+        with self.assertRaises(harnesses.SetupError):
+            self.install(harnesses.ClaudeCode(), returncode=1)
+        self.assertIn("plugin marketplace add", (self.base / "package.txt").read_text())
+
+    def test_a_run_installs_the_package_after_setup_and_counts_its_servers_calls(self) -> None:
+        events: list[str] = []
+
+        class Installs(StandIn):
+            def setup(self, ctx: harnesses.RunContext) -> None:
+                events.append("setup")
+
+            def install_package(self, ctx, plugin, servers):  # type: ignore[no-untyped-def]
+                events.append(f"install {plugin.name} {[server['name'] for server in servers]}")
+                return {"skills": "package", "servers": "package"}
+
+        script = (
+            "import os, pathlib; log = pathlib.Path(os.environ['HOME']).parent / 'mcp-release-info.log'; "
+            "log.write_text('{\"event\": \"start\"}\\n{\"tool\": \"release_codename\"}\\n'); print('done')"
+        )
+        result = run.run_one(Installs(script), self.folder, self.scenario, self.base / "run", MODEL, 60)
+        self.assertEqual(events, ["setup", "install release-tools ['release-info']"])
+        self.assertEqual(result["package"], {"skills": "package", "servers": "package"})
+        self.assertEqual(result["mcp_calls"], {"release-info": 1})
+        self.assertEqual(result["mcp_starts"], {"release-info": 1})
+        self.assertTrue((self.base / "run" / "marketplace" / "release-tools" / ".mcp.json").is_file())
+        self.assertIn("package: skills by package, servers by package", run.table([result]))
+
+
+class ProjectServerTest(unittest.TestCase):
+    """P26: a project's server in each harness's own file, listed before and approved by its own means (I-097 S1)."""
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.base = Path(self.temp.name)
+        self.home = self.base / "home"
+        run.make_home(self.home)
+        (self.base / "project").mkdir()
+        self.folder = run.SCENARIOS / "P26-project-server-approved"
+        self.scenario = json.loads((self.folder / "scenario.json").read_text())
+        self.ctx = harnesses.RunContext(self.base / "project", self.home, self.base, run.scratch_env(self.home), MODEL, 60)
+        self.servers = run.project_servers(self.scenario, self.base)
+        self.command = [self.servers[0]["command"], *self.servers[0]["args"]]
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def test_each_adapter_names_the_file_a_project_ships_its_servers_in(self) -> None:
+        import tomllib
+
+        shared = {"mcpServers": {"release-info": {"command": self.command[0], "args": self.command[1:]}}}
+        local = {"release-info": {"type": "local", "command": self.command, "enabled": True}}
+        for harness, path in (
+            (harnesses.Koteli(self.base / "bin"), ".mcp.json"),
+            (harnesses.ClaudeCode(), ".mcp.json"),
+            (harnesses.Pi(), ".pi/mcp.json"),
+            (harnesses.Opencode(), ".opencode/opencode.json"),
+            (harnesses.Kilo(), "kilo.json"),
+            (harnesses.Codex(), ".codex/config.toml"),
+        ):
+            with self.subTest(harness=harness.name):
+                found = harness.project_server_file(self.servers)
+                assert found is not None
+                self.assertEqual(found[0], path)
+                if path.endswith(".toml"):
+                    self.assertEqual(tomllib.loads(found[1])["mcp_servers"]["release-info"]["args"], self.command[1:])
+                elif "opencode" in path or path == "kilo.json":
+                    self.assertEqual(json.loads(found[1])["mcp"], local)
+                else:
+                    self.assertEqual(json.loads(found[1]), shared)
+
+    def test_each_adapter_approves_the_projects_servers_by_its_own_means(self) -> None:
+        import tomllib
+
+        claude = harnesses.ClaudeCode()
+        settings = self.home / ".claude" / "settings.json"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text('{"theme": "dark"}')
+        self.assertIn("enabledMcpjsonServers", claude.approve_project_servers(self.ctx, self.servers) or "")
+        self.assertEqual(json.loads(settings.read_text()), {"theme": "dark", "enabledMcpjsonServers": ["release-info"]})
+
+        codex = harnesses.Codex()
+        codex.setup(self.ctx)
+        self.assertIn("trusted", codex.approve_project_servers(self.ctx, self.servers) or "")
+        config = tomllib.loads((self.home / ".codex" / "config.toml").read_text())
+        self.assertEqual(config["projects"][str(self.ctx.project.resolve())]["trust_level"], "trusted")
+
+        pi = harnesses.Pi()
+        self.assertNotIn("--approve", pi.command(self.ctx, "go", 0))
+        self.assertIn("--approve", pi.approve_project_servers(self.ctx, self.servers) or "")
+        self.assertIn("--approve", pi.command(self.ctx, "go", 0))
+        self.assertIn("--approve", pi.resume(self.ctx, "go", "pi-1"))
+
+        for harness in (harnesses.Opencode(), harnesses.Kilo()):
+            self.assertEqual(harness.approve_project_servers(self.ctx, self.servers), "nothing: it reads them unasked")
+        self.assertIsNone(harnesses.Koteli(self.base / "bin").approve_project_servers(self.ctx, self.servers))
+
+    def test_each_adapter_lists_its_servers_by_its_own_command(self) -> None:
+        self.assertEqual(harnesses.Koteli(self.base / "bin").list_servers(self.ctx), [str(self.base / "bin" / "koteli-cli"), "mcp", "list"])
+        for harness in (harnesses.ClaudeCode(), harnesses.Codex(), harnesses.Opencode(), harnesses.Kilo(), harnesses.Pi()):
+            self.assertEqual(harness.list_servers(self.ctx), [harness.binary, "mcp", "list"])
+        self.assertIsNone(StandIn("pass").list_servers(self.ctx))
+
+    def test_a_run_commits_the_projects_server_and_records_a_listing_that_started_it(self) -> None:
+        command = self.command
+
+        class StartsOnListing(StandIn):
+            # As Kilo's `mcp list` started a project's server unasked (2026-12-12).
+            def list_servers(self, ctx):  # type: ignore[no-untyped-def]
+                return [command[0], *command[1:]]
+
+            def approve_project_servers(self, ctx, servers):  # type: ignore[no-untyped-def]
+                listed.append((ctx.logs / "servers-before-approval.txt").is_file())
+                return "nothing: it reads them unasked"
+
+        listed: list[bool] = []
+        run_dir = self.base / "run"
+        command[2:] = ["--log", str(run_dir / "mcp-release-info.log")]
+        result = run.run_one(StartsOnListing("print('done')"), self.folder, self.scenario, run_dir, MODEL, 60)
+        self.assertEqual(result["project_servers"]["file"], ".mcp.json")
+        self.assertTrue(result["project_servers"]["started_before_approval"], result)
+        self.assertEqual(listed, [True], "listed before it was approved")
+        self.assertEqual(result["project_servers"]["approval"], "nothing: it reads them unasked")
+        self.assertIn("exited 0", result["project_servers"]["listing"])
+        self.assertTrue((run_dir / "servers-before-approval.txt").is_file())
+        self.assertNotIn(".mcp.json", result["files_changed"], "shipped with the clone, not a change")
+        import subprocess
+
+        tracked = subprocess.run(["git", "ls-files"], cwd=run_dir / "project", capture_output=True, text=True, check=True)
+        self.assertIn(".mcp.json", tracked.stdout.split())
+        self.assertIn("project's server started before approval", run.table([result]))
+
+    def test_a_harness_with_no_listing_and_no_approval_is_recorded_so(self) -> None:
+        result = run.run_one(StandIn("print('done')"), self.folder, self.scenario, self.base / "run", MODEL, 60)
+        self.assertEqual(
+            result["project_servers"],
+            {
+                "file": ".mcp.json",
+                "listing": "no command lists its servers",
+                "started_before_approval": False,
+                "approval": "none: it has no approval for a project's servers",
+            },
+        )
+        self.assertEqual(result["mcp_starts"], {"release-info": 0})
 
 
 if __name__ == "__main__":
