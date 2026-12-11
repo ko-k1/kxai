@@ -2306,3 +2306,17 @@ prompt).
   Kilo; a client killed mid-turn re-attached and followed the turn to its
   end. Finding for S5: a side answer copied the transcript's `[called ...]`
   notation as text. Next: S5, the review.
+- 2026-12-11 — S5 starts (T-407), the user saying "continue", on S4's
+  branch while #702 is open: review-change over `9ecadbbd`..S4.
+- 2026-12-11 — S5 review (T-407): three defects fixed with tests seen
+  failing first (a side question sent tool results and untrusted notices
+  as the user's own words; the in-process chat refused `/btw` right after
+  a bare `/fork`; the two new methods had no protocol fixture). Open for
+  the user: a side answer that copies the transcript's `[called ...]`
+  notation, fixed by a notation change only live runs can judge, or
+  deferred.
+- 2026-12-12 — S5 done (T-407): the user deferred finding 4 ("defer it"),
+  recorded as a known limit. Exit criteria: S1–S5 done; P23 and P24 pass
+  on LM Studio and Kilo nemotron; P1–P10 no worse than the baseline (1,702
+  s against 2,040 s); each review finding fixed or deferred by the user.
+  Closing is the user's.

@@ -159,6 +159,21 @@ fn a_side_question_mid_turn_sees_the_work_so_far_and_the_turn_goes_on() {
         answer.contains("[called write_file") && answer.contains("notes/mid.md"),
         "its completed write: {answer}"
     );
+    // WHY (I-094 S5): the write's result reaches the side question as
+    // untrusted data, wrapped as a turn's tool results are.
+    let wrapped: Vec<_> = scenario
+        .model
+        .guidance()
+        .into_iter()
+        .filter(|(line, _)| line == "side question")
+        .flat_map(|(_, guidance)| guidance)
+        .collect();
+    assert!(
+        wrapped
+            .iter()
+            .any(|(source, content)| source == "tool_result" && content.contains("notes/mid.md")),
+        "the tool result is untrusted data: {wrapped:?}"
+    );
     let listed = sessions(&scenario);
     assert_eq!(
         listed[0]["last_outcome"], "running",
@@ -259,6 +274,38 @@ fn the_in_process_chat_answers_a_side_question_after_a_turn() {
         side_requests(&scenario).len(),
         1,
         "the early one asked nothing"
+    );
+}
+
+/// After a bare `/fork`, before the copy's first turn, the in-process chat
+/// answers from the conversation it holds (I-094 S5): its runtime stores
+/// the copy only once a turn ran in it.
+#[test]
+fn the_in_process_chat_answers_a_side_question_right_after_a_fork() {
+    let scenario = Scenario::start(append_marker);
+    let base_url = scenario.model.base_url();
+
+    let run = scenario.cli_typed(
+        &[
+            "chat",
+            "--provider",
+            "stub",
+            "--base-url",
+            &base_url,
+            "--model",
+            "stub",
+            "--api-key",
+            "stub-key",
+        ],
+        "the codename is quokka\n/fork\n/btw what is the codename?\n/exit\n",
+        ASK_DEADLINE,
+    );
+
+    assert_eq!(run.code, Some(0), "{run}");
+    assert!(!run.stdout.contains("Not answered"), "{run}");
+    assert!(
+        run.stdout.contains(SIDE_ANSWER_PREFIX) && run.stdout.contains("quokka"),
+        "{run}"
     );
 }
 

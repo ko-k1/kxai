@@ -162,6 +162,11 @@ pub(super) async fn run_chat_session(
     let mut conversation_id = format!("koteli-cli-{}", std::process::id());
     // How many times `/fork` moved this chat to a copy (I-094).
     let mut forks = 0_u32;
+    // The conversation a side question is asked about: the one this
+    // runtime last stored a turn of. WHY not `conversation_id`: after a bare
+    // `/fork` the copy is stored only once a turn runs in it, and until then
+    // its source holds the same conversation (I-094 S5).
+    let mut stored_id = conversation_id.clone();
     // The daemon turn is stateless, so the conversation travels with each
     // request and comes back, tool traffic included, as the turn's transcript.
     let mut history: Vec<ChatMessage> = Vec::new();
@@ -208,13 +213,8 @@ pub(super) async fn run_chat_session(
                     println!("Nothing to ask about yet: send a message first.");
                 }
                 Some(question) => {
-                    side.ask(
-                        &*gateway,
-                        &conversation_id,
-                        question,
-                        &mut std::io::stdout(),
-                    )
-                    .await;
+                    side.ask(&*gateway, &stored_id, question, &mut std::io::stdout())
+                        .await;
                 }
                 None => println!("{}", super::btw::BTW_USAGE),
             }
@@ -295,6 +295,7 @@ pub(super) async fn run_chat_session(
             started => started?,
         };
 
+        stored_id = conversation_id.clone();
         let outcome = stream_turn(
             &*gateway,
             &started.session_id,
