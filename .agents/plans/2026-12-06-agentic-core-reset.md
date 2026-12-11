@@ -2308,3 +2308,10 @@ prompt).
   notation as text. Next: S5, the review.
 - 2026-12-11 — S5 starts (T-407), the user saying "continue", on S4's
   branch while #702 is open: review-change over `9ecadbbd`..S4.
+- 2026-12-11 — S5 review (T-407): three defects fixed with tests seen
+  failing first (a side question sent tool results and untrusted notices
+  as the user's own words; the in-process chat refused `/btw` right after
+  a bare `/fork`; the two new methods had no protocol fixture). Open for
+  the user: a side answer that copies the transcript's `[called ...]`
+  notation, fixed by a notation change only live runs can judge, or
+  deferred.
