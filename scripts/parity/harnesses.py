@@ -106,6 +106,11 @@ class Harness:
         harness has no fork, so the runner opens a new session instead (I-094)."""
         return None
 
+    def fork_stdin(self, prompt: str) -> str | None:
+        """What a fork's turn reads on stdin, for a harness whose fork is a
+        command typed into its chat; None for nothing."""
+        return None
+
     def side_question(self, ctx: RunContext, question: str) -> tuple[list[str], str | None] | None:
         """The command, and its stdin, that asks `question` aside while the
         current session's turn runs, its answer on stdout; None when the
@@ -424,6 +429,14 @@ class Koteli(Harness):
     def resume(self, ctx: RunContext, prompt: str, session: str) -> list[str]:
         # The prompt on stdin, as `stdin` gives a later turn's.
         return [str(self.cli), "chat", "--resume", session, "--allow-destructive"]
+
+    def fork(self, ctx: RunContext, prompt: str, session: str) -> list[str] | None:
+        # WHY the chat: `/fork <request>` is how a user forks (I-094 S2); the
+        # resumed chat goes on in the copy and sends the request there.
+        return [str(self.cli), "chat", "--resume", session, "--allow-destructive"]
+
+    def fork_stdin(self, prompt: str) -> str | None:
+        return f"/fork {prompt}\n"
 
     def side_question(self, ctx: RunContext, question: str) -> tuple[list[str], str | None] | None:
         # WHY the daemon's list: the turn the question is asked beside has not

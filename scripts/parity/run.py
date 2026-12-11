@@ -645,6 +645,7 @@ def _run_one(
     # The session a fork was made from: its id, the index of its first turn
     # in `ctx.outputs`, and how many turns it has had (I-094).
     source: tuple[str, int, int] | None = None
+    fork_stdin: str | None = None
     try:
         harness.setup(ctx)
         result["setup_seconds"] = round(time.monotonic() - setup_started, 1)
@@ -668,6 +669,7 @@ def _run_one(
                 # WHY a new session: what the user of a harness with no fork
                 # can do, as `/new` would (koteli before I-094 S2).
                 result["fork"] = "forked" if command is not None else "no fork: a new session"
+                fork_stdin = harness.fork_stdin(prompt) if command is not None else None
                 if command is None:
                     command = harness.command(ctx, prompt, 0)
                 ctx.session_start, session_turn = len(ctx.outputs), 0
@@ -679,6 +681,8 @@ def _run_one(
             else:
                 command = harness.command(ctx, prompt, session_turn)
             stdin = harness.stdin(prompt, session_turn)
+            if scenario.get("fork_before_turn") == turn + 1 and fork_stdin is not None:
+                stdin = fork_stdin
             watch: Interrupter | SideAsker | None = None
             if interrupt and interrupt["turn"] == turn + 1:
                 watch = Interrupter(interrupt, harness, ctx, judged)
