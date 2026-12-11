@@ -475,3 +475,66 @@ fn a_run_is_run_id_and_a_session_is_session_id() {
         frame["legacy"]
     );
 }
+
+const SESSION_FORK_AND_SIDE_QUESTION: &str =
+    include_str!("fixtures/session-fork-and-side-question.json");
+
+/// I-094: `session.fork` and `session.side_question` keep their wire
+/// spellings and field names; a fork's title and a side question's
+/// history are optional, and a field a later client adds is ignored.
+#[test]
+fn a_fork_and_a_side_question_keep_their_field_names() {
+    use koteli_protocol::{
+        ChatCompletionDelta, SessionForkParams, SessionSideQuestionParams,
+        SessionSideQuestionResult, SideQuestionExchange,
+    };
+    let fixture: serde_json::Value = serde_json::from_str(SESSION_FORK_AND_SIDE_QUESTION).unwrap();
+    let request =
+        |name: &str| -> RequestEnvelope { serde_json::from_value(fixture[name].clone()).unwrap() };
+
+    let fork = request("fork");
+    assert_eq!(
+        fork.method.parse::<RpcMethod>().unwrap(),
+        RpcMethod::SessionFork
+    );
+    let params: SessionForkParams = serde_json::from_value(fork.params.clone()).unwrap();
+    assert_eq!(params.session_id, "c-stored");
+    assert_eq!(params.title.as_deref(), Some("try it with a map"));
+    assert_eq!(serde_json::to_value(&params).unwrap(), fork.params);
+    let bare: SessionForkParams = serde_json::from_value(request("bare_fork").params).unwrap();
+    assert_eq!(bare.title, None);
+    assert_eq!(
+        serde_json::to_value(&bare).unwrap(),
+        serde_json::json!({"session_id": "c-stored"})
+    );
+
+    let side = request("side_question");
+    assert_eq!(
+        side.method.parse::<RpcMethod>().unwrap(),
+        RpcMethod::SessionSideQuestion
+    );
+    let params: SessionSideQuestionParams = serde_json::from_value(side.params.clone()).unwrap();
+    assert_eq!(
+        params.history,
+        vec![SideQuestionExchange {
+            question: "is it done?".into(),
+            answer: "not yet".into()
+        }]
+    );
+    assert_eq!(serde_json::to_value(&params).unwrap(), side.params);
+    let no_history: SessionSideQuestionParams =
+        serde_json::from_value(serde_json::json!({"session_id": "s", "question": "q"})).unwrap();
+    assert!(no_history.history.is_empty());
+
+    let delta: ChatCompletionDelta = serde_json::from_value(fixture["side_delta"].clone()).unwrap();
+    assert_eq!(
+        (delta.request_id, delta.content.as_str()),
+        (23, "src/shape.rs ")
+    );
+    let result: SessionSideQuestionResult =
+        serde_json::from_value(fixture["side_result"].clone()).unwrap();
+    assert_eq!(
+        serde_json::to_value(&result).unwrap(),
+        fixture["side_result"]
+    );
+}

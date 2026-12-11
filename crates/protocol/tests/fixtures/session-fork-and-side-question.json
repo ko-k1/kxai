@@ -1,0 +1,26 @@
+{
+  "fork": {
+    "id": 21,
+    "method": "session.fork",
+    "protocol_version": 1,
+    "params": {"session_id": "c-stored", "title": "try it with a map"}
+  },
+  "bare_fork": {
+    "id": 22,
+    "method": "session.fork",
+    "protocol_version": 1,
+    "params": {"session_id": "c-stored", "a_later_field": true}
+  },
+  "side_question": {
+    "id": 23,
+    "method": "session.side_question",
+    "protocol_version": 1,
+    "params": {
+      "session_id": "c-stored",
+      "question": "which files have you changed so far?",
+      "history": [{"question": "is it done?", "answer": "not yet"}]
+    }
+  },
+  "side_delta": {"request_id": 23, "content": "src/shape.rs "},
+  "side_result": {"answer": "src/shape.rs so far", "token_usage": 42}
+}

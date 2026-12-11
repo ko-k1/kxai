@@ -539,7 +539,9 @@ to the turn's request when it starts, replaced after each completed tool
 batch, emptied when it ends. Tool calls and results go as bracketed text
 (`[called write_file {...}]`, `[tool result: ...]`, each cut at 2,000
 characters), as a request that offers no tools cannot carry tool calls on
-every provider; the prompt tells the model it has no tools and that nothing
+every provider; each message keeps its trust, so a tool result or a task
+notice is sent as untrusted data, as a turn sends it, and is never joined
+to the user's own words; the prompt tells the model it has no tools and that nothing
 it writes is run, and a tool call it returns anyway is shown in the answer
 as `[not run: ...]`. The answer streams to the asking client on its own
 request; nothing is written to the session's record, bound to the session,
@@ -554,7 +556,9 @@ its lines indented; a follow-up carries the side questions since the last
 message sent to the session. `/btw` is taken while a turn runs in the TUI
 and in `koteli-cli chat --resume`, the turn going on; the in-process
 `koteli-cli chat` takes it between turns only, its input box being closed
-while a turn runs. A session no turn reached has nothing to ask about, and a
+while a turn runs; after a bare `/fork` it asks about the conversation its
+runtime last stored a turn of, which the copy holds too until its first
+turn. A session no turn reached has nothing to ask about, and a
 daemon that does not list `side_questions` is never sent the method. Not
 built: `/btw` in the GUI and the web dashboard.
 
