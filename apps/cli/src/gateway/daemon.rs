@@ -315,6 +315,29 @@ impl super::ConversationGateway for DaemonChatGateway {
 }
 
 #[async_trait]
+impl super::SideQuestionGateway for DaemonChatGateway {
+    /// WHY a connection of its own: the answer streams on its request, and
+    /// the control connection answers the running turn's prompts meanwhile.
+    async fn side_question(
+        &self,
+        conversation_id: &str,
+        question: &str,
+        history: Vec<koteli_protocol::SideQuestionExchange>,
+        deltas: tokio::sync::mpsc::Sender<koteli_protocol::ChatStreamDelta>,
+    ) -> CliResult<koteli_protocol::SessionSideQuestionResult> {
+        let mut client = DaemonClient::connect_endpoint(self.endpoint.clone())
+            .await
+            .map_err(|error| map_stream_connection_error(&self.endpoint, error))?;
+        let params = koteli_protocol::SessionSideQuestionParams {
+            session_id: conversation_id.to_owned(),
+            question: question.to_owned(),
+            history,
+        };
+        Ok(client.session_side_question(params, deltas).await?)
+    }
+}
+
+#[async_trait]
 impl SessionTaskGateway for DaemonChatGateway {
     async fn list_tasks(&self) -> CliResult<Vec<TaskSummary>> {
         Ok(self.client.lock().await.list_tasks().await?)

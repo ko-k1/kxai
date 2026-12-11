@@ -197,3 +197,103 @@ fn a_side_question_about_a_session_not_kept_is_refused() {
     assert!(refused.contains("no session"), "{refused}");
     assert!(side_requests(&scenario).is_empty(), "no model call");
 }
+
+/// `koteli-cli chat --resume`: `/btw` shows the answer under its question,
+/// apart from the turns, and the session's record is left as it was.
+#[test]
+fn chat_resume_shows_a_side_answer_apart_and_keeps_it_out_of_the_session() {
+    let scenario = Scenario::start(append_marker);
+    let first = ask(&scenario, "the codename is quokka");
+    assert_eq!(first.code, Some(0), "{first}");
+    let session = sessions(&scenario)[0]["session_id"]
+        .as_str()
+        .expect("the asked session")
+        .to_owned();
+    let before = record_bytes(&scenario, &session);
+
+    let run = scenario.cli_typed(
+        &["chat", "--resume", &session],
+        "/btw what is the codename?\n",
+        ASK_DEADLINE,
+    );
+
+    assert_eq!(run.code, Some(0), "{run}");
+    assert!(run.stdout.contains("btw › what is the codename?"), "{run}");
+    assert!(
+        run.stdout.contains(&format!("  {SIDE_ANSWER_PREFIX}")) && run.stdout.contains("quokka"),
+        "the answer, set off and drawn from the session: {run}"
+    );
+    assert_eq!(record_bytes(&scenario, &session), before, "{run}");
+}
+
+/// The in-process chat answers from its own conversation once it has one.
+#[test]
+fn the_in_process_chat_answers_a_side_question_after_a_turn() {
+    let scenario = Scenario::start(append_marker);
+    let base_url = scenario.model.base_url();
+
+    let run = scenario.cli_typed(
+        &[
+            "chat",
+            "--provider",
+            "stub",
+            "--base-url",
+            &base_url,
+            "--model",
+            "stub",
+            "--api-key",
+            "stub-key",
+        ],
+        "/btw too early?\nthe codename is quokka\n/btw what is the codename?\n/exit\n",
+        ASK_DEADLINE,
+    );
+
+    assert_eq!(run.code, Some(0), "{run}");
+    assert!(run.stdout.contains("Nothing to ask about yet"), "{run}");
+    assert!(run.stdout.contains("btw › what is the codename?"), "{run}");
+    assert!(
+        run.stdout.contains(SIDE_ANSWER_PREFIX) && run.stdout.contains("quokka"),
+        "{run}"
+    );
+    assert_eq!(
+        side_requests(&scenario).len(),
+        1,
+        "the early one asked nothing"
+    );
+}
+
+/// Typed while a turn runs in `chat --resume`, `/btw` is answered from the
+/// turn's work so far, and the turn is followed to its end.
+#[test]
+fn chat_resume_answers_a_side_question_while_a_turn_runs() {
+    let scenario = Scenario::start(append_marker);
+    let session = "01a26200-0000-7000-8000-000000000096";
+    scenario.start_turn(turn(
+        session,
+        Vec::new(),
+        &format!("{STOP_PROMPT} notes/aside.md"),
+    ));
+    wait_for_model(&scenario, "chat stalls after its write");
+
+    let run = scenario.cli_typed(
+        &["chat", "--resume", session],
+        "/btw which files so far?\n",
+        ASK_DEADLINE,
+    );
+
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    let asked = run.stdout.find("btw › which files so far?").expect("asked");
+    let answered = run.stdout[asked..]
+        .find("notes/aside.md")
+        .map(|at| at + asked);
+    assert!(answered.is_some(), "from the running turn's write: {run}");
+    assert!(
+        run.stdout.contains("● done"),
+        "the turn was followed to its end: {run}"
+    );
+}

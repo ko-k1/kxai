@@ -1,0 +1,196 @@
+//! `/btw` in `koteli-cli chat` (I-094, ADR-0022 Decisions 1 and 2): a side
+//! question answered from the session, shown as a marked block apart from
+//! the turns, and never added to the session.
+
+use std::io::Write;
+
+use koteli_protocol::{ChatStreamDelta, SideQuestionExchange};
+use tokio::sync::mpsc;
+
+use crate::gateway::SideQuestionGateway;
+
+/// How the answer's lines are set off from the turns.
+const ANSWER_INDENT: &str = "  ";
+
+/// What `input` asks of `/btw`: `None` when it is not `/btw`; else the
+/// question, `None` for a bare `/btw`.
+///
+/// WHY the word alone: a message such as `/btwx` is not the command.
+pub(super) fn btw_line(input: &str) -> Option<Option<String>> {
+    let rest = input.strip_prefix("/btw")?;
+    if rest.is_empty() {
+        return Some(None);
+    }
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let question = rest.trim();
+    Some((!question.is_empty()).then(|| question.to_owned()))
+}
+
+/// The line a bare `/btw` prints.
+pub(super) const BTW_USAGE: &str =
+    "Usage: /btw <question>: asks aside; the answer is not added to the session.";
+
+/// The side questions asked since the last message sent to the session,
+/// which a follow-up is sent with.
+#[derive(Debug, Default)]
+pub(super) struct SidePanel {
+    exchanges: Vec<SideQuestionExchange>,
+}
+
+impl SidePanel {
+    /// The session went on: a later side question starts a panel of its own.
+    pub(super) fn close(&mut self) {
+        self.exchanges.clear();
+    }
+
+    /// Ask `question` aside of `conversation_id`, writing the answer to `out`
+    /// as it arrives, set off under a `btw ›` row; a refusal is written as
+    /// one line, and the chat goes on either way.
+    pub(super) async fn ask(
+        &mut self,
+        gateway: &impl SideQuestionGateway,
+        conversation_id: &str,
+        question: String,
+        out: &mut impl Write,
+    ) {
+        let _ = writeln!(out, "btw › {question}");
+        let _ = out.flush();
+        let (deltas, mut received) = mpsc::channel::<ChatStreamDelta>(64);
+        let asked =
+            gateway.side_question(conversation_id, &question, self.exchanges.clone(), deltas);
+        let mut at_line_start = true;
+        let mut streamed = String::new();
+        let show = async {
+            while let Some(delta) = received.recv().await {
+                for ch in delta.content.chars() {
+                    if at_line_start {
+                        let _ = out.write_all(ANSWER_INDENT.as_bytes());
+                    }
+                    let mut buffer = [0; 4];
+                    let _ = out.write_all(ch.encode_utf8(&mut buffer).as_bytes());
+                    at_line_start = ch == '\n';
+                }
+                streamed.push_str(&delta.content);
+                let _ = out.flush();
+            }
+        };
+        let (answered, ()) = tokio::join!(asked, show);
+        match answered {
+            Ok(result) => {
+                // WHY: a provider that sent no deltas still answered whole.
+                if streamed.is_empty() && !result.answer.is_empty() {
+                    for line in result.answer.lines() {
+                        let _ = writeln!(out, "{ANSWER_INDENT}{line}");
+                    }
+                } else if !at_line_start {
+                    let _ = writeln!(out);
+                }
+                self.exchanges.push(SideQuestionExchange {
+                    question,
+                    answer: result.answer,
+                });
+            }
+            Err(error) => {
+                if !at_line_start {
+                    let _ = writeln!(out);
+                }
+                let _ = writeln!(out, "{ANSWER_INDENT}Not answered: {error}");
+            }
+        }
+        let _ = out.flush();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::{CliError, CliResult};
+    use koteli_protocol::SessionSideQuestionResult;
+
+    /// Streams its answer in two deltas, or refuses every question.
+    struct Answering {
+        refuse: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl SideQuestionGateway for Answering {
+        async fn side_question(
+            &self,
+            _id: &str,
+            _question: &str,
+            history: Vec<SideQuestionExchange>,
+            deltas: mpsc::Sender<ChatStreamDelta>,
+        ) -> CliResult<SessionSideQuestionResult> {
+            if self.refuse {
+                return Err(CliError::Unsupported("this kotelid cannot answer".into()));
+            }
+            for part in ["src/a.rs\n", "and src/b.rs"] {
+                let _ = deltas
+                    .send(ChatStreamDelta {
+                        content: part.into(),
+                        ..Default::default()
+                    })
+                    .await;
+            }
+            Ok(SessionSideQuestionResult {
+                answer: format!("src/a.rs\nand src/b.rs ({} earlier)", history.len()),
+                token_usage: 1,
+            })
+        }
+    }
+
+    /// The answer is set off under its question, each line indented, and
+    /// kept for a follow-up; a refusal is one line and keeps nothing.
+    #[tokio::test]
+    async fn the_answer_is_a_marked_block_and_a_refusal_one_line() {
+        let mut panel = SidePanel::default();
+        let mut out = Vec::new();
+
+        panel
+            .ask(
+                &Answering { refuse: false },
+                "s1",
+                "which files?".into(),
+                &mut out,
+            )
+            .await;
+
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "btw › which files?\n  src/a.rs\n  and src/b.rs\n"
+        );
+        assert_eq!(panel.exchanges.len(), 1);
+
+        let mut out = Vec::new();
+        panel
+            .ask(
+                &Answering { refuse: true },
+                "s1",
+                "and now?".into(),
+                &mut out,
+            )
+            .await;
+        let shown = String::from_utf8(out).unwrap();
+        assert!(
+            shown.starts_with("btw › and now?\n  Not answered: "),
+            "{shown}"
+        );
+        assert_eq!(panel.exchanges.len(), 1, "a refusal keeps nothing");
+        panel.close();
+        assert!(panel.exchanges.is_empty());
+    }
+
+    #[test]
+    fn btw_is_the_word_with_or_without_a_question() {
+        assert_eq!(btw_line("/btw"), Some(None));
+        assert_eq!(btw_line("/btw  "), Some(None));
+        assert_eq!(
+            btw_line("/btw which files?"),
+            Some(Some("which files?".to_owned()))
+        );
+        assert_eq!(btw_line("/btwx"), None);
+        assert_eq!(btw_line("btw which"), None);
+    }
+}

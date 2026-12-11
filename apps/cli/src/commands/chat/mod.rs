@@ -6,6 +6,7 @@ use crate::gateway::{ChatGateway, DaemonGateway, LocalGateway, StatusGateway};
 use super::init::{self, CliConfig};
 
 pub(super) mod banner;
+pub(super) mod btw;
 pub(super) mod composer;
 pub(super) mod fork;
 pub(super) mod memory;
