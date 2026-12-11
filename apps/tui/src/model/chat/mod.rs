@@ -12,6 +12,7 @@ mod login_pane;
 mod model_picker;
 mod notifications;
 mod session;
+mod side_panel;
 pub(crate) mod stored;
 mod turn_launch;
 mod turn_log;
@@ -41,6 +42,7 @@ pub use self::model_picker::{
     ModelChoice, ModelPicker, ModelRowKind, picker_rows, recent_models, restored_choice,
 };
 pub use self::notifications::ChatNotification;
+pub use self::side_panel::SidePanel;
 pub(crate) use self::turn_launch::{TurnInput, TurnLauncher, TurnRequest, TurnStream};
 pub use self::workspace::{ChatTabId, ChatWorkspace, PaneLayout, SpatialDirection};
 
@@ -177,6 +179,8 @@ pub struct ChatModel {
     pub model_choice: ModelChoice,
     /// The open `/models` pane.
     pub model_picker: Option<ModelPicker>,
+    /// The open `/btw` panel (I-094 S3); Esc closes it.
+    pub side_panel: Option<SidePanel>,
     /// The open `/login` or `/logout` pane (I-082 S8b).
     pub login_pane: Option<LoginPane>,
     /// The conversation's unattended mode as this tab last knew it: chosen
@@ -617,6 +621,7 @@ impl ChatModel {
             auto_compact_override: None,
             model_choice: ModelChoice::default(),
             model_picker: None,
+            side_panel: None,
             login_pane: None,
             unattended: None,
             unattended_next: None,

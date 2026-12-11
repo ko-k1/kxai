@@ -18,6 +18,7 @@ mod loop_guards;
 mod mcp;
 mod project_checks;
 mod semantic_world;
+mod side_questions;
 mod skills;
 mod status_words;
 mod taught_memory;

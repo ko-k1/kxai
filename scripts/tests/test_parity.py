@@ -1446,7 +1446,25 @@ class ForkAdapterTest(unittest.TestCase):
         self.assertEqual(koteli.session_of(self.ctx), "s-1")
         self.assertIsNone(koteli.fork(self.ctx, "make one now", "s-1"), "koteli forks nothing before I-094 S2")
         self.assertEqual(koteli.resume(self.ctx, "make the other now", "s-1")[1:], ["chat", "--resume", "s-1", "--allow-destructive"])
-        self.assertIsNone(koteli.side_question(self.ctx, "which files?"), "no /btw before I-094 S3")
+
+    def test_koteli_asks_aside_through_a_resumed_chat_and_reads_the_block(self) -> None:
+        koteli = harnesses.Koteli(self.home)
+        with mock.patch.object(harnesses.Koteli, "_session", return_value="s-9") as found:
+            command, stdin = koteli.side_question(self.ctx, "which files have you changed so far?")
+        found.assert_called_once()
+        self.assertEqual(command[1:], ["chat", "--resume", "s-9"])
+        self.assertEqual(stdin, "/btw which files have you changed so far?\n")
+        transcript = (
+            "Resumed \"add three shapes\" · 2 messages\n"
+            "> (a turn is running in this session; following it)\n"
+            "btw › which files have you changed so far?\n"
+            "  src/shape.rs and\n"
+            "  src/area.rs\n"
+            "✓ write_file src/main.rs\n"
+            "● done · 3 files changed\n"
+        )
+        self.assertEqual(koteli.side_answer(transcript), "src/shape.rs and\nsrc/area.rs")
+        self.assertEqual(koteli.side_answer("no side question here"), "")
 
     def test_koteli_reads_its_stored_conversation_from_the_sessions_record(self) -> None:
         koteli = harnesses.Koteli(self.home)

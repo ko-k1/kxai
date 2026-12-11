@@ -20,6 +20,7 @@ pub(crate) const CHAT_COMMANDS: &[&str] = &[
     "/skills",
     "/mcp",
     "/fork",
+    "/btw",
     "/exit",
     "/quit",
 ];

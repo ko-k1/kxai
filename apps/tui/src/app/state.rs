@@ -117,6 +117,8 @@ pub struct ChatWorkspaceState {
     pub(super) pending_mcp: Option<chat::PendingMcp>,
     /// A `/fork` the daemon is making (I-094 S2).
     pub(super) pending_fork: Option<chat::PendingFork>,
+    /// Each tab's `/btw` the daemon is answering (I-094 S3).
+    pub(super) pending_side: HashMap<ChatTabId, chat::PendingSide>,
     /// The daemon's model list for an open `/models` pane (I-082 S8).
     pub(super) pending_model_list: Option<chat::PendingModelList>,
 }

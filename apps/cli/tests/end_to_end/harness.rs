@@ -562,6 +562,48 @@ impl Scenario {
         })
     }
 
+    /// Ask `question` aside of `session` (`session.side_question`, I-094):
+    /// the whole answer and the text its deltas streamed, or the refusal.
+    pub fn side_question(
+        &self,
+        session: &str,
+        question: &str,
+        history: Vec<koteli_protocol::SideQuestionExchange>,
+    ) -> Result<(String, String), String> {
+        let params = koteli_protocol::SessionSideQuestionParams {
+            session_id: session.to_owned(),
+            question: question.to_owned(),
+            history,
+        };
+        self.with_client(|mut client| async move {
+            let (tx, mut rx) = tokio::sync::mpsc::channel::<koteli_protocol::ChatStreamDelta>(64);
+            let collect = async move {
+                let mut streamed = String::new();
+                while let Some(delta) = rx.recv().await {
+                    streamed.push_str(&delta.content);
+                }
+                streamed
+            };
+            let (answered, streamed) =
+                tokio::join!(client.session_side_question(params, tx), collect);
+            answered
+                .map(|result| (result.answer, streamed))
+                .map_err(|error| error.to_string())
+        })
+    }
+
+    /// The id of `session`'s newest run, as a client following it finds it.
+    pub fn newest_run(&self, session: &str) -> Option<String> {
+        let session = session.to_owned();
+        self.with_client(|mut client| async move {
+            client
+                .chat_session_resolve(session)
+                .await
+                .ok()
+                .map(|binding| binding.session_id)
+        })
+    }
+
     /// Answer "allow for this session" for `session`, as a client's
     /// confirmation does: its turns then run destructive tools unasked.
     pub fn allow_session(&self, session: &str) {

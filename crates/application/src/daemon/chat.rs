@@ -12,6 +12,7 @@ mod scopes;
 mod session;
 mod session_api;
 mod session_store;
+mod side_question;
 mod skill;
 mod unattended;
 mod usage;
@@ -1527,6 +1528,7 @@ impl ChatService {
                 )
             });
         session.store_stop(prepared.stop_handle());
+        session.store_progress(prepared.progress_handle());
         let handle = tokio::spawn(async move {
             let ended = agent::run_turn(prepared, session_for_task, pending, timings).await;
             // WHY after the turn: the notice follows the turn it routed in

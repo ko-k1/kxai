@@ -202,6 +202,10 @@ pub const SESSION_METHODS: &str = "session_methods";
 /// client says `/fork` needs a newer daemon and sends nothing.
 pub const SESSION_FORK: &str = "session_fork";
 
+/// The daemon answers `session.side_question` (I-094, ADR-0022); without it
+/// a client says `/btw` needs a newer daemon and sends nothing.
+pub const SIDE_QUESTIONS: &str = "side_questions";
+
 /// The daemon sends heartbeats on an attach stream that asks for
 /// [`crate::EVENT_HEARTBEAT`] (I-092, D37); without it a client cannot tell
 /// a silent link from a quiet turn.

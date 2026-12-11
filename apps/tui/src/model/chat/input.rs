@@ -152,6 +152,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     slash_command("/agent", "Choose this session's agent profile"),
     slash_command("/new", "Start a new session"),
     slash_command_with_args("/fork", "[request]", "Go on in a copy of this session"),
+    slash_command_with_args("/btw", "<question>", "Ask aside; not added to this session"),
     slash_command_with_args("/rename", "<title>", "Rename this session"),
     slash_command("/tabs", "Show live tabs"),
     slash_command("/tab close", "Close focused tab"),
@@ -249,13 +250,8 @@ const OPERATOR_TOOLS: &str = "declare operator tools as [[command_tool]] in ~/.k
 ///
 /// WHY a hint and not "Unknown command": a migrating user typed a habit, and
 /// the useful answer is koteli's way, not a pointer to `/help`.
-pub const SLASH_MIGRATION_HINTS: &[(&str, &[&str])] = &[
-    (
-        "/btw",
-        &["koteli has no side questions outside the transcript; open a throwaway tab with /new."],
-    ),
-    ("/plugins", &["koteli has no plugins; ", OPERATOR_TOOLS]),
-];
+pub const SLASH_MIGRATION_HINTS: &[(&str, &[&str])] =
+    &[("/plugins", &["koteli has no plugins; ", OPERATOR_TOOLS])];
 
 fn slash_name(input: &str) -> &str {
     input.split_whitespace().next().unwrap_or(input)
@@ -1139,9 +1135,11 @@ mod tests {
 
     #[test]
     fn migration_hints_cover_names_without_a_koteli_command() {
-        for name in ["/btw", "/plugins"] {
-            assert!(slash_migration_hint(name).is_some(), "{name}");
-        }
+        assert!(slash_migration_hint("/plugins").is_some());
+        assert!(
+            slash_migration_hint("/btw").is_none(),
+            "/btw is a command now (I-094 S3)"
+        );
         assert!(
             slash_migration_hint("/mcp").is_none(),
             "/mcp is a command now (I-096 S3)"
@@ -1151,9 +1149,9 @@ mod tests {
             "/memory is a command now (I-093 S3)"
         );
         assert!(
-            slash_migration_hint("/btw what is this?")
+            slash_migration_hint("/plugins please")
                 .unwrap()
-                .contains("/new")
+                .contains("command_tool")
         );
         // Model and thinking-level names open the `/models` pane instead.
         assert_eq!(slash_migration_hint("/effort"), None);

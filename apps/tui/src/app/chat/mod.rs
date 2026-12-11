@@ -85,7 +85,7 @@ pub(super) struct PendingUndo {
 
 pub(super) use daemon_list::{
     PendingDaemonEdit, PendingDaemonList, PendingDaemonOpen, PendingFork, PendingMcp,
-    PendingMemory, PendingPermissions, PendingSkills,
+    PendingMemory, PendingPermissions, PendingSide, PendingSkills,
 };
 #[cfg(test)]
 pub(crate) use daemon_list::{mcp_notices, memory_notices, skills_notices};

@@ -14,7 +14,8 @@ use tokio::sync::mpsc;
 
 use crate::error::CliResult;
 use crate::gateway::{
-    ChatAgentGateway, ConversationGateway, McpGateway, SkillsGateway, TaughtMemoryGateway,
+    ChatAgentGateway, ConversationGateway, McpGateway, SideQuestionGateway, SkillsGateway,
+    TaughtMemoryGateway,
 };
 
 use super::render::ForwardedLines;
@@ -42,7 +43,12 @@ pub(super) struct ResumeOptions {
 /// conversation is shown, who sent it included, running or just finished.
 pub(super) async fn run_resumed_chat<W: std::io::Write>(
     gateway: &(
-         impl ChatAgentGateway + ConversationGateway + TaughtMemoryGateway + SkillsGateway + McpGateway
+         impl ChatAgentGateway
+         + ConversationGateway
+         + TaughtMemoryGateway
+         + SkillsGateway
+         + McpGateway
+         + SideQuestionGateway
      ),
     conversation_id: &str,
     options: &ResumeOptions,
@@ -58,6 +64,7 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
     // This terminal's turns, newest last, for `/undo`.
     let mut own_turns: Vec<String> = Vec::new();
     let mut memory = super::memory::MemoryView::default();
+    let mut side = super::btw::SidePanel::default();
     if let Some(turn) = gateway.latest_turn(&conversation_id).await? {
         seen.insert(turn.session_id.clone());
         if turn.running {
@@ -70,6 +77,7 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
                 view,
                 false,
                 (&conversation_id, options),
+                &mut side,
             )
             .await
             {
@@ -98,6 +106,7 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
                             conversation_id = fork.session_id;
                             // WHY: the fork undoes only its own turns.
                             own_turns.clear();
+                            side.close();
                         }
                         Err(error) => {
                             println!("{error}");
@@ -107,6 +116,16 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
                     let Some(prompt) = prompt else { continue };
                     forked = prompt;
                     input = &forked;
+                }
+                if let Some(question) = super::btw::btw_line(input) {
+                    match question {
+                        Some(question) => {
+                            side.ask(gateway, &conversation_id, question, &mut std::io::stdout())
+                                .await;
+                        }
+                        None => println!("{}", super::btw::BTW_USAGE),
+                    }
+                    continue;
                 }
                 if let Some(reply) = memory.answer(gateway, input).await {
                     println!("{reply}");
@@ -145,6 +164,9 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
                         continue;
                     }
                 };
+                // WHY: the session goes on, so a later side question starts
+                // afresh.
+                side.close();
                 let started = gateway
                     .send_to_conversation(SessionSendParams {
                         skill: skill.clone(),
@@ -171,7 +193,7 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
                 }
                 seen.insert(started.session_id.clone());
                 own_turns.push(started.session_id.clone());
-                if follow(gateway, &started.session_id, started.next_cursor, lines, view, true, (&conversation_id, options)).await {
+                if follow(gateway, &started.session_id, started.next_cursor, lines, view, true, (&conversation_id, options), &mut side).await {
                     return Ok(());
                 }
             }
@@ -183,7 +205,7 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
                 // between two checks; attaching replays what is kept.
                 if seen.insert(turn.session_id.clone()) {
                     prompted = false;
-                    if follow(gateway, &turn.session_id, turn.oldest_cursor, lines, view, false, (&conversation_id, options)).await {
+                    if follow(gateway, &turn.session_id, turn.oldest_cursor, lines, view, false, (&conversation_id, options), &mut side).await {
                         return Ok(());
                     }
                 }
@@ -205,14 +227,16 @@ type SendTo<'a> = (&'a str, &'a ResumeOptions);
 /// meanwhile answers the prompt the turn waits on, if any; otherwise it is
 /// sent to the conversation, where it joins a running task the turn
 /// delegated, or is refused (I-063, I-067 S2).
+#[allow(clippy::too_many_arguments)]
 async fn follow<W: std::io::Write>(
-    gateway: &(impl ChatAgentGateway + ConversationGateway),
+    gateway: &(impl ChatAgentGateway + ConversationGateway + SideQuestionGateway),
     session_id: &str,
     cursor: u64,
     lines: &mut ForwardedLines,
     view: &mut ChatView<W>,
     own_turn: bool,
     send_to: SendTo<'_>,
+    side: &mut super::btw::SidePanel,
 ) -> bool {
     let (tx, mut rx) = mpsc::channel(super::session::DELTA_CHANNEL_CAPACITY);
     let attach = gateway.attach(
@@ -248,6 +272,18 @@ async fn follow<W: std::io::Write>(
                 Some(line) if matches!(line.trim(), "/exit" | "/quit") => {
                     exit = true;
                     println!("\n(the chat ends when this turn does)");
+                }
+                // WHY answered at once: a side question never waits for the
+                // turn, which goes on (ADR-0022 Decision 2); the turn's rows
+                // resume below the answer.
+                Some(line) if super::btw::btw_line(line.trim()).is_some() => {
+                    match super::btw::btw_line(line.trim()).flatten() {
+                        Some(question) => {
+                            println!();
+                            side.ask(gateway, send_to.0, question, &mut std::io::stdout()).await;
+                        }
+                        None => println!("\n{}", super::btw::BTW_USAGE),
+                    }
                 }
                 Some(line) => println!("\n{}", send_during_turn(gateway, send_to, line.trim()).await),
             },
@@ -474,6 +510,9 @@ mod tests {
         can_fork: bool,
         forked: Mutex<Vec<(String, Option<String>)>>,
         undone: Mutex<Vec<ChatAgentUndoParams>>,
+        /// Each side question: its session, question, how many earlier
+        /// exchanges it carried, and whether a turn was running.
+        asked_aside: Mutex<Vec<(String, String, usize, bool)>>,
     }
 
     impl FakeDaemon {
@@ -492,6 +531,7 @@ mod tests {
                 can_fork: true,
                 forked: Mutex::new(Vec::new()),
                 undone: Mutex::new(Vec::new()),
+                asked_aside: Mutex::new(Vec::new()),
             }
         }
     }
@@ -625,6 +665,36 @@ mod tests {
                 running: self.other_running,
                 oldest_cursor: 0,
             }))
+        }
+    }
+
+    #[async_trait]
+    impl crate::gateway::SideQuestionGateway for FakeDaemon {
+        async fn side_question(
+            &self,
+            id: &str,
+            question: &str,
+            history: Vec<koteli_protocol::SideQuestionExchange>,
+            deltas: mpsc::Sender<koteli_protocol::ChatStreamDelta>,
+        ) -> CliResult<koteli_protocol::SessionSideQuestionResult> {
+            let running = self.running.load(std::sync::atomic::Ordering::SeqCst);
+            self.asked_aside.lock().unwrap().push((
+                id.into(),
+                question.into(),
+                history.len(),
+                running,
+            ));
+            let answer = format!("aside: {question}");
+            let _ = deltas
+                .send(koteli_protocol::ChatStreamDelta {
+                    content: answer.clone(),
+                    ..Default::default()
+                })
+                .await;
+            Ok(koteli_protocol::SessionSideQuestionResult {
+                answer,
+                token_usage: 1,
+            })
         }
     }
 
@@ -812,6 +882,78 @@ mod tests {
         assert_eq!(undone[0].conversation_id, "c1");
 
         assert!(undos_after_a_turn(&["/fork", "/undo"]).await.is_empty());
+    }
+
+    /// I-094 S3: `/btw` is asked aside, never sent as a message; a follow-up
+    /// carries the panel's earlier exchange, and a message sent to the
+    /// session starts the panel afresh.
+    #[tokio::test]
+    async fn btw_asks_aside_with_the_panel_and_a_message_closes_it() {
+        let daemon = FakeDaemon::new(usize::MAX);
+
+        typed(
+            &daemon,
+            &["/btw first?", "/btw second?", "go on", "/btw third?"],
+        )
+        .await;
+
+        let asked: Vec<_> = daemon
+            .asked_aside
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(id, question, history, _)| (id.clone(), question.clone(), *history))
+            .collect();
+        assert_eq!(
+            asked,
+            vec![
+                ("c1".to_owned(), "first?".to_owned(), 0),
+                ("c1".to_owned(), "second?".to_owned(), 1),
+                ("c1".to_owned(), "third?".to_owned(), 0),
+            ]
+        );
+        let sent: Vec<_> = daemon
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|send| send.messages[0].content.clone())
+            .collect();
+        assert_eq!(
+            sent,
+            vec!["go on".to_owned()],
+            "no side question was sent as a message"
+        );
+    }
+
+    /// Typed while a turn runs, `/btw` is asked at once and the turn goes on.
+    #[tokio::test]
+    async fn btw_typed_while_a_turn_runs_is_asked_at_once() {
+        let mut daemon = FakeDaemon::new(1);
+        daemon.hold = Duration::from_millis(300);
+        let (typed, received) = mpsc::channel(4);
+        typed.send("/btw what now?".into()).await.unwrap();
+        typed.send("/exit".into()).await.unwrap();
+
+        run_resumed_chat(
+            &daemon,
+            "c1",
+            &options(),
+            &mut ForwardedLines(received),
+            &mut quiet(),
+        )
+        .await
+        .unwrap();
+
+        let asked = daemon.asked_aside.lock().unwrap().clone();
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert_eq!(asked[0].1, "what now?");
+        assert!(asked[0].3, "asked while the followed turn ran");
+        assert!(
+            daemon.sent.lock().unwrap().is_empty(),
+            "nothing sent to the turn"
+        );
+        assert_eq!(daemon.attached.lock().unwrap()[0].0, "other-1");
     }
 
     #[tokio::test]

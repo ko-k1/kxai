@@ -655,6 +655,7 @@ impl DaemonApplication {
                 koteli_protocol::SESSION_METHODS.to_owned(),
                 koteli_protocol::HEARTBEATS.to_owned(),
                 koteli_protocol::SESSION_FORK.to_owned(),
+                koteli_protocol::SIDE_QUESTIONS.to_owned(),
             ],
         })
     }

@@ -10,7 +10,8 @@ use tokio::sync::mpsc;
 use crate::commands::skills::{CHAT_COMMANDS, SkillLine, classify};
 use crate::error::{CliError, CliResult};
 use crate::gateway::{
-    ChatAgentGateway, ChatGateway, McpGateway, SkillsGateway, StatusGateway, TaughtMemoryGateway,
+    ChatAgentGateway, ChatGateway, McpGateway, SideQuestionGateway, SkillsGateway, StatusGateway,
+    TaughtMemoryGateway,
 };
 
 use super::banner::{BannerInfo, print_banner};
@@ -49,6 +50,10 @@ const COMMANDS: &[SlashCommand] = &[
     SlashCommand {
         name: "/memory",
         about: "list what koteli was taught; /memory remove <n> removes one",
+    },
+    SlashCommand {
+        name: "/btw",
+        about: "ask aside; the answer is not added to this conversation",
     },
     SlashCommand {
         name: "/fork",
@@ -140,6 +145,7 @@ pub(super) async fn run_chat_session(
              + TaughtMemoryGateway
              + SkillsGateway
              + McpGateway
+             + SideQuestionGateway
          ),
     root: &str,
     allow_destructive: bool,
@@ -171,6 +177,7 @@ pub(super) async fn run_chat_session(
     let mut prompt = Prompt::for_this_terminal();
     let mut view = ChatView::for_this_terminal();
     let mut memory = super::memory::MemoryView::default();
+    let mut side = super::btw::SidePanel::default();
 
     loop {
         let Some(line) = prompt.next(&mut reader).await? else {
@@ -188,9 +195,30 @@ pub(super) async fn run_chat_session(
             forks += 1;
             conversation_id = format!("koteli-cli-{}-fork-{forks}", std::process::id());
             turns.clear();
+            side.close();
             println!("{}", super::fork::FORKED_IN_PROCESS);
             let Some(prompt) = prompt else { continue };
             input = prompt;
+        }
+        if let Some(question) = super::btw::btw_line(&input) {
+            match question {
+                // WHY asked here: this chat's runtime stores the
+                // conversation only once a turn ran in it.
+                Some(_) if history.is_empty() => {
+                    println!("Nothing to ask about yet: send a message first.");
+                }
+                Some(question) => {
+                    side.ask(
+                        &*gateway,
+                        &conversation_id,
+                        question,
+                        &mut std::io::stdout(),
+                    )
+                    .await;
+                }
+                None => println!("{}", super::btw::BTW_USAGE),
+            }
+            continue;
         }
         if let Some(reply) = memory.answer(&*gateway, &input).await {
             println!("{reply}");
@@ -235,6 +263,8 @@ pub(super) async fn run_chat_session(
         };
         let turn = vec![ChatMessage::user(input)];
         let history_len = history.len();
+        // WHY: the session goes on, so a later side question starts afresh.
+        side.close();
 
         let started = gateway
             .start_agent_turn(ChatAgentStartParams {

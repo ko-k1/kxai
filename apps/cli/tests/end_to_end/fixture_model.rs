@@ -142,6 +142,10 @@ pub const MCP_DONE: &str = "mcp done";
 /// The start of the answer after a `skill` call.
 pub const SKILLED_PREFIX: &str = "skill loaded";
 
+/// What a side question answers (I-094 S3), before every message it was
+/// sent, joined by ` | `, so a test reads from the answer what it carried.
+pub const SIDE_ANSWER_PREFIX: &str = "side answer: ";
+
 /// One chat request as the fixture saw it: its [`FixtureModel::seen`]
 /// line, the tools it offered, and its tool results as sent, untrusted
 /// ones still wrapped.
@@ -640,6 +644,21 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
         .filter_map(|tool| tool["function"]["name"].as_str())
         .collect();
     let role = |message: &Value, name: &str| message["role"].as_str() == Some(name);
+
+    // WHY by its system prompt's opening: a side question offers no tools
+    // and names no other marker (ADR-0022 Decision 2).
+    if messages
+        .iter()
+        .any(|m| role(m, "system") && text_of(m).starts_with("This is a side question"))
+    {
+        let carried: Vec<String> = messages
+            .iter()
+            .filter(|m| !role(m, "system"))
+            .map(|m| unwrapped(&text_of(m)).replace('\n', " "))
+            .collect();
+        let answer = format!("{SIDE_ANSWER_PREFIX}{}", carried.join(" | "));
+        return (text(answer), "side question".into());
+    }
 
     if messages
         .iter()

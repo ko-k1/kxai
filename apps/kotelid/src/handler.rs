@@ -322,6 +322,10 @@ async fn serve_request(
         RpcMethod::ChatCompletionStream => {
             into_response(chat::complete_stream(request, state.chat(), writer).await)
         }
+        // WHY here: the answer streams on this connection as it is made.
+        RpcMethod::SessionSideQuestion => {
+            into_response(chat::side_question(request, state.chat(), writer).await)
+        }
         RpcMethod::ChatSessionAttach => {
             into_response(chat::attach_session(request, state.chat(), writer, false).await)
         }

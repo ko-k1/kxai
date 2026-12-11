@@ -329,7 +329,7 @@ client and server. It is distinct from the future MCP design documents.
 
 **Shared State & Evidence Store** — Where state history, artifact references, verification results, and audit records live, so agent messages carry references instead of copies; built on the Semantic World state. See [core/adaptive-orchestration.md](core/adaptive-orchestration.md#state-delta-protocol).
 
-**Side Question** — A question asked with `/btw` that the session's model answers from the conversation, a running turn's work so far included, with no tools, its answer kept out of the session; the turn is not stopped (designed, not built). See [ADR-0022](adr/0022-side-questions-and-forks.md).
+**Side Question** — A question asked with `/btw` that the session's model answers from the conversation, a running turn's work so far included, with no tools, its answer shown apart from the transcript and never added to the session; the turn is not stopped (`session.side_question`). See [side questions](agents/conversational-agent.md#side-questions) and [ADR-0022](adr/0022-side-questions-and-forks.md).
 
 **Skill** — A folder whose `SKILL.md` names it and says when to use it, followed by instructions, the package the reference harnesses read from shared folders; koteli lists each skill's name and description to the root and loads one with the `skill` tool. See [ADR-0020](adr/0020-skills.md).
 

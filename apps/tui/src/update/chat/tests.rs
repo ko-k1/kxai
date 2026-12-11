@@ -44,6 +44,28 @@ fn statusbar_menu_toggles_optional_metrics() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// I-094 S3: Esc closes an open side panel first, even while a turn runs,
+/// without arming the interrupt.
+#[test]
+fn esc_closes_the_side_panel_before_it_arms_an_interrupt() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    let root = test_root("side-panel-esc");
+    let mut app = test_app(&root);
+    let chat = app.chat_model_mut().unwrap();
+    chat.agent_busy = true;
+    let mut panel = crate::model::chat::SidePanel::default();
+    panel.ask("which files?".into());
+    chat.side_panel = Some(panel);
+
+    on_key(&mut app, &KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+
+    let chat = app.chat_model().unwrap();
+    assert!(chat.side_panel.is_none());
+    assert!(!chat.is_interrupt_armed(), "the turn is not touched");
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[test]
 fn a_pointer_move_draws_a_frame_only_when_it_changes_a_hover() {
     use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};

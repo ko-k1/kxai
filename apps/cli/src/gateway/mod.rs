@@ -165,6 +165,22 @@ pub trait ConversationGateway: Send + Sync {
     ) -> CliResult<koteli_protocol::SessionSummary>;
 }
 
+/// Asks a side question of a session (I-094): the daemon's, or the
+/// in-process chat's own.
+#[async_trait]
+pub trait SideQuestionGateway: Send + Sync {
+    /// Ask `question` aside of conversation `conversation_id`, after the
+    /// same panel's earlier `history`: the answer's text goes to `deltas`
+    /// as it is made, and the whole answer is returned. Nothing is stored.
+    async fn side_question(
+        &self,
+        conversation_id: &str,
+        question: &str,
+        history: Vec<koteli_protocol::SideQuestionExchange>,
+        deltas: tokio::sync::mpsc::Sender<koteli_protocol::ChatStreamDelta>,
+    ) -> CliResult<koteli_protocol::SessionSideQuestionResult>;
+}
+
 /// Reads the tasks a turn delegated.
 ///
 /// WHY `&self`, unlike [`TaskGateway`]: `ask` shares one gateway with the

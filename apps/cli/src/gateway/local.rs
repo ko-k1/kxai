@@ -94,6 +94,44 @@ impl TaughtMemoryGateway for LocalGateway {
 }
 
 #[async_trait]
+impl super::SideQuestionGateway for LocalGateway {
+    /// WHY the in-process service: this chat's turns are stored in its own
+    /// runtime, so the same use case answers from them.
+    async fn side_question(
+        &self,
+        conversation_id: &str,
+        question: &str,
+        history: Vec<koteli_protocol::SideQuestionExchange>,
+        deltas: tokio::sync::mpsc::Sender<koteli_protocol::ChatStreamDelta>,
+    ) -> CliResult<koteli_protocol::SessionSideQuestionResult> {
+        let params = koteli_protocol::SessionSideQuestionParams {
+            session_id: conversation_id.to_owned(),
+            question: question.to_owned(),
+            history,
+        };
+        let (output, mut received) = tokio::sync::mpsc::channel(64);
+        let forward = async move {
+            while let Some(delta) = received.recv().await {
+                let delta: koteli_protocol::ChatCompletionDelta = delta;
+                let sent = deltas
+                    .send(koteli_protocol::ChatStreamDelta {
+                        reasoning: delta.reasoning,
+                        content: delta.content,
+                        retry: delta.retry,
+                    })
+                    .await;
+                if sent.is_err() {
+                    break;
+                }
+            }
+        };
+        let chat = self.application.chat();
+        let (answered, ()) = tokio::join!(chat.side_question(0, params, output), forward);
+        answered.map_err(map_chat_session_error)
+    }
+}
+
+#[async_trait]
 impl ChatGateway for LocalGateway {
     async fn chat_backend(&self) -> CliResult<Arc<dyn ChatBackend>> {
         self.application
