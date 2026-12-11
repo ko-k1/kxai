@@ -18,7 +18,9 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-406: I-094 S4 — `/fork` and `/btw` live on LM Studio and Kilo nemotron
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: live evidence, docs (`docs/quality/parity-baseline.md`, ADR-0022), `dev/gaps.md`, dev and plan records
+- **Desc**: S4 of [I-094](../.agents/plans/2026-12-06-agentic-core-reset.md#i-094-btw-and-fork). Acceptance: live on LM Studio `unsloth/qwen4-35b-a3b` and Kilo nemotron, P23 rerun on koteli and compared with S1; P24 on koteli; koteli's P1–P10 rerun once and compared with the baseline; the greenfield prompt judged by its rubric; a client detached mid-turn re-attaches and follows the turn to its end.
 
 ## Backlog
 

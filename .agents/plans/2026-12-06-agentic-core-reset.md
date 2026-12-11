@@ -2296,3 +2296,6 @@ prompt).
   nine mutations each fail a test. Placements: tool traffic as text; the
   in-process chat takes `/btw` between turns only. Midway the disk filled
   (this worktree's incremental cache, 24 GB, removed). Next: S4, live.
+- 2026-12-11 — S4 starts (T-406), the user saying "continue", on S3's
+  branch while #700 and #701 are open (#699 merged): P23, P24, P1–P10, and
+  P12 on koteli live, and a client detached mid-turn re-attaching.
