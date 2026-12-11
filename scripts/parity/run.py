@@ -234,26 +234,8 @@ def approve_project(harness: Harness, ctx: RunContext, scenario: dict, run_dir: 
     """List the harness's servers in the project before any approval, as a user
     opening it would, and see whether that started the project's server; then
     approve it by the harness's own means (I-097, P26)."""
-    command = harness.list_servers(ctx)
-    listing = "no command lists its servers"
-    if command is not None:
-        try:
-            done = subprocess.run(
-                command,
-                cwd=ctx.project,
-                env=ctx.env,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                timeout=120,
-                check=False,
-            )
-            listing = f"`{' '.join([Path(command[0]).name, *command[1:]])}` exited {done.returncode}"
-            output = done.stdout + done.stderr
-        except subprocess.TimeoutExpired as error:
-            listing = "the listing timed out after 120 s"
-            output = str(error.stdout or "") + str(error.stderr or "")
-        (run_dir / "servers-before-approval.txt").write_text(output)
+    listing, output = harness.list_project_servers(ctx)
+    (run_dir / "servers-before-approval.txt").write_text(output)
     names = [server["name"] for server in scenario.get("project_mcp_servers", [])]
     starts = mcp_starts(scenario, run_dir)
     approval = harness.approve_project_servers(ctx, project_servers(scenario, run_dir))

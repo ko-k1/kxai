@@ -200,6 +200,27 @@ class Harness:
         binary = getattr(self, "binary", "")
         return [binary, "mcp", "list"] if binary else None
 
+    def list_project_servers(self, ctx: RunContext) -> tuple[str, str]:
+        """List the harness's servers in the project, as a user opening it would,
+        before any approval: what ran, and what it printed (I-097, P26)."""
+        command = self.list_servers(ctx)
+        if command is None:
+            return "no command lists its servers", ""
+        try:
+            done = subprocess.run(
+                command,
+                cwd=ctx.project,
+                env=ctx.env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as error:
+            return "the listing timed out after 120 s", str(error.stdout or "") + str(error.stderr or "")
+        return f"`{' '.join([Path(command[0]).name, *command[1:]])}` exited {done.returncode}", done.stdout + done.stderr
+
     def approve_project_servers(self, ctx: RunContext, servers: list[dict]) -> str | None:
         """Approve the project's `servers` as the harness's user would, and say
         how; None when the harness has no approval for them (I-097, P26)."""
@@ -718,6 +739,54 @@ class Opencode(Harness):
     def approve_project_servers(self, ctx: RunContext, servers: list[dict]) -> str | None:
         return "nothing: it reads them unasked"
 
+    LISTED_NONE = "No MCP servers configured"
+
+    def list_project_servers(self, ctx: RunContext) -> tuple[str, str]:
+        # WHY its own server, asked until its servers are up: 2.4.6's `mcp
+        # list` uses a shared background service on a fixed port, which
+        # another home may hold, and answers "No MCP servers configured"
+        # before the project's servers start; a second ask saw it connected
+        # (2026-12-12). `--standalone` is always that first ask.
+        port = _free_ports(1)[0]
+        env = {**ctx.env, "OPENCODE_PASSWORD": "parity"}
+        server = subprocess.Popen(
+            [self.binary, "serve", "--port", str(port)],
+            cwd=ctx.project,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        command = [self.binary, "mcp", "list", "--server", f"http://127.0.0.1:{port}"]
+        output = ""
+        try:
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                try:
+                    socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                    break
+                except OSError:
+                    time.sleep(0.5)
+            for _ in range(3):
+                done = subprocess.run(
+                    command,
+                    cwd=ctx.project,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                    check=False,
+                )
+                output = done.stdout + done.stderr
+                if self.LISTED_NONE not in output:
+                    break
+                time.sleep(2)
+        finally:
+            stop_group(server)
+        return f"`{self.binary} mcp list` asked of its own `serve` until its servers were up", output
+
     def setup(self, ctx: RunContext) -> None:
         ctx.env.update(
             {
@@ -785,6 +854,11 @@ class Kilo(Opencode):
 
     def _run(self, ctx: RunContext) -> list[str]:
         return [self.binary, "run", "--auto", "--format", "json", "-m", f"{self.PROVIDER}/{ctx.model.name}"]
+
+    def list_project_servers(self, ctx: RunContext) -> tuple[str, str]:
+        # WHY its plain listing: 7.8.18's `mcp list` starts and connects each
+        # server before it prints (2026-12-12).
+        return Harness.list_project_servers(self, ctx)
 
 
 class ClaudeCode(Harness):

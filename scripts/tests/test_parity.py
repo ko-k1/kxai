@@ -1793,8 +1793,35 @@ class ProjectServerTest(unittest.TestCase):
 
     def test_each_adapter_lists_its_servers_by_its_own_command(self) -> None:
         self.assertEqual(harnesses.Koteli(self.base / "bin").list_servers(self.ctx), [str(self.base / "bin" / "koteli-cli"), "mcp", "list"])
-        for harness in (harnesses.ClaudeCode(), harnesses.Codex(), harnesses.Opencode(), harnesses.Kilo(), harnesses.Pi()):
+        for harness in (harnesses.ClaudeCode(), harnesses.Codex(), harnesses.Kilo(), harnesses.Pi()):
             self.assertEqual(harness.list_servers(self.ctx), [harness.binary, "mcp", "list"])
+
+    def test_opencode_asks_its_own_server_until_the_projects_servers_are_up(self) -> None:
+        asked: list[list[str]] = []
+        answers = iter(["No MCP servers configured\n", "\u2713 release-info  connected\n"])
+
+        def fake_run(command: list[str], **kwargs: object) -> _Done:
+            asked.append(command)
+            self.assertEqual(kwargs["env"]["OPENCODE_PASSWORD"], "parity")  # type: ignore[index]
+            done = _Done()
+            done.stdout = next(answers)
+            return done
+
+        server = mock.MagicMock()
+        with mock.patch.object(harnesses.subprocess, "Popen", return_value=server) as popen, mock.patch.object(
+            harnesses.subprocess, "run", fake_run
+        ), mock.patch.object(harnesses.socket, "create_connection"), mock.patch.object(harnesses.time, "sleep"), mock.patch.object(
+            harnesses, "stop_group"
+        ) as stopped:
+            listing, output = harnesses.Opencode().list_project_servers(self.ctx)
+        serve = popen.call_args.args[0]
+        self.assertEqual(serve[:3], ["opencode", "serve", "--port"], "its own server, never the shared service")
+        self.assertEqual(len(asked), 2, "asked again while it listed none")
+        self.assertEqual(asked[0][:4], ["opencode", "mcp", "list", "--server"])
+        self.assertTrue(asked[0][4].endswith(f":{serve[3]}"))
+        self.assertIn("release-info  connected", output)
+        self.assertIn("until its servers were up", listing)
+        stopped.assert_called_once_with(server)
         self.assertIsNone(StandIn("pass").list_servers(self.ctx))
 
     def test_a_run_commits_the_projects_server_and_records_a_listing_that_started_it(self) -> None:
