@@ -2315,3 +2315,8 @@ prompt).
   the user: a side answer that copies the transcript's `[called ...]`
   notation, fixed by a notation change only live runs can judge, or
   deferred.
+- 2026-12-12 — S5 done (T-407): the user deferred finding 4 ("defer it"),
+  recorded as a known limit. Exit criteria: S1–S5 done; P23 and P24 pass
+  on LM Studio and Kilo nemotron; P1–P10 no worse than the baseline (1,702
+  s against 2,040 s); each review finding fixed or deferred by the user.
+  Closing is the user's.

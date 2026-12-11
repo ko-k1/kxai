@@ -18,10 +18,7 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-407: I-094 S5 — the review of I-094's whole implementation
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: review of `crates/`, `apps/`, and `scripts/parity/` from before S1 (`9ecadbbd`) to S4; fixes where a finding is verified
-- **Desc**: S5 of [I-094](../.agents/plans/2026-12-06-agentic-core-reset.md#i-094-btw-and-fork), the review Slice an Initiative closes on. Acceptance: review-change over the Initiative's whole implementation (the diff from before S1 to S4's merge); each verified finding fixed with a test seen failing first or deferred by the user, recorded here. Known from S4: a side answer copied the transcript's `[called ...]` notation as text.
-- **Progress** (2026-12-11): review-change over `9ecadbbd`..S4 (`crates/`, `apps/`, `scripts/parity/`). Fixed, each with a test seen failing first: (1) a side question rebuilt tool results and untrusted notices as the user's own messages, so a tool's text reached the model unwrapped as the user's instruction; each message now keeps its trust and source (linked: the mid-turn side request carries the write result wrapped as untrusted data, it carried none; a unit test pins the labels); (2) the in-process chat refused `/btw` right after a bare `/fork` ("no session ... is stored"); it now asks about the conversation it last stored a turn of (linked); (3) `session.fork` and `session.side_question` had no protocol fixture; one now pins them and fails on a renamed field. Checked and dropped: a mid-turn `/btw` in `chat --resume` does not trip the heartbeat reconnect (buffered heartbeats answer first; no live run printed one); nothing compacts a turn's messages mid-turn, so the progress handle's slice holds. Open for the user: (4) a side answer may copy the transcript's `[called ...]` notation as text (Kilo's P24 did once; nothing ran).
+None.
 
 ## Backlog
 
@@ -30,6 +27,12 @@ None.
 ## Completed
 
 ### I-094: `/btw` and `/fork`
+
+#### T-407: I-094 S5 — the review of I-094's whole implementation
+- **Status**: ✅ done | **Priority**: high | **Area**: review of `crates/`, `apps/`, and `scripts/parity/` from before S1 (`9ecadbbd`) to S4; fixes where a finding is verified
+- **Desc**: S5 of [I-094](../.agents/plans/2026-12-06-agentic-core-reset.md#i-094-btw-and-fork), the review Slice an Initiative closes on. Acceptance: review-change over the Initiative's whole implementation (the diff from before S1 to S4's merge); each verified finding fixed with a test seen failing first or deferred by the user, recorded here. Known from S4: a side answer copied the transcript's `[called ...]` notation as text.
+- **Progress** (2026-12-11): review-change over `9ecadbbd`..S4 (`crates/`, `apps/`, `scripts/parity/`). Fixed, each with a test seen failing first: (1) a side question rebuilt tool results and untrusted notices as the user's own messages, so a tool's text reached the model unwrapped as the user's instruction; each message now keeps its trust and source (linked: the mid-turn side request carries the write result wrapped as untrusted data, it carried none; a unit test pins the labels); (2) the in-process chat refused `/btw` right after a bare `/fork` ("no session ... is stored"); it now asks about the conversation it last stored a turn of (linked); (3) `session.fork` and `session.side_question` had no protocol fixture; one now pins them and fails on a renamed field. Checked and dropped: a mid-turn `/btw` in `chat --resume` does not trip the heartbeat reconnect (buffered heartbeats answer first; no live run printed one); nothing compacts a turn's messages mid-turn, so the progress handle's slice holds. Open for the user: (4) a side answer may copy the transcript's `[called ...]` notation as text (Kilo's P24 did once; nothing ran).
+- **Done** (2026-12-12): findings 1–3 fixed with tests seen failing first; finding 4, a side answer that copies the transcript's `[called ...]` notation as text, deferred by the user ("defer it"), recorded as a known limit in the side question's row and the parity page, to watch in later live runs.
 
 #### T-406: I-094 S4 — `/fork` and `/btw` live on LM Studio and Kilo nemotron
 - **Status**: ✅ done | **Priority**: high | **Area**: live evidence, docs (`docs/quality/parity-baseline.md`, ADR-0022), `dev/gaps.md`, dev and plan records

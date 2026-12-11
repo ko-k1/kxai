@@ -766,7 +766,7 @@ wrote outside its home.
 
 | Finding | Evidence | Owner |
 |---|---|---|
-| A side answer can copy the transcript's notation for tool calls | Kilo's P24 answer ended `[called bash {...}]`, written as text and never run | I-094 S5 (the review), or the user |
+| A side answer can copy the transcript's notation for tool calls | Kilo's P24 answer ended `[called bash {...}]`, written as text and never run | deferred by the user at I-094 S5's review, to watch in later live runs |
 | The parity adapter of a harness must follow what the harness gained | koteli's adapter forked nothing after S2 built `/fork`, until `d56ffac7` | fixed in S4 |
 
 ## Limits
