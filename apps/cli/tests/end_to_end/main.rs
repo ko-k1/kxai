@@ -10,6 +10,7 @@
 
 mod delegation_guard;
 mod fixture_model;
+mod forks;
 mod harness;
 mod interruptions;
 mod live_model;

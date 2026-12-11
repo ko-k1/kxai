@@ -51,6 +51,10 @@ const COMMANDS: &[SlashCommand] = &[
         about: "list what koteli was taught; /memory remove <n> removes one",
     },
     SlashCommand {
+        name: "/fork",
+        about: "go on in a copy of this conversation; /fork <request> sends one there",
+    },
+    SlashCommand {
         name: "/exit",
         about: "leave the chat",
     },
@@ -149,7 +153,9 @@ pub(super) async fn run_chat_session(
     // One id for the whole REPL so the daemon can resolve and cancel the turn
     // this process is watching. A pid is unique among live processes, which is
     // exactly the window in which a conversation is addressable.
-    let conversation_id = format!("koteli-cli-{}", std::process::id());
+    let mut conversation_id = format!("koteli-cli-{}", std::process::id());
+    // How many times `/fork` moved this chat to a copy (I-094).
+    let mut forks = 0_u32;
     // The daemon turn is stateless, so the conversation travels with each
     // request and comes back, tool traffic included, as the turn's transcript.
     let mut history: Vec<ChatMessage> = Vec::new();
@@ -170,9 +176,21 @@ pub(super) async fn run_chat_session(
         let Some(line) = prompt.next(&mut reader).await? else {
             break;
         };
-        let input = line.trim().to_string();
+        let mut input = line.trim().to_string();
         if input.is_empty() {
             continue;
+        }
+        if let Some(prompt) = super::fork::fork_line(&input) {
+            // WHY a new id over the same history: this chat's runtime keeps
+            // no session to copy, and every turn carries its history, so the
+            // next turn starts the copy and the conversation before it stays
+            // as it was (ADR-0022 Decision 4).
+            forks += 1;
+            conversation_id = format!("koteli-cli-{}-fork-{forks}", std::process::id());
+            turns.clear();
+            println!("{}", super::fork::FORKED_IN_PROCESS);
+            let Some(prompt) = prompt else { continue };
+            input = prompt;
         }
         if let Some(reply) = memory.answer(&*gateway, &input).await {
             println!("{reply}");

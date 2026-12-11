@@ -151,6 +151,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     slash_command("/help", "Show slash commands"),
     slash_command("/agent", "Choose this session's agent profile"),
     slash_command("/new", "Start a new session"),
+    slash_command_with_args("/fork", "[request]", "Go on in a copy of this session"),
     slash_command_with_args("/rename", "<title>", "Rename this session"),
     slash_command("/tabs", "Show live tabs"),
     slash_command("/tab close", "Close focused tab"),

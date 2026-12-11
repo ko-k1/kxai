@@ -2,8 +2,9 @@
 
 use koteli_application::daemon::{ChatService, SessionError};
 use koteli_protocol::{
-    ProtocolErrorCode, RequestEnvelope, ResponseEnvelope, SessionCreateParams, SessionIdParams,
-    SessionMessagesParams, SessionPermissionsParams, SessionRenameParams, SessionSendParams,
+    ProtocolErrorCode, RequestEnvelope, ResponseEnvelope, SessionCreateParams, SessionForkParams,
+    SessionIdParams, SessionMessagesParams, SessionPermissionsParams, SessionRenameParams,
+    SessionSendParams,
 };
 use serde::Serialize;
 
@@ -18,6 +19,16 @@ pub(super) async fn create(request: &RequestEnvelope, service: &ChatService) -> 
     Ok(conversation_reply(
         request.id,
         service.create_conversation(params).await,
+    ))
+}
+
+/// `session.fork` (I-094): its own `session.*` method, with no older name
+/// to answer through.
+pub(super) async fn fork(request: &RequestEnvelope, service: &ChatService) -> Reply {
+    let params: SessionForkParams = parse_params_or_reply(request)?;
+    Ok(conversation_reply(
+        request.id,
+        service.fork_conversation(params).await,
     ))
 }
 

@@ -69,6 +69,43 @@ pub(crate) async fn read_stored_conversation(
     }))
 }
 
+/// What `/fork` made (I-094 S2): the copy's summary and its conversation,
+/// read back from the daemon so the copy's tab holds what the daemon holds.
+pub(crate) struct Forked {
+    pub(crate) summary: koteli_protocol::SessionSummary,
+    pub(crate) stored: StoredConversation,
+}
+
+/// Copy session `conversation_id` in the daemon (`session.fork`), titled
+/// `title`, and read the copy back.
+pub(crate) async fn fork_session(
+    endpoint: DaemonEndpoint,
+    conversation_id: String,
+    title: Option<String>,
+) -> Result<Forked, String> {
+    let mut client = DaemonClient::connect_endpoint(endpoint.clone())
+        .await
+        .map_err(|error| error.to_string())?;
+    let summary = match client.session_fork(&conversation_id, title).await {
+        Ok(summary) => summary,
+        Err(ClientError::Daemon {
+            code: Some(ProtocolErrorCode::MethodNotFound),
+            ..
+        }) => return Err("this kotelid cannot fork a session; upgrade it".to_owned()),
+        // WHY this wording: a session no turn has reached since the daemon
+        // began keeping sessions is only this TUI's.
+        Err(ClientError::Daemon {
+            code: Some(ProtocolErrorCode::NotFound),
+            ..
+        }) => return Err("the daemon keeps no copy of this session yet".to_owned()),
+        Err(error) => return Err(error.to_string()),
+    };
+    let stored = read_stored_conversation(endpoint, summary.session_id.clone())
+        .await?
+        .ok_or_else(|| format!("the daemon did not keep the copy {}", summary.session_id))?;
+    Ok(Forked { summary, stored })
+}
+
 /// The conversations the daemon keeps for its project; `None` from a
 /// daemon without `conversation.list`.
 pub(crate) async fn list_daemon_conversations(

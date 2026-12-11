@@ -80,7 +80,7 @@ Agent model, memory hierarchy, interaction surfaces
 | Page | Status | As of | Priority | Order | Tags |
 |---|---|---|---|---|---|
 | [Agent Model](agents/agent-model.md) | Partial | 2026-11-29 | required | 1 | agent, lifecycle, hierarchy, capabilities, actor-model, concurrency |
-| [Conversational Agent](agents/conversational-agent.md) | Current | 2026-12-09 | required | 4 | architecture, agent, conversational, tool-use, interactive |
+| [Conversational Agent](agents/conversational-agent.md) | Current | 2026-12-11 | required | 4 | architecture, agent, conversational, tool-use, interactive |
 | [Interaction Model](agents/interaction-model.md) | Current | 2026-12-07 | required | 8 | cli, tui, api, daemon, protocol |
 | [Memory Model](agents/memory-model.md) | Future | 2026-09-24 | required | 5 | memory, context, hierarchy, cache, compression |
 | [Worker Agent](agents/worker-agent.md) | Current | 2026-11-17 | required | 5 | agent, worker, coordinator, code-task, tool-loop |
@@ -172,7 +172,7 @@ Architecture Decision Records (immutable once accepted)
 | [ADR-0019: Taught Memory](adr/0019-taught-memory.md) | Current | 2026-12-09 | recommended | 19 | adr, decision, memory, sessions, preferences, instructions |
 | [ADR-0020: Skills](adr/0020-skills.md) | Current | 2026-12-09 | recommended | 20 | adr, decision, skills, instructions, tools, commands |
 | [ADR-0021: Extensions, MCP First](adr/0021-extensions-mcp-first.md) | Partial | 2026-12-10 | recommended | 21 | adr, decision, extensions, plugins, mcp, tools, trust |
-| [ADR-0022: Side Questions and Forks](adr/0022-side-questions-and-forks.md) | Future | 2026-12-11 | recommended | 22 | adr, decision, sessions, side-question, fork, commands, protocol |
+| [ADR-0022: Side Questions and Forks](adr/0022-side-questions-and-forks.md) | Partial | 2026-12-11 | recommended | 22 | adr, decision, sessions, side-question, fork, commands, protocol |
 
 ### migrations/
 

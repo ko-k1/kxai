@@ -32,6 +32,14 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **`/fork` (I-094 S2)**: `/fork [request]` in the TUI and `koteli-cli chat` goes on in a copy of
+  the session, the session it came from left as it was; the TUI opens the copy in a new focused tab,
+  and the request, if any, is its first turn. The copy carries the conversation, model, profile, and
+  reasoning effort, never "allow for this session", so it asks again before a destructive tool; while
+  a turn runs in the source, the copy gets the conversation before that turn and the turn goes on. A
+  new typed RPC, `session.fork`, listed as `session_fork` in `daemon_status.features`; a session's
+  record may hold `forked_from`, an optional field an older daemon drops
+  ([ADR-0022](docs/adr/0022-side-questions-and-forks.md)).
 - **Heartbeats on the attach stream (I-092 S3b)**: a link that went silent without closing, as a
   dropped network leaves one, left `ask` and `chat --resume` waiting for ever. A daemon now lists
   `heartbeats` in `daemon_status.features` and sends `{"request_id": …, "heartbeat": 15}` every 15 s

@@ -180,6 +180,16 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
         return false;
     }
 
+    // WHY the word alone: `/forked-repo is wrong` is a message.
+    if input == "/fork" || input.starts_with("/fork ") {
+        let request = input["/fork".len()..].trim();
+        if let Some(chat) = app.chat_model_mut() {
+            chat.clear_input();
+        }
+        app.request_fork((!request.is_empty()).then(|| request.to_owned()));
+        return false;
+    }
+
     if input == "/copy" {
         let Some(tab) = app
             .chat_workspace()
@@ -1509,6 +1519,31 @@ mod tests {
         chat.input = command.into();
         chat.cursor = chat.input.len();
         handle_slash_command(app, command)
+    }
+
+    /// `/fork` and `/fork <request>` ask for a fork (I-094 S2); a word that
+    /// only starts with it is not the command.
+    #[test]
+    fn slash_fork_asks_for_a_fork_and_a_longer_word_does_not() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = test_app(root.path());
+        let asks_for_a_fork = |app: &mut App, command: &str| {
+            app.chat_model_mut().unwrap().notifications.clear();
+            run_slash(app, command);
+            app.chat_model()
+                .unwrap()
+                .notifications
+                .iter()
+                .any(|notice| notice.text.contains("Nothing to fork yet"))
+        };
+
+        assert!(
+            asks_for_a_fork(&mut app, "/fork"),
+            "a blank tab has nothing to fork"
+        );
+        assert!(asks_for_a_fork(&mut app, "/fork try it with a map"));
+        assert!(app.chat_model().unwrap().input.is_empty());
+        assert!(!asks_for_a_fork(&mut app, "/forked-repo is wrong"));
     }
 
     /// `/stop` stops a running turn at once, as `Esc` twice does, and says

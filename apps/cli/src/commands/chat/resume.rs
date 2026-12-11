@@ -49,14 +49,16 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
     lines: &mut ForwardedLines,
     view: &mut ChatView<W>,
 ) -> CliResult<()> {
-    let stored = gateway.read_conversation(conversation_id).await?;
+    // WHY owned: `/fork` moves the chat to the fork (I-094).
+    let mut conversation_id = conversation_id.to_owned();
+    let stored = gateway.read_conversation(&conversation_id).await?;
     print_resumed(&stored);
     // The turns already shown or followed: never shown twice.
     let mut seen = HashSet::new();
     // This terminal's turns, newest last, for `/undo`.
     let mut own_turns: Vec<String> = Vec::new();
     let mut memory = super::memory::MemoryView::default();
-    if let Some(turn) = gateway.latest_turn(conversation_id).await? {
+    if let Some(turn) = gateway.latest_turn(&conversation_id).await? {
         seen.insert(turn.session_id.clone());
         if turn.running {
             println!("(a turn is running in this session; following it)");
@@ -67,7 +69,7 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
                 lines,
                 view,
                 false,
-                (conversation_id, options),
+                (&conversation_id, options),
             )
             .await
             {
@@ -86,7 +88,26 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
             line = lines.0.recv() => {
                 prompted = false;
                 let Some(line) = line else { break };
-                let input = line.trim();
+                let forked: String;
+                let mut input = line.trim();
+                if let Some(prompt) = super::fork::fork_line(input) {
+                    let title = prompt.as_deref().map(super::fork::title_of);
+                    match gateway.fork_conversation(&conversation_id, title).await {
+                        Ok(fork) => {
+                            println!("{}", super::fork::forked_line(&conversation_id, &fork.session_id));
+                            conversation_id = fork.session_id;
+                            // WHY: the fork undoes only its own turns.
+                            own_turns.clear();
+                        }
+                        Err(error) => {
+                            println!("{error}");
+                            continue;
+                        }
+                    }
+                    let Some(prompt) = prompt else { continue };
+                    forked = prompt;
+                    input = &forked;
+                }
                 if let Some(reply) = memory.answer(gateway, input).await {
                     println!("{reply}");
                     continue;
@@ -107,7 +128,7 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
                         continue;
                     }
                     "/undo" => {
-                        println!("{}", undo_own_turn(gateway, conversation_id, &mut own_turns).await);
+                        println!("{}", undo_own_turn(gateway, &conversation_id, &mut own_turns).await);
                         continue;
                     }
                     "/thinking" => {
@@ -127,7 +148,7 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
                 let started = gateway
                     .send_to_conversation(SessionSendParams {
                         skill: skill.clone(),
-                        session_id: conversation_id.to_owned(),
+                        session_id: conversation_id.clone(),
                         root: options.root.clone(),
                         messages: vec![ChatMessage::user(input)],
                         system_prompt: options.system_prompt.clone(),
@@ -150,19 +171,19 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
                 }
                 seen.insert(started.session_id.clone());
                 own_turns.push(started.session_id.clone());
-                if follow(gateway, &started.session_id, started.next_cursor, lines, view, true, (conversation_id, options)).await {
+                if follow(gateway, &started.session_id, started.next_cursor, lines, view, true, (&conversation_id, options)).await {
                     return Ok(());
                 }
             }
             () = tokio::time::sleep(options.watch_every) => {
-                let Some(turn) = gateway.latest_turn(conversation_id).await? else {
+                let Some(turn) = gateway.latest_turn(&conversation_id).await? else {
                     continue;
                 };
                 // WHY finished turns too: a quick turn can start and end
                 // between two checks; attaching replays what is kept.
                 if seen.insert(turn.session_id.clone()) {
                     prompted = false;
-                    if follow(gateway, &turn.session_id, turn.oldest_cursor, lines, view, false, (conversation_id, options)).await {
+                    if follow(gateway, &turn.session_id, turn.oldest_cursor, lines, view, false, (&conversation_id, options)).await {
                         return Ok(());
                     }
                 }
@@ -448,6 +469,11 @@ mod tests {
         /// Whether a send arrived while a turn was attached and running.
         sent_while_running: Mutex<Vec<bool>>,
         running: std::sync::atomic::AtomicBool,
+        /// Whether `session.fork` is answered, as a daemon listing
+        /// `session_fork` does; each fork asked, `(source, title)`.
+        can_fork: bool,
+        forked: Mutex<Vec<(String, Option<String>)>>,
+        undone: Mutex<Vec<ChatAgentUndoParams>>,
     }
 
     impl FakeDaemon {
@@ -463,6 +489,9 @@ mod tests {
                 joins: None,
                 sent_while_running: Mutex::new(Vec::new()),
                 running: std::sync::atomic::AtomicBool::new(false),
+                can_fork: true,
+                forked: Mutex::new(Vec::new()),
+                undone: Mutex::new(Vec::new()),
             }
         }
     }
@@ -557,6 +586,32 @@ mod tests {
             })
         }
 
+        async fn fork_conversation(
+            &self,
+            id: &str,
+            title: Option<String>,
+        ) -> CliResult<SessionSummary> {
+            if !self.can_fork {
+                return Err(CliError::Unsupported(
+                    "this kotelid cannot fork a session; upgrade it".into(),
+                ));
+            }
+            self.forked.lock().unwrap().push((id.into(), title.clone()));
+            Ok(SessionSummary {
+                session_id: "fork-1".into(),
+                title,
+                created_at: String::new(),
+                updated_at: String::new(),
+                message_count: 2,
+                last_outcome: None,
+                retry_available: false,
+                unattended: None,
+                size_bytes: 0,
+                awaiting: None,
+                destructive_allowed: false,
+            })
+        }
+
         async fn latest_turn(&self, _id: &str) -> CliResult<Option<LatestTurn>> {
             let mut calls = self.latest_calls.lock().unwrap();
             *calls += 1;
@@ -617,7 +672,11 @@ mod tests {
         async fn cancel_turn(&self, _: &str) -> CliResult<()> {
             Ok(())
         }
-        async fn undo_agent_turn(&self, _: ChatAgentUndoParams) -> CliResult<ChatAgentUndoResult> {
+        async fn undo_agent_turn(
+            &self,
+            params: ChatAgentUndoParams,
+        ) -> CliResult<ChatAgentUndoResult> {
+            self.undone.lock().unwrap().push(params);
             Ok(ChatAgentUndoResult::default())
         }
     }
@@ -635,6 +694,124 @@ mod tests {
             system_prompt: None,
             watch_every: Duration::from_millis(10),
         }
+    }
+
+    /// Type `lines` into a chat resumed on `c1`, then end the input.
+    async fn typed(daemon: &FakeDaemon, lines: &[&str]) {
+        let (typed, received) = mpsc::channel(8);
+        for line in lines {
+            typed.send((*line).to_owned()).await.unwrap();
+        }
+        drop(typed);
+        run_resumed_chat(
+            daemon,
+            "c1",
+            &options(),
+            &mut ForwardedLines(received),
+            &mut quiet(),
+        )
+        .await
+        .unwrap();
+    }
+
+    /// I-094 S2: `/fork <request>` copies the session and sends the request
+    /// to the copy, titled after it; the chat goes on there.
+    #[tokio::test]
+    async fn a_fork_moves_the_chat_to_the_copy_and_sends_its_request_there() {
+        let daemon = FakeDaemon::new(usize::MAX);
+
+        typed(&daemon, &["/fork try it with a map", "and test it"]).await;
+
+        assert_eq!(
+            *daemon.forked.lock().unwrap(),
+            vec![("c1".to_owned(), Some("try it with a map".to_owned()))]
+        );
+        let sent = daemon.sent.lock().unwrap();
+        let to: Vec<_> = sent
+            .iter()
+            .map(|send| (send.session_id.as_str(), send.messages[0].content.as_str()))
+            .collect();
+        assert_eq!(
+            to,
+            vec![("fork-1", "try it with a map"), ("fork-1", "and test it")]
+        );
+    }
+
+    /// A bare `/fork` sends nothing; the next line is the copy's first.
+    #[tokio::test]
+    async fn a_bare_fork_sends_nothing_and_the_next_line_goes_to_the_copy() {
+        let daemon = FakeDaemon::new(usize::MAX);
+
+        typed(&daemon, &["/fork", "next"]).await;
+
+        assert_eq!(
+            *daemon.forked.lock().unwrap(),
+            vec![("c1".to_owned(), None)]
+        );
+        let sent = daemon.sent.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].session_id, "fork-1");
+        assert_eq!(sent[0].messages[0].content, "next");
+    }
+
+    /// A daemon that cannot fork leaves the chat where it was, and the
+    /// request after `/fork` is not sent anywhere.
+    #[tokio::test]
+    async fn a_daemon_that_cannot_fork_leaves_the_chat_where_it_was() {
+        let mut daemon = FakeDaemon::new(usize::MAX);
+        daemon.can_fork = false;
+
+        typed(&daemon, &["/fork try it with a map", "next"]).await;
+
+        let sent = daemon.sent.lock().unwrap();
+        assert_eq!(sent.len(), 1, "the fork's request was not sent");
+        assert_eq!(sent[0].session_id, "c1");
+        assert_eq!(sent[0].messages[0].content, "next");
+    }
+
+    /// Send `first` as a turn, then type `after` once that turn has ended
+    /// and the chat waits for input again; the undos the daemon was asked.
+    ///
+    /// WHY wait: a line typed while a turn runs is sent into it, not read
+    /// as a command.
+    async fn undos_after_a_turn(after: &[&str]) -> Vec<ChatAgentUndoParams> {
+        let daemon = FakeDaemon::new(usize::MAX);
+        let (typed, received) = mpsc::channel(8);
+        let mut lines = ForwardedLines(received);
+        let drive = async {
+            typed.send("first".to_owned()).await.unwrap();
+            while daemon.attached.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            // The chat asks for a turn another client started only while
+            // it waits for input: the followed turn has ended.
+            let asked = *daemon.latest_calls.lock().unwrap();
+            while *daemon.latest_calls.lock().unwrap() <= asked {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            for line in after {
+                typed.send((*line).to_owned()).await.unwrap();
+            }
+            drop(typed);
+        };
+        let (options, mut view) = (options(), quiet());
+        let (chat, ()) = tokio::join!(
+            run_resumed_chat(&daemon, "c1", &options, &mut lines, &mut view),
+            drive
+        );
+        chat.unwrap();
+        daemon.undone.lock().unwrap().clone()
+    }
+
+    /// The fork undoes only its own turns: a turn this terminal sent before
+    /// it is not taken back from the copy; without the fork, it is.
+    #[tokio::test]
+    async fn after_a_fork_undo_does_not_reach_the_source_turns() {
+        let undone = undos_after_a_turn(&["/undo"]).await;
+        assert_eq!(undone.len(), 1, "the control: the turn is undone");
+        assert_eq!(undone[0].conversation_id, "c1");
+
+        assert!(undos_after_a_turn(&["/fork", "/undo"]).await.is_empty());
     }
 
     #[tokio::test]

@@ -534,6 +534,46 @@ impl Scenario {
         })
     }
 
+    /// Fork `session` over the daemon's protocol (`session.fork`, I-094),
+    /// answering the daemon's refusal instead of panicking on it.
+    pub fn fork_session(
+        &self,
+        session: &str,
+        title: Option<&str>,
+    ) -> Result<koteli_protocol::SessionSummary, String> {
+        let (session, title) = (session.to_owned(), title.map(str::to_owned));
+        self.with_client(|mut client| async move {
+            client
+                .session_fork(&session, title)
+                .await
+                .map_err(|error| error.to_string())
+        })
+    }
+
+    /// The stored messages of `session`, as `session.messages` returns them.
+    pub fn session_messages(&self, session: &str) -> Vec<koteli_protocol::ChatMessage> {
+        let session = session.to_owned();
+        self.with_client(|mut client| async move {
+            client
+                .session_read_all(&session)
+                .await
+                .expect("session.messages")
+                .messages
+        })
+    }
+
+    /// Answer "allow for this session" for `session`, as a client's
+    /// confirmation does: its turns then run destructive tools unasked.
+    pub fn allow_session(&self, session: &str) {
+        let session = session.to_owned();
+        self.with_client(|mut client| async move {
+            client
+                .session_permissions(&session, true)
+                .await
+                .expect("session.permissions");
+        });
+    }
+
     /// Run `call` on a client of this scenario's daemon, authenticated with
     /// its per-start token.
     fn with_client<T, F>(&self, call: impl FnOnce(koteli_client::DaemonClient) -> F) -> T

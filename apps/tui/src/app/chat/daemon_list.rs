@@ -28,6 +28,32 @@ pub(in crate::app) struct PendingMemory {
     _task: OwnedTask,
 }
 
+/// A `/fork` the daemon is making (I-094 S2).
+pub(in crate::app) struct PendingFork {
+    /// The request to send in the copy once it opens.
+    prompt: Option<String>,
+    /// A turn ran in the source when it was forked: the copy holds the
+    /// conversation before that turn.
+    during_turn: bool,
+    rx: tokio::sync::oneshot::Receiver<Result<crate::daemon::Forked, String>>,
+    _task: OwnedTask,
+}
+
+/// The longest title a fork's request gives it, in characters, as the
+/// daemon derives a session's title from its first message.
+const FORK_TITLE_CHARS: usize = 80;
+
+/// The copy's title from the request sent in it: its first line, cut as a
+/// derived session title is.
+pub(crate) fn fork_title(request: &str) -> String {
+    let line = request.trim().lines().next().unwrap_or_default().trim();
+    let mut title: String = line.chars().take(FORK_TITLE_CHARS).collect();
+    if line.chars().count() > FORK_TITLE_CHARS {
+        title.push('…');
+    }
+    title
+}
+
 /// An `/mcp` listing in flight (I-096 S3).
 pub(in crate::app) struct PendingMcp {
     rx: tokio::sync::oneshot::Receiver<Result<koteli_protocol::McpListResult, String>>,
@@ -317,6 +343,99 @@ impl App {
         });
     }
 
+    /// Copy the focused tab's session in the daemon (`/fork`, I-094 S2,
+    /// ADR-0022): the copy opens in a new focused tab once the daemon
+    /// answers, and `prompt`, if any, is sent there; the source's tab, and a
+    /// turn running in it, go on.
+    pub(crate) fn request_fork(&mut self, prompt: Option<String>) {
+        let source = self
+            .chat
+            .workspace
+            .as_ref()
+            .and_then(|workspace| workspace.focused_tab())
+            .and_then(|tab| tab.session_id);
+        let Some(source) = source else {
+            self.notify_focused_chat("Nothing to fork yet: send a message first.");
+            return;
+        };
+        let Some(endpoint) = self.connection.chat_daemon_endpoint.current() else {
+            self.notify_focused_chat("Cannot fork: not connected to the daemon.");
+            return;
+        };
+        if self.chat.pending_fork.is_some() {
+            self.notify_focused_chat("Wait for the last /fork to finish.");
+            return;
+        }
+        let during_turn = self.chat_model().is_some_and(|chat| chat.agent_busy);
+        let title = prompt.as_deref().map(fork_title);
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            let _ = tx.send(crate::daemon::fork_session(endpoint, source.to_string(), title).await);
+        });
+        self.chat.pending_fork = Some(PendingFork {
+            prompt,
+            during_turn,
+            rx,
+            _task: OwnedTask::new(task),
+        });
+        self.notify_focused_chat("Forking this session…");
+    }
+
+    /// Open the copy the daemon made for `/fork`, or say why it made none.
+    fn poll_fork(&mut self) -> bool {
+        let answer = match self
+            .chat
+            .pending_fork
+            .as_mut()
+            .map(|pending| pending.rx.try_recv())
+        {
+            None | Some(Err(tokio::sync::oneshot::error::TryRecvError::Empty)) => return false,
+            Some(answer) => answer,
+        };
+        let Some(pending) = self.chat.pending_fork.take() else {
+            return false;
+        };
+        match answer {
+            Ok(Ok(forked)) => self.open_fork(forked, pending.prompt, pending.during_turn),
+            Ok(Err(error)) => self.notify_focused_chat(format!("Cannot fork: {error}")),
+            Err(_) => {}
+        }
+        true
+    }
+
+    /// Keep the copy as a local session, open it in a new focused tab, and
+    /// send `prompt` there.
+    fn open_fork(
+        &mut self,
+        forked: crate::daemon::Forked,
+        prompt: Option<String>,
+        during_turn: bool,
+    ) {
+        let Ok(id) = Uuid::parse_str(&forked.summary.session_id) else {
+            self.notify_focused_chat(format!(
+                "Cannot open the copy: {} is not a session id this TUI reads.",
+                forked.summary.session_id
+            ));
+            return;
+        };
+        let title = forked.summary.title.clone().unwrap_or_default();
+        if !self.keep_daemon_conversation(id, &title, forked.stored.messages) {
+            return;
+        }
+        self.switch_chat_session(id);
+        let notice = if during_turn {
+            "Forked: this tab holds a copy of the session as it was before its running turn; \
+             that turn and the session go on in their tab."
+        } else {
+            "Forked: this tab holds a copy of the session; the session goes on in its tab."
+        };
+        self.notify_focused_chat(notice);
+        if let Some(prompt) = prompt {
+            let turn = self.prepare_chat_turn(prompt, &[]);
+            self.send_prepared_chat_turn(turn);
+        }
+    }
+
     /// Ask the daemon what `/memory` named (I-093 S3).
     pub(crate) fn request_memory(&mut self, ask: crate::daemon::MemoryAsk) {
         let Some(endpoint) = self.connection.chat_daemon_endpoint.current() else {
@@ -533,6 +652,7 @@ impl App {
         changed |= self.poll_memory();
         changed |= self.poll_skills();
         changed |= self.poll_mcp();
+        changed |= self.poll_fork();
         if let Some(pending) = self.chat.pending_daemon_list.as_mut() {
             match pending.rx.try_recv() {
                 Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {}
@@ -598,6 +718,27 @@ impl App {
             .find(|summary| Uuid::parse_str(&summary.session_id).ok() == Some(id))
             .and_then(|summary| summary.title.clone())
             .unwrap_or_default();
+        if !self.keep_daemon_conversation(id, &title, stored.messages) {
+            return;
+        }
+        match target {
+            ChatOpenTarget::FocusedPane => self.switch_chat_session(id),
+            ChatOpenTarget::SplitPane => self.switch_chat_session_in_split(id),
+        }
+        if let Some(chat) = self.chat_model_mut() {
+            chat.unattended = mode;
+        }
+    }
+
+    /// Keep the daemon's conversation `id` as a local session titled
+    /// `title` holding `messages`; `false`, said to the user, when it could
+    /// not be saved.
+    fn keep_daemon_conversation(
+        &mut self,
+        id: Uuid,
+        title: &str,
+        messages: Vec<koteli_core::tool::ChatMessage>,
+    ) -> bool {
         let agent = self
             .chat_model()
             .map(|chat| chat.current_agent.name().to_string())
@@ -609,25 +750,19 @@ impl App {
         let created = self
             .session
             .store
-            .try_create_session_with_id(id, &agent, &model, &title)
+            .try_create_session_with_id(id, &agent, &model, title)
             .and_then(|_| {
-                let (_, error) =
-                    self.session
-                        .store
-                        .append_chat_messages(id, stored.messages, &agent, &model, 0);
+                let (_, error) = self
+                    .session
+                    .store
+                    .append_chat_messages(id, messages, &agent, &model, 0);
                 error.map_or(Ok(()), Err)
             });
         if let Err(error) = created {
             self.notify_focused_chat(format!("Saving the session failed: {error}"));
-            return;
+            return false;
         }
-        match target {
-            ChatOpenTarget::FocusedPane => self.switch_chat_session(id),
-            ChatOpenTarget::SplitPane => self.switch_chat_session_in_split(id),
-        }
-        if let Some(chat) = self.chat_model_mut() {
-            chat.unattended = mode;
-        }
+        true
     }
 }
 
@@ -1035,6 +1170,215 @@ mod tests {
 
     fn sent(seen: &Seen) -> Vec<(String, serde_json::Value)> {
         seen.lock().unwrap().clone()
+    }
+
+    /// A fake daemon that forks any session into `copy`, listing
+    /// `session_fork` only when `forks`, and reads `copy` back as two
+    /// messages; it records each method asked besides its status.
+    async fn serve_fork(listener: TcpListener, forks: bool, copy: Uuid, seen: Seen) {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                while let Ok(Some(frame)) = transport::recv_frame(&mut stream).await {
+                    let request: RequestEnvelope = serde_json::from_value(frame).unwrap();
+                    let answer = if request.method == RpcMethod::DaemonStatus.as_str() {
+                        let features: &[&str] = if forks { &["session_fork"] } else { &[] };
+                        serde_json::json!({"running_tasks": 0, "queued_tasks": 0,
+                            "total_events": 0, "uptime_secs": 0, "features": features})
+                    } else {
+                        seen.lock()
+                            .unwrap()
+                            .push((request.method.clone(), request.params.clone()));
+                        let mut forked = summary(copy);
+                        forked.awaiting = None;
+                        if request.method == RpcMethod::SessionFork.as_str() {
+                            forked.title = request.params["title"].as_str().map(str::to_owned);
+                            serde_json::to_value(forked).unwrap()
+                        } else {
+                            assert_eq!(request.method, RpcMethod::ConversationGet.as_str());
+                            serde_json::to_value(koteli_protocol::SessionMessagesResult {
+                                summary: forked,
+                                messages: vec![
+                                    koteli_protocol::ChatMessage::user("first"),
+                                    koteli_protocol::ChatMessage::assistant("one"),
+                                ],
+                                offset: 0,
+                                failed_turn: None,
+                            })
+                            .unwrap()
+                        }
+                    };
+                    transport::send_frame(&mut stream, &ResponseEnvelope::ok(request.id, answer))
+                        .await
+                        .unwrap();
+                }
+            });
+        }
+    }
+
+    /// An app focused on a tab of the local session `source`, beside a
+    /// blank tab, connected to a fake daemon that forks into `copy`.
+    async fn forking_app(
+        forks: bool,
+    ) -> (
+        App,
+        Uuid,
+        Uuid,
+        Seen,
+        tokio::task::JoinHandle<()>,
+        std::path::PathBuf,
+    ) {
+        let root = std::env::temp_dir().join(format!("koteli-daemon-fork-{}", Uuid::now_v7()));
+        let mut app = App::new_disconnected();
+        app.session.store = SessionStore::new(&root);
+        app.create_blank_chat_tab();
+        let source = Uuid::now_v7();
+        app.session
+            .store
+            .try_create_session_with_id(source, "Build", "stub", "Parser")
+            .unwrap();
+        app.switch_chat_session(source);
+        let copy = Uuid::now_v7();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint =
+            koteli_protocol::DaemonEndpoint::loopback(listener.local_addr().unwrap().port());
+        app.connection.chat_daemon_endpoint.replace(Some(endpoint));
+        let seen = Seen::default();
+        let server = tokio::spawn(serve_fork(listener, forks, copy, seen.clone()));
+        (app, source, copy, seen, server, root)
+    }
+
+    async fn settle_fork(app: &mut App) {
+        for _ in 0..500 {
+            if app.chat.pending_fork.is_none() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            app.poll_daemon_conversations();
+        }
+        panic!("the daemon's answer never arrived");
+    }
+
+    /// The whole screen as the app draws it at `width` by `height`, from the
+    /// buffer the draw returns (`.agents/rules/clients.md`).
+    fn drawn(app: &mut App, width: u16, height: u16) -> String {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+        let buffer = terminal
+            .draw(|frame| crate::view::draw(frame, app))
+            .unwrap()
+            .buffer
+            .clone();
+        (0..buffer.area.height)
+            .map(|y| {
+                let row: String = (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect();
+                row.trim_end().to_owned()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn focused_session(app: &App) -> Option<Uuid> {
+        app.chat
+            .workspace
+            .as_ref()
+            .and_then(|workspace| workspace.focused_tab())
+            .and_then(|tab| tab.session_id)
+    }
+
+    /// I-094 S2: `/fork <request>` copies the focused session in the daemon,
+    /// opens the copy in a new focused tab holding its conversation, and
+    /// sends the request there; the source keeps its tab.
+    #[tokio::test]
+    async fn fork_opens_the_copy_in_a_new_focused_tab_and_sends_the_request_there() {
+        let (mut app, source, copy, seen, server, root) = forking_app(true).await;
+        let tabs = app.chat.workspace.as_ref().unwrap().tabs().len();
+
+        app.request_fork(Some("try it with a map".into()));
+        settle_fork(&mut app).await;
+
+        assert_eq!(
+            sent(&seen)[0],
+            (
+                "session.fork".to_owned(),
+                serde_json::json!({"session_id": source.to_string(), "title": "try it with a map"})
+            )
+        );
+        assert_eq!(focused_session(&app), Some(copy));
+        let workspace = app.chat.workspace.as_ref().unwrap();
+        assert_eq!(workspace.tabs().len(), tabs + 1, "a new tab");
+        assert!(
+            workspace.tab_for_session(source).is_some(),
+            "the source keeps its tab"
+        );
+        let said: Vec<_> = app
+            .chat_model()
+            .unwrap()
+            .messages
+            .iter()
+            .map(|message| message.content.clone())
+            .collect();
+        assert_eq!(said, ["first".to_owned(), "one".to_owned()]);
+        let copy_tab = app.chat_model().unwrap();
+        assert!(
+            copy_tab.entries.iter().any(|entry| {
+                entry.kind == crate::model::chat::ChatEntryKind::UserMessage
+                    && entry.text == "try it with a map"
+            }),
+            "the request is sent in the copy's tab"
+        );
+        assert!(copy_tab.has_queued_turn(), "and its turn queued");
+        assert!(notified(&app, "Forked: this tab holds a copy"));
+        for (width, height) in [(80, 24), (120, 40)] {
+            let screen = drawn(&mut app, width, height);
+            println!("===== after /fork, {width}x{height} =====\n{screen}");
+            for shown in ["first", "one", "try it with a map", "Forked"] {
+                assert!(
+                    screen.contains(shown),
+                    "{shown:?} at {width}x{height}:\n{screen}"
+                );
+            }
+        }
+        let kept = SessionStore::new(&root).load_messages(copy);
+        assert_eq!(
+            kept[0].message.content, "first",
+            "kept locally under its id"
+        );
+        server.abort();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A daemon that does not list `session_fork` is never sent it: the
+    /// user is told, and the focus stays on the source.
+    #[tokio::test]
+    async fn an_older_daemon_is_not_asked_to_fork() {
+        let (mut app, source, _copy, seen, server, root) = forking_app(false).await;
+
+        app.request_fork(None);
+        settle_fork(&mut app).await;
+
+        assert!(sent(&seen).is_empty(), "{:?}", sent(&seen));
+        assert!(notified(
+            &app,
+            "Cannot fork: this kotelid cannot fork a session"
+        ));
+        assert_eq!(focused_session(&app), Some(source));
+        server.abort();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A tab no message reached has no session to fork.
+    #[tokio::test]
+    async fn a_tab_with_no_session_has_nothing_to_fork() {
+        let mut app = App::new_disconnected();
+        app.create_blank_chat_tab();
+
+        app.request_fork(Some("anything".into()));
+
+        assert!(app.chat.pending_fork.is_none());
+        assert!(notified(&app, "Nothing to fork yet"));
     }
 
     /// Deleting a conversation only the daemon has deletes it there, so it

@@ -98,6 +98,19 @@ pub struct SessionCreateParams {
     pub unattended: Option<UnattendedMode>,
 }
 
+/// `session.fork` parameters: the session to copy, and the copy's title.
+///
+/// WHY no prompt: the client sends the fork's first turn with
+/// `session.send`, its idempotency key and attach included, so there is one
+/// way to start a turn (ADR-0022 Decision 5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionForkParams {
+    pub session_id: String,
+    /// Absent or blank: the source's title, marked as a fork.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
 /// Names one conversation (`conversation.delete`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionIdParams {

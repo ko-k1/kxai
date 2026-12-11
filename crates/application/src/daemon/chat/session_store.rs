@@ -94,6 +94,23 @@ pub(crate) struct SessionRecord {
     /// the user is asked again — rather than refusing to open the session.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub destructive_allowed: bool,
+    /// The session this one was copied from by `session.fork` (I-094,
+    /// ADR-0022 Decision 3).
+    ///
+    /// WHY no schema bump: an older daemon reads the record and drops the
+    /// field on its next write, losing only the link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<ForkedFrom>,
+}
+
+/// Where a fork came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ForkedFrom {
+    /// The session copied.
+    pub session_id: String,
+    /// How many of its messages were copied: its stored conversation then,
+    /// which while a turn ran was the conversation before that turn.
+    pub messages: u64,
 }
 
 /// Where one turn began in a conversation's messages.
@@ -129,6 +146,7 @@ impl SessionRecord {
             failed_turn: None,
             turns: Vec::new(),
             destructive_allowed: false,
+            forked_from: None,
         }
     }
 
@@ -332,6 +350,41 @@ impl SessionStore {
             let mut record = SessionRecord::new(uuid::Uuid::now_v7().to_string());
             record.title = title.filter(|title| !title.trim().is_empty());
             record.unattended = unattended;
+            write(directory, &mut record)?;
+            Ok(record)
+        })
+    }
+
+    /// Copy session `id` into a new one (`session.fork`, ADR-0022 Decision
+    /// 3): its conversation as stored, which while a turn runs is the
+    /// conversation before that turn, the context it was built on, and its
+    /// model, profile, and reasoning effort. Not its "allow for this
+    /// session", unattended mode, undo marks, outcome, or pending turn: the
+    /// copy asks again before a destructive tool, undoes only its own turns,
+    /// and starts with none. `title` absent or blank: the source's title,
+    /// marked as a fork.
+    ///
+    /// WHY under the store's lock: a turn of the source that ends at the
+    /// same moment is copied whole or not at all.
+    pub fn fork(&self, id: &str, title: Option<String>) -> Result<SessionRecord, SessionError> {
+        self.locked(|directory| {
+            let (source, _) = read(directory, id)?;
+            let mut record = SessionRecord::new(uuid::Uuid::now_v7().to_string());
+            record.title = Some(
+                title
+                    .filter(|title| !title.trim().is_empty())
+                    .unwrap_or_else(|| fork_title(&source)),
+            );
+            record.profile = source.profile;
+            record.model_profile = source.model_profile;
+            record.model = source.model;
+            record.reasoning_effort = source.reasoning_effort;
+            record.previous_manifest = source.previous_manifest;
+            record.forked_from = Some(ForkedFrom {
+                session_id: source.session_id,
+                messages: len_u64(source.messages.len()),
+            });
+            record.messages = source.messages;
             write(directory, &mut record)?;
             Ok(record)
         })
@@ -859,6 +912,17 @@ fn read_all(directory: &Path) -> Vec<(String, ReadRecord)> {
         .collect()
 }
 
+/// A fork's title when its client gave none: the source's, or what the
+/// source's would be derived as, marked as a fork.
+fn fork_title(source: &SessionRecord) -> String {
+    let base = source
+        .title
+        .clone()
+        .or_else(|| derive_title(&source.messages, &[]))
+        .unwrap_or_else(|| "Session".to_owned());
+    format!("{base} (fork)")
+}
+
 fn derive_title(history: &[ChatMessage], turn: &[ChatMessage]) -> Option<String> {
     let first = history
         .iter()
@@ -1061,6 +1125,132 @@ mod tests {
             unattended: None,
             turn_id: None,
         }
+    }
+
+    /// A source with one finished turn (`first`, answered), its model,
+    /// profile, effort, an undo mark, and "allow for this session".
+    fn forkable(store: &SessionStore) -> String {
+        let id = store
+            .create(Some("Parser".into()), Some(UnattendedMode::Automate))
+            .unwrap()
+            .session_id;
+        let mut first = start(&id, None, "first");
+        first.model = Some("lm-studio/stub".into());
+        first.reasoning_effort = Some(ReasoningEffort::High);
+        first.turn_id = Some("turn-1".into());
+        store.begin_turn(first).unwrap();
+        store
+            .finish_turn(
+                &id,
+                TurnEnd {
+                    messages: vec![ChatMessage::user("first"), ChatMessage::assistant("answer")],
+                    failed_turn: None,
+                    outcome: SessionOutcome::Completed,
+                    previous_manifest: None,
+                },
+            )
+            .unwrap();
+        store.set_destructive_allowed(&id, true).unwrap();
+        id
+    }
+
+    /// I-094 S2, ADR-0022 Decision 3: a fork carries the conversation and
+    /// who answers it, never a grant or an undo of its source's.
+    #[test]
+    fn a_fork_copies_the_conversation_and_its_model_but_not_the_allow_or_the_undo() {
+        let (directory, store) = store();
+        let id = forkable(&store);
+        let (before, _) = store.load(&id).unwrap();
+
+        let fork = store.fork(&id, None).unwrap();
+
+        assert_ne!(fork.session_id, id);
+        assert_eq!(fork.messages, before.messages);
+        assert_eq!(fork.profile.as_deref(), Some("coder"));
+        assert_eq!(fork.model.as_deref(), Some("lm-studio/stub"));
+        assert_eq!(fork.reasoning_effort, Some(ReasoningEffort::High));
+        assert_eq!(fork.title.as_deref(), Some("Parser (fork)"));
+        assert_eq!(
+            fork.forked_from,
+            Some(ForkedFrom {
+                session_id: id.clone(),
+                messages: 2
+            })
+        );
+        assert!(!fork.destructive_allowed, "the fork asks again");
+        assert_eq!(fork.unattended, None);
+        assert!(fork.turns.is_empty(), "the fork undoes only its own turns");
+        assert_eq!(fork.last_outcome, None);
+        assert_eq!(fork.failed_turn, None);
+        assert_eq!(
+            store.load(&id).unwrap().0,
+            before,
+            "the source is left as it was"
+        );
+
+        let reopened = SessionStore::new(directory.path().join("conversations"));
+        assert_eq!(reopened.load(&fork.session_id).unwrap().0, fork);
+        assert_eq!(ids(&reopened).len(), 2);
+    }
+
+    /// While the source's turn runs, its record holds the conversation before
+    /// that turn, and the turn its pending replay: the fork takes the first.
+    #[test]
+    fn a_fork_during_a_turn_copies_the_conversation_before_it_and_leaves_the_turn_running() {
+        let (_directory, store) = store();
+        let id = forkable(&store);
+        store.begin_turn(start(&id, None, "second")).unwrap();
+
+        let fork = store.fork(&id, Some("Try the other way".into())).unwrap();
+
+        assert_eq!(fork.title.as_deref(), Some("Try the other way"));
+        assert_eq!(
+            fork.messages,
+            vec![ChatMessage::user("first"), ChatMessage::assistant("answer")]
+        );
+        assert_eq!(fork.forked_from.map(|from| from.messages), Some(2));
+        assert_eq!(fork.last_outcome, None);
+        let (source, _) = store.load(&id).unwrap();
+        assert_eq!(source.last_outcome, Some(SessionOutcome::Running));
+        assert!(
+            source.failed_turn.is_some(),
+            "the running turn keeps its replay"
+        );
+    }
+
+    #[test]
+    fn a_fork_of_a_session_not_stored_writes_nothing() {
+        let (_directory, store) = store();
+
+        assert_eq!(
+            store.fork("missing", None).unwrap_err(),
+            SessionError::NotFound("missing".into())
+        );
+        assert!(matches!(
+            store.fork("../escape", None).unwrap_err(),
+            SessionError::InvalidId(_)
+        ));
+        assert!(ids(&store).is_empty());
+    }
+
+    /// A blank title, or none, names the fork after its source, derived from
+    /// the source's first message when it has no title.
+    #[test]
+    fn an_untitled_fork_is_named_after_its_source() {
+        let (_directory, store) = store();
+        let id = store.create(None, None).unwrap().session_id;
+        store
+            .begin_turn(start(
+                &id,
+                Some(vec![ChatMessage::user("fix the parser")]),
+                "go",
+            ))
+            .unwrap();
+        store.rename(&id, String::new()).unwrap();
+
+        let fork = store.fork(&id, Some("  ".into())).unwrap();
+
+        assert_eq!(fork.title.as_deref(), Some("fix the parser (fork)"));
     }
 
     #[test]

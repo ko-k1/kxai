@@ -7,6 +7,7 @@ use super::init::{self, CliConfig};
 
 pub(super) mod banner;
 pub(super) mod composer;
+pub(super) mod fork;
 pub(super) mod memory;
 pub(super) mod render;
 pub(super) mod resume;
