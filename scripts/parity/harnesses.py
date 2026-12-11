@@ -425,6 +425,16 @@ class Koteli(Harness):
         # The prompt on stdin, as `stdin` gives a later turn's.
         return [str(self.cli), "chat", "--resume", session, "--allow-destructive"]
 
+    def side_question(self, ctx: RunContext, question: str) -> tuple[list[str], str | None] | None:
+        # WHY the daemon's list: the turn the question is asked beside has not
+        # ended, so it printed no session yet; the run's one session is its
+        # newest (I-094 S3, `/btw` typed into a resumed chat while it runs).
+        session = self._session("", ctx)
+        return [str(self.cli), "chat", "--resume", session], f"/btw {question}\n"
+
+    def side_answer(self, stdout: str) -> str:
+        return _side_answer(stdout)
+
     def stored_conversation(self, ctx: RunContext) -> str | None:
         # WHY the record: it is what every later turn of the session reads
         # (`sessions/<id>.json` under the project's runtime folder).
@@ -949,6 +959,21 @@ def _resumed_reply(transcript: str) -> str:
     body[0] = body[0][2:]
     reply = [line for line in body if not line.startswith(("◆ thinking", "✓ ", "✗ "))]
     return "\n".join(reply).strip()
+
+
+def _side_answer(transcript: str) -> str:
+    """The answer under the last `btw › ` row of a `koteli-cli chat`
+    transcript: the indented lines that follow it."""
+    lines = ANSI.sub("", transcript).splitlines()
+    rows = [index for index, line in enumerate(lines) if line.startswith("btw › ")]
+    if not rows:
+        return ""
+    answer = []
+    for line in lines[rows[-1] + 1 :]:
+        if not line.startswith("  "):
+            break
+        answer.append(line[2:])
+    return "\n".join(answer).strip()
 
 
 def _json_lines(text: str) -> list[dict]:
