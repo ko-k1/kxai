@@ -444,6 +444,23 @@ impl App {
         );
     }
 
+    /// Close the focused tab's `/btw` panel, stopping an answer still being
+    /// made there (I-094).
+    ///
+    /// WHY dropped, not left to finish: dropping its task closes the
+    /// request's link, which stops the daemon's model call (ADR-0022
+    /// Decision 5), and the tab can ask again at once.
+    pub(crate) fn close_side_panel(&mut self) {
+        let Some(workspace) = self.chat.workspace.as_mut() else {
+            return;
+        };
+        let tab = workspace.focused_tab_id();
+        if let Some(chat) = workspace.focused_chat_mut() {
+            chat.side_panel = None;
+        }
+        self.chat.pending_side.remove(&tab);
+    }
+
     /// Fill each tab's side panel with what the daemon answered so far.
     fn poll_side(&mut self) -> bool {
         let tabs: Vec<ChatTabId> = self.chat.pending_side.keys().copied().collect();
@@ -1533,6 +1550,20 @@ mod tests {
     async fn side_app(
         answers: bool,
     ) -> (App, Seen, tokio::task::JoinHandle<()>, std::path::PathBuf) {
+        let seen = Seen::default();
+        let served = seen.clone();
+        let (app, server, root) =
+            side_app_on(move |listener| serve_side(listener, answers, served)).await;
+        (app, seen, server, root)
+    }
+
+    /// A tab on a session the fake daemon `serve` answers for.
+    async fn side_app_on<F>(
+        serve: impl FnOnce(TcpListener) -> F,
+    ) -> (App, tokio::task::JoinHandle<()>, std::path::PathBuf)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
         let root = std::env::temp_dir().join(format!("koteli-daemon-side-{}", Uuid::now_v7()));
         let mut app = App::new_disconnected();
         app.session.store = SessionStore::new(&root);
@@ -1555,9 +1586,44 @@ mod tests {
         let endpoint =
             koteli_protocol::DaemonEndpoint::loopback(listener.local_addr().unwrap().port());
         app.connection.chat_daemon_endpoint.replace(Some(endpoint));
-        let seen = Seen::default();
-        let server = tokio::spawn(serve_side(listener, answers, seen.clone()));
-        (app, seen, server, root)
+        let server = tokio::spawn(serve(listener));
+        (app, server, root)
+    }
+
+    /// A fake daemon listing `side_questions` that sends the first piece of
+    /// each side answer and then holds it; `closed` is set once the asker
+    /// closes the request's link.
+    async fn hold_side(
+        listener: TcpListener,
+        closed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let closed = closed.clone();
+            tokio::spawn(async move {
+                let mut asked = false;
+                while let Ok(Some(frame)) = transport::recv_frame(&mut stream).await {
+                    let request: RequestEnvelope = serde_json::from_value(frame).unwrap();
+                    if request.method == RpcMethod::DaemonStatus.as_str() {
+                        let status = serde_json::json!({"running_tasks": 0, "queued_tasks": 0,
+                            "total_events": 0, "uptime_secs": 0, "features": ["side_questions"]});
+                        transport::send_frame(
+                            &mut stream,
+                            &ResponseEnvelope::ok(request.id, status),
+                        )
+                        .await
+                        .unwrap();
+                        continue;
+                    }
+                    asked = true;
+                    let delta =
+                        serde_json::json!({"request_id": request.id, "content": "src/a.rs "});
+                    transport::send_frame(&mut stream, &delta).await.unwrap();
+                }
+                if asked {
+                    closed.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+            });
+        }
     }
 
     async fn settle_side(app: &mut App) {
@@ -1639,6 +1705,52 @@ mod tests {
             "{panel:?}"
         );
         assert!(panel.history().is_empty());
+        server.abort();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Esc on a side answer still being made closes the panel and stops the
+    /// answer: the request's link closes, so the daemon stops its model call
+    /// (ADR-0022 Decision 5), and the tab takes the next `/btw` at once.
+    #[tokio::test]
+    async fn esc_stops_a_side_answer_still_being_made() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let closed = std::sync::Arc::new(AtomicBool::new(false));
+        let held = closed.clone();
+        let (mut app, server, root) = side_app_on(move |listener| hold_side(listener, held)).await;
+        app.request_side_question("which files?".into());
+        for _ in 0..500 {
+            app.poll_daemon_conversations();
+            let streaming = app
+                .chat_model()
+                .and_then(|chat| chat.side_panel.as_ref())
+                .is_some_and(|panel| panel.exchanges[0].answer == "src/a.rs ");
+            if streaming {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert!(
+            !app.chat.pending_side.is_empty(),
+            "the answer is being made"
+        );
+
+        crate::update::chat::on_key(&mut app, &KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+
+        assert!(app.chat_model().unwrap().side_panel.is_none());
+        assert!(app.chat.pending_side.is_empty(), "the answer is stopped");
+        for _ in 0..400 {
+            if closed.load(Ordering::SeqCst) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert!(closed.load(Ordering::SeqCst), "the request's link closed");
+        app.request_side_question("and now?".into());
+        assert!(!notified(&app, "Wait for the side answer"));
+        assert_eq!(app.chat.pending_side.len(), 1, "the next one is asked");
         server.abort();
         let _ = std::fs::remove_dir_all(root);
     }

@@ -279,9 +279,10 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             false
         }
         // WHY before the interrupt: an open side panel is what Esc dismisses
-        // first, as it does any overlay (I-094 S3).
+        // first, as it does any overlay (I-094 S3); an answer still being
+        // made there stops with it.
         KeyCode::Esc if chat.side_panel.is_some() => {
-            chat.side_panel = None;
+            app.close_side_panel();
             false
         }
         KeyCode::Esc if chat.agent_busy => {
