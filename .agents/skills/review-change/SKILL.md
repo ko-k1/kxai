@@ -16,6 +16,7 @@ Produces findings the author can act on without re-deriving them: each one verif
    - `Mock*` types in production code outside `crates/infrastructure` (CI checks only there), secrets, or personal data;
    - a wire, persisted, or public API break without its migration ([compatibility](../../rules/compatibility.md));
    - docs that describe unshipped behavior as Current.
+   - an approved decision (an ADR Decision or a plan D-row) whose words the diff does not carry out: set each decision the change implements beside the mechanism that ships, including what happens when a client closes, cancels, or goes away. Reason: an Initiative review passed a side question that ran its model call to the end after its asker closed the request, though the approved decision said closing stops it and no test exercised it.
 3. Do not flag formatting or lints — `cargo fmt` and Clippy own style.
 4. Verify each finding before reporting it: read the surrounding code or reproduce the failure, and drop what you cannot support. Problems that predate the diff go in a short separate note, not in the findings.
 5. Report each finding with `file:line`, the rule it breaks, and a concrete failure scenario, most severe first. Say plainly when there is nothing to flag.
