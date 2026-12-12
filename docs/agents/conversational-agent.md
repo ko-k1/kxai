@@ -403,7 +403,7 @@ enabled server that is not running, as a turn would, and the turns and the
 listing share the same servers (I-096 S3,
 [interaction model](interaction-model.md)). A server that fails to start
 is logged at info, so it stays out of the in-process chat, where `/mcp`
-shows it.
+shows it, or for an extension's server `/plugins`.
 
 A project's servers are read too (I-097 S2,
 [ADR-0023](../adr/0023-extensions-and-project-servers.md) decision 5), by a
@@ -429,7 +429,9 @@ asking the model to ask the user rather than run its command; the command
 line never reaches the model. `/mcp` and `koteli-cli mcp list` show the
 project's servers apart, a pending one with its command line (`env`, the
 program, its arguments, and `cwd`, each part with a space, a quote, or a
-character a terminal would act on or hide shown escaped); `/mcp approve
+character a terminal would act on or hide shown escaped), the TUI's in one
+notice with the project's servers first, as its notice pane keeps 4 notices
+and 8 rows (I-097 S5); `/mcp approve
 <name>` and `koteli-cli mcp approve <name>` approve one, and `revoke` takes
 the approval back and stops it; a session's first turn in a project with a
 pending server shows one line naming `/mcp`. `${VAR}` in a `.mcp.json`
@@ -446,7 +448,8 @@ with no restart. Two parts are read: its `skills/` folder, whose skills are
 the user's ([skills](#skills)), and its `.mcp.json`, read as a project's
 is, with `${CLAUDE_PLUGIN_ROOT}` read as the folder and the servers map
 allowed with no `mcpServers` key. An extension's server runs as the user's
-do, started when a turn first uses one, except that each of its calls is
+do, started with the first turn that offers its tools whether or not it
+calls one, except that each of its calls is
 confirmed, whatever its `allow` says, and its result is untrusted data
 labelled `mcp:<server>:<tool>`. A server name the user's `[mcp_servers]`
 holds stays the user's, and one an extension earlier in name order holds
@@ -466,10 +469,14 @@ would load: its skills, each server's command line, and the parts not
 loaded. It installs only after the user types `y` (`--yes` answers for
 them), and refuses a name already installed, naming `remove`. `list`,
 `/plugins` in the TUI, and `/plugins` in `koteli-cli chat` ask the daemon
-(`extension.list`, [interaction model](interaction-model.md)); `remove`,
-`enable`, and `disable` change `~/.koteli/` directly. `extensions.toml`
-(`schema_version` 1) holds each extension's `source`, its git `commit`,
-and `enabled`.
+(`extension.list`, [interaction model](interaction-model.md)), each server
+a turn would start started first, as `/mcp` starts the user's, so one that
+cannot start is listed failed with why. `add`, `remove`, `enable`, and
+`disable` change this machine's `~/.koteli/` directly: with `--daemon`
+naming a remote they are refused, and each waits for any other running,
+holding `~/.koteli/extensions/.lock` while it changes the records (I-097
+S5). `extensions.toml` (`schema_version` 1) holds each extension's
+`source`, its git `commit`, and `enabled`.
 
 ## Tool availability and authorization
 

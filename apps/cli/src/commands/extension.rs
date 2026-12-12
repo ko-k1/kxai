@@ -48,6 +48,7 @@ pub enum ExtensionCommand {
 }
 
 pub async fn handle_extension(command: ExtensionCommand, output: OutputFormat) -> CliResult<()> {
+    refuse_remote(&command, crate::gateway::selected_remote())?;
     let mut stdout = std::io::stdout().lock();
     if let ExtensionCommand::List = command {
         let gateway = DaemonGateway::connect_current_dir().await?.into_chat();
@@ -130,7 +131,8 @@ pub(crate) fn add(
     if !yes {
         write!(
             asked,
-            "Its servers start when a turn first uses one, each call confirmed. Install it? [y/N] "
+            "Its servers start with the next turn that may run commands, called or not, and each \
+             call is confirmed. Install it? [y/N] "
         )
         .map_err(CliError::internal)?;
         asked.flush().map_err(CliError::internal)?;
@@ -204,6 +206,29 @@ pub(crate) async fn chat_answer(gateway: &impl ExtensionGateway) -> String {
 
 /// The category of a refused change: the user named something that is not
 /// an extension, or the files could not be changed.
+/// Refuse a command that changes this machine's extensions when `--daemon`
+/// names a remote, whose turns read its own (I-097 S5).
+///
+/// WHY: `add`, `remove`, `enable`, and `disable` write `~/.koteli` here, as
+/// `koteli-cli chat` runs here, so with a remote named they would report a
+/// change its turns never see; `list` asks the remote.
+fn refuse_remote(command: &ExtensionCommand, remote: Option<&str>) -> CliResult<()> {
+    let verb = match command {
+        ExtensionCommand::List => return Ok(()),
+        ExtensionCommand::Add { .. } => "add",
+        ExtensionCommand::Remove { .. } => "remove",
+        ExtensionCommand::Enable { .. } => "enable",
+        ExtensionCommand::Disable { .. } => "disable",
+    };
+    match remote {
+        Some(name) => Err(CliError::InvalidInput(format!(
+            "`koteli-cli extension {verb}` changes this machine's ~/.koteli/extensions, and the \
+             remote `{name}` reads its own: run it on that machine"
+        ))),
+        None => Ok(()),
+    }
+}
+
 fn extension_error(error: ExtensionError) -> CliError {
     match error {
         ExtensionError::NotAPlugin(_)
@@ -224,6 +249,32 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+
+    #[test]
+    fn a_change_is_refused_with_a_remote_named_and_a_listing_is_not() {
+        let remote = Some("home");
+        let name = || "release-tools".to_owned();
+        for command in [
+            ExtensionCommand::Add {
+                source: "./plugin".into(),
+                yes: true,
+            },
+            ExtensionCommand::Remove { name: name() },
+            ExtensionCommand::Enable { name: name() },
+            ExtensionCommand::Disable { name: name() },
+        ] {
+            let error = refuse_remote(&command, remote).unwrap_err();
+            assert!(matches!(error, CliError::InvalidInput(_)), "{error}");
+            let message = error.to_string();
+            assert!(
+                message.contains("this machine's ~/.koteli/extensions"),
+                "{message}"
+            );
+            assert!(message.contains("remote `home`"), "{message}");
+        }
+        assert!(refuse_remote(&ExtensionCommand::List, remote).is_ok());
+        assert!(refuse_remote(&ExtensionCommand::Remove { name: name() }, None).is_ok());
+    }
 
     fn plugin(parent: &Path) -> PathBuf {
         let folder = parent.join("release-tools");
@@ -285,7 +336,15 @@ mod tests {
                 )),
                 "the command line that will run: {shown}"
             );
-            assert!(shown.contains("Install it? [y/N] "), "{shown}");
+            // WHY the whole question: it is what the user agrees to, and a
+            // server starts with the next turn offering tools, used or not.
+            assert!(
+                shown.contains(
+                    "Its servers start with the next turn that may run commands, called or \
+                     not, and each call is confirmed. Install it? [y/N] "
+                ),
+                "{shown}"
+            );
             assert!(shown.ends_with("Not installed.\n"), "{shown}");
             assert!(!installed_at.exists(), "{no:?}: nothing copied");
         }

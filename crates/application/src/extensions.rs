@@ -3,24 +3,32 @@
 //! each skill, each server's whole command line and whether a turn gets
 //! it, and the parts koteli does not load.
 
+use std::collections::BTreeMap;
+
 use koteli_infrastructure::extensions::{Extension, ExtensionServer, InstalledExtensions};
-use koteli_infrastructure::mcp::McpServerEntry;
+use koteli_infrastructure::mcp::{McpServerEntry, McpServerState};
 use koteli_protocol::{
     EXTENSION_DISABLED, EXTENSION_ENABLED, EXTENSION_SERVER_OFFERED, EXTENSION_SKIPPED,
-    ExtensionListResult, ExtensionSkillSummary, ExtensionSummary, McpServerSummary,
+    ExtensionListResult, ExtensionSkillSummary, ExtensionSummary, McpServerSummary, McpToolSummary,
 };
 
+/// A server's states as `mcp.list` names them.
+const MCP_SERVER_RUNNING: &str = "running";
+const MCP_SERVER_FAILED: &str = "failed";
+
 /// The listing of `installed`, each loaded extension's servers standing as
-/// `servers` says (D44).
+/// `servers` says (D44), and a server a turn would start running or failed
+/// as `states` says, by name.
 pub fn listing(
     installed: &InstalledExtensions,
     servers: &[ExtensionServer],
+    states: &BTreeMap<String, McpServerState>,
 ) -> ExtensionListResult {
     ExtensionListResult {
         extensions: installed
             .extensions
             .iter()
-            .map(|extension| summary(extension, Some(servers)))
+            .map(|extension| summary(extension, Some((servers, states))))
             .collect(),
         error: installed.error.clone(),
     }
@@ -32,7 +40,10 @@ pub fn preview(extension: &Extension) -> ExtensionSummary {
     summary(extension, None)
 }
 
-fn summary(extension: &Extension, standing: Option<&[ExtensionServer]>) -> ExtensionSummary {
+fn summary(
+    extension: &Extension,
+    standing: Option<(&[ExtensionServer], &BTreeMap<String, McpServerState>)>,
+) -> ExtensionSummary {
     let mut summary = ExtensionSummary {
         name: extension.name.clone(),
         state: EXTENSION_ENABLED.into(),
@@ -67,7 +78,7 @@ fn summary(extension: &Extension, standing: Option<&[ExtensionServer]>) -> Exten
         let (state, reason) = if !extension.enabled {
             (EXTENSION_DISABLED, None)
         } else {
-            let taken_by = standing.and_then(|servers| {
+            let taken_by = standing.and_then(|(servers, _)| {
                 servers
                     .iter()
                     .find(|server| {
@@ -77,7 +88,16 @@ fn summary(extension: &Extension, standing: Option<&[ExtensionServer]>) -> Exten
             });
             match taken_by {
                 Some(holder) => (EXTENSION_SKIPPED, Some(holder.reason(&entry.name))),
-                None => (EXTENSION_SERVER_OFFERED, None),
+                None => {
+                    // WHY as `/mcp` shows the user's: a server that cannot
+                    // start is otherwise seen nowhere but the log (I-097 S5).
+                    let state = standing.and_then(|(_, states)| states.get(&entry.name));
+                    if let Some(state) = state {
+                        summary.servers.push(started(entry, state));
+                        continue;
+                    }
+                    (EXTENSION_SERVER_OFFERED, None)
+                }
             }
         };
         summary.servers.push(server(entry, state, reason));
@@ -102,6 +122,27 @@ fn summary(extension: &Extension, standing: Option<&[ExtensionServer]>) -> Exten
         );
     summary.servers.sort_by(|a, b| a.name.cmp(&b.name));
     summary
+}
+
+/// `entry` as a turn started it: running with its tools, failed with why,
+/// or disabled.
+fn started(entry: &McpServerEntry, state: &McpServerState) -> McpServerSummary {
+    match state {
+        McpServerState::Running(tools) => McpServerSummary {
+            tools: tools
+                .iter()
+                .map(|(tool, description, allowed)| McpToolSummary {
+                    turn_name: koteli_infrastructure::mcp::tool_name(&entry.name, tool),
+                    name: tool.clone(),
+                    description: description.clone(),
+                    allowed: *allowed,
+                })
+                .collect(),
+            ..server(entry, MCP_SERVER_RUNNING, None)
+        },
+        McpServerState::Failed(reason) => server(entry, MCP_SERVER_FAILED, Some(reason.clone())),
+        McpServerState::Disabled => server(entry, EXTENSION_DISABLED, None),
+    }
 }
 
 fn server(entry: &McpServerEntry, state: &str, reason: Option<String>) -> McpServerSummary {
@@ -176,7 +217,7 @@ mod tests {
         let read = installed(home.path());
         let servers = extension_servers(&read, &["docs".to_owned()].into());
 
-        let listing = listing(&read, &servers);
+        let listing = listing(&read, &servers, &BTreeMap::new());
 
         let root = home.path().join("extensions/release-tools");
         assert_eq!(
@@ -197,6 +238,59 @@ mod tests {
                 "    not loaded: commands".to_owned(),
             ]
         );
+    }
+
+    #[test]
+    fn a_server_a_turn_started_is_running_with_its_tools_or_failed_with_why() {
+        let home = TempDir::new().unwrap();
+        extension(
+            home.path(),
+            "release-tools",
+            r#"{"mcpServers": {
+                "release-info": {"command": "python3"},
+                "gone": {"command": "/nonexistent/server"},
+                "later": {"command": "later-mcp"}
+            }}"#,
+        );
+        let read = installed(home.path());
+        let servers = extension_servers(&read, &Default::default());
+        let states = BTreeMap::from([
+            (
+                "release-info".to_owned(),
+                McpServerState::Running(vec![(
+                    "codename".to_owned(),
+                    "A release's codename.".to_owned(),
+                    false,
+                )]),
+            ),
+            (
+                "gone".to_owned(),
+                McpServerState::Failed("No such file or directory".to_owned()),
+            ),
+        ]);
+
+        let listing = listing(&read, &servers, &states);
+
+        let lines = listing.lines();
+        assert!(
+            lines.contains(
+                &"    server gone (failed): /nonexistent/server — No such file or directory"
+                    .to_owned()
+            ),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.contains(&"    server later (offered): later-mcp".to_owned()),
+            "{lines:#?}"
+        );
+        let running = &listing.extensions[0]
+            .servers
+            .iter()
+            .find(|server| server.name == "release-info")
+            .unwrap();
+        assert_eq!(running.state, "running");
+        assert_eq!(running.tools[0].turn_name, "mcp__release_info__codename");
+        assert!(!running.tools[0].allowed);
     }
 
     #[test]

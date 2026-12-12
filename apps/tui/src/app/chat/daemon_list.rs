@@ -206,8 +206,8 @@ fn is_project(server: &koteli_protocol::McpServerSummary) -> bool {
     server.source.as_deref() == Some(koteli_protocol::MCP_SOURCE_PROJECT)
 }
 
-/// The notices `/mcp`'s listing shows, one per line: the user's servers,
-/// then the project's apart, a pending one with its command line.
+/// The notice `/mcp`'s listing shows, one of several lines: the project's
+/// servers first, a pending one with its command line, then the user's.
 pub(crate) fn mcp_notices(answer: &Result<koteli_protocol::McpListResult, String>) -> Vec<String> {
     let listing = match answer {
         Ok(listing) => listing,
@@ -219,17 +219,20 @@ pub(crate) fn mcp_notices(answer: &Result<koteli_protocol::McpListResult, String
             "No MCP servers. Add one as [mcp_servers.<name>] in ~/.koteli/koteli.toml.".to_owned(),
         ];
     }
-    let mut lines = Vec::new();
+    let mut user_lines = Vec::new();
     if !user.is_empty() {
-        lines.push("MCP servers:".to_owned());
+        user_lines.push("MCP servers:".to_owned());
         for server in user {
-            push_server(&mut lines, server, &server.command);
+            push_server(&mut user_lines, server, &server.command);
         }
     }
     if project.is_empty() && listing.project_error.is_none() {
-        return lines;
+        return vec![user_lines.join("\n")];
     }
-    lines.push("This project's servers (.mcp.json):".to_owned());
+    // WHY one notice, the project's servers first: the pane keeps 4
+    // notices and 8 rows, newest on top, and a pending server's command
+    // line is what the user approves (I-097 S5, `.agents/rules/clients.md`).
+    let mut lines = vec!["This project's servers (.mcp.json):".to_owned()];
     for server in &project {
         match server.state.as_str() {
             "skipped" => lines.push(format!(
@@ -257,7 +260,8 @@ pub(crate) fn mcp_notices(answer: &Result<koteli_protocol::McpListResult, String
             "  Run one with /mcp approve <name>; each of its calls is still confirmed.".to_owned(),
         );
     }
-    lines
+    lines.extend(user_lines);
+    vec![lines.join("\n")]
 }
 
 fn push_server(lines: &mut Vec<String>, server: &koteli_protocol::McpServerSummary, command: &str) {
@@ -2244,6 +2248,72 @@ mod tests {
             .iter()
             .map(|notice| notice.text.clone())
             .collect()
+    }
+
+    /// I-097 S5: `/mcp` shows each pending server's command line, the one
+    /// the user approves, however many there are: the notice pane keeps 4
+    /// notices, newest on top, so a notice a line lost the first ones.
+    #[test]
+    fn mcp_shows_every_pending_servers_command_line_on_top() {
+        use koteli_protocol::{McpListResult, McpServerSummary, McpToolSummary};
+        let server = |name: &str, state: &str, source: Option<&str>| McpServerSummary {
+            name: name.into(),
+            command: "python3".into(),
+            state: state.into(),
+            source: source.map(str::to_owned),
+            args: vec![format!("{name}.py")],
+            env: Default::default(),
+            cwd: None,
+            tools: Vec::new(),
+            reason: None,
+        };
+        let tool = |name: &str| McpToolSummary {
+            name: name.into(),
+            turn_name: format!("mcp__docs__{name}"),
+            description: String::new(),
+            allowed: false,
+        };
+        let mut servers = vec![McpServerSummary {
+            tools: vec![tool("search"), tool("fetch")],
+            ..server("docs", "running", None)
+        }];
+        servers.extend(
+            ["alpha", "beta", "gamma", "delta"]
+                .map(|name| server(name, "pending", Some(koteli_protocol::MCP_SOURCE_PROJECT))),
+        );
+        let mut app = App::new_disconnected();
+        app.create_blank_chat_tab();
+
+        let notices = mcp_answer_notices(&McpAnswer::Listing(Ok(McpListResult {
+            servers,
+            project_error: None,
+        })));
+        let chat = app.chat_model_mut().unwrap();
+        for notice in notices {
+            chat.notify_info(notice);
+        }
+
+        for (width, height) in [(80, 24), (120, 40)] {
+            let screen = drawn(&mut app, width, height);
+            println!("===== /mcp at {width}x{height} =====\n{screen}");
+            let mut last = 0;
+            for shown in [
+                "This project's servers (.mcp.json):",
+                "alpha (pending): python3 alpha.py",
+                "beta (pending): python3 beta.py",
+                "gamma (pending): python3 gamma.py",
+                "delta (pending): python3 delta.py",
+            ] {
+                let at = screen
+                    .find(shown)
+                    .unwrap_or_else(|| panic!("{shown:?} missing at {width}x{height}:\n{screen}"));
+                assert!(
+                    at >= last,
+                    "{shown:?} out of order at {width}x{height}:\n{screen}"
+                );
+                last = at;
+            }
+        }
     }
 
     /// I-097 S2: `/mcp approve` and `/mcp revoke` ask the daemon by the

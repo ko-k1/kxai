@@ -635,8 +635,10 @@ impl DaemonApplication {
             return Ok(koteli_protocol::ExtensionListResult::default());
         };
         let mcp = self.mcp.clone();
+        let joined =
+            |error: tokio::task::JoinError| DaemonApplicationError::Internal(error.to_string());
         // WHY blocking: it reads the extensions' folders.
-        tokio::task::spawn_blocking(move || {
+        let (installed, servers) = tokio::task::spawn_blocking(move || {
             let installed = koteli_infrastructure::extensions::installed(&home);
             // WHY the turns' own server set: the listing then says which
             // names the user's `[mcp_servers]` hold, as a turn decides it.
@@ -647,10 +649,21 @@ impl DaemonApplication {
                     &Default::default(),
                 ),
             };
-            crate::extensions::listing(&installed, &servers)
+            (installed, servers)
         })
         .await
-        .map_err(|error| DaemonApplicationError::Internal(error.to_string()))
+        .map_err(joined)?;
+        // WHY started first, as `list_mcp` starts the user's: a server that
+        // cannot start is then listed failed with why (I-097 S5).
+        let states = match &self.mcp {
+            Some(mcp) => mcp.extension_states(&servers).await,
+            None => Default::default(),
+        };
+        tokio::task::spawn_blocking(move || {
+            crate::extensions::listing(&installed, &servers, &states)
+        })
+        .await
+        .map_err(joined)
     }
 
     /// Report `journal`'s failed appends ([`Self::journal_failed_appends`]).

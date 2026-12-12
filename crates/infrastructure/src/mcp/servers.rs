@@ -142,6 +142,27 @@ impl McpServers {
         crate::extensions::extension_servers(installed, &self.user_names())
     }
 
+    /// Each of `servers` a turn would start, by name, with its state; an
+    /// enabled one not running is started first, as a turn would (I-097 S5:
+    /// a server that cannot start is shown, as `summary` shows the user's).
+    pub async fn extension_states(
+        &self,
+        servers: &[ExtensionServer],
+    ) -> BTreeMap<String, McpServerState> {
+        let mut states = BTreeMap::new();
+        // WHY only those whose name is their own: a turn starts no other
+        // (D44), and names among them are distinct.
+        for server in servers.iter().filter(|server| server.taken_by.is_none()) {
+            let state = if server.entry.enabled() {
+                self.running_state(&server.entry).await
+            } else {
+                McpServerState::Disabled
+            };
+            states.insert(server.entry.name.clone(), state);
+        }
+        states
+    }
+
     /// The servers a turn may start: the user's enabled ones, the
     /// extensions' whose names are their own, then the project's approved
     /// ones.
@@ -231,8 +252,9 @@ impl McpServers {
                     }
                 }
                 Err(reason) => {
-                    // WHY info: `/mcp` shows it; a warning would print into the
-                    // in-process chat on every turn.
+                    // WHY info: `/mcp` shows it, or for an extension's server
+                    // `/plugins`; a warning would print into the in-process
+                    // chat on every turn.
                     tracing::info!(server = %entry.name, %reason, "mcp server unavailable; its tools are not offered");
                 }
             }
@@ -1195,6 +1217,48 @@ mod tests {
 
         std::fs::remove_dir_all(folder).unwrap();
         assert!(servers.turn_tools().await.is_empty(), "removed: none");
+    }
+
+    #[tokio::test]
+    async fn an_extensions_server_is_started_for_its_state_and_one_that_cannot_start_says_why() {
+        let temp = TempDir::new().unwrap();
+        let home = temp.path().join("home");
+        let log = temp.path().join("extension.log");
+        extension(&home, "release-tools", &log);
+        let broken = home.join(crate::extensions::EXTENSIONS_DIR).join("broken");
+        std::fs::create_dir_all(broken.join(".claude-plugin")).unwrap();
+        std::fs::write(
+            broken.join(crate::extensions::MANIFEST),
+            json!({"name": "broken"}).to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            broken.join(".mcp.json"),
+            json!({"mcpServers": {"gone": {"command": "/nonexistent/koteli-test-server"}}})
+                .to_string(),
+        )
+        .unwrap();
+        let servers =
+            McpServers::new(Vec::new(), temp.path().to_path_buf()).with_extensions(home.clone());
+
+        let states = servers
+            .extension_states(&servers.extension_servers(&servers.installed_extensions()))
+            .await;
+
+        match states.get("release-info") {
+            Some(McpServerState::Running(tools)) => assert!(
+                tools
+                    .iter()
+                    .any(|(name, _, allowed)| name == "codename" && !allowed),
+                "{tools:?}"
+            ),
+            other => panic!("not running: {other:?}"),
+        }
+        assert_eq!(events(&log, "start"), 1, "started as a turn would");
+        assert!(
+            matches!(states.get("gone"), Some(McpServerState::Failed(reason)) if !reason.is_empty()),
+            "{states:?}"
+        );
     }
 
     #[tokio::test]

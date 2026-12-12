@@ -446,7 +446,9 @@ fn slash_plugins_lists_them_in_the_in_process_and_resumed_chats() {
     for shown in [
         "Extensions:\n  release-tools 0.1.0 (enabled) — Release tools.",
         "    skill release-notes — How a release entry is written.",
-        "    server release-info (offered): python3 ",
+        // WHY running: the listing starts it as a turn would, so one that
+        // cannot start is listed failed with why (I-097 S5).
+        "    server release-info (running): python3 ",
         "    not loaded: commands",
     ] {
         assert!(
@@ -483,10 +485,49 @@ fn slash_plugins_lists_them_in_the_in_process_and_resumed_chats() {
         "{resumed}\ndaemon log:\n{}",
         scenario.daemon_log()
     );
-    assert!(
-        resumed
-            .stdout
-            .contains("Extensions:\n  release-tools 0.1.0 (enabled) — Release tools."),
-        "{resumed}"
+    for shown in [
+        "Extensions:\n  release-tools 0.1.0 (enabled) — Release tools.",
+        "    server release-info (running): python3 ",
+    ] {
+        assert!(
+            resumed.stdout.contains(shown),
+            "{shown:?} missing\n{resumed}"
+        );
+    }
+}
+
+#[test]
+fn a_remote_named_with_daemon_is_never_changed_from_here() {
+    let scenario = Scenario::start(append_marker);
+    let logs = tempfile::TempDir::new().unwrap();
+    let (_sources, source) = plugin(&logs.path().join("extension.log"));
+
+    let refused = scenario.cli(
+        &[
+            "--daemon",
+            "nothere",
+            "extension",
+            "add",
+            "--yes",
+            source.to_str().unwrap(),
+        ],
+        READ_DEADLINE,
     );
+    assert_eq!(refused.code, Some(2), "{refused}");
+    assert!(
+        refused.stderr.contains("remote `nothere`"),
+        "it names the remote\n{refused}"
+    );
+    assert!(
+        !installed_folder(&scenario).exists(),
+        "nothing installed here"
+    );
+
+    install(&scenario, &source);
+    let refused = scenario.cli(
+        &["--daemon", "nothere", "extension", "remove", NAME],
+        READ_DEADLINE,
+    );
+    assert_eq!(refused.code, Some(2), "{refused}");
+    assert!(installed_folder(&scenario).exists(), "nothing removed here");
 }
