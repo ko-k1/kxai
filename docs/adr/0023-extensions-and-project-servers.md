@@ -12,8 +12,8 @@ reading_order: 23
 Status: **Partial — accepted decision; I-097 S2 built a project's
 `.mcp.json` servers, their approval, and `/mcp approve` (decisions 5 and
 6, `mcp.*` only); S3 built extensions, `koteli-cli extension`, and
-`/plugins` (decisions 1–4 and 6); S4 measures them live** as of
-2026-12-12.
+`/plugins` (decisions 1–4 and 6); S4 measured them live, P25 and P26
+passing on both models** as of 2026-12-12.
 D43–D47 of the
 [agentic core reset](../../.agents/plans/2026-12-06-agentic-core-reset.md#decisions-for-the-user)
 were decided by the user on 2026-12-12; at S1's checkpoint the same day the
@@ -264,7 +264,11 @@ pending again; S3 a fixture Claude Code plugin's skill and server in the
 next turn with no restart, `add` showing each command line, a broken
 extension skipped, and `/plugins`; S4 P25 and P26 on both models, P26 once
 with no approval (koteli asks for `/mcp approve`), and P1–P10 rerun with
-an extension installed.
+an extension installed. S4's results are in the
+[parity baseline](../quality/parity-baseline.md#extensions-live-2026-12-12):
+P25 and P26 pass on LM Studio and Kilo nemotron where S1 read FAIL and
+PARTIAL, P26 unapproved asks for `/mcp approve release-info` on both, and
+P1–P10 pass with `release-tools` installed.
 
 ## Related documents
 
