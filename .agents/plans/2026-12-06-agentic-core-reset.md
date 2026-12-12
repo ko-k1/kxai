@@ -2580,3 +2580,13 @@ P1–P10, and the greenfield prompt).
   end. Finding for S5: `extension add` says a server starts "when a turn
   first uses one", where it starts on the first turn offering its tools.
   Next: S5, the review.
+- 2026-12-12 — S5 starts (T-413), the user saying "continue":
+  review-change over `4a358745..ba8ce234`.
+- 2026-12-12 — S5 done (T-413): five findings fixed, each with a test
+  seen failing first: `extension` changes refused with `--daemon` naming a
+  remote; an extension's server listed running or failed with why; the
+  start-time wording; the TUI's `/mcp` in one notice, the project's servers
+  first; `extensions.toml` changed under a lock. None deferred. Exit
+  criteria: S1–S5 done; P25 passes on LM Studio and on Kilo in 2 of 3 runs,
+  P26 and P26 unapproved on both, P1–P10 no worse with an extension
+  installed. Next: the user decides on closing I-097.
