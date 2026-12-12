@@ -1865,7 +1865,7 @@ mod tests {
     }
 
     #[test]
-    fn mcp_answers_show_one_notice_a_line() {
+    fn mcp_answers_show_one_notice_the_projects_servers_first() {
         use crate::app::mcp_notices;
         use koteli_protocol::{McpListResult, McpServerSummary, McpToolSummary};
         let listing = McpListResult {
@@ -1903,12 +1903,10 @@ mod tests {
 
         assert_eq!(
             mcp_notices(&Ok(listing.clone())),
-            [
-                "MCP servers:",
-                "  broken (failed): python3 — `python3` exited",
-                "  release-info (running): python3",
-                "    mcp__release_info__release_codename — A release's codename. (runs unconfirmed)",
-            ]
+            ["MCP servers:\n\
+              \x20 broken (failed): python3 — `python3` exited\n\
+              \x20 release-info (running): python3\n\
+              \x20   mcp__release_info__release_codename — A release's codename. (runs unconfirmed)"]
         );
         assert!(mcp_notices(&Ok(McpListResult::default()))[0].starts_with("No MCP servers."));
         assert_eq!(
@@ -1917,7 +1915,8 @@ mod tests {
         );
 
         // I-097 S2: the project's servers apart, a pending one with its
-        // whole command line, escaped where a terminal would hide a part.
+        // whole command line, escaped where a terminal would hide a part;
+        // first, as what the user approves (S5).
         let mut with_project = listing;
         with_project.servers.truncate(1);
         let project = |name: &str, state: &str, args: &[&str]| McpServerSummary {
@@ -1951,16 +1950,17 @@ mod tests {
         ]);
         assert_eq!(
             mcp_notices(&Ok(with_project)),
-            [
-                "MCP servers:",
-                "  broken (failed): python3 — `python3` exited",
+            [[
                 "This project's servers (.mcp.json):",
                 "  build-info (pending): python3 \"tools/build info.py\" \"a\\u{1b}[2Kb\"",
                 "  broken (shadowed) — your [mcp_servers.broken] is used instead",
                 "  notes (shadowed) — the extension `release-tools`'s server of that name is used instead",
                 "  web (skipped) — only a server started by a command (stdio) is run",
                 "  Run one with /mcp approve <name>; each of its calls is still confirmed.",
+                "MCP servers:",
+                "  broken (failed): python3 — `python3` exited",
             ]
+            .join("\n")]
         );
     }
 
