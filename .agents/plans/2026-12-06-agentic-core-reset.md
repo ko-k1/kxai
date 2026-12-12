@@ -199,7 +199,7 @@ recommended, next"); D4 and D12 were decided by the user on 2026-12-07 ("D4 and 
 recommended, approve I-088 and start S1"); D5 and D13 were decided by the user on
 2026-12-07 ("D5 and D13 as recommended, approve I-089 and start S1"); D6–D8
 are open; D14–D17 were decided by the user on 2026-12-08 ("yes", to
-approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were decided by the user on 2026-12-08 ("D18–D20 as recommended, approve I-093 and start S1"). D24–D27 were decided by the user on 2026-12-09 ("approve", to approving I-095 with D24–D27 as recommended and starting S1). D28–D32 were decided by the user on 2026-12-09 ("approve", to approving I-096 with D28–D32 as recommended and starting S1). D33–D36 were decided by the user on 2026-12-10 ("approve", to approving I-092 with D33–D36 as recommended and starting S1). D37 was decided by the user on 2026-12-10 ("add heartbeat"). D38–D42 were decided by the user on 2026-12-11 ("approve", to approving I-094 with D38–D42 as recommended and starting S1). D43–D47 were decided by the user on 2026-12-12 ("approve", to approving I-097 with D43–D47 as recommended and starting S1); at S1's checkpoint the same day the user changed D43 and D47 and the order of S2 and S3 ("1 modify plan", then "apply all three plan changes"). D48–D52 are asked with I-091's restatement (2026-12-13); D51 restates D6.
+approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were decided by the user on 2026-12-08 ("D18–D20 as recommended, approve I-093 and start S1"). D24–D27 were decided by the user on 2026-12-09 ("approve", to approving I-095 with D24–D27 as recommended and starting S1). D28–D32 were decided by the user on 2026-12-09 ("approve", to approving I-096 with D28–D32 as recommended and starting S1). D33–D36 were decided by the user on 2026-12-10 ("approve", to approving I-092 with D33–D36 as recommended and starting S1). D37 was decided by the user on 2026-12-10 ("add heartbeat"). D38–D42 were decided by the user on 2026-12-11 ("approve", to approving I-094 with D38–D42 as recommended and starting S1). D43–D47 were decided by the user on 2026-12-12 ("approve", to approving I-097 with D43–D47 as recommended and starting S1); at S1's checkpoint the same day the user changed D43 and D47 and the order of S2 and S3 ("1 modify plan", then "apply all three plan changes"). D48–D52 were decided by the user on 2026-12-13 ("go ahead", to approving I-091 as restated with D48–D52 as recommended and starting S1); D51 restates D6.
 
 | # | Decision | Recommended |
 |---|---|---|
@@ -2784,3 +2784,7 @@ greenfield prompt).
   subagents were counted. Skipped: the session task list, deferred by the
   user. D48–D52 asked; S1 measures P27–P29 and P13 on all six harnesses
   before anything is built; S5 is the review.
+- 2026-12-13 — I-091 approved by the user with D48–D52 as recommended
+  ("go ahead"). S1 starts (T-414): each harness's subagent count and the
+  root's largest request in the runner, P27–P29, P27–P29 and P13 live on
+  all six harnesses, then the design in a new ADR.
