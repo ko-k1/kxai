@@ -597,3 +597,45 @@ fn a_projects_servers_keep_their_field_names() {
     assert_eq!(older.project_error, None);
     assert_eq!(older.servers[0].source, None);
 }
+
+const EXTENSION_LIST: &str = include_str!("fixtures/extension-list.json");
+
+/// I-097 S3: `extension.list` keeps its wire spelling and field names; an
+/// extension's servers carry their whole command lines, absent parts are
+/// omitted, and a field a later daemon adds is ignored.
+#[test]
+fn an_extension_listing_keeps_its_field_names() {
+    use koteli_protocol::{EXTENSION_ENABLED, EXTENSION_SKIPPED, ExtensionListResult};
+    let fixture: serde_json::Value = serde_json::from_str(EXTENSION_LIST).unwrap();
+
+    let request: RequestEnvelope = serde_json::from_value(fixture["request"].clone()).unwrap();
+    assert_eq!(
+        request.method.parse::<RpcMethod>().unwrap(),
+        RpcMethod::ListExtensions
+    );
+    assert_eq!(RpcMethod::ListExtensions.as_str(), "extension.list");
+
+    let listing: ExtensionListResult = serde_json::from_value(fixture["listing"].clone()).unwrap();
+    let release = &listing.extensions[0];
+    assert_eq!(release.state, EXTENSION_ENABLED);
+    assert_eq!(release.skills[0].name, "release-notes");
+    assert_eq!(release.servers[0].state, "offered");
+    assert_eq!(release.servers[0].args.len(), 1);
+    assert_eq!(
+        release.servers[1].reason.as_deref(),
+        Some("your [mcp_servers.docs] is used instead")
+    );
+    assert_eq!(release.not_loaded, ["commands", "hooks"]);
+    assert_eq!(listing.extensions[1].state, EXTENSION_SKIPPED);
+    assert!(listing.extensions[1].skills.is_empty());
+    assert!(listing.error.is_some());
+    assert_eq!(serde_json::to_value(&listing).unwrap(), fixture["listing"]);
+
+    let later: ExtensionListResult = serde_json::from_value(serde_json::json!({
+        "extensions": [{"name": "x", "state": "enabled", "a_later_field": 1}],
+        "a_later_field": true
+    }))
+    .unwrap();
+    assert_eq!(later.extensions[0].name, "x");
+    assert_eq!(later.error, None);
+}

@@ -2,6 +2,7 @@ pub mod agent_profiles;
 pub mod checkpoint_store;
 pub mod event_journal;
 pub mod execution_store;
+pub mod extensions;
 pub mod idempotency_store;
 pub mod mcp;
 pub mod memory_store;

@@ -52,7 +52,10 @@ taught memory under `~/.koteli`
 ([taught memory](../agents/conversational-agent.md#taught-memory)), and skills
 in the user's `~/.koteli/skills/` and `~/.agents/skills/` and the project's
 `.agents/skills/` and `.claude/skills/`, the folders other agent harnesses
-read them from ([skills](../agents/conversational-agent.md#skills)).
+read them from ([skills](../agents/conversational-agent.md#skills)), and the
+extensions in `~/.koteli/extensions/`, each a Claude Code plugin folder,
+with `~/.koteli/extensions.toml`, which `koteli-cli extension` keeps
+([extensions](../agents/conversational-agent.md#extensions)).
 
 Where both levels do apply — the TUI's chat settings, today the one key
 `allow_destructive` — the files apply in this order, each over the one
@@ -363,6 +366,9 @@ tried again a minute later ([conversational agent](../agents/conversational-agen
 A project's own servers, in its `.mcp.json`, run only once the user
 approves each, and never read `allow`
 ([conversational agent](../agents/conversational-agent.md#mcp-servers), I-097 S2).
+An extension's servers, in `~/.koteli/extensions/<name>/.mcp.json`, run
+as these do, each call confirmed; a name `[mcp_servers]` holds stays the
+user's ([extensions](../agents/conversational-agent.md#extensions), I-097 S3).
 
 `[orchestration]` bounds sub-agents (Roadmap 4.1). `max_depth` (default 3,
 `2..=5`) is the most tasks one chain of parents and children may hold,

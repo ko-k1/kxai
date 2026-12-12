@@ -157,6 +157,7 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `mcp.list` | — | `servers`, in name order: each `name`, `command`, `state` (`running`, `failed`, or `disabled`), its `tools` while running (each `name`, `turn_name`, `description`, `allowed`), and the `reason` it failed; an enabled server not running is started first, as a turn would ([MCP servers](conversational-agent.md#mcp-servers), I-096 S3). Then the project's `.mcp.json` servers, each with `source` `project`, its `args`, `env`, and `cwd`, and a `state` that may also be `pending`, `shadowed`, or `skipped` (with its `reason`), an approved one started first; and `project_error`, why the file or its approvals could not be read, when they could not (I-097 S2) |
 | `mcp.approve` | `name` | `name`, `approved` (true), `changed` (false when it was approved already): the project's server is approved for its command line as the file holds it now, and its tools reach the next turn; `NotFound` for a name the file does not hold, `InvalidRequest` for one koteli cannot run, one the user's `[mcp_servers]` holds, or a runtime that keeps no approvals ([MCP servers](conversational-agent.md#mcp-servers), I-097 S2) |
 | `mcp.revoke` | `name` | `name`, `approved` (false), `changed` (false when it had no approval): the approval is taken back and the server stopped (I-097 S2) |
+| `extension.list` | — | `extensions`, in name order: each `name`, `state` (`enabled`, `disabled`, or `skipped` with its `reason`), `version`, `description`, `source`, git `commit`, its `skills` (`name`, `description`), its `servers` (as `mcp.list`'s, each `state` `offered`, `skipped` with why, or `disabled`), and `not_loaded`, the plugin parts koteli does not read; and `error`, why `~/.koteli/extensions.toml` could not be read, when it could not ([extensions](conversational-agent.md#extensions), I-097 S3) |
 | `skills.list` | — | `skills` (each `name`, `scope`, `folder`, `description`, `model_invocable`), and when any, `skipped` (`path`, `reason`) and `hidden` (`name`, `scope`, `folder`, `by`): the skills a turn would find, the user's first ([skills](conversational-agent.md#skills), I-095 S3) |
 | `memory.remove` | `number`, `text` | `scope`, `text` of the taught item removed; refused with `InvalidRequest` when item `number`'s text is no longer `text` (the file changed since it was listed) and `NotFound` when there is no item `number` (I-093 S3) |
 | `task.waits` | — | `waits`: each queued task's `task_id`, `waits_on`, and `kind` (`write`, `domain`, `dependency`), sorted ([scheduler](../core/scheduler.md#waits-and-the-deadlock-guard)) |
@@ -214,7 +215,8 @@ the `session.*` methods; a client uses them only then, and the names they
 replace otherwise. It lists `session_fork` when it answers `session.fork`,
 `side_questions` when it answers `session.side_question`, and
 `project_mcp_servers` when it lists a project's servers and answers
-`mcp.approve` and `mcp.revoke`; none has an
+`mcp.approve` and `mcp.revoke`, and `extensions` when it answers
+`extension.list`; none has an
 older name: a client calls each only then, and otherwise answers as an older
 daemon answers an unknown method, sending nothing. Those names (`conversation.*`, `chat_session.attach`,
 `.get`, `.resolve`, `.cancel`, `chat_agent.start`, `.confirm`, `.input`,
@@ -314,6 +316,12 @@ System:
                                        # project's .mcp.json ones (--output json: a line per server)
   koteli-cli mcp approve <name>        # run a project's server, approving its command line
   koteli-cli mcp revoke <name>         # take the approval back, stopping it
+  koteli-cli extension add <path or git URL> [--yes]
+                                       # list a Claude Code plugin's skills and each server's
+                                       # command line, and install it after a yes
+  koteli-cli extension list            # each extension with its state, skills, and servers
+  koteli-cli extension remove|enable|disable <name>
+                                       # the next turn has it, or none of it
   koteli-cli skills list               # the skills a turn here finds, with scope and folder, and
                                        # the skipped and hidden ones (--output json: a line each)
   koteli-cli dashboard                 # login link for the web dashboard
@@ -696,8 +704,6 @@ narrows it, `Ctrl+R` or `↑` steps to an older match and `↓` to a newer one,
 composer unsent. `Ctrl+W`, `Ctrl+B`,
 `Ctrl+F`, and `Ctrl+H/J/K/L` keep their workspace meaning (close tab,
 sidebar, find, focus).
-Names for features koteli lacks (`/plugins`)
-answer with a notice naming koteli's way instead of an unknown command.
 `/btw <question>` asks about the focused tab's session aside, a running turn
 included and not stopped, and shows the answer as it streams in the tab's
 side panel, apart from the transcript; Esc closes the panel; so does
@@ -733,6 +739,12 @@ and take the approval back, a daemon that does not list
 `project_mcp_servers` answered in the client that it is too old, and a
 session's first turn in a project with a pending server shows one line
 naming `/mcp` (I-097 S2).
+`/plugins` lists each extension with its state, skills, servers, and the
+parts not loaded, over `extension.list`, in one notice, each server by name
+and state ([extensions](conversational-agent.md#extensions), I-097 S3); so
+does `/plugins` in `koteli-cli chat`, in-process and with `--resume`, with
+each server's command line. A daemon that does not list `extensions` is
+answered in the client that it is too old.
 `/login` opens a pane (I-082 S8b): type to filter the provider presets
 (each marked when already logged in) or pick another OpenAI-compatible
 server, then give its API key (shown only as `•`), a local server's base URL

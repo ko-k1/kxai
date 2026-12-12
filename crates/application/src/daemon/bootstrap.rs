@@ -767,6 +767,13 @@ pub async fn bootstrap_daemon_runtime(
         config.mcp_servers.clone(),
         config.project_root.clone(),
     );
+    // WHY the home skills are found in: an extension's skills and servers
+    // arrive together, and a runtime that keeps nothing between runs has
+    // no extensions (I-097 S3, D45).
+    let mcp = match memory_home(config) {
+        Some(home) => mcp.with_extensions(home),
+        None => mcp,
+    };
     // WHY only with a home: an approval must outlive the daemon, and a
     // runtime that keeps nothing between runs reads no project's servers
     // (I-097 S2, D47). The in-process chat keeps the user's decisions where

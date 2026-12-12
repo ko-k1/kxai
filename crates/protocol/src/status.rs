@@ -211,6 +211,10 @@ pub const SIDE_QUESTIONS: &str = "side_questions";
 /// a client says approving needs a newer daemon and sends nothing.
 pub const PROJECT_MCP_SERVERS: &str = "project_mcp_servers";
 
+/// The daemon answers `extension.list` (I-097 S3, ADR-0023); without it a
+/// client says `/plugins` needs a newer daemon and sends nothing.
+pub const EXTENSIONS: &str = "extensions";
+
 /// The daemon sends heartbeats on an attach stream that asks for
 /// [`crate::EVENT_HEARTBEAT`] (I-092, D37); without it a client cannot tell
 /// a silent link from a quiet turn.

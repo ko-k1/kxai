@@ -10,8 +10,8 @@ use tokio::sync::mpsc;
 use crate::commands::skills::{CHAT_COMMANDS, SkillLine, classify};
 use crate::error::{CliError, CliResult};
 use crate::gateway::{
-    ChatAgentGateway, ChatGateway, McpGateway, SideQuestionGateway, SkillsGateway, StatusGateway,
-    TaughtMemoryGateway,
+    ChatAgentGateway, ChatGateway, ExtensionGateway, McpGateway, SideQuestionGateway,
+    SkillsGateway, StatusGateway, TaughtMemoryGateway,
 };
 
 use super::banner::{BannerInfo, print_banner};
@@ -48,6 +48,10 @@ const COMMANDS: &[SlashCommand] = &[
         about: "list the MCP servers; /mcp approve <name> runs a project's server",
     },
     SlashCommand {
+        name: "/plugins",
+        about: "list the extensions (Claude Code plugins) and what each adds",
+    },
+    SlashCommand {
         name: "/memory",
         about: "list what koteli was taught; /memory remove <n> removes one",
     },
@@ -71,6 +75,11 @@ pub(super) async fn skills_reply(gateway: &impl SkillsGateway) -> String {
         Ok(listing) => crate::commands::skills::render(&listing, CHAT_COMMANDS),
         Err(error) => format!("the skills could not be listed: {error}"),
     }
+}
+
+/// The reply to `/plugins` in either chat (I-097 S3).
+pub(super) async fn plugins_reply(gateway: &impl ExtensionGateway) -> String {
+    crate::commands::extension::chat_answer(gateway).await
 }
 
 /// The reply to a `/mcp` line in either chat (I-096 S3, I-097 S2); `None`
@@ -143,6 +152,7 @@ pub(super) async fn run_chat_session(
              + TaughtMemoryGateway
              + SkillsGateway
              + McpGateway
+             + ExtensionGateway
              + SideQuestionGateway
          ),
     root: &str,
@@ -231,6 +241,10 @@ pub(super) async fn run_chat_session(
         }
         if let Some(reply) = mcp_reply(&*gateway, &input).await {
             println!("{reply}");
+            continue;
+        }
+        if input == "/plugins" {
+            println!("{}", plugins_reply(&*gateway).await);
             continue;
         }
 

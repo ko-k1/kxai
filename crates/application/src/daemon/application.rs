@@ -530,6 +530,13 @@ impl DaemonApplication {
                     let (state, reason) = match other {
                         ProjectServerState::Pending => ("pending", None),
                         ProjectServerState::Shadowed => ("shadowed", None),
+                        ProjectServerState::HeldByExtension(extension) => (
+                            "shadowed",
+                            Some(
+                                koteli_infrastructure::extensions::NameHolder::Extension(extension)
+                                    .reason(&server.name),
+                            ),
+                        ),
                         ProjectServerState::Skipped(reason) => ("skipped", Some(reason)),
                         ProjectServerState::Approved(_) => unreachable!("matched above"),
                     };
@@ -616,6 +623,34 @@ impl DaemonApplication {
         .await
         .map_err(|error| DaemonApplicationError::Internal(error.to_string()))?;
         Ok(crate::skills::summary(&skills))
+    }
+
+    /// The extensions installed in the user's koteli home, each with its
+    /// skills, its servers' command lines and standing, and the parts not
+    /// loaded; none for a runtime with no home (I-097 S3).
+    pub async fn list_extensions(
+        &self,
+    ) -> Result<koteli_protocol::ExtensionListResult, DaemonApplicationError> {
+        let Some((home, _)) = self.skill_folders.clone() else {
+            return Ok(koteli_protocol::ExtensionListResult::default());
+        };
+        let mcp = self.mcp.clone();
+        // WHY blocking: it reads the extensions' folders.
+        tokio::task::spawn_blocking(move || {
+            let installed = koteli_infrastructure::extensions::installed(&home);
+            // WHY the turns' own server set: the listing then says which
+            // names the user's `[mcp_servers]` hold, as a turn decides it.
+            let servers = match &mcp {
+                Some(mcp) => mcp.extension_servers(&installed),
+                None => koteli_infrastructure::extensions::extension_servers(
+                    &installed,
+                    &Default::default(),
+                ),
+            };
+            crate::extensions::listing(&installed, &servers)
+        })
+        .await
+        .map_err(|error| DaemonApplicationError::Internal(error.to_string()))
     }
 
     /// Report `journal`'s failed appends ([`Self::journal_failed_appends`]).
@@ -744,6 +779,7 @@ impl DaemonApplication {
                 koteli_protocol::SESSION_FORK.to_owned(),
                 koteli_protocol::SIDE_QUESTIONS.to_owned(),
                 koteli_protocol::PROJECT_MCP_SERVERS.to_owned(),
+                koteli_protocol::EXTENSIONS.to_owned(),
             ],
         })
     }
@@ -836,6 +872,9 @@ fn approval_error(error: koteli_infrastructure::mcp::McpApprovalError) -> Daemon
         McpApprovalError::Store(_) => DaemonApplicationError::Internal(error.to_string()),
         McpApprovalError::NoStore
         | McpApprovalError::Unusable { .. }
-        | McpApprovalError::Shadowed(_) => DaemonApplicationError::InvalidInput(error.to_string()),
+        | McpApprovalError::Shadowed(_)
+        | McpApprovalError::HeldByExtension { .. } => {
+            DaemonApplicationError::InvalidInput(error.to_string())
+        }
     }
 }

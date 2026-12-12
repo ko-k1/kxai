@@ -20,6 +20,7 @@ Commands:
   memory     Read the project memory: what finished tasks taught koteli
   mcp        List the MCP servers the daemon runs, with their tools
   skills     List the skills (SKILL.md packages) a turn here finds
+  extension  Install and list extensions: Claude Code plugin folders of skills and MCP servers
   audit      List recorded security decisions (the audit trail)
   pair       Issue a client token another machine connects to this daemon with
   clients    List or revoke client tokens

@@ -14,8 +14,8 @@ use tokio::sync::mpsc;
 
 use crate::error::CliResult;
 use crate::gateway::{
-    ChatAgentGateway, ConversationGateway, McpGateway, SideQuestionGateway, SkillsGateway,
-    TaughtMemoryGateway,
+    ChatAgentGateway, ConversationGateway, ExtensionGateway, McpGateway, SideQuestionGateway,
+    SkillsGateway, TaughtMemoryGateway,
 };
 
 use super::render::ForwardedLines;
@@ -48,6 +48,7 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
          + TaughtMemoryGateway
          + SkillsGateway
          + McpGateway
+         + ExtensionGateway
          + SideQuestionGateway
      ),
     conversation_id: &str,
@@ -137,6 +138,10 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
                 }
                 if let Some(reply) = super::session::mcp_reply(gateway, input).await {
                     println!("{reply}");
+                    continue;
+                }
+                if input == "/plugins" {
+                    println!("{}", super::session::plugins_reply(gateway).await);
                     continue;
                 }
                 match input {
@@ -544,6 +549,14 @@ mod tests {
             content: String::new(),
             retry: None,
             event: Some(Box::new(event)),
+        }
+    }
+
+    /// A daemon with no extension, for the tests that never type `/plugins`.
+    #[async_trait]
+    impl ExtensionGateway for FakeDaemon {
+        async fn extensions(&self) -> CliResult<koteli_protocol::ExtensionListResult> {
+            Ok(koteli_protocol::ExtensionListResult::default())
         }
     }
 

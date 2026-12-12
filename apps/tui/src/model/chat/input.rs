@@ -165,6 +165,10 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
         "List the MCP servers; /mcp approve <name> runs a project's server",
     ),
     slash_command(
+        "/plugins",
+        "List the extensions (Claude Code plugins) and what each adds",
+    ),
+    slash_command(
         "/memory",
         "List what koteli was taught; /memory remove <n> removes one",
     ),
@@ -246,15 +250,14 @@ pub const SLASH_ALIASES: &[(&str, &str)] = &[
     ("/approvals", "/permissions"),
 ];
 
-const OPERATOR_TOOLS: &str = "declare operator tools as [[command_tool]] in ~/.koteli/koteli.toml.";
-
 /// Names other harnesses give a feature koteli does not have, with where
 /// koteli covers that need instead.
 ///
 /// WHY a hint and not "Unknown command": a migrating user typed a habit, and
 /// the useful answer is koteli's way, not a pointer to `/help`.
-pub const SLASH_MIGRATION_HINTS: &[(&str, &[&str])] =
-    &[("/plugins", &["koteli has no plugins; ", OPERATOR_TOOLS])];
+///
+/// None now: `/plugins` lists extensions (I-097 S3).
+pub const SLASH_MIGRATION_HINTS: &[(&str, &[&str])] = &[];
 
 fn slash_name(input: &str) -> &str {
     input.split_whitespace().next().unwrap_or(input)
@@ -1138,7 +1141,10 @@ mod tests {
 
     #[test]
     fn migration_hints_cover_names_without_a_koteli_command() {
-        assert!(slash_migration_hint("/plugins").is_some());
+        assert!(
+            slash_migration_hint("/plugins").is_none(),
+            "/plugins is a command now (I-097 S3)"
+        );
         assert!(
             slash_migration_hint("/btw").is_none(),
             "/btw is a command now (I-094 S3)"
@@ -1150,11 +1156,6 @@ mod tests {
         assert!(
             slash_migration_hint("/memory").is_none(),
             "/memory is a command now (I-093 S3)"
-        );
-        assert!(
-            slash_migration_hint("/plugins please")
-                .unwrap()
-                .contains("command_tool")
         );
         // Model and thinking-level names open the `/models` pane instead.
         assert_eq!(slash_migration_hint("/effort"), None);

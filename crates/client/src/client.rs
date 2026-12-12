@@ -54,6 +54,8 @@ pub struct DaemonClient {
     /// The daemon lists a project's servers and answers `mcp.approve` and
     /// `mcp.revoke` (I-097).
     project_mcp_servers: bool,
+    /// The daemon answers `extension.list` (I-097 S3).
+    extensions: bool,
 }
 
 impl DaemonClient {
@@ -142,6 +144,7 @@ impl DaemonClient {
                 session_fork: false,
                 side_questions: false,
                 project_mcp_servers: false,
+                extensions: false,
             };
             let status = client.daemon_status().await?;
             client.session_methods = status
@@ -164,6 +167,10 @@ impl DaemonClient {
                 .features
                 .iter()
                 .any(|feature| feature == koteli_protocol::PROJECT_MCP_SERVERS);
+            client.extensions = status
+                .features
+                .iter()
+                .any(|feature| feature == koteli_protocol::EXTENSIONS);
             Ok(client)
         };
 
@@ -398,6 +405,24 @@ impl DaemonClient {
             name: name.to_owned(),
         };
         self.call(method, params).await
+    }
+
+    /// The extensions the daemon's turns get, each with its skills,
+    /// servers, and state (`extension.list`, I-097 S3).
+    ///
+    /// WHY answered here for a daemon that does not list
+    /// [`koteli_protocol::EXTENSIONS`]: as [`Self::session_fork`].
+    pub async fn list_extensions(
+        &mut self,
+    ) -> Result<koteli_protocol::ExtensionListResult, ClientError> {
+        if !self.extensions {
+            return Err(ClientError::Daemon {
+                code: Some(ProtocolErrorCode::MethodNotFound),
+                message: "this kotelid cannot list extensions; upgrade it".to_owned(),
+            });
+        }
+        self.call(RpcMethod::ListExtensions, serde_json::Value::Null)
+            .await
     }
 
     /// The skills a turn here would find, and the ones skipped or hidden
@@ -1769,6 +1794,35 @@ mod tests {
         }
         drop(client);
         assert!(seen.recv().await.is_none(), "nothing was sent");
+    }
+
+    /// I-097 S3: a daemon that does not list `extensions` is never sent
+    /// `extension.list`; one that does is.
+    #[tokio::test]
+    async fn extensions_are_listed_only_by_a_daemon_that_lists_them() {
+        let (endpoint, mut seen) = side_daemon(&["session_methods"]).await;
+        let mut client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
+        let refused = client.list_extensions().await;
+        assert!(
+            matches!(
+                &refused,
+                Err(ClientError::Daemon {
+                    code: Some(ProtocolErrorCode::MethodNotFound),
+                    message,
+                }) if message.contains("upgrade")
+            ),
+            "{refused:?}"
+        );
+        drop(client);
+        assert!(seen.recv().await.is_none(), "nothing was sent");
+
+        let (endpoint, mut seen) = side_daemon(&["extensions"]).await;
+        let mut client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
+        // WHY an error: the fake answers every method as a side question;
+        // what is checked is what was sent.
+        assert!(client.list_extensions().await.is_err());
+        let (method, _) = seen.recv().await.unwrap();
+        assert_eq!(method, "extension.list");
     }
 
     /// One that lists it is sent `mcp.approve` with the server's name.

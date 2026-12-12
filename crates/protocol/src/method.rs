@@ -33,6 +33,9 @@ pub enum RpcMethod {
     /// Take back the approval of a project's server (I-097 S2); answered by
     /// a daemon that lists [`crate::PROJECT_MCP_SERVERS`].
     RevokeMcp,
+    /// List the installed extensions, their skills and servers (I-097 S3,
+    /// ADR-0023); answered by a daemon that lists [`crate::EXTENSIONS`].
+    ListExtensions,
     /// List who each queued task waits on (I-057 S4).
     TaskWaits,
     /// Check a signed capability grant (I-058 S2).
@@ -191,6 +194,7 @@ impl RpcMethod {
             Self::ListMcp => "mcp.list",
             Self::ApproveMcp => "mcp.approve",
             Self::RevokeMcp => "mcp.revoke",
+            Self::ListExtensions => "extension.list",
             Self::TaskWaits => "task.waits",
             Self::GrantVerify => "grant.verify",
             Self::PeerRunTask => "peer.run_task",
@@ -303,6 +307,7 @@ impl FromStr for RpcMethod {
             "mcp.list" => Ok(Self::ListMcp),
             "mcp.approve" => Ok(Self::ApproveMcp),
             "mcp.revoke" => Ok(Self::RevokeMcp),
+            "extension.list" => Ok(Self::ListExtensions),
             "task.waits" => Ok(Self::TaskWaits),
             "grant.verify" => Ok(Self::GrantVerify),
             "peer.run_task" => Ok(Self::PeerRunTask),
@@ -391,6 +396,7 @@ mod tests {
             RpcMethod::ListMcp,
             RpcMethod::ApproveMcp,
             RpcMethod::RevokeMcp,
+            RpcMethod::ListExtensions,
             RpcMethod::TaskWaits,
             RpcMethod::GrantVerify,
             RpcMethod::PeerRunTask,

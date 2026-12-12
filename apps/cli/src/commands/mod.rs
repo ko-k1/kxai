@@ -5,6 +5,7 @@ pub mod chat;
 pub mod clients;
 pub mod config;
 pub mod dashboard;
+pub mod extension;
 pub mod grant;
 pub(crate) mod ids;
 pub mod init;

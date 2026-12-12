@@ -121,10 +121,15 @@ pub(crate) fn render(listing: &McpListResult, approve_with: &str) -> String {
                 server.name,
                 server.reason.as_deref().unwrap_or("koteli cannot run it")
             )),
-            "shadowed" => lines.push(format!(
-                "  {} (shadowed) — your [mcp_servers.{}] is used instead",
-                server.name, server.name
-            )),
+            // WHY the daemon's reason first: an extension's server can hold
+            // the name too (I-097 S3); an older daemon gives none.
+            "shadowed" => lines.push(match &server.reason {
+                Some(reason) => format!("  {} (shadowed) — {reason}", server.name),
+                None => format!(
+                    "  {} (shadowed) — your [mcp_servers.{}] is used instead",
+                    server.name, server.name
+                ),
+            }),
             _ => push_server(&mut lines, server, &server.command_line()),
         }
     }
@@ -285,6 +290,13 @@ mod tests {
                 },
                 project("docs", "shadowed", &["x.py"]),
                 McpServerSummary {
+                    reason: Some(
+                        "the extension `release-tools`'s server of that name is used instead"
+                            .into(),
+                    ),
+                    ..project("notes", "shadowed", &["n.py"])
+                },
+                McpServerSummary {
                     tools: vec![McpToolSummary {
                         name: "codename".into(),
                         turn_name: "mcp__release_info__codename".into(),
@@ -369,6 +381,7 @@ mod tests {
              This project's servers (.mcp.json):\n\
              \x20 build-info (pending): LOG=1 python3 \"tools/build info.py\"\n\
              \x20 docs (shadowed) — your [mcp_servers.docs] is used instead\n\
+             \x20 notes (shadowed) — the extension `release-tools`'s server of that name is used instead\n\
              \x20 release-info (running): python3 tools/release_info.py\n\
              \x20   mcp__release_info__codename — A release's codename.\n\
              \x20 web (skipped) — only a server started by a command (stdio) is run\n\
