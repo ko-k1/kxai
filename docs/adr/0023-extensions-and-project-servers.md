@@ -9,9 +9,10 @@ reading_order: 23
 
 # ADR-0023: Extensions and a Project's Servers
 
-Status: **Future — accepted decision; nothing built: I-097 S2 builds a
-project's `.mcp.json` servers, their approval, and `/mcp approve`, and S3
-extensions, `koteli-cli extension`, and `/plugins`** as of 2026-12-12.
+Status: **Partial — accepted decision; I-097 S2 built a project's
+`.mcp.json` servers, their approval, and `/mcp approve` (decisions 5 and
+6, `mcp.*` only); S3 builds extensions, `koteli-cli extension`, and
+`/plugins`** as of 2026-12-12.
 D43–D47 of the
 [agentic core reset](../../.agents/plans/2026-12-06-agentic-core-reset.md#decisions-for-the-user)
 were decided by the user on 2026-12-12; at S1's checkpoint the same day the
@@ -209,6 +210,26 @@ outside koteli's client, on both models.
 - **Extensions running inside koteli**, as pi's, opencode's, and Kilo's
   plugins do: events, rendering, and commands, and every extension able
   to see every prompt, key, and tool result (ADR-0021's alternative).
+
+## Placements made in the build
+
+- S2: a project's server name follows the `[mcp_servers]` rule (letters,
+  digits, `_`, and `-`, at most 48), stricter than decision 5's
+  `[A-Za-z0-9_.-]{1,64}`: a name outside it is skipped, so it is never
+  pending, never named to the turn, and cannot be approved; the turn's line
+  names at most 20 and counts the rest.
+- S2: `koteli-cli chat`'s in-process runtime keeps approvals where it keeps
+  what the user taught (`~/.koteli`), so an approval there is the daemon's
+  too; a runtime with no home reads no project's servers.
+- S2: `/mcp` shows a pending server's `env` and `cwd` with its program and
+  arguments, since the approval covers them; `${VAR}` in `.mcp.json` is not
+  expanded.
+- S2: the approval key hashes a fixed-order text, tagged
+  `koteli-mcp-approval/1` (`env` as sorted pairs, no JSON object), because
+  serde_json orders an object's keys by a feature another crate of a build
+  may turn on: the gate's build of `koteli-cli` and its own `kotelid`
+  hashed one server differently, and an approval made in the chat was
+  pending in the daemon.
 
 ## Verification
 

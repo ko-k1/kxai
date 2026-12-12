@@ -154,7 +154,9 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `retry_task` | `task_id` | `retried`, `new_task_id` |
 | `approve_task` | `task_id`, `deny?` | `task_id`, `approved`; answers the merge approval a task waits on with no chat turn to ask it ([execution runtime](../core/execution-runtime.md#resuming-at-start)); `NotFound` when none waits |
 | `memory.list` | `file?` | `items`: the [project memory](../semantic/semantic-memory.md#what-exists-today) newest first, each `id`, `kind`, `status`, `stale`, `statement`, `provenance`, `files`, `task_id`, `recorded_at`; empty when the daemon keeps no state; and `taught`, what the user taught ([taught memory](conversational-agent.md#taught-memory)): each `number` (from 1, the user's items first, then the project's), `scope` (`user` or `project`), and `text`, absent when both files are empty or from an older daemon |
-| `mcp.list` | — | `servers`, in name order: each `name`, `command`, `state` (`running`, `failed`, or `disabled`), its `tools` while running (each `name`, `turn_name`, `description`, `allowed`), and the `reason` it failed; an enabled server not running is started first, as a turn would ([MCP servers](conversational-agent.md#mcp-servers), I-096 S3) |
+| `mcp.list` | — | `servers`, in name order: each `name`, `command`, `state` (`running`, `failed`, or `disabled`), its `tools` while running (each `name`, `turn_name`, `description`, `allowed`), and the `reason` it failed; an enabled server not running is started first, as a turn would ([MCP servers](conversational-agent.md#mcp-servers), I-096 S3). Then the project's `.mcp.json` servers, each with `source` `project`, its `args`, `env`, and `cwd`, and a `state` that may also be `pending`, `shadowed`, or `skipped` (with its `reason`), an approved one started first; and `project_error`, why the file or its approvals could not be read, when they could not (I-097 S2) |
+| `mcp.approve` | `name` | `name`, `approved` (true), `changed` (false when it was approved already): the project's server is approved for its command line as the file holds it now, and its tools reach the next turn; `NotFound` for a name the file does not hold, `InvalidRequest` for one koteli cannot run, one the user's `[mcp_servers]` holds, or a runtime that keeps no approvals ([MCP servers](conversational-agent.md#mcp-servers), I-097 S2) |
+| `mcp.revoke` | `name` | `name`, `approved` (false), `changed` (false when it had no approval): the approval is taken back and the server stopped (I-097 S2) |
 | `skills.list` | — | `skills` (each `name`, `scope`, `folder`, `description`, `model_invocable`), and when any, `skipped` (`path`, `reason`) and `hidden` (`name`, `scope`, `folder`, `by`): the skills a turn would find, the user's first ([skills](conversational-agent.md#skills), I-095 S3) |
 | `memory.remove` | `number`, `text` | `scope`, `text` of the taught item removed; refused with `InvalidRequest` when item `number`'s text is no longer `text` (the file changed since it was listed) and `NotFound` when there is no item `number` (I-093 S3) |
 | `task.waits` | — | `waits`: each queued task's `task_id`, `waits_on`, and `kind` (`write`, `domain`, `dependency`), sorted ([scheduler](../core/scheduler.md#waits-and-the-deadlock-guard)) |
@@ -210,7 +212,9 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 A daemon lists `session_methods` in `daemon_status.features` when it answers
 the `session.*` methods; a client uses them only then, and the names they
 replace otherwise. It lists `session_fork` when it answers `session.fork`,
-and `side_questions` when it answers `session.side_question`; neither has an
+`side_questions` when it answers `session.side_question`, and
+`project_mcp_servers` when it lists a project's servers and answers
+`mcp.approve` and `mcp.revoke`; none has an
 older name: a client calls each only then, and otherwise answers as an older
 daemon answers an unknown method, sending nothing. Those names (`conversation.*`, `chat_session.attach`,
 `.get`, `.resolve`, `.cancel`, `chat_agent.start`, `.confirm`, `.input`,
@@ -306,8 +310,10 @@ System:
   koteli-cli memory list [--file <path>]
                                        # what finished tasks taught (project memory), newest first,
                                        # then what you taught koteli, numbered
-  koteli-cli mcp list                  # each MCP server with its state and tools (--output json:
-                                       # a line per server)
+  koteli-cli mcp list                  # each MCP server with its state and tools, then the
+                                       # project's .mcp.json ones (--output json: a line per server)
+  koteli-cli mcp approve <name>        # run a project's server, approving its command line
+  koteli-cli mcp revoke <name>         # take the approval back, stopping it
   koteli-cli skills list               # the skills a turn here finds, with scope and folder, and
                                        # the skipped and hidden ones (--output json: a line each)
   koteli-cli dashboard                 # login link for the web dashboard
@@ -720,7 +726,13 @@ so do `/skills` and `/<name>` in `koteli-cli chat`, in-process and with
 failed with why, or disabled), command, and tools, each by the name a turn
 calls it and marked when it runs unconfirmed, one notice a line, over
 `mcp.list` ([MCP servers](conversational-agent.md#mcp-servers), I-096 S3); so
-does `/mcp` in `koteli-cli chat`, in-process and with `--resume`.
+does `/mcp` in `koteli-cli chat`, in-process and with `--resume`. It then
+lists the project's `.mcp.json` servers apart, a pending one with its
+command line; `/mcp approve <name>` and `/mcp revoke <name>` approve one
+and take the approval back, a daemon that does not list
+`project_mcp_servers` answered in the client that it is too old, and a
+session's first turn in a project with a pending server shows one line
+naming `/mcp` (I-097 S2).
 `/login` opens a pane (I-082 S8b): type to filter the provider presets
 (each marked when already logged in) or pick another OpenAI-compatible
 server, then give its API key (shown only as `•`), a local server's base URL

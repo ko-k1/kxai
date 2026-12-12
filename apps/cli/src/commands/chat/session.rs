@@ -45,7 +45,7 @@ const COMMANDS: &[SlashCommand] = &[
     },
     SlashCommand {
         name: "/mcp",
-        about: "list the MCP servers and their tools",
+        about: "list the MCP servers; /mcp approve <name> runs a project's server",
     },
     SlashCommand {
         name: "/memory",
@@ -73,12 +73,10 @@ pub(super) async fn skills_reply(gateway: &impl SkillsGateway) -> String {
     }
 }
 
-/// The reply to `/mcp` in either chat (I-096 S3).
-pub(super) async fn mcp_reply(gateway: &impl McpGateway) -> String {
-    match gateway.mcp().await {
-        Ok(listing) => crate::commands::mcp::render(&listing),
-        Err(error) => format!("the MCP servers could not be listed: {error}"),
-    }
+/// The reply to a `/mcp` line in either chat (I-096 S3, I-097 S2); `None`
+/// for a line that is not `/mcp`.
+pub(super) async fn mcp_reply(gateway: &impl McpGateway, input: &str) -> Option<String> {
+    crate::commands::mcp::chat_answer(gateway, input).await
 }
 
 /// Where the REPL reads the next message from.
@@ -183,6 +181,9 @@ pub(super) async fn run_chat_session(
     let mut view = ChatView::for_this_terminal();
     let mut memory = super::memory::MemoryView::default();
     let mut side = super::btw::SidePanel::default();
+    // WHY once: the line is a hint, shown on the session's first turn
+    // (ADR-0023 decision 5).
+    let mut first_turn = true;
 
     loop {
         let Some(line) = prompt.next(&mut reader).await? else {
@@ -228,8 +229,8 @@ pub(super) async fn run_chat_session(
             println!("{}", skills_reply(&*gateway).await);
             continue;
         }
-        if input == "/mcp" {
-            println!("{}", mcp_reply(&*gateway).await);
+        if let Some(reply) = mcp_reply(&*gateway, &input).await {
+            println!("{reply}");
             continue;
         }
 
@@ -261,6 +262,11 @@ pub(super) async fn run_chat_session(
                 continue;
             }
         };
+        if std::mem::take(&mut first_turn)
+            && let Some(line) = crate::commands::mcp::pending_line(&*gateway).await
+        {
+            println!("{line}");
+        }
         let turn = vec![ChatMessage::user(input)];
         let history_len = history.len();
         // WHY: the session goes on, so a later side question starts afresh.

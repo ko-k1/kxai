@@ -51,6 +51,9 @@ pub struct DaemonClient {
     session_fork: bool,
     /// The daemon answers `session.side_question` (I-094).
     side_questions: bool,
+    /// The daemon lists a project's servers and answers `mcp.approve` and
+    /// `mcp.revoke` (I-097).
+    project_mcp_servers: bool,
 }
 
 impl DaemonClient {
@@ -138,6 +141,7 @@ impl DaemonClient {
                 heartbeats: false,
                 session_fork: false,
                 side_questions: false,
+                project_mcp_servers: false,
             };
             let status = client.daemon_status().await?;
             client.session_methods = status
@@ -156,6 +160,10 @@ impl DaemonClient {
                 .features
                 .iter()
                 .any(|feature| feature == koteli_protocol::SIDE_QUESTIONS);
+            client.project_mcp_servers = status
+                .features
+                .iter()
+                .any(|feature| feature == koteli_protocol::PROJECT_MCP_SERVERS);
             Ok(client)
         };
 
@@ -345,6 +353,51 @@ impl DaemonClient {
     /// (`mcp.list`, I-096 S3).
     pub async fn list_mcp(&mut self) -> Result<koteli_protocol::McpListResult, ClientError> {
         self.call(RpcMethod::ListMcp, serde_json::Value::Null).await
+    }
+
+    /// Whether the daemon lists a project's `.mcp.json` servers and can
+    /// approve them ([`koteli_protocol::PROJECT_MCP_SERVERS`], I-097).
+    pub fn project_mcp_servers(&self) -> bool {
+        self.project_mcp_servers
+    }
+
+    /// Approve the project's server `name` for its command line
+    /// (`mcp.approve`, I-097 S2).
+    ///
+    /// WHY answered here for a daemon that does not list
+    /// [`koteli_protocol::PROJECT_MCP_SERVERS`]: as [`Self::session_fork`].
+    pub async fn approve_mcp(
+        &mut self,
+        name: &str,
+    ) -> Result<koteli_protocol::McpApprovalResult, ClientError> {
+        self.project_mcp_call(RpcMethod::ApproveMcp, name).await
+    }
+
+    /// Take back the approval of the project's server `name`
+    /// (`mcp.revoke`, I-097 S2).
+    pub async fn revoke_mcp(
+        &mut self,
+        name: &str,
+    ) -> Result<koteli_protocol::McpApprovalResult, ClientError> {
+        self.project_mcp_call(RpcMethod::RevokeMcp, name).await
+    }
+
+    async fn project_mcp_call(
+        &mut self,
+        method: RpcMethod,
+        name: &str,
+    ) -> Result<koteli_protocol::McpApprovalResult, ClientError> {
+        if !self.project_mcp_servers {
+            return Err(ClientError::Daemon {
+                code: Some(ProtocolErrorCode::MethodNotFound),
+                message: "this kotelid cannot approve a project's MCP servers; upgrade it"
+                    .to_owned(),
+            });
+        }
+        let params = koteli_protocol::McpServerNameParams {
+            name: name.to_owned(),
+        };
+        self.call(method, params).await
     }
 
     /// The skills a turn here would find, and the ones skipped or hidden
@@ -1689,6 +1742,49 @@ mod tests {
         );
         drop(client);
         assert!(seen.recv().await.is_none(), "nothing was sent");
+    }
+
+    /// I-097: a daemon that does not list `project_mcp_servers` is never
+    /// sent `mcp.approve` or `mcp.revoke`.
+    #[tokio::test]
+    async fn a_daemon_without_project_servers_is_never_asked_to_approve() {
+        let (endpoint, mut seen) = side_daemon(&["session_methods"]).await;
+        let mut client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
+        assert!(!client.project_mcp_servers());
+
+        for refused in [
+            client.approve_mcp("release-info").await,
+            client.revoke_mcp("release-info").await,
+        ] {
+            assert!(
+                matches!(
+                    &refused,
+                    Err(ClientError::Daemon {
+                        code: Some(ProtocolErrorCode::MethodNotFound),
+                        message,
+                    }) if message.contains("upgrade")
+                ),
+                "{refused:?}"
+            );
+        }
+        drop(client);
+        assert!(seen.recv().await.is_none(), "nothing was sent");
+    }
+
+    /// One that lists it is sent `mcp.approve` with the server's name.
+    #[tokio::test]
+    async fn a_daemon_with_project_servers_is_asked_by_name() {
+        let (endpoint, mut seen) = side_daemon(&["project_mcp_servers"]).await;
+        let mut client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
+        assert!(client.project_mcp_servers());
+
+        // WHY an error: the fake answers every method as a side question;
+        // what is checked is what was sent.
+        assert!(client.approve_mcp("release-info").await.is_err());
+
+        let (method, params) = seen.recv().await.unwrap();
+        assert_eq!(method, "mcp.approve");
+        assert_eq!(params, serde_json::json!({"name": "release-info"}));
     }
 
     /// Against a daemon that lists `session_methods`, the client asks by the

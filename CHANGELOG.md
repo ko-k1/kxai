@@ -32,6 +32,18 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **A project's MCP servers (I-097 S2)**: koteli reads the project's `.mcp.json`, the
+  `{"mcpServers": …}` file Claude Code reads, and keeps each stdio server pending, never started
+  and offering no tool, until you approve it with `/mcp approve <name>` in the TUI or
+  `koteli-cli chat`, or `koteli-cli mcp approve <name>`; `revoke` takes the approval back. An
+  approval holds for the server's command line, `env`, and `cwd` as they were: a change makes it
+  pending again. Each call of a project's server is confirmed, whatever the file's `allow` says,
+  and a name in your `[mcp_servers]` stays yours. `/mcp` and `koteli-cli mcp list` show the
+  project's servers apart, a pending one with its command line; a session's first turn names the
+  pending ones, and each turn tells the model their names so it asks you rather than running
+  them. New typed RPCs `mcp.approve` and `mcp.revoke`, listed as `project_mcp_servers` in
+  `daemon_status.features`; `mcp.list` gains optional `source`, `args`, `env`, `cwd`, and
+  `project_error` ([ADR-0023](docs/adr/0023-extensions-and-project-servers.md)).
 - **`/btw` (I-094 S3)**: `/btw <question>` in the TUI and `koteli-cli chat` asks about the session
   without stopping or entering it: the session's model answers from the conversation and a running
   turn's work so far, with no tools, and the answer streams into the TUI's side panel (Esc closes

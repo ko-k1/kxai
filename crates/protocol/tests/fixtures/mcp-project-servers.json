@@ -1,0 +1,26 @@
+{
+  "approve": {
+    "id": 31,
+    "method": "mcp.approve",
+    "protocol_version": 1,
+    "params": {"name": "release-info"}
+  },
+  "revoke": {
+    "id": 32,
+    "method": "mcp.revoke",
+    "protocol_version": 1,
+    "params": {"name": "release-info", "a_later_field": true}
+  },
+  "approved": {"name": "release-info", "approved": true, "changed": true},
+  "listing": {
+    "servers": [
+      {"name": "docs", "command": "docs-mcp", "state": "disabled"},
+      {"name": "release-info", "command": "python3", "state": "pending",
+       "source": "project", "args": ["tools/release_info.py", "--log", "calls.log"],
+       "env": {"LOG_LEVEL": "info"}, "cwd": "tools"},
+      {"name": "web", "command": "", "state": "skipped", "source": "project",
+       "reason": "only a server started by a command (stdio) is run"}
+    ],
+    "project_error": "the approvals in /home/u/.koteli/runtime/p/mcp-approvals.json could not be read: EOF"
+  }
+}

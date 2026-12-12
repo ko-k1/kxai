@@ -135,8 +135,8 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
                     println!("{}", super::session::skills_reply(gateway).await);
                     continue;
                 }
-                if input == "/mcp" {
-                    println!("{}", super::session::mcp_reply(gateway).await);
+                if let Some(reply) = super::session::mcp_reply(gateway, input).await {
+                    println!("{reply}");
                     continue;
                 }
                 match input {
@@ -552,6 +552,18 @@ mod tests {
     impl McpGateway for FakeDaemon {
         async fn mcp(&self) -> CliResult<koteli_protocol::McpListResult> {
             Ok(koteli_protocol::McpListResult::default())
+        }
+
+        async fn approve_mcp(&self, name: &str) -> CliResult<koteli_protocol::McpApprovalResult> {
+            Err(crate::error::CliError::InvalidInput(format!(
+                "no server `{name}`"
+            )))
+        }
+
+        async fn revoke_mcp(&self, name: &str) -> CliResult<koteli_protocol::McpApprovalResult> {
+            Err(crate::error::CliError::InvalidInput(format!(
+                "no server `{name}`"
+            )))
         }
     }
 

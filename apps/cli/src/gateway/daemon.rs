@@ -114,6 +114,14 @@ impl super::McpGateway for DaemonChatGateway {
     async fn mcp(&self) -> CliResult<koteli_protocol::McpListResult> {
         Ok(self.client.lock().await.list_mcp().await?)
     }
+
+    async fn approve_mcp(&self, name: &str) -> CliResult<koteli_protocol::McpApprovalResult> {
+        Ok(self.client.lock().await.approve_mcp(name).await?)
+    }
+
+    async fn revoke_mcp(&self, name: &str) -> CliResult<koteli_protocol::McpApprovalResult> {
+        Ok(self.client.lock().await.revoke_mcp(name).await?)
+    }
 }
 
 #[async_trait]

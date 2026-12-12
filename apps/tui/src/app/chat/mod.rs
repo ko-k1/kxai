@@ -83,6 +83,7 @@ pub(super) struct PendingUndo {
     _task: OwnedTask,
 }
 
+pub(crate) use daemon_list::MCP_USAGE;
 pub(super) use daemon_list::{
     PendingDaemonEdit, PendingDaemonList, PendingDaemonOpen, PendingFork, PendingMcp,
     PendingMemory, PendingPermissions, PendingSide, PendingSkills,

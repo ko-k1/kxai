@@ -475,43 +475,130 @@ impl DaemonApplication {
     }
 
     /// Each configured MCP server with its state and tools, an enabled one
-    /// started first as a turn would; none for a runtime without servers
-    /// (I-096 S3).
+    /// started first as a turn would, then each of the project's
+    /// `.mcp.json` servers with where it stands, an approved one started
+    /// first (I-097 S2); none for a runtime without servers (I-096 S3).
     pub async fn list_mcp(&self) -> Result<koteli_protocol::McpListResult, DaemonApplicationError> {
-        use koteli_infrastructure::mcp::{McpServerState, tool_name};
+        use koteli_infrastructure::mcp::{McpServerState, ProjectServerState};
         let Some(servers) = &self.mcp else {
             return Ok(koteli_protocol::McpListResult::default());
         };
-        let servers = servers
+        let summary = |name: String,
+                       command: String,
+                       state: McpServerState|
+         -> koteli_protocol::McpServerSummary {
+            let (state, tools, reason) = match state {
+                McpServerState::Running(tools) => ("running", tools, None),
+                McpServerState::Failed(reason) => ("failed", Vec::new(), Some(reason)),
+                McpServerState::Disabled => ("disabled", Vec::new(), None),
+            };
+            koteli_protocol::McpServerSummary {
+                tools: tools
+                    .into_iter()
+                    .map(
+                        |(tool, description, allowed)| koteli_protocol::McpToolSummary {
+                            turn_name: koteli_infrastructure::mcp::tool_name(&name, &tool),
+                            name: tool,
+                            description,
+                            allowed,
+                        },
+                    )
+                    .collect(),
+                name,
+                command,
+                state: state.into(),
+                source: None,
+                args: Vec::new(),
+                env: Default::default(),
+                cwd: None,
+                reason,
+            }
+        };
+        let mut listed: Vec<koteli_protocol::McpServerSummary> = servers
             .summary()
             .await
             .into_iter()
-            .map(|(name, command, state)| {
-                let (state, tools, reason) = match state {
-                    McpServerState::Running(tools) => ("running", tools, None),
-                    McpServerState::Failed(reason) => ("failed", Vec::new(), Some(reason)),
-                    McpServerState::Disabled => ("disabled", Vec::new(), None),
-                };
-                koteli_protocol::McpServerSummary {
-                    tools: tools
-                        .into_iter()
-                        .map(
-                            |(tool, description, allowed)| koteli_protocol::McpToolSummary {
-                                turn_name: tool_name(&name, &tool),
-                                name: tool,
-                                description,
-                                allowed,
-                            },
-                        )
-                        .collect(),
-                    name,
-                    command,
-                    state: state.into(),
-                    reason,
-                }
-            })
+            .map(|(name, command, state)| summary(name, command, state))
             .collect();
-        Ok(koteli_protocol::McpListResult { servers })
+        let project = servers.project_summary().await;
+        for server in project.servers {
+            let mut listed_server = match server.state {
+                ProjectServerState::Approved(state) => {
+                    summary(server.name.clone(), server.command.clone(), state)
+                }
+                other => {
+                    let (state, reason) = match other {
+                        ProjectServerState::Pending => ("pending", None),
+                        ProjectServerState::Shadowed => ("shadowed", None),
+                        ProjectServerState::Skipped(reason) => ("skipped", Some(reason)),
+                        ProjectServerState::Approved(_) => unreachable!("matched above"),
+                    };
+                    koteli_protocol::McpServerSummary {
+                        name: server.name.clone(),
+                        command: server.command.clone(),
+                        state: state.into(),
+                        source: None,
+                        args: Vec::new(),
+                        env: Default::default(),
+                        cwd: None,
+                        tools: Vec::new(),
+                        reason,
+                    }
+                }
+            };
+            listed_server.source = Some(koteli_protocol::MCP_SOURCE_PROJECT.to_owned());
+            listed_server.args = server.args;
+            listed_server.env = server.env;
+            listed_server.cwd = server.cwd.map(|cwd| cwd.to_string_lossy().into_owned());
+            listed.push(listed_server);
+        }
+        Ok(koteli_protocol::McpListResult {
+            servers: listed,
+            project_error: project.error,
+        })
+    }
+
+    /// Approve the project's `.mcp.json` server `name` for its command line
+    /// as the file holds it now; its tools reach the next turn (I-097 S2,
+    /// D47).
+    pub async fn approve_mcp(
+        &self,
+        name: &str,
+    ) -> Result<koteli_protocol::McpApprovalResult, DaemonApplicationError> {
+        let servers = self.mcp_servers()?;
+        let changed = servers.approve(name).map_err(approval_error)?;
+        tracing::info!(server = %name, changed, "project mcp server approved");
+        Ok(koteli_protocol::McpApprovalResult {
+            name: name.to_owned(),
+            approved: true,
+            changed,
+        })
+    }
+
+    /// Take back the approval of the project's server `name`, stopping it
+    /// (I-097 S2).
+    pub async fn revoke_mcp(
+        &self,
+        name: &str,
+    ) -> Result<koteli_protocol::McpApprovalResult, DaemonApplicationError> {
+        let servers = self.mcp_servers()?;
+        let changed = servers.revoke(name).await.map_err(approval_error)?;
+        tracing::info!(server = %name, changed, "project mcp server approval revoked");
+        Ok(koteli_protocol::McpApprovalResult {
+            name: name.to_owned(),
+            approved: false,
+            changed,
+        })
+    }
+
+    fn mcp_servers(
+        &self,
+    ) -> Result<&Arc<koteli_infrastructure::mcp::McpServers>, DaemonApplicationError> {
+        self.mcp.as_ref().ok_or_else(|| {
+            DaemonApplicationError::InvalidInput(
+                "this runtime runs no MCP servers, so it keeps no approvals".into(),
+            )
+        })
     }
 
     /// The skills a turn here would find, and those skipped or hidden;
@@ -656,6 +743,7 @@ impl DaemonApplication {
                 koteli_protocol::HEARTBEATS.to_owned(),
                 koteli_protocol::SESSION_FORK.to_owned(),
                 koteli_protocol::SIDE_QUESTIONS.to_owned(),
+                koteli_protocol::PROJECT_MCP_SERVERS.to_owned(),
             ],
         })
     }
@@ -736,5 +824,18 @@ fn taught_summary(item: crate::taught_memory::TaughtItem) -> koteli_protocol::Ta
         }
         .into(),
         text: item.text,
+    }
+}
+
+/// The category of a refused approval: the user named something the
+/// project cannot run, or the approvals could not be kept.
+fn approval_error(error: koteli_infrastructure::mcp::McpApprovalError) -> DaemonApplicationError {
+    use koteli_infrastructure::mcp::McpApprovalError;
+    match error {
+        McpApprovalError::Unknown(_) => DaemonApplicationError::NotFound(error.to_string()),
+        McpApprovalError::Store(_) => DaemonApplicationError::Internal(error.to_string()),
+        McpApprovalError::NoStore
+        | McpApprovalError::Unusable { .. }
+        | McpApprovalError::Shadowed(_) => DaemonApplicationError::InvalidInput(error.to_string()),
     }
 }

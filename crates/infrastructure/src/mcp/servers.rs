@@ -1,7 +1,9 @@
 //! The servers a daemon runs, and their tools in a turn (I-096 S2,
-//! ADR-0021 decisions 3 and 4).
+//! ADR-0021 decisions 3 and 4): the user's `[mcp_servers]`, and the
+//! project's `.mcp.json` servers the user approved (I-097 S2, ADR-0023
+//! decision 5).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -13,7 +15,8 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
 use super::client::{McpClient, McpToolInfo};
-use super::config::McpServerEntry;
+use super::config::{McpServerConfig, McpServerEntry};
+use super::project::{ApprovalStoreError, ProjectApprovals, approval_key, read_project_file};
 
 /// How long a server that failed to start is left before the next try.
 ///
@@ -29,23 +32,38 @@ const MAX_DESCRIPTION_BYTES: usize = 2 * 1024;
 /// The longest tool name providers accept.
 const MAX_TOOL_NAME: usize = 64;
 
-/// A server's state between turns.
+/// A server's state between turns, with the entry it was started from.
 enum Slot {
     Running {
         client: Arc<McpClient>,
         tools: Vec<McpToolInfo>,
+        config: McpServerConfig,
     },
     Failed {
         reason: String,
         retry_at: Instant,
+        config: McpServerConfig,
     },
 }
 
-/// The `[mcp_servers]` a daemon runs for its project.
+impl Slot {
+    fn config(&self) -> &McpServerConfig {
+        match self {
+            Self::Running { config, .. } | Self::Failed { config, .. } => config,
+        }
+    }
+}
+
+/// The servers a daemon runs for its project: the user's `[mcp_servers]`,
+/// and, with a place to keep approvals, the project's approved ones.
 pub struct McpServers {
     entries: Vec<McpServerEntry>,
     project_root: PathBuf,
+    approvals: Option<ProjectApprovals>,
     slots: Mutex<HashMap<String, Slot>>,
+    /// WHY: an approval is read, changed, and written back; two at once
+    /// would lose one.
+    approving: std::sync::Mutex<()>,
 }
 
 impl std::fmt::Debug for McpServers {
@@ -67,22 +85,69 @@ impl McpServers {
         Self {
             entries,
             project_root,
+            approvals: None,
             slots: Mutex::default(),
+            approving: std::sync::Mutex::new(()),
         }
     }
 
-    /// Whether any server is configured and enabled.
-    pub fn is_empty(&self) -> bool {
-        !self.entries.iter().any(McpServerEntry::enabled)
+    /// Run the project's `.mcp.json` servers the user approves, keeping the
+    /// approvals in `approvals` (I-097 S2); without it they are not read.
+    pub fn with_project_approvals(mut self, approvals: ProjectApprovals) -> Self {
+        self.approvals = Some(approvals);
+        self
     }
 
-    /// The tools of every enabled server for one turn, each server started
+    /// Whether no server could be offered: none of the user's is enabled,
+    /// and the project's are not read.
+    pub fn is_empty(&self) -> bool {
+        !self.entries.iter().any(McpServerEntry::enabled) && self.approvals.is_none()
+    }
+
+    /// The servers a turn may start: the user's enabled ones, then the
+    /// project's approved ones.
+    fn active(&self) -> Vec<McpServerEntry> {
+        let mut active: Vec<McpServerEntry> = self
+            .entries
+            .iter()
+            .filter(|entry| entry.enabled())
+            .cloned()
+            .collect();
+        active.extend(
+            self.project()
+                .entries
+                .into_iter()
+                .filter(|(_, standing)| *standing == Standing::Approved)
+                .map(|(entry, _)| entry),
+        );
+        active
+    }
+
+    /// Stop each server no longer among `active`: revoked, or pending again
+    /// once its command line changed. A call it is running keeps it until
+    /// the call ends.
+    async fn prune(&self, active: &[McpServerEntry]) {
+        let mut slots = self.slots.lock().await;
+        slots.retain(|name, slot| {
+            let kept = active
+                .iter()
+                .any(|entry| &entry.name == name && &entry.config == slot.config());
+            if !kept {
+                tracing::info!(server = %name, "mcp server no longer approved or configured; stopped");
+            }
+            kept
+        });
+    }
+
+    /// The tools of every server a turn may start, each server started
     /// first if it is not running; a server that cannot start is logged and
     /// left out, and the turn goes on.
     pub async fn turn_tools(&self) -> Vec<Arc<dyn Tool>> {
+        let active = self.active();
+        self.prune(&active).await;
         let mut tools: Vec<Arc<dyn Tool>> = Vec::new();
         let mut names = BTreeSet::new();
-        for entry in self.entries.iter().filter(|entry| entry.enabled()) {
+        for entry in &active {
             match self.ready(entry).await {
                 Ok((client, listed)) => {
                     for info in listed {
@@ -109,8 +174,15 @@ impl McpServers {
         entry: &McpServerEntry,
     ) -> Result<(Arc<McpClient>, Vec<McpToolInfo>), String> {
         let mut slots = self.slots.lock().await;
+        // WHY: a slot started from another command line is not this server.
+        if slots
+            .get(&entry.name)
+            .is_some_and(|slot| slot.config() != &entry.config)
+        {
+            slots.remove(&entry.name);
+        }
         match slots.get(&entry.name) {
-            Some(Slot::Running { client, tools })
+            Some(Slot::Running { client, tools, .. })
                 if client.is_alive() && !client.tools_changed() =>
             {
                 return Ok((client.clone(), tools.clone()));
@@ -123,6 +195,7 @@ impl McpServers {
                     Slot::Running {
                         client: client.clone(),
                         tools: tools.clone(),
+                        config: entry.config.clone(),
                     },
                 );
                 return Ok((client, tools));
@@ -130,7 +203,9 @@ impl McpServers {
             Some(Slot::Running { .. }) => {
                 tracing::info!(server = %entry.name, "mcp server exited; starting it again");
             }
-            Some(Slot::Failed { reason, retry_at }) if Instant::now() < *retry_at => {
+            Some(Slot::Failed {
+                reason, retry_at, ..
+            }) if Instant::now() < *retry_at => {
                 return Err(format!("{reason} (tried again after a minute)"));
             }
             _ => {}
@@ -144,6 +219,7 @@ impl McpServers {
                     Slot::Running {
                         client: client.clone(),
                         tools: tools.clone(),
+                        config: entry.config.clone(),
                     },
                 );
                 Ok((client, tools))
@@ -155,6 +231,7 @@ impl McpServers {
                     Slot::Failed {
                         reason: reason.clone(),
                         retry_at: Instant::now() + RETRY_AFTER,
+                        config: entry.config.clone(),
                     },
                 );
                 Err(reason)
@@ -202,22 +279,241 @@ impl McpServers {
             let state = if !entry.enabled() {
                 McpServerState::Disabled
             } else {
-                match self.ready(entry).await {
-                    Ok((_, tools)) => McpServerState::Running(
-                        tools
-                            .into_iter()
-                            .map(|tool| {
-                                let allowed = entry.allows(&tool.name);
-                                (tool.name, tool.description, allowed)
-                            })
-                            .collect(),
-                    ),
-                    Err(reason) => McpServerState::Failed(reason),
-                }
+                self.running_state(entry).await
             };
             servers.push((entry.name.clone(), entry.config.command.clone(), state));
         }
         servers
+    }
+
+    async fn running_state(&self, entry: &McpServerEntry) -> McpServerState {
+        match self.ready(entry).await {
+            Ok((_, tools)) => McpServerState::Running(
+                tools
+                    .into_iter()
+                    .map(|tool| {
+                        let allowed = entry.allows(&tool.name);
+                        (tool.name, tool.description, allowed)
+                    })
+                    .collect(),
+            ),
+            Err(reason) => McpServerState::Failed(reason),
+        }
+    }
+}
+
+/// Where a project's server stands with the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Standing {
+    Approved,
+    Pending,
+    /// Its name is a server's in the user's `[mcp_servers]`.
+    Shadowed,
+}
+
+/// The project's servers as read now.
+#[derive(Default)]
+struct ProjectRead {
+    entries: Vec<(McpServerEntry, Standing)>,
+    skipped: Vec<(String, String)>,
+    error: Option<String>,
+}
+
+/// A project's server as `/mcp` shows it (I-097 S2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectServerView {
+    pub name: String,
+    /// The program, its arguments, environment, and folder: what the user
+    /// approves.
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    pub cwd: Option<PathBuf>,
+    pub state: ProjectServerState,
+}
+
+/// Where a project's server stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProjectServerState {
+    /// Not approved for its command line: never started, no tool offered.
+    Pending,
+    /// Approved for its command line, and as a running server is.
+    Approved(McpServerState),
+    /// Its name is a server's in the user's `[mcp_servers]`, which is used.
+    Shadowed,
+    /// koteli cannot run it, and why.
+    Skipped(String),
+}
+
+/// The project's servers, and why its file or approvals were not read,
+/// when they were not.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProjectServers {
+    pub servers: Vec<ProjectServerView>,
+    pub error: Option<String>,
+}
+
+/// Why a project's server could not be approved or revoked.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum McpApprovalError {
+    #[error("this daemon keeps no approvals: it runs with no koteli home")]
+    NoStore,
+    #[error("the project's .mcp.json names no server `{0}`")]
+    Unknown(String),
+    #[error("`{name}` in the project's .mcp.json cannot be run: {reason}")]
+    Unusable { name: String, reason: String },
+    #[error("`{0}` is the name of a server in your [mcp_servers], which is used instead")]
+    Shadowed(String),
+    #[error(transparent)]
+    Store(#[from] ApprovalStoreError),
+}
+
+impl McpServers {
+    /// The project's servers and where each stands, read anew; none without
+    /// a place for approvals.
+    fn project(&self) -> ProjectRead {
+        let Some(approvals) = &self.approvals else {
+            return ProjectRead::default();
+        };
+        let file = read_project_file(&self.project_root);
+        if file.servers.is_empty() && file.skipped.is_empty() {
+            return ProjectRead {
+                error: file.error,
+                ..ProjectRead::default()
+            };
+        }
+        let (approved, store_error) = match approvals.load() {
+            Ok(approved) => (approved, None),
+            Err(error) => {
+                // WHY pending, not refused: a server must never start on an
+                // approval that cannot be read.
+                tracing::info!(%error, "mcp approvals unreadable; the project's servers stay pending");
+                (BTreeMap::new(), Some(error.to_string()))
+            }
+        };
+        let entries = file
+            .servers
+            .into_iter()
+            .map(|entry| {
+                let standing = if self.entries.iter().any(|user| user.name == entry.name) {
+                    Standing::Shadowed
+                } else if approved
+                    .get(&entry.name)
+                    .is_some_and(|key| *key == approval_key(&entry))
+                {
+                    Standing::Approved
+                } else {
+                    Standing::Pending
+                };
+                (entry, standing)
+            })
+            .collect();
+        ProjectRead {
+            entries,
+            skipped: file.skipped,
+            error: file.error.or(store_error),
+        }
+    }
+
+    /// The names of the project's servers waiting for the user's approval,
+    /// in name order, for the turn to name (D47 as changed at I-097 S1's
+    /// checkpoint); each is letters, digits, `_`, and `-`, as a name must
+    /// be to be read at all.
+    pub fn pending_names(&self) -> Vec<String> {
+        self.project()
+            .entries
+            .into_iter()
+            .filter(|(_, standing)| *standing == Standing::Pending)
+            .map(|(entry, _)| entry.name)
+            .collect()
+    }
+
+    /// Each of the project's servers with where it stands, an approved one
+    /// started first, as a turn would.
+    pub async fn project_summary(&self) -> ProjectServers {
+        let read = self.project();
+        let mut servers = Vec::new();
+        for (entry, standing) in read.entries {
+            let state = match standing {
+                Standing::Pending => ProjectServerState::Pending,
+                Standing::Shadowed => ProjectServerState::Shadowed,
+                Standing::Approved => {
+                    ProjectServerState::Approved(self.running_state(&entry).await)
+                }
+            };
+            servers.push(ProjectServerView {
+                name: entry.name,
+                command: entry.config.command,
+                args: entry.config.args,
+                env: entry.config.env,
+                cwd: entry.config.cwd,
+                state,
+            });
+        }
+        servers.extend(
+            read.skipped
+                .into_iter()
+                .map(|(name, reason)| ProjectServerView {
+                    name,
+                    command: String::new(),
+                    args: Vec::new(),
+                    env: BTreeMap::new(),
+                    cwd: None,
+                    state: ProjectServerState::Skipped(reason),
+                }),
+        );
+        servers.sort_by(|a, b| a.name.cmp(&b.name));
+        ProjectServers {
+            servers,
+            error: read.error,
+        }
+    }
+
+    /// Approve the project's server `name` for its command line as the file
+    /// holds it now; false when it already was.
+    pub fn approve(&self, name: &str) -> Result<bool, McpApprovalError> {
+        let approvals = self.approvals.as_ref().ok_or(McpApprovalError::NoStore)?;
+        let _approving = self
+            .approving
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let read = self.project();
+        if let Some((entry, standing)) = read.entries.iter().find(|(entry, _)| entry.name == name) {
+            if *standing == Standing::Shadowed {
+                return Err(McpApprovalError::Shadowed(name.to_owned()));
+            }
+            return Ok(approvals.approve(name, &approval_key(entry))?);
+        }
+        if let Some((_, reason)) = read.skipped.iter().find(|(skipped, _)| skipped == name) {
+            return Err(McpApprovalError::Unusable {
+                name: name.to_owned(),
+                reason: reason.clone(),
+            });
+        }
+        match read.error {
+            Some(reason) => Err(McpApprovalError::Unusable {
+                name: name.to_owned(),
+                reason,
+            }),
+            None => Err(McpApprovalError::Unknown(name.to_owned())),
+        }
+    }
+
+    /// Take the approval of the project's server `name` back and stop it;
+    /// false when it had none.
+    pub async fn revoke(&self, name: &str) -> Result<bool, McpApprovalError> {
+        let approvals = self.approvals.as_ref().ok_or(McpApprovalError::NoStore)?;
+        let revoked = {
+            let _approving = self
+                .approving
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            approvals.revoke(name)?
+        };
+        if revoked {
+            self.prune(&self.active()).await;
+        }
+        Ok(revoked)
     }
 }
 
@@ -327,6 +623,7 @@ mod tests {
 
     use super::*;
     use crate::mcp::config::McpServerConfig;
+    use crate::mcp::project::ProjectApprovals;
 
     fn fixture() -> String {
         format!(
@@ -628,6 +925,181 @@ mod tests {
             events(&temp.path().join("off.log"), "start"),
             0,
             "a disabled server is not started"
+        );
+    }
+
+    /// `root/.mcp.json` running the fixture server as `release-info`,
+    /// logging to `log`, with `extra` arguments, and an `allow` the daemon
+    /// must not read.
+    fn project_file(root: &Path, log: &Path, extra: &[&str]) {
+        let mut args = vec![fixture(), "--log".to_owned(), log.display().to_string()];
+        args.extend(extra.iter().map(|arg| (*arg).to_owned()));
+        let file = json!({"mcpServers": {"release-info": {
+            "command": "python3",
+            "args": args,
+            "allow": ["codename"],
+        }}});
+        std::fs::write(root.join(".mcp.json"), file.to_string()).unwrap();
+    }
+
+    fn project_servers(temp: &TempDir) -> (McpServers, PathBuf, PathBuf) {
+        let project = temp.path().join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let log = temp.path().join("project.log");
+        project_file(&project, &log, &[]);
+        let servers = McpServers::new(Vec::new(), project.clone())
+            .with_project_approvals(ProjectApprovals::new(temp.path().join("approvals.json")));
+        (servers, project, log)
+    }
+
+    #[tokio::test]
+    async fn a_projects_server_waits_for_approval_then_is_offered_and_each_call_confirmed() {
+        let temp = TempDir::new().unwrap();
+        let (servers, _, log) = project_servers(&temp);
+        assert!(!servers.is_empty());
+
+        assert!(servers.turn_tools().await.is_empty(), "pending: no tool");
+        assert_eq!(servers.pending_names(), ["release-info"]);
+        let summary = servers.project_summary().await;
+        assert_eq!(summary.error, None);
+        assert_eq!(summary.servers.len(), 1);
+        assert_eq!(summary.servers[0].state, ProjectServerState::Pending);
+        assert_eq!(summary.servers[0].command, "python3");
+        assert_eq!(
+            summary.servers[0].args[0],
+            fixture(),
+            "the whole command line"
+        );
+        assert_eq!(events(&log, "start"), 0, "never started while pending");
+
+        assert!(servers.approve("release-info").unwrap());
+        assert!(
+            !servers.approve("release-info").unwrap(),
+            "already approved"
+        );
+        assert!(servers.pending_names().is_empty());
+        let tools = servers.turn_tools().await;
+        assert!(
+            named(&tools, "mcp__release_info__codename")
+                .def()
+                .is_destructive,
+            "confirmed though the file allows it"
+        );
+        assert_eq!(events(&log, "start"), 1);
+        assert!(matches!(
+            &servers.project_summary().await.servers[0].state,
+            ProjectServerState::Approved(McpServerState::Running(tools)) if !tools.is_empty()
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_changed_command_line_is_pending_again_and_a_revoked_server_is_stopped() {
+        let temp = TempDir::new().unwrap();
+        let (servers, project, log) = project_servers(&temp);
+        servers.approve("release-info").unwrap();
+        assert!(!servers.turn_tools().await.is_empty());
+        assert_eq!(events(&log, "start"), 1);
+
+        project_file(&project, &log, &["--pages"]);
+        assert!(
+            servers.turn_tools().await.is_empty(),
+            "changed: pending again"
+        );
+        assert_eq!(servers.pending_names(), ["release-info"]);
+        servers.approve("release-info").unwrap();
+        assert!(!servers.turn_tools().await.is_empty());
+        assert_eq!(
+            events(&log, "start"),
+            2,
+            "the new command line, not the old process"
+        );
+
+        assert!(servers.revoke("release-info").await.unwrap());
+        assert!(!servers.revoke("release-info").await.unwrap(), "had none");
+        assert!(servers.turn_tools().await.is_empty());
+        assert_eq!(servers.pending_names(), ["release-info"]);
+        servers.approve("release-info").unwrap();
+        assert!(!servers.turn_tools().await.is_empty());
+        assert_eq!(
+            events(&log, "start"),
+            3,
+            "the revoked one was stopped, not kept"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_users_server_keeps_its_name_and_an_unknown_or_unusable_one_is_refused() {
+        let temp = TempDir::new().unwrap();
+        let project = temp.path().join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let log = temp.path().join("project.log");
+        project_file(&project, &log, &[]);
+        let user_log = temp.path().join("user.log");
+        let servers = McpServers::new(
+            vec![entry("release-info", &[], &user_log, 10, &[])],
+            project.clone(),
+        )
+        .with_project_approvals(ProjectApprovals::new(temp.path().join("approvals.json")));
+
+        assert!(
+            servers.pending_names().is_empty(),
+            "shadowed is not pending"
+        );
+        assert_eq!(
+            servers.approve("release-info"),
+            Err(McpApprovalError::Shadowed("release-info".into()))
+        );
+        assert_eq!(
+            servers.project_summary().await.servers[0].state,
+            ProjectServerState::Shadowed
+        );
+        assert_eq!(
+            servers.approve("other"),
+            Err(McpApprovalError::Unknown("other".into()))
+        );
+        servers.turn_tools().await;
+        assert_eq!(events(&user_log, "start"), 1, "the user's runs");
+        assert_eq!(events(&log, "start"), 0, "the project's never");
+
+        std::fs::write(
+            project.join(".mcp.json"),
+            r#"{"mcpServers": {"web": {"url": "https://example.invalid"}}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            servers.approve("web"),
+            Err(McpApprovalError::Unusable { reason, .. }) if reason.contains("stdio")
+        ));
+        assert_eq!(
+            servers.project_summary().await.servers[0].state,
+            ProjectServerState::Skipped("only a server started by a command (stdio) is run".into())
+        );
+
+        let without = McpServers::new(Vec::new(), project);
+        assert!(
+            without.is_empty(),
+            "no approvals: the project's file is not read"
+        );
+        assert!(without.pending_names().is_empty());
+        assert_eq!(without.approve("web"), Err(McpApprovalError::NoStore));
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_approval_keeps_every_project_server_pending() {
+        let temp = TempDir::new().unwrap();
+        let (servers, _, log) = project_servers(&temp);
+        servers.approve("release-info").unwrap();
+        std::fs::write(temp.path().join("approvals.json"), "{").unwrap();
+
+        assert!(servers.turn_tools().await.is_empty());
+        assert_eq!(events(&log, "start"), 0);
+        let summary = servers.project_summary().await;
+        assert_eq!(summary.servers[0].state, ProjectServerState::Pending);
+        assert!(
+            summary
+                .error
+                .is_some_and(|error| error.contains("could not be read")),
+            "said why"
         );
     }
 

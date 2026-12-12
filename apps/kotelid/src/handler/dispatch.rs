@@ -107,6 +107,14 @@ async fn answer(
         }
         RpcMethod::ListSkills => reply(id, state.list_skills().await),
         RpcMethod::ListMcp => reply(id, state.list_mcp().await),
+        RpcMethod::ApproveMcp => {
+            let params: koteli_protocol::McpServerNameParams = parse_params_or_reply(request)?;
+            reply(id, state.approve_mcp(&params.name).await)
+        }
+        RpcMethod::RevokeMcp => {
+            let params: koteli_protocol::McpServerNameParams = parse_params_or_reply(request)?;
+            reply(id, state.revoke_mcp(&params.name).await)
+        }
         RpcMethod::RemoveMemory => reply(
             id,
             state.remove_memory(parse_params_or_reply(request)?).await,
@@ -269,6 +277,8 @@ mod tests {
             (RpcMethod::GraphNode.as_str(), json!({})),
             (RpcMethod::ListMemory.as_str(), json!({"file": 5})),
             (RpcMethod::RemoveMemory.as_str(), json!({"number": 1})),
+            (RpcMethod::ApproveMcp.as_str(), json!({})),
+            (RpcMethod::RevokeMcp.as_str(), json!({"name": 5})),
             (RpcMethod::ModelList.as_str(), json!(5)),
             (RpcMethod::ConversationCreate.as_str(), json!(5)),
             (RpcMethod::ConversationGet.as_str(), json!({})),
@@ -338,6 +348,8 @@ mod tests {
             "graph.node {} => InvalidRequest: invalid graph.node parameters: missing field `id`",
             "memory.list {\"file\":5} => InvalidRequest: invalid memory.list parameters: invalid type: integer `5`, expected a string",
             "memory.remove {\"number\":1} => InvalidRequest: invalid memory.remove parameters: missing field `text`",
+            "mcp.approve {} => InvalidRequest: invalid mcp.approve parameters: missing field `name`",
+            "mcp.revoke {\"name\":5} => InvalidRequest: invalid mcp.revoke parameters: invalid type: integer `5`, expected a string",
             "model.list 5 => InvalidRequest: invalid model.list parameters: invalid type: integer `5`, expected struct ModelListParams",
             "conversation.create 5 => InvalidRequest: invalid conversation.create parameters: invalid type: integer `5`, expected struct SessionCreateParams",
             "conversation.get {} => InvalidRequest: invalid conversation.get parameters: missing field `session_id`",

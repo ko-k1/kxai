@@ -260,6 +260,31 @@ pub(crate) async fn list_mcp(
     client.list_mcp().await.map_err(|error| error.to_string())
 }
 
+/// Approve the project's server `name`, or with `approve` false take its
+/// approval back, for `/mcp approve` and `/mcp revoke` (I-097 S2).
+pub(crate) async fn approve_mcp(
+    endpoint: DaemonEndpoint,
+    name: String,
+    approve: bool,
+) -> Result<koteli_protocol::McpApprovalResult, String> {
+    let mut client = DaemonClient::connect_endpoint(endpoint)
+        .await
+        .map_err(|error| error.to_string())?;
+    let answer = if approve {
+        client.approve_mcp(&name).await
+    } else {
+        client.revoke_mcp(&name).await
+    };
+    answer.map_err(|error| match error {
+        ClientError::Daemon {
+            code: Some(ProtocolErrorCode::MethodNotFound),
+            ..
+        } => "this kotelid cannot approve a project's MCP servers; upgrade it".into(),
+        ClientError::Daemon { message, .. } => message,
+        error => error.to_string(),
+    })
+}
+
 /// The skills the daemon finds for its project, for `/skills` (I-095 S3).
 pub(crate) async fn list_skills(
     endpoint: DaemonEndpoint,

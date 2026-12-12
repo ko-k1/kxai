@@ -763,10 +763,29 @@ pub async fn bootstrap_daemon_runtime(
     let coding_tasks_for_peers = coding_tasks.clone();
     let peer_base = workspaces.base();
     // WHY one: `mcp.list` shows the servers the turns run, not a second set.
-    let mcp = Arc::new(koteli_infrastructure::mcp::McpServers::new(
+    let mcp = koteli_infrastructure::mcp::McpServers::new(
         config.mcp_servers.clone(),
         config.project_root.clone(),
-    ));
+    );
+    // WHY only with a home: an approval must outlive the daemon, and a
+    // runtime that keeps nothing between runs reads no project's servers
+    // (I-097 S2, D47). The in-process chat keeps the user's decisions where
+    // it keeps what the user taught, so an approval is the daemon's too.
+    let mcp = Arc::new(
+        match config
+            .execution_home
+            .as_ref()
+            .or(config.memory_home.as_ref())
+        {
+            Some(home) => mcp.with_project_approvals(
+                koteli_infrastructure::mcp::ProjectApprovals::for_project(
+                    home,
+                    &config.project_root,
+                ),
+            ),
+            None => mcp,
+        },
+    );
     let chat = ChatService::new(
         behaviors.clone(),
         AgentWorkspaceSettings {

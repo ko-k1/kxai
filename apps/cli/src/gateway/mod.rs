@@ -254,6 +254,10 @@ pub trait ModelGateway: Send {
 #[async_trait]
 pub trait McpGateway: Send + Sync {
     async fn mcp(&self) -> CliResult<koteli_protocol::McpListResult>;
+    /// Approve the project's `.mcp.json` server `name` (I-097 S2).
+    async fn approve_mcp(&self, name: &str) -> CliResult<koteli_protocol::McpApprovalResult>;
+    /// Take back the approval of the project's server `name` (I-097 S2).
+    async fn revoke_mcp(&self, name: &str) -> CliResult<koteli_protocol::McpApprovalResult>;
 }
 
 /// The skills a turn would find, for `/skills` in a chat and

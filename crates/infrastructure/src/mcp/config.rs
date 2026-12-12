@@ -74,62 +74,81 @@ impl McpServerEntry {
 pub fn mcp_server_entries(
     table: BTreeMap<String, McpServerConfig>,
 ) -> Result<Vec<McpServerEntry>, String> {
-    let mut entries = Vec::new();
-    for (name, config) in table {
-        let fail = |reason: &str| Err(format!("[mcp_servers.{name}]: {reason}"));
-        if name.is_empty()
-            || name.chars().count() > MAX_NAME_CHARS
-            || !name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-        {
-            return fail(&format!(
-                "a name is letters, digits, '_', and '-', at most {MAX_NAME_CHARS} characters"
-            ));
-        }
-        let command = config.command.as_str();
-        if command.trim().is_empty() || command.trim() != command {
-            return fail("command is empty or has surrounding spaces");
-        }
-        if command.contains(['/', '\\']) && !Path::new(command).is_absolute() {
-            return fail("command must be a program found on PATH, or an absolute path");
-        }
-        match config.timeout {
-            Some(0) => return fail("timeout must be greater than zero"),
-            Some(secs) if secs > MAX_TIMEOUT_SECS => {
-                return fail(&format!("timeout must be at most {MAX_TIMEOUT_SECS}"));
-            }
-            _ => {}
-        }
-        if let Some(cwd) = &config.cwd
-            && !cwd.is_absolute()
-            && cwd
-                .components()
-                .any(|part| matches!(part, Component::ParentDir))
-        {
-            return fail("a relative cwd must stay under the project root");
-        }
-        if let Some(key) = config
-            .env
-            .keys()
-            .find(|key| key.is_empty() || key.contains(['=', '\0']))
-        {
-            return fail(&format!("env name `{key}` is empty or holds '=' or NUL"));
-        }
-        if config
-            .args
-            .iter()
-            .chain(config.env.values())
-            .any(|value| value.contains('\0'))
-        {
-            return fail("an argument or env value holds NUL");
-        }
-        if config.allow.iter().any(|tool| tool.trim().is_empty()) {
-            return fail("allow names an empty tool");
-        }
-        entries.push(McpServerEntry { name, config });
+    table
+        .into_iter()
+        .map(|(name, config)| {
+            checked_entry(name.clone(), config)
+                .map_err(|reason| format!("[mcp_servers.{name}]: {reason}"))
+        })
+        .collect()
+}
+
+/// One server, checked as a `[mcp_servers]` entry is; the reason, naming no
+/// file, when it is refused.
+///
+/// WHY shared: a project's `.mcp.json` names servers in the same shape, and
+/// its entries must meet the same checks before a user can approve one
+/// (I-097 S2, D47).
+pub(crate) fn checked_entry(
+    name: String,
+    config: McpServerConfig,
+) -> Result<McpServerEntry, String> {
+    if !valid_name(&name) {
+        return Err(format!(
+            "a name is letters, digits, '_', and '-', at most {MAX_NAME_CHARS} characters"
+        ));
     }
-    Ok(entries)
+    let command = config.command.as_str();
+    if command.trim().is_empty() || command.trim() != command {
+        return Err("command is empty or has surrounding spaces".into());
+    }
+    if command.contains(['/', '\\']) && !Path::new(command).is_absolute() {
+        return Err("command must be a program found on PATH, or an absolute path".into());
+    }
+    match config.timeout {
+        Some(0) => return Err("timeout must be greater than zero".into()),
+        Some(secs) if secs > MAX_TIMEOUT_SECS => {
+            return Err(format!("timeout must be at most {MAX_TIMEOUT_SECS}"));
+        }
+        _ => {}
+    }
+    if let Some(cwd) = &config.cwd
+        && !cwd.is_absolute()
+        && cwd
+            .components()
+            .any(|part| matches!(part, Component::ParentDir))
+    {
+        return Err("a relative cwd must stay under the project root".into());
+    }
+    if let Some(key) = config
+        .env
+        .keys()
+        .find(|key| key.is_empty() || key.contains(['=', '\0']))
+    {
+        return Err(format!("env name `{key}` is empty or holds '=' or NUL"));
+    }
+    if config
+        .args
+        .iter()
+        .chain(config.env.values())
+        .any(|value| value.contains('\0'))
+    {
+        return Err("an argument or env value holds NUL".into());
+    }
+    if config.allow.iter().any(|tool| tool.trim().is_empty()) {
+        return Err("allow names an empty tool".into());
+    }
+    Ok(McpServerEntry { name, config })
+}
+
+/// Whether `name` may name a server: letters, digits, `_`, and `-`, at most
+/// 48 characters.
+pub(crate) fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= MAX_NAME_CHARS
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 #[cfg(test)]

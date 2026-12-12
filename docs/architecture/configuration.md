@@ -360,7 +360,9 @@ tools, with `PATH`, `HOME`, the locale, and its `env` and nothing else of
 the daemon's environment, and runs for the daemon's life; one that exits is
 started again on the next turn, and one that fails to start is logged and
 tried again a minute later ([conversational agent](../agents/conversational-agent.md#mcp-servers)).
-A project's own servers (`.mcp.json`) are not read.
+A project's own servers, in its `.mcp.json`, run only once the user
+approves each, and never read `allow`
+([conversational agent](../agents/conversational-agent.md#mcp-servers), I-097 S2).
 
 `[orchestration]` bounds sub-agents (Roadmap 4.1). `max_depth` (default 3,
 `2..=5`) is the most tasks one chain of parents and children may hold,

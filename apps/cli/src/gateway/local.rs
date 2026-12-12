@@ -55,6 +55,20 @@ impl super::McpGateway for LocalGateway {
             .await
             .map_err(map_application_error)
     }
+
+    async fn approve_mcp(&self, name: &str) -> CliResult<koteli_protocol::McpApprovalResult> {
+        self.application
+            .approve_mcp(name)
+            .await
+            .map_err(map_application_error)
+    }
+
+    async fn revoke_mcp(&self, name: &str) -> CliResult<koteli_protocol::McpApprovalResult> {
+        self.application
+            .revoke_mcp(name)
+            .await
+            .map_err(map_application_error)
+    }
 }
 
 #[async_trait]

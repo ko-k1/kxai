@@ -206,6 +206,11 @@ pub const SESSION_FORK: &str = "session_fork";
 /// a client says `/btw` needs a newer daemon and sends nothing.
 pub const SIDE_QUESTIONS: &str = "side_questions";
 
+/// The daemon lists a project's `.mcp.json` servers in `mcp.list` and
+/// answers `mcp.approve` and `mcp.revoke` (I-097 S2, ADR-0023); without it
+/// a client says approving needs a newer daemon and sends nothing.
+pub const PROJECT_MCP_SERVERS: &str = "project_mcp_servers";
+
 /// The daemon sends heartbeats on an attach stream that asks for
 /// [`crate::EVENT_HEARTBEAT`] (I-092, D37); without it a client cannot tell
 /// a silent link from a quiet turn.
