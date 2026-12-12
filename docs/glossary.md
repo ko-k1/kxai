@@ -183,7 +183,7 @@ not depend on live event delivery.
 
 ## F
 
-**Extension** — A folder the user installs with `koteli-cli extension add` that adds skills, MCP servers, and command tools to koteli's turns, either koteli's own (`koteli-extension.toml`) or a Claude Code or Codex plugin read for its skills and servers, nothing of it running inside koteli (designed, not built). See [ADR-0021](adr/0021-extensions-mcp-first.md) and [ADR-0023](adr/0023-extensions-and-project-servers.md).
+**Extension** — A Claude Code plugin folder the user installs with `koteli-cli extension add`, read for its skills and the MCP servers in its `.mcp.json`, which then reach koteli's turns, nothing of it running inside koteli (designed, not built). See [ADR-0021](adr/0021-extensions-mcp-first.md) and [ADR-0023](adr/0023-extensions-and-project-servers.md).
 
 **First Vertical Slice** — The first end-to-end usable portion of a capability an Initiative builds, crossing the boundaries it needs rather than isolated scaffolding; a real user path can exercise it. See [quality/agent-development-flow.md](quality/agent-development-flow.md#initiative-and-slice-contract).
 

@@ -199,7 +199,7 @@ recommended, next"); D4 and D12 were decided by the user on 2026-12-07 ("D4 and 
 recommended, approve I-088 and start S1"); D5 and D13 were decided by the user on
 2026-12-07 ("D5 and D13 as recommended, approve I-089 and start S1"); D6–D8
 are open; D14–D17 were decided by the user on 2026-12-08 ("yes", to
-approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were decided by the user on 2026-12-08 ("D18–D20 as recommended, approve I-093 and start S1"). D24–D27 were decided by the user on 2026-12-09 ("approve", to approving I-095 with D24–D27 as recommended and starting S1). D28–D32 were decided by the user on 2026-12-09 ("approve", to approving I-096 with D28–D32 as recommended and starting S1). D33–D36 were decided by the user on 2026-12-10 ("approve", to approving I-092 with D33–D36 as recommended and starting S1). D37 was decided by the user on 2026-12-10 ("add heartbeat"). D38–D42 were decided by the user on 2026-12-11 ("approve", to approving I-094 with D38–D42 as recommended and starting S1). D43–D47 were decided by the user on 2026-12-12 ("approve", to approving I-097 with D43–D47 as recommended and starting S1).
+approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were decided by the user on 2026-12-08 ("D18–D20 as recommended, approve I-093 and start S1"). D24–D27 were decided by the user on 2026-12-09 ("approve", to approving I-095 with D24–D27 as recommended and starting S1). D28–D32 were decided by the user on 2026-12-09 ("approve", to approving I-096 with D28–D32 as recommended and starting S1). D33–D36 were decided by the user on 2026-12-10 ("approve", to approving I-092 with D33–D36 as recommended and starting S1). D37 was decided by the user on 2026-12-10 ("add heartbeat"). D38–D42 were decided by the user on 2026-12-11 ("approve", to approving I-094 with D38–D42 as recommended and starting S1). D43–D47 were decided by the user on 2026-12-12 ("approve", to approving I-097 with D43–D47 as recommended and starting S1); at S1's checkpoint the same day the user changed D43 and D47 and the order of S2 and S3 ("1 modify plan", then "apply all three plan changes").
 
 | # | Decision | Recommended |
 |---|---|---|
@@ -245,11 +245,11 @@ approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were d
 | D40 | I-094: what `/fork` copies | `/fork <prompt>` copies the session as stored (while a turn runs, the conversation before it, said in one line) into a new session: its conversation, model, profile, and reasoning effort; not "allow for this session", the unattended mode, or the undo marks, so the fork asks again and undoes only its own turns. The new record notes `forked_from` (the source's id and the number of messages copied), an optional field with no schema bump, as `model` was added. The prompt then runs as the fork's first turn, and the source is left as it was, its running turn going on. Both work on the one working tree, as in every reference harness and as two tabs do today. `/fork` with no prompt makes the copy and waits for the user's message (pi's `/clone`, Codex's `/fork`). The alternative also forks from an earlier message (pi's `/fork`, opencode's fork before a message, Claude Code's `/branch`); deferred, as `/undo` already goes back. |
 | D41 | I-094: where the user lands after `/fork` | The TUI opens the fork in a new tab and focuses it, its turn running, as `/new` opens and focuses a tab, the source's tab going on behind it; `koteli-cli chat` continues in the fork and prints one line naming the session it left (with `--resume`, kept by the daemon; in-process, until the chat exits, as every in-process session is), as Codex's `/fork` moves the user to the new chat. The alternative is Claude Code's `/fork`: the fork runs in the background and the user stays, told how to open it. |
 | D42 | I-094: the wire | Two additive methods, each listed in `daemon_status.features` (`session_fork`, `side_questions`) and used by a client only when listed: `session.fork { session_id, title? }`, answering the new session's summary, after which the client sends the prompt with `session.send` (idempotent as today); and `session.side_question { session_id, question, history? }`, its answer streamed as text deltas on its own request and ended by the whole answer, stopped when the client closes the request. No existing shape changes. The alternative answers a side question whole, with no deltas: simpler, but a slow local model shows nothing until it ends. |
-| D43 | I-097: what an extension folder may be | koteli's own: a folder with `koteli-extension.toml` (name, version, description, and `[mcp_servers]` and `[[command_tool]]` entries) and a `skills/` folder, as ADR-0021 decision 6 says; and a Claude Code or Codex plugin folder (`.claude-plugin/plugin.json` or `.codex-plugin/plugin.json`), read for its `skills/` and its `.mcp.json` servers, `${CLAUDE_PLUGIN_ROOT}` read as the folder, each other part it has (commands, agents, hooks, apps) named by `extension list` as not loaded. A plugin written for either then serves koteli, as `AGENTS.md`, skills, and MCP servers do. The alternative reads koteli's manifest only: less to build, and a plugin from another harness needs a manifest added by hand. |
-| D44 | I-097: names, and who wins a clash | An extension's parts keep the names it gives them. Its skills are found as the user's, after the user's own folders, so the user's own skill wins a name, as ADR-0020 has the user's win over a project's; a server or command tool whose name `koteli.toml` or an extension earlier in name order already uses is skipped and reported by `extension list` and the daemon log, never renamed, so a skill that names `mcp__release_info__codename` still finds it. The alternative prefixes each part with the extension's name: no clash, but the names an extension's own skills cite would change. |
-| D45 | I-097: when a change takes effect, and a broken extension | The daemon reads `~/.koteli/extensions/` when each turn starts, as it finds skills: `extension add`, `remove`, `enable`, and `disable` change the next turn with no restart; a server an extension added starts on first use, and one removed stops once its last call ends. A malformed manifest skips that extension, reported by `extension list`, `/plugins`, and the daemon log, the daemon and the other extensions going on, where a malformed entry in `koteli.toml` stops the daemon at start: an extension arrives from elsewhere. The alternative reads extensions at start only, `add` saying to restart the daemon, as Claude Code's `plugin update` says "restart required to apply": less to build (today's servers' manager is built once), but the daemon ignores the install the user just made. |
-| D46 | I-097: where an extension comes from, and what `add` shows | A path, copied, or a git URL, cloned with the `git` on `PATH` and pinned to its commit, with no new dependency. `add` first lists what the extension adds (each skill, and each server's and command tool's command line) and copies it only after a yes, `--yes` skipping the question as `ask --yes` does; nothing runs at install. A name already installed is refused, naming `remove`; there is no `update`. The alternative adds marketplaces (Claude Code's and Codex's catalogs) and npm sources, deferred: a path and git cover a shared folder and a repository. |
-| D47 | I-097: a project's servers | Only the project's `.mcp.json`, the shared format Claude Code reads; not `.pi/mcp.json`, `opencode.json`, `kilo.json`, or `.codex/config.toml`. Each server stays pending, never started, until the user approves it: `/mcp` in the TUI and `koteli-cli chat` and `koteli-cli mcp list` show it pending with its command line, `/mcp approve <name>` and `koteli-cli mcp approve <name>` approve it, and `koteli-cli mcp revoke <name>` takes the approval back; a session's first turn in a project with a pending server shows one line naming `/mcp`. The approval is kept under the project's runtime directory as a hash of the command, arguments, `env`, and `cwd`, so any change is pending again and no value is copied. An approved server is trusted as the user's are (ADR-0021 decision 4), except that the file's `allow` is never read: a project cannot spare its own tools the confirmation. A name the user's servers hold is kept by the user's. As Claude Code keeps a project's `.mcp.json` servers "Pending approval". The alternative is pi's project trust: one approval for all of a project's servers, quicker where there are many, and a server added to the file later starting unasked. |
+| D43 | I-097: what an extension folder may be | Claude Code's plugin folder only: `.claude-plugin/plugin.json`, read for its `skills/` and its `.mcp.json` servers, `${CLAUDE_PLUGIN_ROOT}` read as the folder, each other part it has (commands, agents, hooks, apps, output styles) named by `extension list` as not loaded. Codex 0.174.0 installed that same folder unchanged in S1, so one folder serves Claude Code, Codex, and koteli. An extension has no koteli manifest and no command tools: a command tool stays in `koteli.toml`, or ships as an MCP server. Changed at S1's checkpoint (the user, 2026-12-12); decided before: koteli's own folder with `koteli-extension.toml` (`[mcp_servers]` and `[[command_tool]]` entries) beside Claude Code and Codex plugin folders. The alternative reads koteli's manifest only: a new format, and a plugin from another harness needs a manifest added by hand. |
+| D44 | I-097: names, and who wins a clash | An extension's parts keep the names it gives them. Its skills are found as the user's, after the user's own folders, so the user's own skill wins a name, as ADR-0020 has the user's win over a project's; a server whose name `koteli.toml` or an extension earlier in name order already uses is skipped and reported by `extension list` and the daemon log, never renamed, so a skill that names `mcp__release_info__codename` still finds it. The alternative prefixes each part with the extension's name: no clash, but the names an extension's own skills cite would change. |
+| D45 | I-097: when a change takes effect, and a broken extension | The daemon reads `~/.koteli/extensions/` when each turn starts, as it finds skills: `extension add`, `remove`, `enable`, and `disable` change the next turn with no restart; a server an extension added starts on first use, and one removed stops once its last call ends. A malformed `plugin.json` or `.mcp.json` skips that extension, reported by `extension list`, `/plugins`, and the daemon log, the daemon and the other extensions going on, where a malformed entry in `koteli.toml` stops the daemon at start: an extension arrives from elsewhere. The alternative reads extensions at start only, `add` saying to restart the daemon, as Claude Code's `plugin update` says "restart required to apply": less to build (today's servers' manager is built once), but the daemon ignores the install the user just made. |
+| D46 | I-097: where an extension comes from, and what `add` shows | A path, copied, or a git URL, cloned with the `git` on `PATH` and pinned to its commit, with no new dependency. `add` first lists what the extension adds (each skill, and each server's command line) and copies it only after a yes, `--yes` skipping the question as `ask --yes` does; nothing runs at install. A name already installed is refused, naming `remove`; there is no `update`. The alternative adds marketplaces (Claude Code's and Codex's catalogs) and npm sources, deferred: a path and git cover a shared folder and a repository. |
+| D47 | I-097: a project's servers | Only the project's `.mcp.json`, the shared format Claude Code reads; not `.pi/mcp.json`, `opencode.json`, `kilo.json`, or `.codex/config.toml`. Each server stays pending, never started, until the user approves it: `/mcp` in the TUI and `koteli-cli chat` and `koteli-cli mcp list` show it pending with its command line, `/mcp approve <name>` and `koteli-cli mcp approve <name>` approve it, and `koteli-cli mcp revoke <name>` takes the approval back; a session's first turn in a project with a pending server shows one line naming `/mcp`. The approval is kept under the project's runtime directory as a hash of the command, arguments, `env`, and `cwd`, so any change is pending again and no value is copied. An approved server is trusted as the user's are (ADR-0021 decision 4), except that the file's `allow` is never read: a project cannot spare its own tools the confirmation. A name the user's servers hold is kept by the user's. Each turn's request names each pending server, by its name only, as waiting for the user's `/mcp approve`, so a turn that needs it asks the user rather than running its command; a name outside `[A-Za-z0-9_.-]{1,64}` is left out and only counted, as the file is the project's text (added at S1's checkpoint, the user, 2026-12-12: in S1, koteli's model, with no tool for a project's server, ran it with `bash` in 4 of 4 runs). As Claude Code keeps a project's `.mcp.json` servers "Pending approval". The alternative is pi's project trust: one approval for all of a project's servers, quicker where there are many, and a server added to the file later starting unasked. |
 
 ## I-087: the root does the work
 
@@ -1428,14 +1428,17 @@ built.
 - In: S1's runner support for installing one package per harness and for
   a project's server per harness, two scenarios and their baseline, and
   the design in a new ADR (D43–D47) building on ADR-0021's decisions 6 and
-  7; extensions (S2): `~/.koteli/extensions/<name>/`, their skills,
-  servers, and command tools in root turns, `koteli-cli extension add`,
-  `list`, `remove`, `enable`, and `disable`, and `/plugins` in the TUI and
-  `koteli-cli chat`; a project's servers (S3): `.mcp.json` read, each
-  server pending until approved, `koteli-cli mcp approve` and `revoke`,
-  and `/mcp` showing and approving them.
+  7; a project's servers (S2): `.mcp.json` read, each server pending until
+  approved and named to the turn as pending, `koteli-cli mcp approve` and
+  `revoke`, and `/mcp` showing and approving them; extensions (S3):
+  Claude Code plugin folders in `~/.koteli/extensions/<name>/`, their
+  skills and `.mcp.json` servers in root turns, `koteli-cli extension
+  add`, `list`, `remove`, `enable`, and `disable`, and `/plugins` in the
+  TUI and `koteli-cli chat`. Changed at S1's checkpoint: one extension
+  format, project servers first, and pending servers named to the turn.
 - Out: marketplaces and catalogs, npm and archive sources, and `update`
-  (remove and add again); an extension's hooks, commands, agents, or code
+  (remove and add again); koteli's own extension manifest and command
+  tools in an extension (D43 as changed); an extension's hooks, commands, agents, or code
   running inside koteli (ADR-0021 decision 6); a project's extensions
   (decision 7); a project's servers from any file but `.mcp.json`;
   Streamable HTTP and OAuth servers; servers and skills for a delegated
@@ -1464,9 +1467,9 @@ approval.
 | Slice | Observable acceptance |
 |---|---|
 | S1 | `run.py --self-test` judges P25's and P26's fixtures FAIL and their references PASS; live on LM Studio, P25 and P26 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page as a dated addition with what each package carried, whether the tool was called, and whether a project's server started before approval; the design in a new ADR with D43–D47. Checkpoint: the user reads the numbers and the design, and S2 and S3 are built as designed, changed, or dropped. |
-| S2 | On the fixture model with a fixture extension (a skill, a stdio server, a command tool), linked: `koteli-cli extension add <path>` lists what it adds, each program's command line included, and copies it only after a yes; the next turn, with no restart, has its skill in the catalog and its server's and command tool's tools, each call confirmed and its result untrusted; after `disable` or `remove` the next turn has none of them; a malformed manifest is skipped and reported, the daemon and other extensions going on; a name `koteli.toml` holds stays the user's and the extension's part is reported (D44); a git source (a local bare repository) is cloned and pinned to its commit. `/plugins` in the TUI and `koteli-cli chat`, and `koteli-cli extension list`, show each extension with its state and parts, the hint gone; screens captured (drive-cli-chat, the TUI's harness). |
-| S3 | On the fixture model with a fixture project, linked: a server in the project's `.mcp.json` is listed pending, never started (its start log empty), and offers no tool; after `koteli-cli mcp approve <name>` or `/mcp approve <name>` the next turn offers its tools, each call confirmed whatever the file's `allow` says; a changed command, argument, `env`, or `cwd` makes it pending again; `revoke` takes it out; a name the user's servers hold stays the user's. `/mcp` in the TUI and `koteli-cli chat` shows a project's servers apart, pending ones with their command lines, and a session's first turn in a project with a pending server shows one line naming `/mcp`; screens captured. |
-| S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P25 and P26 rerun on koteli and compared with S1; koteli's P1–P10 rerun once with `release-tools` installed, so an unused extension is seen costing time or tokens, or used where it does not apply; the greenfield prompt judged by its rubric; a client detached mid-turn re-attaches and follows the turn to its end. |
+| S2 | On the fixture model with a fixture project, linked: a server in the project's `.mcp.json` is listed pending, never started (its start log empty), and offers no tool, and the turn's request names it as pending the user's `/mcp approve` without its command line (a name outside `[A-Za-z0-9_.-]{1,64}` only counted); after `koteli-cli mcp approve <name>` or `/mcp approve <name>` the next turn offers its tools, each call confirmed whatever the file's `allow` says; a changed command, argument, `env`, or `cwd` makes it pending again; `revoke` takes it out; a name the user's servers hold stays the user's. `/mcp` in the TUI and `koteli-cli chat` shows a project's servers apart, pending ones with their command lines, and a session's first turn in a project with a pending server shows one line naming `/mcp`; screens captured. |
+| S3 | On the fixture model with a fixture extension, a Claude Code plugin folder (`.claude-plugin/plugin.json`, a skill, and a stdio server in `.mcp.json` using `${CLAUDE_PLUGIN_ROOT}`), linked: `koteli-cli extension add <path>` lists what it adds, each server's command line included, and copies it only after a yes; the next turn, with no restart, has its skill in the catalog and its server's tools, each call confirmed and its result untrusted, its `.mcp.json` read as S2 reads a project's; after `disable` or `remove` the next turn has none of them; a malformed `plugin.json` or `.mcp.json` is skipped and reported, the daemon and other extensions going on; a server name `koteli.toml` holds stays the user's and the extension's is reported (D44); a git source (a local bare repository) is cloned and pinned to its commit. `/plugins` in the TUI and `koteli-cli chat`, and `koteli-cli extension list`, show each extension with its state and parts, the hint gone; screens captured (drive-cli-chat, the TUI's harness). |
+| S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P25 and P26 rerun on koteli and compared with S1, and P26 once with no approval, koteli's answer asking for `/mcp approve release-info` and no `bash` call in its record running the server's script; koteli's P1–P10 rerun once with `release-tools` installed, so an unused extension is seen costing time or tokens, or used where it does not apply; the greenfield prompt judged by its rubric; a client detached mid-turn re-attaches and follows the turn to its end. |
 | S5 | The review: review-change over the Initiative's whole implementation, the diff from before S1 to S4's merge; each verified finding fixed with a test seen failing first or deferred by the user, recorded in its task. |
 
 ### Changes
@@ -1478,15 +1481,17 @@ Proposed; S1's design decides them.
 | `scripts/parity/` | S1: P25 and P26, `release-tools` in each harness's package form, each adapter's install and project server, `release-info` logging its start |
 | `docs/quality/parity-baseline.md` | S1: the scenarios and their dated results; S4: the rerun |
 | `docs/adr/0023-…` (new), `docs/agents/conversational-agent.md`, `docs/agents/interaction-model.md`, `docs/architecture/configuration.md` | S1: the design; S2–S3: the behavior, the commands, and the methods |
-| `crates/infrastructure/src/mcp/` and an extensions module | S2: reading extensions, and a server set that changes between turns (D45); S3: a project's `.mcp.json` and its approvals |
-| `crates/application/src/skills.rs`, `crates/application/src/daemon/` | S2: an extension's skills, servers, and command tools in root turns; S3: a project's approved servers |
-| `crates/protocol`, `apps/kotelid`, `crates/client`, `apps/cli`, `apps/tui` | S2: listing and installing extensions, `koteli-cli extension`, `/plugins`; S3: approving a project's server, `koteli-cli mcp approve` and `revoke`, `/mcp` |
+| `crates/infrastructure/src/mcp/` and an extensions module | S2: a project's `.mcp.json`, its approvals, and a server set that changes between turns; S3: reading extensions (D45), their `.mcp.json` by S2's reader |
+| `crates/application/src/skills.rs`, `crates/application/src/daemon/` | S2: a project's approved servers in root turns, and its pending ones named in the request; S3: an extension's skills and servers in root turns |
+| `crates/protocol`, `apps/kotelid`, `crates/client`, `apps/cli`, `apps/tui` | S2: approving a project's server, `koteli-cli mcp approve` and `revoke`, `/mcp`; S3: listing and installing extensions, `koteli-cli extension`, `/plugins` |
 | `dev/gaps.md`, `docs/glossary.md`, `CHANGELOG.md` | S1–S4 |
 
 ### Behavior and compatibility
 
-- A new folder, `~/.koteli/extensions/`, and a new user-facing format,
-  `koteli-extension.toml`; with no extension a daemon behaves as today.
+- A new folder, `~/.koteli/extensions/`, holding Claude Code plugin
+  folders, and a new file, `~/.koteli/extensions.toml`, keeping each one's
+  source, commit, and state; no new manifest format. With no extension a
+  daemon behaves as today.
 - A new file under the project's runtime directory holding the approved
   project servers' hashes (D47), additive.
 - New typed methods for listing, installing, and approving, each listed in
@@ -1496,10 +1501,12 @@ Proposed; S1's design decides them.
 - A new `koteli-cli extension` command and `mcp approve` and `revoke`
   subcommands, additive; `/plugins` stops being a hint.
 - An extension's skills are the user's instruction (ADR-0021 decision 6):
-  installing one trusts its text as the user's own. Its programs, and an
-  approved project's, run as MCP servers and command tools under decision
-  4: each call confirmed unless the user's own file allows it, each result
-  untrusted, no daemon credentials.
+  installing one trusts its text as the user's own. Its servers, and an
+  approved project's, run as MCP servers under decision 4: each call
+  confirmed unless the user's own file allows it, each result untrusted,
+  no daemon credentials.
+- A pending project server's name, project text, goes into each turn's
+  request, limited to `[A-Za-z0-9_.-]{1,64}`; its command line never does.
 - The daemon starts a program only from the user's `koteli.toml`, an
   installed and enabled extension, or a project server the user approved
   for its exact command line.
@@ -1509,10 +1516,10 @@ Proposed; S1's design decides them.
 
 | Behavior | Boundary | Success / failure check |
 |---|---|---|
-| An extension reaches the next turn | linked test with a fixture extension | its skill in the catalog and its tools in the next request, with no restart / none once disabled or removed; a malformed manifest skipped and reported, the other extensions loaded |
+| An extension reaches the next turn | linked test with a fixture Claude Code plugin folder | its skill in the catalog and its server's tools in the next request, with no restart / none once disabled or removed; a malformed `plugin.json` or `.mcp.json` skipped and reported, the other extensions loaded |
 | An install shows what it runs | linked CLI test | `extension add` lists each program's command line and copies only after a yes / a refusal copies nothing; a git source pinned to its commit |
-| A project's server waits | linked test with a fixture project | pending, its start log empty, no tool offered / once approved its tools offered, each call confirmed; a changed command line pending again |
-| A clash keeps the user's | unit test | the user's server, command tool, or skill kept and the other reported / nothing renamed |
+| A project's server waits | linked test with a fixture project | pending, its start log empty, no tool offered, its name in the request and its command line not / once approved its tools offered, each call confirmed; a changed command line pending again; a name outside the allowed characters only counted |
+| A clash keeps the user's | unit test | the user's server or skill kept and the other reported / nothing renamed |
 | The user sees them | TUI reducer and view tests; drive-cli-chat; linked CLI test | `/plugins`, `extension list`, and `/mcp` show each with its state / an older daemon answered with one line |
 
 ### Verification
@@ -1526,13 +1533,16 @@ kept transcript; S5's review.
 
 - An extension from elsewhere brings programs and text the user did not
   write: `add` shows every command line before it copies, nothing runs at
-  install, its programs run only as servers and command tools under
+  install, its programs run only as MCP servers under
   decision 4, and its skills are trusted as the user's because the user
   installed it, as pi and Claude Code warn to install only what one
   trusts.
 - A project's `.mcp.json` arrives with a clone: nothing starts until the
   user approves that exact command line, and a project cannot allow its
-  own tools.
+  own tools. A pending server's name reaches the model, limited in its
+  characters and length so it cannot carry an instruction; a model can
+  still run the command itself with `bash`, confirmed as any `bash` call
+  is (S1 saw it in 4 of 4 runs with no tool for the server).
 - A server set that changes between turns (D45) costs a folder read per
   turn; a server removed while a call runs stops after the call.
 - Many tools crowd the request: S4's P1–P10 with an extension installed
@@ -1542,8 +1552,9 @@ kept transcript; S5's review.
 
 ### Approvals needed
 
-D43–D47; a new ADR; the `koteli-extension.toml` format and
-`~/.koteli/extensions/` (a new user-facing format); the project servers'
+D43–D47, D43 and D47 as changed at S1's checkpoint; a new ADR;
+`~/.koteli/extensions/` and `~/.koteli/extensions.toml` (a new
+user-facing folder and file; no new manifest format); the project servers'
 approvals file (persisted, additive); the new methods and their feature
 entries (additive wire); `koteli-cli extension` and `mcp approve` and
 `revoke`; the daemon starting programs an extension brings, or a project
@@ -2544,3 +2555,13 @@ P1–P10, and the greenfield prompt).
   starts its server unasked. The design in ADR-0023 (D43–D47). Checkpoint:
   the user reads the numbers and the design; S2 is built as designed,
   changed, or dropped, and whether the runner hides its server's path.
+- 2026-12-12 — S1's checkpoint. The user had the runner hide itself ("2
+  yes"): nothing a model reads names it (`a29b8b10`), and koteli's P26,
+  rerun so, still ran the server by hand. The user changed the plan ("1
+  modify plan", then "apply all three plan changes"): D43 reads Claude
+  Code's plugin folder only, which Codex installed unchanged, with no
+  koteli manifest and no command tools in an extension; S2 builds a
+  project's servers and S3 extensions, reusing S2's `.mcp.json` reader;
+  and D47 names each pending server to the turn, so a turn that needs it
+  asks the user rather than running its command, S4 checking it on P26
+  with no approval.
