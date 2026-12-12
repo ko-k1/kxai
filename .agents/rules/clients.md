@@ -19,6 +19,7 @@ What each client must not import or own: [architecture](architecture.md). The ru
 - Before folding a log or command output, decide whether its head or its tail stays visible. Reason: a settled command first kept its first rows where the user wanted the last.
 - Apply a user's visual instruction only to the elements they named ("remove code block borders" does not cover tables), and check a redesign against the old renderer's widths before deleting it.
 - TUI: divide screen regions (split panes, terminal pane, sidebar) with one-cell line separators, not `Borders::ALL` frames. Reason: the user rejected full frames because they cost every region two columns and two rows of content.
+- TUI: put a listing (`/plugins`, `/mcp`, `/skills`) in one notice of several lines, never a notice a line: the notice pane keeps 4 notices of at most 8 rows, newest on top. Reason: a notice-a-line listing loses its head and reads upside down; `/plugins` lost its header this way, and `/mcp` and `/skills` still do.
 - TUI: mark a chosen row with a soft tint of its panel (at most 1.5:1 contrast against it), never a solid accent fill or reverse video. Reason: the user found the accent-filled slash highlight glaring, and wants the chosen slash command in the accent even where that reads under 3:1 on the tint.
 
 ## Tests
