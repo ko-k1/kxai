@@ -904,6 +904,12 @@ Before reading the skill, its model searched the whole disk for a
 allowed by `ask --yes`. Every run exited 0; none left a process running or
 wrote outside its home.
 
+A third run of P25's turn on Kilo, the same check run again by the
+live-check skill's re-attach script, re-attached and followed the turn 181 s
+to its end, but its model loaded neither the skill nor the server and
+wrote a Keep a Changelog entry with no codename, as S1's runs did: P25 on
+Kilo reads PASS in 2 of 3.
+
 ### Findings
 
 | Finding | Evidence | Owner |
