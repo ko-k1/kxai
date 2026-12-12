@@ -592,6 +592,143 @@ class ToolCallsTest(unittest.TestCase):
         self.assertEqual(result["memory_files"], [".codex/AGENTS.md"])
 
 
+class SubagentsTest(unittest.TestCase):
+    """The subagents each harness's main agent started, by kind, and its
+    largest request, read from the harness's own record (I-091 S1)."""
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.base = Path(self.temp.name)
+        self.home = self.base / "home"
+        self.home.mkdir()
+        self.ctx = harnesses.RunContext(self.base / "project", self.home, self.base, {}, MODEL, 60)
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def write(self, relative: str, lines: list) -> Path:
+        path = self.home / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join((line if isinstance(line, str) else json.dumps(line)) + "\n" for line in lines))
+        return path
+
+    def database(self, binary: str, tables: tuple[str, str, str], sessions, messages, parts) -> None:
+        import sqlite3
+
+        database = self.home / ".local" / "share" / binary / f"{binary}.db"
+        database.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(database)
+        session_table, message_table, part_table = tables
+        connection.execute(f"create table {session_table} (id text, parent_id text)")
+        connection.execute(f"create table {message_table} (session_id text, type text, data text)")
+        connection.execute(f"create table {part_table} (session_id text, data text)")
+        # WHY the other set empty: each binary's database migrates both, and Kilo 7.8 writes the older.
+        if session_table == "session":
+            connection.execute("create table session_v2 (id text, parent_id text)")
+            connection.execute("create table session_message (session_id text, type text, data text)")
+            connection.execute("create table session_part (session_id text, data text)")
+        connection.executemany(f"insert into {session_table} values (?, ?)", sessions)
+        connection.executemany(
+            f"insert into {message_table} values (?, 'assistant', ?)", [(s, json.dumps(d)) for s, d in messages]
+        )
+        connection.executemany(f"insert into {part_table} values (?, ?)", [(s, json.dumps(d)) for s, d in parts])
+        connection.commit()
+        connection.close()
+
+    def test_koteli_counts_its_delegations_and_its_largest_chat_request(self) -> None:
+        koteli = harnesses.Koteli(self.base / "bin")
+        self.assertIsNone(koteli.subagents(self.ctx), "no log, nothing read")
+        self.assertIsNone(koteli.largest_request(self.ctx))
+        log = self.base / "kotelid.log"
+        log.write_text("INFO koteli_core::chat: chat tool call done tool=read_file ok=true elapsed_ms=1\n")
+        self.assertEqual(koteli.subagents(self.ctx), {}, "a run that delegated nothing started none")
+        log.write_text(
+            "INFO koteli_core::chat: chat model turn done turn=0 elapsed_ms=9 tool_calls=1 input_tokens=4519 output_tokens=27\n"
+            "\x1b[2mINFO\x1b[0m koteli_core::chat: chat tool call done tool=run_coding_task ok=true elapsed_ms=90\n"
+            "INFO koteli_core::chat: chat tool call done tool=run_coding_task ok=false elapsed_ms=2\n"
+            "INFO koteli_core::chat: chat tool call done tool=agent ok=true elapsed_ms=40\n"
+            "INFO koteli_core::chat: chat model turn done turn=1 elapsed_ms=9 tool_calls=0 input_tokens=6419 output_tokens=72\n"
+        )
+        self.assertEqual(koteli.subagents(self.ctx), {"run_coding_task": 2, "agent": 1})
+        self.assertEqual(koteli.largest_request(self.ctx), 6419)
+
+    def test_claude_code_counts_agent_calls_by_type_and_leaves_out_subagent_transcripts(self) -> None:
+        claude = harnesses.ClaudeCode()
+        self.assertIsNone(claude.subagents(self.ctx))
+        spawn = lambda kind: {"type": "tool_use", "name": "Agent", "input": {"description": "d", "prompt": "p", **kind}}
+        usage = {"input_tokens": 120, "cache_creation_input_tokens": 30, "cache_read_input_tokens": 9000, "output_tokens": 5}
+        self.write(
+            ".claude/projects/p/s1.jsonl",
+            [
+                {"type": "assistant", "isSidechain": False, "message": {"content": [spawn({"subagent_type": "Explore"})], "usage": usage}},
+                {"type": "assistant", "message": {"content": [spawn({}), {"type": "tool_use", "name": "Read", "input": {}}]}},
+                "not json",
+                {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Task", "input": {"subagent_type": "Explore"}}]}},
+            ],
+        )
+        # A subagent's own conversation: its requests and calls are not the main agent's.
+        self.write(
+            ".claude/projects/p/s1/subagents/agent-a1.jsonl",
+            [{"isSidechain": True, "message": {"content": [spawn({"subagent_type": "Plan"})], "usage": {"input_tokens": 60000}}}],
+        )
+        self.assertEqual(claude.subagents(self.ctx), {"Explore": 2, "general-purpose": 1})
+        self.assertEqual(claude.largest_request(self.ctx), 9150)
+
+    def test_opencode_and_kilo_count_task_calls_in_their_main_sessions(self) -> None:
+        self.assertIsNone(harnesses.Opencode().subagents(self.ctx))
+        task = lambda kind: {"type": "tool", "name": "task", "state": {"input": {"description": "d", **kind}}}
+        # opencode 2.4: `session_v2`, `session_message`, `session_part`; a child session per subagent.
+        self.database(
+            "opencode",
+            ("session_v2", "session_message", "session_part"),
+            [("root", None), ("child1", "root"), ("child2", "root")],
+            [
+                ("root", {"tokens": {"input": 300, "output": 9, "cache": {"read": 700, "write": 0}}}),
+                ("child1", {"tokens": {"input": 50000, "cache": {"read": 0, "write": 0}}}),
+            ],
+            [("root", task({"subagent_type": "explore"})), ("root", {"type": "tool", "name": "read"}), ("child1", task({"subagent_type": "general"}))],
+        )
+        self.assertEqual(
+            harnesses.Opencode().subagents(self.ctx),
+            {"explore": 1, "(unnamed)": 1},
+            "a child session no call accounts for still counts",
+        )
+        self.assertEqual(harnesses.Opencode().largest_request(self.ctx), 1000)
+        # Kilo 7.8: `session`, `message`, `part`, the tool under `tool`.
+        self.database(
+            "kilo",
+            ("session", "message", "part"),
+            [("root", None), ("child", "root")],
+            [("root", {"role": "assistant", "tokens": {"input": 2000, "cache": {"read": 10}}}), ("child", {"tokens": {"input": 9999}})],
+            [("root", {"type": "tool", "tool": "task", "state": {"input": {"subagent_type": "general"}}})],
+        )
+        self.assertEqual(harnesses.Kilo().subagents(self.ctx), {"general": 1})
+        self.assertEqual(harnesses.Kilo().largest_request(self.ctx), 2010)
+
+    def test_a_run_records_its_subagents_and_largest_request(self) -> None:
+        result = run.run_one(StandIn("print('see src/area.rs')"), run.SCENARIOS, QUESTION, self.base / "run", MODEL, 60)
+        self.assertIsNone(result["subagents"], "a harness with no record reads none")
+        self.assertIsNone(result["largest_request"])
+
+    def test_recount_reads_kept_runs_again(self) -> None:
+        run_dir = self.base / "runs" / "P1-koteli-1"
+        run_dir.mkdir(parents=True)
+        (run_dir / "kotelid.log").write_text(
+            "INFO koteli_core::chat: chat tool call done tool=run_coding_task ok=true elapsed_ms=1\n"
+            "INFO koteli_core::chat: chat model turn done turn=0 input_tokens=700 output_tokens=1\n"
+        )
+        kept = {"scenario": "P1", "title": "A question", "harness": "koteli", "verdict": "PASS", "reason": "",
+                "seconds": 1.0, "tokens": 701, "exits": [0], "files_changed": [], "parts": [], "dir": str(run_dir)}
+        results = self.base / "results.json"
+        results.write_text(json.dumps({"meta": {}, "results": [kept]}))
+        with mock.patch("sys.stdout"):
+            self.assertEqual(run.recount(results, self.base / "bin"), 0)
+        recounted = json.loads(results.read_text())["results"][0]
+        self.assertEqual(recounted["subagents"], {"run_coding_task": 1})
+        self.assertEqual(recounted["largest_request"], 700)
+        self.assertIn("subagents: 1 run_coding_task; largest request 700 tok", (self.base / "table.md").read_text())
+
+
 class SkillsTest(unittest.TestCase):
     """A scenario's skills, placed where each harness reads them, and the ones it loaded (I-095)."""
 
