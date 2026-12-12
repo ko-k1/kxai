@@ -2565,3 +2565,18 @@ P1–P10, and the greenfield prompt).
   and D47 names each pending server to the turn, so a turn that needs it
   asks the user rather than running its command, S4 checking it on P26
   with no approval.
+- 2026-12-12 — S3 done (T-411): extensions, Claude Code plugin folders in
+  `~/.koteli/extensions/` read each turn, `koteli-cli extension`,
+  `extension.list`, and `/plugins`; six linked tests on the fixture model.
+- 2026-12-12 — S4 starts (T-412), the user saying "continue": the runner's
+  koteli adapter given `extension add` and `mcp approve`, then P25, P26,
+  P26 unapproved, P1–P10, and P12 live, and a client re-attaching.
+- 2026-12-12 — S4 done (T-412). P25 and P26 pass on LM Studio and Kilo
+  nemotron (S1: FAIL and PARTIAL); with no approval both models asked for
+  `/mcp approve release-info` and ran nothing; P1–P10 pass with
+  `release-tools` installed in 1,514 s (baseline 2,040 s), each call 368
+  tokens larger; P12 PARTIAL on LM Studio within the hour and PASS on
+  Kilo; a client killed mid-turn re-attached and followed the turn to its
+  end. Finding for S5: `extension add` says a server starts "when a turn
+  first uses one", where it starts on the first turn offering its tools.
+  Next: S5, the review.

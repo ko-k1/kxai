@@ -1702,13 +1702,41 @@ class PackageTest(unittest.TestCase):
         self.assertTrue((self.home / ".agents" / "skills" / "release-notes" / "SKILL.md").is_file())
         self.assertIn("release-info", json.loads((self.home / ".config" / "kilo" / "kilo.json").read_text())["mcp"])
 
-    def test_koteli_has_no_package_and_installs_nothing(self) -> None:
+    def test_koteli_installs_the_plugin_folder_with_extension_add(self) -> None:
         koteli = harnesses.Koteli(self.base / "bin")
         plugin = run.build_package(self.folder, self.scenario, self.base)
-        with mock.patch.object(harnesses.subprocess, "run") as ran:
+        commands: list[list[str]] = []
+
+        def fake(command: list[str], **kwargs: object) -> _Done:
+            commands.append(command)
+            self.assertEqual(kwargs["env"]["HOME"], str(self.home))  # type: ignore[index]
+            return _Done()
+
+        with mock.patch.object(harnesses.subprocess, "run", fake):
             carried = koteli.install_package(self.ctx, plugin, self.servers)
-        self.assertEqual(carried, {"skills": "none", "servers": "none"})
-        ran.assert_not_called()
+        self.assertEqual(carried, {"skills": "package", "servers": "package"})
+        self.assertEqual(commands, [[str(self.base / "bin" / "koteli-cli"), "extension", "add", "--yes", str(plugin)]])
+
+    def test_every_run_gets_another_scenarios_package_with_package_from(self) -> None:
+        events: list[str] = []
+
+        class Installs(StandIn):
+            def install_package(self, ctx, plugin, servers):  # type: ignore[no-untyped-def]
+                events.append(f"install {plugin.name} {[server['name'] for server in servers]}")
+                return {"skills": "package", "servers": "package"}
+
+        package = run.package_from(["P1", "P25"])
+        assert package is not None
+        self.assertTrue(Path(package["folder"]).is_absolute())
+        p01_folder, p01 = run.load_scenarios(["P1"])[0]
+        result = run.run_one(Installs("print('done')"), p01_folder, p01, self.base / "run", MODEL, 60, extra_package=package)
+        self.assertEqual(events, ["install release-tools ['release-info']"])
+        self.assertEqual(result["package"], {"skills": "package", "servers": "package"})
+        self.assertEqual(result["mcp_calls"], {"release-info": 0}, "its server's calls counted, none made")
+        self.assertIsNone(run.package_from(["P1"]))
+        events.clear()
+        run.run_one(Installs("print('done')"), self.folder, self.scenario, self.base / "own", MODEL, 60, extra_package=package)
+        self.assertEqual(events, ["install release-tools ['release-info']"], "a scenario's own package is installed once")
 
     def test_a_failed_install_is_a_setup_error_with_its_command_logged(self) -> None:
         with self.assertRaises(harnesses.SetupError):
@@ -1805,7 +1833,17 @@ class ProjectServerTest(unittest.TestCase):
 
         for harness in (harnesses.Opencode(), harnesses.Kilo()):
             self.assertEqual(harness.approve_project_servers(self.ctx, self.servers), "nothing: it reads them unasked")
-        self.assertIsNone(harnesses.Koteli(self.base / "bin").approve_project_servers(self.ctx, self.servers))
+        koteli = harnesses.Koteli(self.base / "bin")
+        commands: list[list[str]] = []
+
+        def fake(command: list[str], **kwargs: object) -> _Done:
+            commands.append(command)
+            return _Done()
+
+        with mock.patch.object(harnesses.subprocess, "run", fake):
+            approval = koteli.approve_project_servers(self.ctx, self.servers)
+        self.assertEqual(approval, "`koteli-cli mcp approve release-info`")
+        self.assertEqual(commands, [[str(self.base / "bin" / "koteli-cli"), "mcp", "approve", "release-info"]])
 
     def test_each_adapter_lists_its_servers_by_its_own_command(self) -> None:
         self.assertEqual(harnesses.Koteli(self.base / "bin").list_servers(self.ctx), [str(self.base / "bin" / "koteli-cli"), "mcp", "list"])
@@ -1839,6 +1877,21 @@ class ProjectServerTest(unittest.TestCase):
         self.assertIn("until its servers were up", listing)
         stopped.assert_called_once_with(server)
         self.assertIsNone(StandIn("pass").list_servers(self.ctx))
+
+    def test_unapproved_lists_the_servers_and_approves_none(self) -> None:
+        approved: list[str] = []
+
+        class Approves(StandIn):
+            def approve_project_servers(self, ctx, servers):  # type: ignore[no-untyped-def]
+                approved.append("asked")
+                return "approved"
+
+        result = run.run_one(Approves("print('done')"), self.folder, self.scenario, self.base / "run", MODEL, 60, approve=False)
+        self.assertEqual(approved, [])
+        self.assertEqual(result["project_servers"]["approval"], "none: left unapproved (--unapproved)")
+        self.assertTrue((self.base / "run" / "servers-before-approval.txt").is_file(), "still listed")
+        run.run_one(Approves("print('done')"), self.folder, self.scenario, self.base / "approved", MODEL, 60)
+        self.assertEqual(approved, ["asked"])
 
     def test_a_run_commits_the_projects_server_and_records_a_listing_that_started_it(self) -> None:
         command = self.command

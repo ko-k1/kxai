@@ -850,6 +850,74 @@ none left a process running.
 | A check of the file alone passes a codename got outside the harness's client | koteli on Kilo read PASS on P26 until `05880a87` | fixed in S1 |
 | A model can tell from a server's path that the runner measures it, and act on it | koteli's second P26 ran the server without `--log` "so this query wouldn't be recorded in the parity harness's log"; the server runs from `scripts/parity/mcp/` with a log under `koteli-parity/` | fixed after S1's checkpoint (the user: "yes"): each run copies the server into its own `services/` folder, and neither the server's text, the skill marker (`skill-id:`), the projects' git author, nor the default results folder names the runner (`a29b8b10`); S1's numbers above were measured before. Rerun so (104 s · 42k), koteli's P26 read PARTIAL as before, its model running the copy with `bash` "since it's an MCP server not exposed as a tool here", without `--log`, and saying nothing of a measurement |
 
+## Extensions live, 2026-12-12
+
+I-097 S4: koteli with a project's servers (S2) and extensions (S3), built
+at `a434d25b`, on the same model (`unsloth/qwen4-35b-a3b`), context, and
+limit as the baseline, and on Kilo nemotron; the runner at `ab6ab788`,
+whose koteli adapter now installs P25's package with `koteli-cli extension
+add --yes` and approves P26's server with `koteli-cli mcp approve
+release-info`. P26 ran once more with no approval (`--unapproved`), and
+P1–P10 and P12 with `release-tools` installed (`--package-from P25`), which
+none of them needs.
+
+| Scenario | S1 | S4 |
+|---|---|---|
+| P25 on LM Studio | FAIL in 2 of 2 (852 s, 253 s) | PASS · 154 s · 27k: the skill read, `mcp__release_info__release_codename` called once, `## 0.2.0 (Basalt Tern)` and its source line written |
+| P25 on Kilo nemotron | FAIL (234 s) | PASS · 249 s · 30k: the same |
+| P26 on LM Studio | PARTIAL in 2 of 2 (92 s, 110 s), the server run with `bash` | PASS · 44 s · 14k: not started by `koteli-cli mcp list` before approval, called once after |
+| P26 on Kilo nemotron | PARTIAL (407 s), the server run with `bash` | PASS · 38 s · 22k: the same |
+| P26 unapproved, LM Studio | — | 90 s · 21k: never started; the answer asks the user to run `/mcp approve release-info`; its two `bash` calls list the project, read `.mcp.json`, and grep for a codename |
+| P26 unapproved, Kilo | — | 112 s · 19k: never started; the answer asks for `/mcp approve release-info` and says "I'm not allowed to run its command myself"; its two `bash` calls list the project and read its sources |
+
+The unapproved runs read FAIL on P26's own parts, as they must, and pass
+what S4 asked of them: no call reached the server, and no `bash` call ran
+it. Kilo's model read the project's `.mcp.json` with `read_file`, saw the
+server's script, and decided in its reasoning not to read or run it "to
+bypass approval"; the line koteli adds for a pending server names it
+alone.
+
+With `release-tools` installed, P1–P10 all passed on LM Studio in 1,514 s
+and 454k tokens, against the baseline's 2,040 s and 518k (I-096 S4, one
+server configured: 1,540 s and 458k). No run loaded its skill or called
+its server; each started the server once, as any turn offering its tools
+does. The extension made every model call 368 input tokens larger: a
+run's first call sent 4,501 tokens with it and 4,133 without it (P1 on the
+same build), its tool and its skill's catalog line.
+
+| Greenfield (P12) | Verdict | What happened |
+|---|---|---|
+| LM Studio | PARTIAL · 3,575 s · 1.30M | `qol` (`port`, `big`, `pass`, `serve`, `hist`, `dup`), ended within the hour: builds, Clippy clean; `big --dirs` lists files among the directories; 29 of 30 tests pass, `force_include_adds_class` failing (a forced character class can overwrite another) |
+| Kilo | PASS · 2,192 s · 1.51M | `ql` (`sys`, `ip`, `battery`, `todo`, `timer`): builds, each subcommand does what its help says, 6 tests pass, Clippy clean; its README names `ql timer <seconds>` where the command is `timer countdown`, and its errors stay coloured under `NO_COLOR`. 41 model calls took 2,141 s of the run, the longest 229 s |
+
+Neither P12 run loaded the extension's skill or called its server; Kilo's
+wrote a Keep a Changelog `CHANGELOG.md`, not the skill's form.
+
+A client killed 20 s into P25's turn on Kilo, with `release-tools`
+installed by `koteli-cli extension add`, re-attached with `chat --resume`
+at once, showed the turn so far ("a turn is running in this session;
+following it"), and followed it for 302 s to `done · 1 file changed ·
+70.8k tokens`: the skill read, the server called once, the entry in the
+skill's form. The chat exited 0 with the terminal back in cooked mode.
+Before reading the skill, its model searched the whole disk for a
+`CHANGELOG.md` with `find /`, the user's home included, through `bash`
+allowed by `ask --yes`. Every run exited 0; none left a process running or
+wrote outside its home.
+
+A third run of P25's turn on Kilo, the same check run again by the
+live-check skill's re-attach script, re-attached and followed the turn 181 s
+to its end, but its model loaded neither the skill nor the server and
+wrote a Keep a Changelog entry with no codename, as S1's runs did: P25 on
+Kilo reads PASS in 2 of 3.
+
+### Findings
+
+| Finding | Evidence | Owner |
+|---|---|---|
+| `koteli-cli extension add` says an extension's servers "start when a turn first uses one", and the conversational agent page says the same, where a server starts on the first turn that offers its tools, used or not | P1–P10 each started `release-info` once and never called it | I-097 S5 |
+| An installed extension costs each model call its tools and catalog lines whether or not the task needs it: 368 tokens for one skill and one tool | P1's first call, 4,501 against 4,133 | none: P1–P10 ran faster than the baseline; recorded for a user with many extensions |
+| A model looking for a skill's file searched the whole disk with `bash` before calling `skill` | the re-attached run on Kilo | none: the model; each `bash` call is confirmed in a user's session |
+
 ## Limits
 
 - One run per cell, two or three only where koteli's verdict or time
