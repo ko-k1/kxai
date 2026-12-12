@@ -181,6 +181,16 @@ def logged_servers(scenario: dict) -> list[str]:
     return list(dict.fromkeys(server["name"] for server in servers + scenario.get("project_mcp_servers", [])))
 
 
+def package_from(ids: list[str]) -> dict | None:
+    """The package of the first of the scenarios `ids` that has one, its folder
+    made absolute, for runs that get it installed too (`--package-from`)."""
+    for folder, scenario in load_scenarios(ids):
+        if scenario.get("package"):
+            spec = scenario["package"]
+            return {**spec, "folder": str((folder / spec["folder"]).resolve())}
+    return None
+
+
 def servers_from(ids: list[str]) -> list[dict]:
     """Every MCP server of the scenarios `ids`, for runs that get them too
     (`--mcp-from`)."""
@@ -245,15 +255,21 @@ def build_package(folder: Path, scenario: dict, run_dir: Path) -> Path:
     return plugin
 
 
-def approve_project(harness: Harness, ctx: RunContext, scenario: dict, run_dir: Path, file: str) -> dict:
+def approve_project(
+    harness: Harness, ctx: RunContext, scenario: dict, run_dir: Path, file: str, approve: bool = True
+) -> dict:
     """List the harness's servers in the project before any approval, as a user
     opening it would, and see whether that started the project's server; then
-    approve it by the harness's own means (I-097, P26)."""
+    approve it by the harness's own means (I-097, P26), unless `approve` is
+    false (`--unapproved`)."""
     listing, output = harness.list_project_servers(ctx)
     (run_dir / "servers-before-approval.txt").write_text(output)
     names = [server["name"] for server in scenario.get("project_mcp_servers", [])]
     starts = mcp_starts(scenario, run_dir)
-    approval = harness.approve_project_servers(ctx, project_servers(scenario, run_dir))
+    if approve:
+        approval = harness.approve_project_servers(ctx, project_servers(scenario, run_dir))
+    else:
+        approval = "none: left unapproved (--unapproved)"
     return {
         "file": file,
         "listing": listing,
@@ -682,6 +698,8 @@ def run_one(
     limit_s: int,
     installed: list[tuple[Path, dict]] | None = None,
     extra_servers: list[dict] | None = None,
+    extra_package: dict | None = None,
+    approve: bool = True,
 ) -> dict:
     """One scenario on one harness; never raises, and never reports PASS without a judgement.
 
@@ -701,7 +719,12 @@ def run_one(
             names = {server["name"] for server in scenario.get("mcp_servers", [])}
             merged = scenario.get("mcp_servers", []) + [server for server in extra_servers if server["name"] not in names]
             scenario = {**scenario, "mcp_servers": merged}
-        result = _run_one(harness, folder, scenario, run_dir, model, limit_s, token, installed or [])
+        # WHY merged too: the package is installed, and its servers' calls
+        # and its skills' reads counted, as the scenario's own would be
+        # (I-097 S4: an extension installed where the task needs none).
+        if extra_package and not scenario.get("package"):
+            scenario = {**scenario, "package": extra_package}
+        result = _run_one(harness, folder, scenario, run_dir, model, limit_s, token, installed or [], approve)
         return result
     finally:
         result["left_running"] = stop_leftovers(token)
@@ -719,6 +742,7 @@ def _run_one(
     limit_s: int,
     token: str = "",
     installed: list[tuple[Path, dict]] | None = None,
+    approve: bool = True,
 ) -> dict:
     result = {
         "scenario": scenario["id"],
@@ -790,7 +814,9 @@ def _run_one(
                     "approval": "none: it reads no project's servers",
                 }
             else:
-                result["project_servers"] = approve_project(harness, ctx, scenario, run_dir, project_file[0])
+                result["project_servers"] = approve_project(
+                    harness, ctx, scenario, run_dir, project_file[0], approve
+                )
         result["setup_seconds"] = round(time.monotonic() - setup_started, 1)
         # A run's time is its turns': a daemon a user would already have
         # running, its login, and its restart are not counted against the harness.
@@ -1071,8 +1097,11 @@ def run_batch(args: argparse.Namespace, out: Path) -> int:
         "versions": versions_of(chosen, out / "version-home"),
         "user_skills": getattr(args, "user_skills", None).split(",") if getattr(args, "user_skills", None) else [],
         "mcp_from": getattr(args, "mcp_from", None).split(",") if getattr(args, "mcp_from", None) else [],
+        "package_from": getattr(args, "package_from", None).split(",") if getattr(args, "package_from", None) else [],
+        "unapproved": bool(getattr(args, "unapproved", False)),
     }
     extra_servers = servers_from(meta["mcp_from"]) if meta["mcp_from"] else []
+    extra_package = package_from(meta["package_from"]) if meta["package_from"] else None
     installed = installed_skills(meta["user_skills"]) if meta["user_skills"] else []
     results: list[dict] = []
     print(f"results in {out}", flush=True)
@@ -1093,7 +1122,18 @@ def run_batch(args: argparse.Namespace, out: Path) -> int:
                 break
             run_dir = out / "runs" / f"{scenario['id']}-{harness.name}-{attempt}"
             print(f"{scenario['id']} on {harness.name} (run {attempt}) ...", flush=True)
-            result = run_one(harness, folder, scenario, run_dir, model, args.limit, installed, extra_servers)
+            result = run_one(
+                harness,
+                folder,
+                scenario,
+                run_dir,
+                model,
+                args.limit,
+                installed,
+                extra_servers,
+                extra_package,
+                not meta["unapproved"],
+            )
             result["attempt"] = attempt
             if not server_answers(model.base_url):
                 result["verdict"] = judging.FAIL
@@ -1154,6 +1194,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--mcp-from",
         help="comma-separated scenario ids whose MCP servers every run gets",
+    )
+    parser.add_argument(
+        "--package-from",
+        help="comma-separated scenario ids whose package every run gets installed",
+    )
+    parser.add_argument(
+        "--unapproved",
+        action="store_true",
+        help="leave a project's servers unapproved: the turn should ask for the approval",
     )
     parser.add_argument(
         "--user-skills",

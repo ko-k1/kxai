@@ -410,6 +410,17 @@ class Koteli(Harness):
     def version(self, env: dict[str, str]) -> str:
         return _version_of([str(self.cli), "--version"], env)
 
+    def install_package(self, ctx: RunContext, plugin: Path, servers: list[dict]) -> dict[str, str]:
+        # WHY `--yes`: the runner answers the install's question as a user
+        # who read the listed command lines would (I-097 S3).
+        _setup_run(ctx, [str(self.cli), "extension", "add", "--yes", str(plugin)], "package")
+        return {"skills": "package", "servers": "package"}
+
+    def approve_project_servers(self, ctx: RunContext, servers: list[dict]) -> str | None:
+        for server in servers:
+            _setup_run(ctx, [str(self.cli), "mcp", "approve", server["name"]], "approval")
+        return ", ".join(f"`koteli-cli mcp approve {server['name']}`" for server in servers)
+
     def write_mcp_servers(self, ctx: RunContext) -> None:
         """The run's MCP servers as `[mcp_servers.<name>]` in the scratch
         `~/.koteli/koteli.toml` (ADR-0021), before the daemon reads it."""
