@@ -719,9 +719,14 @@ class SubagentsTest(unittest.TestCase):
             ("session", "message", "part"),
             [("root", None), ("child", "root")],
             [("root", {"role": "assistant", "tokens": {"input": 2000, "cache": {"read": 10}}}), ("child", {"tokens": {"input": 9999}})],
-            [("root", {"type": "tool", "tool": "task", "state": {"input": {"subagent_type": "explore"}}})],
+            [
+                ("root", {"type": "tool", "tool": "task", "state": {"input": {"subagent_type": "explore"}}}),
+                # As Kilo did on P28: the agent resumed by its session, then a call with no input.
+                ("root", {"type": "tool", "tool": "task", "state": {"input": {"subagent_type": "explore", "task_id": "child1"}}}),
+                ("root", {"type": "tool", "tool": "task", "state": {"input": {}}}),
+            ],
         )
-        self.assertEqual(harnesses.Kilo().subagents(self.ctx), {"explore": 1})
+        self.assertEqual(harnesses.Kilo().subagents(self.ctx), {"explore": 1}, "a resumed agent and an empty call start none")
         self.assertEqual(harnesses.Kilo().largest_request(self.ctx), 2010)
 
     def test_codex_counts_spawned_and_shell_started_agents_apart_from_its_own(self) -> None:

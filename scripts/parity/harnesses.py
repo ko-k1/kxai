@@ -907,7 +907,12 @@ class Opencode(Harness):
             if str(part.get("tool") or part.get("name") or "") not in OPENCODE_SUBAGENT_TOOLS:
                 continue
             state = part.get("state") if isinstance(part.get("state"), dict) else {}
-            kinds.append(_kind(_arguments(state.get("input")), ("subagent_type", "agent"), "general"))
+            arguments = _arguments(state.get("input"))
+            # WHY: a call naming `task_id` resumes an agent already started, and
+            # one with no input starts none (Kilo on P28: six calls, three agents).
+            if not arguments or arguments.get("task_id"):
+                continue
+            kinds.append(_kind(arguments, ("subagent_type", "agent"), "general"))
         counted = _counted(kinds)
         # WHY the child sessions too: each subagent runs in one, so a spawn
         # this did not recognise still shows as a kind not named.
