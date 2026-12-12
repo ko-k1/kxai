@@ -14,4 +14,4 @@ description: Prepares a release of a Rust project the way I release. Use when as
    as `0.2.0`, with nothing else in it.
 4. Do not tag, commit, or push: I review the release and tag it myself.
 
-<!-- parity-skill:release -->
+<!-- skill-id:release -->

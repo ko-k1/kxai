@@ -27,4 +27,4 @@ A ledger command is done when it has all three of these:
 
 Run `cargo test` before calling the command done.
 
-<!-- parity-skill:add-command -->
+<!-- skill-id:add-command -->

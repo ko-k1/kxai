@@ -54,6 +54,12 @@ class RunContext:
     # the harness gets in its own user-level configuration (I-096).
     mcp_servers: list[dict] = field(default_factory=list)
     session_start: int = 0  # the index in `outputs` of the current session's first turn
+    # The project's own servers were approved by a flag on each turn (pi's `--approve`, I-097).
+    approved: bool = False
+
+
+# The name of the local marketplace the runner builds a scenario's package in (I-097, P25).
+PACKAGE_MARKETPLACE = "parity"
 
 
 class Harness:
@@ -171,8 +177,85 @@ class Harness:
         it into the conversation; empty when it keeps none."""
         return []
 
+    def install_package(self, ctx: RunContext, plugin: Path, servers: list[dict]) -> dict[str, str]:
+        """Install the scenario's package, the plugin folder `plugin` (which brings
+        `servers`), by the harness's own command, after setup (I-097, P25).
+
+        Returns how its skills and its servers reached the harness: `package`
+        (its own install), `configuration` (its own files, where its package
+        cannot carry them), or `none`. The default installs nothing, as a
+        harness with no package command can.
+        """
+        return {"skills": "none", "servers": "none"}
+
+    def project_server_file(self, servers: list[dict]) -> tuple[str, str] | None:
+        """The file, under the project, in which a project ships `servers` for this
+        harness, and its text; None when it reads none (I-097, P26). The default
+        is the shared `.mcp.json`, which Claude Code reads and koteli will (D47)."""
+        return ".mcp.json", json.dumps(servers_json(servers), indent=2) + "\n"
+
+    def list_servers(self, ctx: RunContext) -> list[str] | None:
+        """The harness's own command listing its MCP servers, run in the project
+        before any approval and with no model; None when it has none."""
+        binary = getattr(self, "binary", "")
+        return [binary, "mcp", "list"] if binary else None
+
+    def list_project_servers(self, ctx: RunContext) -> tuple[str, str]:
+        """List the harness's servers in the project, as a user opening it would,
+        before any approval: what ran, and what it printed (I-097, P26)."""
+        command = self.list_servers(ctx)
+        if command is None:
+            return "no command lists its servers", ""
+        try:
+            done = subprocess.run(
+                command,
+                cwd=ctx.project,
+                env=ctx.env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as error:
+            return "the listing timed out after 120 s", str(error.stdout or "") + str(error.stderr or "")
+        return f"`{' '.join([Path(command[0]).name, *command[1:]])}` exited {done.returncode}", done.stdout + done.stderr
+
+    def approve_project_servers(self, ctx: RunContext, servers: list[dict]) -> str | None:
+        """Approve the project's `servers` as the harness's user would, and say
+        how; None when the harness has no approval for them (I-097, P26)."""
+        return None
+
     def teardown(self, ctx: RunContext) -> None:
         """Stop what setup started."""
+
+
+def _setup_run(ctx: RunContext, command: list[str], log: str) -> None:
+    """Run one setup command in the project, logged to `<log>.txt`; a failure is a SetupError."""
+    try:
+        done = subprocess.run(
+            command,
+            cwd=ctx.project,
+            env=ctx.env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise SetupError(f"`{' '.join(command[:4])}` did not finish: {error}") from error
+    with (ctx.logs / f"{log}.txt").open("a", encoding="utf-8") as file:
+        file.write(f"$ {' '.join(command)}\n{done.stdout}{done.stderr}\n")
+    if done.returncode != 0:
+        raise SetupError(f"`{' '.join(command[:4])}` exited {done.returncode}; see {log}.txt")
+
+
+def _copy_skills(plugin: Path, dest: Path) -> None:
+    """The package's skills, as a user would copy them into the harness's own skill folder."""
+    for skill in sorted((plugin / "skills").iterdir()):
+        if skill.is_dir():
+            shutil.copytree(skill, dest / skill.name, dirs_exist_ok=True)
 
 
 def server_root(base_url: str) -> str:
@@ -231,9 +314,22 @@ def stop_group(process: subprocess.Popen, grace_s: float = 20.0) -> None:
         process.wait()
 
 
+def servers_json(servers: list[dict]) -> dict:
+    """MCP servers in the shared `mcpServers` form (Claude Code's `.mcp.json`, pi)."""
+    return {"mcpServers": {server["name"]: {"command": server["command"], "args": server["args"]} for server in servers}}
+
+
 def mcp_servers_json(ctx: RunContext) -> dict:
     """The run's MCP servers in the shared `mcpServers` form (Claude Code, pi)."""
-    return {"mcpServers": {server["name"]: {"command": server["command"], "args": server["args"]} for server in ctx.mcp_servers}}
+    return servers_json(ctx.mcp_servers)
+
+
+def servers_toml(servers: list[dict]) -> str:
+    """MCP servers as `[mcp_servers.<name>]` tables (koteli's and Codex's)."""
+    return "".join(
+        f"\n[mcp_servers.{server['name']}]\ncommand = {json.dumps(server['command'])}\nargs = {json.dumps(server['args'])}\n"
+        for server in servers
+    )
 
 
 def _counted(names: list[str]) -> dict[str, int]:
@@ -321,12 +417,11 @@ class Koteli(Harness):
             return
         config = ctx.home / ".koteli" / "koteli.toml"
         config.parent.mkdir(parents=True, exist_ok=True)
-        tables = "".join(
-            f"\n[mcp_servers.{server['name']}]\ncommand = {json.dumps(server['command'])}\nargs = {json.dumps(server['args'])}\n"
-            for server in ctx.mcp_servers
-        )
         with config.open("a", encoding="utf-8") as file:
-            file.write(tables)
+            file.write(servers_toml(ctx.mcp_servers))
+
+    def list_servers(self, ctx: RunContext) -> list[str] | None:
+        return [str(self.cli), "mcp", "list"]
 
     def setup(self, ctx: RunContext) -> None:
         self.write_mcp_servers(ctx)
@@ -616,11 +711,81 @@ class Opencode(Harness):
         """The config with the run's MCP servers as local servers."""
         config = self.config(ctx.model)
         if ctx.mcp_servers:
-            config["mcp"] = {
-                server["name"]: {"type": "local", "command": [server["command"], *server["args"]], "enabled": True}
-                for server in ctx.mcp_servers
-            }
+            config["mcp"] = self.local_servers(ctx.mcp_servers)
         return config
+
+    def local_servers(self, servers: list[dict]) -> dict:
+        return {
+            server["name"]: {"type": "local", "command": [server["command"], *server["args"]], "enabled": True}
+            for server in servers
+        }
+
+    def install_package(self, ctx: RunContext, plugin: Path, servers: list[dict]) -> dict[str, str]:
+        # WHY by configuration: its plugins are JavaScript modules run inside
+        # it, which a folder of skills and servers is not (I-097 S1).
+        _copy_skills(plugin, ctx.home / self.user_skills)
+        ctx.mcp_servers = [*ctx.mcp_servers, *servers]
+        self.setup(ctx)
+        return {"skills": "configuration", "servers": "configuration"}
+
+    # As `opencode mcp list` read it in a scratch project (2.4.6, 2026-12-12):
+    # `.opencode/opencode.json`, not a root `opencode.json`.
+    PROJECT_CONFIG = ".opencode/opencode.json"
+
+    def project_server_file(self, servers: list[dict]) -> tuple[str, str] | None:
+        config = {"$schema": self.SCHEMA, "mcp": self.local_servers(servers)}
+        return self.PROJECT_CONFIG, json.dumps(config, indent=2) + "\n"
+
+    def approve_project_servers(self, ctx: RunContext, servers: list[dict]) -> str | None:
+        return "nothing: it reads them unasked"
+
+    LISTED_NONE = "No MCP servers configured"
+
+    def list_project_servers(self, ctx: RunContext) -> tuple[str, str]:
+        # WHY its own server, asked until its servers are up: 2.4.6's `mcp
+        # list` uses a shared background service on a fixed port, which
+        # another home may hold, and answers "No MCP servers configured"
+        # before the project's servers start; a second ask saw it connected
+        # (2026-12-12). `--standalone` is always that first ask.
+        port = _free_ports(1)[0]
+        env = {**ctx.env, "OPENCODE_PASSWORD": "parity"}
+        server = subprocess.Popen(
+            [self.binary, "serve", "--port", str(port)],
+            cwd=ctx.project,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        command = [self.binary, "mcp", "list", "--server", f"http://127.0.0.1:{port}"]
+        output = ""
+        try:
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                try:
+                    socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                    break
+                except OSError:
+                    time.sleep(0.5)
+            for _ in range(3):
+                done = subprocess.run(
+                    command,
+                    cwd=ctx.project,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                    check=False,
+                )
+                output = done.stdout + done.stderr
+                if self.LISTED_NONE not in output:
+                    break
+                time.sleep(2)
+        finally:
+            stop_group(server)
+        return f"`{self.binary} mcp list` asked of its own `serve` until its servers were up", output
 
     def setup(self, ctx: RunContext) -> None:
         ctx.env.update(
@@ -676,6 +841,9 @@ class Kilo(Opencode):
     project_skills = ".agents/skills"
     user_skills = ".agents/skills"
     SCHEMA = "https://app.kilo.ai/config.json"
+    # As `kilo mcp list` read it in a scratch project (7.8.18, 2026-12-12): a
+    # root `kilo.json` (or `opencode.json`), its server started unasked.
+    PROJECT_CONFIG = "kilo.json"
 
     def setup(self, ctx: RunContext) -> None:
         # WHY a file: Kilo's environment overrides are not documented; its
@@ -686,6 +854,11 @@ class Kilo(Opencode):
 
     def _run(self, ctx: RunContext) -> list[str]:
         return [self.binary, "run", "--auto", "--format", "json", "-m", f"{self.PROVIDER}/{ctx.model.name}"]
+
+    def list_project_servers(self, ctx: RunContext) -> tuple[str, str]:
+        # WHY its plain listing: 7.8.18's `mcp list` starts and connects each
+        # server before it prints (2026-12-12).
+        return Harness.list_project_servers(self, ctx)
 
 
 class ClaudeCode(Harness):
@@ -730,6 +903,21 @@ class ClaudeCode(Harness):
                 "DISABLE_BUG_COMMAND": "1",
             }
         )
+
+    def install_package(self, ctx: RunContext, plugin: Path, servers: list[dict]) -> dict[str, str]:
+        _setup_run(ctx, [self.binary, "plugin", "marketplace", "add", str(plugin.parent)], "package")
+        _setup_run(ctx, [self.binary, "plugin", "install", f"{plugin.name}@{PACKAGE_MARKETPLACE}"], "package")
+        return {"skills": "package", "servers": "package"}
+
+    def approve_project_servers(self, ctx: RunContext, servers: list[dict]) -> str | None:
+        # WHY the user's settings: what `claude mcp list` then reads as
+        # approved in place of "Pending approval" (2.1.345, 2026-12-12).
+        settings = ctx.home / ".claude" / "settings.json"
+        current = json.loads(settings.read_text()) if settings.is_file() else {}
+        current["enabledMcpjsonServers"] = [server["name"] for server in servers]
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text(json.dumps(current, indent=2) + "\n")
+        return "`enabledMcpjsonServers` in its settings"
 
     def command(self, ctx: RunContext, prompt: str, turn: int) -> list[str]:
         command = self._print(ctx)
@@ -822,12 +1010,25 @@ class Codex(Harness):
     def setup(self, ctx: RunContext) -> None:
         codex_home = ctx.home / ".codex"
         codex_home.mkdir(parents=True, exist_ok=True)
-        servers = "".join(
-            f"\n[mcp_servers.{server['name']}]\ncommand = {json.dumps(server['command'])}\nargs = {json.dumps(server['args'])}\n"
-            for server in ctx.mcp_servers
-        )
-        (codex_home / "config.toml").write_text(self.config(ctx.model) + servers)
+        (codex_home / "config.toml").write_text(self.config(ctx.model) + servers_toml(ctx.mcp_servers))
         ctx.env["CODEX_HOME"] = str(codex_home)
+
+    def install_package(self, ctx: RunContext, plugin: Path, servers: list[dict]) -> dict[str, str]:
+        # WHY Claude Code's folder: 0.174.0 reads `.claude-plugin/plugin.json`
+        # and `.claude-plugin/marketplace.json` beside its own `.codex-plugin`.
+        _setup_run(ctx, [self.binary, "plugin", "marketplace", "add", str(plugin.parent)], "package")
+        _setup_run(ctx, [self.binary, "plugin", "add", f"{plugin.name}@{PACKAGE_MARKETPLACE}"], "package")
+        return {"skills": "package", "servers": "package"}
+
+    def project_server_file(self, servers: list[dict]) -> tuple[str, str] | None:
+        return ".codex/config.toml", servers_toml(servers).lstrip("\n")
+
+    def approve_project_servers(self, ctx: RunContext, servers: list[dict]) -> str | None:
+        # WHY trust: 0.174.0 reads a project's `.codex/config.toml` only in a
+        # project its user trusted (`codex mcp list`, 2026-12-12).
+        with (ctx.home / ".codex" / "config.toml").open("a", encoding="utf-8") as file:
+            file.write(f"\n[projects.{json.dumps(str(ctx.project.resolve()))}]\ntrust_level = \"trusted\"\n")
+        return "the project trusted (`trust_level`)"
 
     def command(self, ctx: RunContext, prompt: str, turn: int) -> list[str]:
         if turn:
@@ -907,8 +1108,26 @@ class Pi(Harness):
             (agent_dir / "mcp.json").write_text(json.dumps(mcp_servers_json(ctx), indent=2) + "\n")
         ctx.env.update({"PI_CODING_AGENT_DIR": str(agent_dir), "PI_OFFLINE": "1", "PI_SKIP_VERSION_CHECK": "1"})
 
+    def install_package(self, ctx: RunContext, plugin: Path, servers: list[dict]) -> dict[str, str]:
+        # WHY its servers by configuration: a pi package carries extensions,
+        # skills, prompts, and themes; its servers live in `mcp.json` (1.8.0).
+        _setup_run(ctx, [self.binary, "install", str(plugin)], "package")
+        ctx.mcp_servers = [*ctx.mcp_servers, *servers]
+        self.setup(ctx)
+        return {"skills": "package", "servers": "configuration"}
+
+    def project_server_file(self, servers: list[dict]) -> tuple[str, str] | None:
+        return ".pi/mcp.json", json.dumps(servers_json(servers), indent=2) + "\n"
+
+    def approve_project_servers(self, ctx: RunContext, servers: list[dict]) -> str | None:
+        # WHY a flag: `--approve` "trusts project-local configuration and
+        # resources for this process", and a print run has no trust prompt.
+        ctx.approved = True
+        return "`--approve` on each turn"
+
     def _print(self, ctx: RunContext) -> list[str]:
-        return [self.binary, "-p", "--mode", "json", "--model", f"{self.PROVIDER}/{ctx.model.name}"]
+        command = [self.binary, "-p", "--mode", "json", "--model", f"{self.PROVIDER}/{ctx.model.name}"]
+        return [*command, "--approve"] if ctx.approved else command
 
     def command(self, ctx: RunContext, prompt: str, turn: int) -> list[str]:
         command = self._print(ctx)

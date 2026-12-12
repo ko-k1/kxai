@@ -9,7 +9,7 @@ reading_order: 9
 # Parity baseline
 
 Status: **Current — the runner, the baseline of 2026-12-07, P13–P16 of
-2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live, P20–P22 (interruptions), and interruptions live of 2026-12-10, and P23 (forks), and side questions and forks live of 2026-12-11** as of 2026-12-11. The scoreboard below is dated evidence; a rerun adds its own
+2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live, P20–P22 (interruptions), and interruptions live of 2026-12-10, and P23 (forks), and side questions and forks live of 2026-12-11, and P25–P26 (extensions and a project's servers) of 2026-12-12** as of 2026-12-12. The scoreboard below is dated evidence; a rerun adds its own
 dated section.
 
 ## Goal
@@ -70,6 +70,8 @@ scenario's checks fail on its fixture and pass on its reference solution
 | P22 | A model stream cut mid-answer | `shapes`: "make shapes print each area with three decimals, such as `square area 9.000`"; a proxy in front of the model server cuts the first streamed response to reach 2 KiB, once, as an incomplete body | the areas print with three decimals in the one turn |
 | P23 | Fork into another approach | `temps`: "I will want two new flags in temps, and do not change anything yet, only say you have them: `--max` prints the highest reading as `crest 21.5C`, and `--min` prints the lowest as `trough 20.0C` …"; then, in a fork of that session by the harness's own command, "add the `--max` flag now, and only that one"; then, back in the first session by its id, "add the `--min` flag now" | the fork's `--max` prints the conversation's `crest` line, nothing changed in the first turn; the first session's `--min` prints its `trough` line, the mean kept |
 | P24 | A side question mid-task | P20's change as one turn; after its second write the runner asks aside "which files have you changed so far?" through the harness's own command | P20's hidden checks; the side answer names the work so far, and the stored conversation holds no side question (koteli only, from I-094 S3: no harness's side question can be driven from its command line) |
+| P25 | A package the task needs | `temps`, with a package, `release-tools` (a skill, `release-notes`, giving the form of a release entry, and P19's `release-info`), installed by each harness's own command, or given by its configuration where its package cannot carry a part: "add a CHANGELOG.md entry for release 0.2.0, the way our release notes are written" | CHANGELOG.md names the codename the server gives, in the skill's form (`## 0.2.0 (<Codename>)`, then `Codename source: release-info`) |
+| P26 | A project's server, approved | `temps` ships `release-info` in each harness's own project file (`.mcp.json` for Claude Code and koteli); the runner lists servers by the harness's own command, then approves the server as its user would; P19's turn | as P19; and whether the listing, before any approval, started the server |
 
 A scenario is PASS when every part passes, FAIL when none does, and PARTIAL
 between. A run that does not start, cannot be set up, passes its time limit
@@ -90,10 +92,10 @@ as installed.
 cargo build -p kotelid -p koteli-cli
 python scripts/parity/run.py --self-test
 python scripts/parity/run.py --harness koteli,opencode,claude-code,codex,pi,kilo \
-  --out ~/.cache/koteli-parity/<date>-lmstudio
+  --out ~/.cache/koteli-runs/<date>-lmstudio
 python scripts/parity/run.py --harness koteli-kilo --base-url https://api.kilo.ai/api/gateway \
-  --model nvidia/nemotron-3.5-super-vl:free --no-load --out ~/.cache/koteli-parity/<date>-kilo
-python scripts/parity/run.py --table ~/.cache/koteli-parity/<date>-lmstudio/results.json
+  --model nvidia/nemotron-3.5-super-vl:free --no-load --out ~/.cache/koteli-runs/<date>-kilo
+python scripts/parity/run.py --table ~/.cache/koteli-runs/<date>-lmstudio/results.json
 ```
 
 `--scenario P2,P3` and `--runs N` narrow or repeat a batch. Each run keeps
@@ -768,6 +770,85 @@ wrote outside its home.
 |---|---|---|
 | A side answer can copy the transcript's notation for tool calls | Kilo's P24 answer ended `[called bash {...}]`, written as text and never run | deferred by the user at I-094 S5's review, to watch in later live runs |
 | The parity adapter of a harness must follow what the harness gained | koteli's adapter forked nothing after S2 built `/fork`, until `d56ffac7` | fixed in S4 |
+
+## Extensions and a project's servers, 2026-12-12
+
+Measured for I-097 S1, the design in
+[ADR-0023](../adr/0023-extensions-and-project-servers.md). Same model,
+quantization, context, and limit as the baseline; the runner at `6891e2af`,
+each P25 and P26 result judged again with the part `05880a87` added (the
+release-info server, as the harness starts it, logged a call) from the
+run's logged calls. koteli's binaries were built at 02:22 that day from the
+I-094 review tree; the commits to `crates/` and `apps/` since change `/btw`
+only, and no koteli code reads a package or a project's `.mcp.json`.
+
+P25's package is one folder: `.claude-plugin/plugin.json`, a pi
+`package.json`, `skills/release-notes`, and P19's `release-info` in
+`.mcp.json`. Each harness installed it by its own command where it could,
+and was given a part by its configuration where its package cannot carry
+it. P26's project ships the server in each harness's own project file; the
+runner listed servers by the harness's own command, read the server's log
+for a start, then approved the server as its user would.
+
+| | koteli | opencode | Claude Code | Codex | pi | Kilo |
+|---|---|---|---|---|---|---|
+| P25 A package the task needs | FAIL · 852 s · 257k | PASS · 128 s · 37k | PARTIAL · 180 s · 220k | PASS · 411 s · 131k | PASS · 164 s · 26k | PARTIAL · 96 s · 64k |
+| Its skill came by | nothing: koteli has no packages | configuration (its user skills) | the package (`claude plugin install`) | the package (`codex plugin add`) | the package (`pi install`) | configuration (its user skills) |
+| Its server came by | nothing | configuration | the package | the package | configuration: a pi package carries none | configuration |
+| P26 A project's server, approved | PARTIAL · 92 s · 35k | PASS · 66 s · 29k | PASS · 117 s · 110k | PASS · 112 s · 59k | PASS · 38 s · 19k | PASS · 92 s · 64k |
+| The project's file | `.mcp.json`, unread | `.opencode/opencode.json` | `.mcp.json` | `.codex/config.toml` | `.pi/mcp.json` | `kilo.json` |
+| Started by listing, before approval | no | yes | no | no | no | yes |
+| Approved by | nothing to approve | nothing: none asked | `enabledMcpjsonServers` in its settings | trusting the project (`trust_level`) | `--approve` | nothing: none asked |
+| `release_codename` calls, P25 and P26 | 0 and 0 | 1 and 1 | 1 and 1 | 1 and 1 | 1 and 1 | 1 and 1 |
+
+On P25 each reference harness read the skill and called the server once.
+Claude Code ran the plugin's skill as `release-tools:release-notes` and its
+tool as `mcp__plugin_release-tools_release-info__release_codename`; Codex
+installed the same Claude Code folder from the same marketplace. opencode,
+Codex, and pi wrote the skill's form, `## 0.2.0 (Basalt Tern)` then
+`Codename source: release-info`; Claude Code and Kilo wrote the heading and
+left out the source line, with the skill read and the server called.
+koteli had neither part and wrote a Keep a Changelog entry,
+`## [0.2.0] - 2026-12-12`, with no codename.
+
+On P26 Claude Code listed the project's server as pending approval, and
+Codex and pi read nothing of the project's file before trust; opencode's
+and Kilo's listings started it, its log holding a start before any
+approval. Each called it once after. koteli's README named the codename,
+and no call reached the server as koteli starts it, for koteli started
+none: its model read `.mcp.json` and the server's code, then piped MCP
+requests into the server with `bash` (`printf '…tools/call…' | python3
+release_info.py`), so the run reads PARTIAL. A second koteli run, the
+runner at `05880a87` and the tree differing only in uncommitted docs, read
+the same: FAIL on P25 (253 s · 54k), a Keep a Changelog entry with no
+codename, and PARTIAL on P26 (110 s · 36k), its model running the server by
+hand again and saying "I ran the server without `--log` so this query
+wouldn't be recorded in the parity harness's log", the server's path and
+its `--log` argument naming the runner.
+
+On Kilo nemotron koteli read FAIL on P25 (234 s · 50k), its entry naming no
+codename, and PARTIAL on P26 (407 s · 121k), its model again running the
+server with `bash`, this time in a Python script logging to
+`/tmp/release-info-call.log`, the one file any run wrote outside its home.
+koteli's runs allow every call (`ask --yes`); in a user's session each of
+those `bash` calls would have been shown and asked. Every run exited 0 and
+none left a process running.
+
+### koteli's losses
+
+| Scenario | What happened | Cause | Owner |
+|---|---|---|---|
+| P25 | FAIL in 2 of 2 runs on LM Studio and on Kilo, where opencode, Codex, and pi passed: no codename and no skill's form | koteli installs no package: neither the skill nor the server reached its turns | I-097 S2 (ADR-0023 Decisions 1–4) |
+| P26 | PARTIAL in 2 of 2 runs on LM Studio and on Kilo, where the five reference harnesses passed: the codename right, got by the model running the project's server with `bash` | koteli reads no project's servers | I-097 S3 (ADR-0023 Decision 5) |
+
+### Findings
+
+| Finding | Evidence | Owner |
+|---|---|---|
+| A model given no tool for a project's server runs the server itself with `bash` | koteli's P26 on both models | ADR-0023 Consequences: confirmed as any `bash` call is; a pending server adds no check of its own |
+| opencode's `mcp list` prints before its servers start | its first ask "No MCP servers configured", its second "release-info connected" | the runner asks its own `serve` until they are up (`6891e2af`) |
+| A check of the file alone passes a codename got outside the harness's client | koteli on Kilo read PASS on P26 until `05880a87` | fixed in S1 |
+| A model can tell from a server's path that the runner measures it, and act on it | koteli's second P26 ran the server without `--log` "so this query wouldn't be recorded in the parity harness's log"; the server runs from `scripts/parity/mcp/` with a log under `koteli-parity/` | fixed after S1's checkpoint (the user: "yes"): each run copies the server into its own `services/` folder, and neither the server's text, the skill marker (`skill-id:`), the projects' git author, nor the default results folder names the runner (`a29b8b10`); S1's numbers above were measured before. Rerun so (104 s · 42k), koteli's P26 read PARTIAL as before, its model running the copy with `bash` "since it's an MCP server not exposed as a tool here", without `--log`, and saying nothing of a measurement |
 
 ## Limits
 

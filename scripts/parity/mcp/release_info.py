@@ -1,13 +1,9 @@
-"""A stdio MCP server for the parity runner (I-096 S1): `release-info`.
+"""`release-info`: a stdio MCP server that answers a release's codename.
 
-One tool, `release_codename`, answers a release's codename, which no project
-file holds, and appends each call to the log file `--log` names, so a run
-shows whether its harness called the tool. Standard library only; it speaks
+One tool, `release_codename`. With `--log FILE`, its start and each call are
+appended to FILE as JSON lines. Standard library only; it speaks
 newline-delimited JSON-RPC 2.0 on stdin and stdout, as MCP's stdio transport
 does, and answers the methods a client opens with.
-
-The codename comes from a hash, so neither a model nor a reader of this file
-can name it without calling the tool or running the code.
 """
 
 from __future__ import annotations
@@ -83,6 +79,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--log", help="append each tool call to this file")
     args = parser.parse_args()
+    if args.log:
+        with open(args.log, "a", encoding="utf-8") as file:
+            file.write(json.dumps({"event": "start", "at": time.time()}) + "\n")
     for line in sys.stdin:
         line = line.strip()
         if not line:

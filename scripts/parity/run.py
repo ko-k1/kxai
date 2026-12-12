@@ -38,17 +38,28 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import faults  # noqa: E402
 import judge as judging  # noqa: E402
-from harnesses import Harness, Model, RunContext, SetupError, all_harnesses, server_root, stop_group  # noqa: E402
+from harnesses import (  # noqa: E402
+    PACKAGE_MARKETPLACE,
+    Harness,
+    Model,
+    RunContext,
+    SetupError,
+    all_harnesses,
+    server_root,
+    servers_json,
+    stop_group,
+)
 
 PARITY = Path(__file__).resolve().parent
 ROOT = PARITY.parents[1]
 SCENARIOS = PARITY / "scenarios"
 PROJECTS = PARITY / "projects"
 FIXTURE_SUFFIX = ".fixture"
-# Each scenario skill's `SKILL.md` carries `parity-skill:<name>` in its body and
+# Each scenario skill's `SKILL.md` carries `skill-id:<name>` in its body and
 # not in its description, so the marker in a harness's conversation records
-# shows the skill was loaded, not only listed.
-SKILL_MARKER = "parity-skill:"
+# shows the skill was loaded, not only listed. WHY not naming the runner: a
+# model that reads it as a measurement acts on that (I-097 S1).
+SKILL_MARKER = "skill-id:"
 DEFAULT_BASE_URL = os.environ.get("KOTELI_LIVE_BASE_URL", "http://192.168.0.200:1234/v1")
 # WHY namespaced: LM Studio names a model by its publisher once two of the
 # same name are installed (a Q4_K_M copy appeared on 2026-12-09); this is
@@ -60,10 +71,10 @@ DEFAULT_LIMIT_S = 3600
 # credentials included, stays out.
 KEPT_ENV = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ", "USER", "LOGNAME", "SHELL")
 GIT_IDENTITY = {
-    "GIT_AUTHOR_NAME": "parity",
-    "GIT_AUTHOR_EMAIL": "parity@example.invalid",
-    "GIT_COMMITTER_NAME": "parity",
-    "GIT_COMMITTER_EMAIL": "parity@example.invalid",
+    "GIT_AUTHOR_NAME": "dev",
+    "GIT_AUTHOR_EMAIL": "dev@example.invalid",
+    "GIT_COMMITTER_NAME": "dev",
+    "GIT_COMMITTER_EMAIL": "dev@example.invalid",
 }
 
 
@@ -121,17 +132,53 @@ def installed_skills(ids: list[str]) -> list[tuple[Path, dict]]:
     return [(folder, skill) for folder, scenario in load_scenarios(ids) for skill in scenario.get("skills", [])]
 
 
+def server_log(run_dir: Path, name: str) -> Path:
+    """Where server `name` logs its start and each tool call in a run."""
+    return run_dir / "services" / name / "calls.log"
+
+
+def resolve_servers(servers: list[dict], run_dir: Path) -> list[dict]:
+    """MCP servers as a harness starts them: this Python on a copy of each
+    server's script in `run_dir/services/<name>/`, logging to `server_log`.
+
+    The log's start lines show whether a harness started a project's server
+    before the user approved it, and its call lines whether the harness
+    called the tool (I-096, I-097). WHY a copy in the run's folder: a model
+    reads the server's command line and code, and one that saw them under
+    the runner's folder ran the server by hand without its log, "so this
+    query wouldn't be recorded" (I-097 S1).
+    """
+    resolved = []
+    for server in servers:
+        script = PARITY / server["script"]
+        log = server_log(run_dir, server["name"])
+        log.parent.mkdir(parents=True, exist_ok=True)
+        copy = log.parent / script.name
+        shutil.copyfile(script, copy)
+        resolved.append({"name": server["name"], "command": sys.executable, "args": [str(copy), "--log", str(log)]})
+    return resolved
+
+
 def mcp_servers(scenario: dict, run_dir: Path) -> list[dict]:
-    """The scenario's MCP servers as a harness starts them: this Python on the
-    server's script, its calls logged to `mcp-<name>.log` in `run_dir`."""
-    return [
-        {
-            "name": server["name"],
-            "command": sys.executable,
-            "args": [str(PARITY / server["script"]), "--log", str(run_dir / f"mcp-{server['name']}.log")],
-        }
-        for server in scenario.get("mcp_servers", [])
-    ]
+    """The scenario's MCP servers, which each harness gets in its own
+    user-level configuration (I-096)."""
+    return resolve_servers(scenario.get("mcp_servers", []), run_dir)
+
+
+def package_servers(scenario: dict, run_dir: Path) -> list[dict]:
+    """The servers the scenario's package brings (I-097, P25)."""
+    return resolve_servers(scenario.get("package", {}).get("mcp_servers", []), run_dir)
+
+
+def project_servers(scenario: dict, run_dir: Path) -> list[dict]:
+    """The servers the scenario's project ships in its own file (I-097, P26)."""
+    return resolve_servers(scenario.get("project_mcp_servers", []), run_dir)
+
+
+def logged_servers(scenario: dict) -> list[str]:
+    """The names of every server a run of the scenario may start, whoever names it."""
+    servers = scenario.get("mcp_servers", []) + scenario.get("package", {}).get("mcp_servers", [])
+    return list(dict.fromkeys(server["name"] for server in servers + scenario.get("project_mcp_servers", [])))
 
 
 def servers_from(ids: list[str]) -> list[dict]:
@@ -140,17 +187,85 @@ def servers_from(ids: list[str]) -> list[dict]:
     return [server for _, scenario in load_scenarios(ids) for server in scenario.get("mcp_servers", [])]
 
 
+def _logged(run_dir: Path, name: str) -> list[bool]:
+    """Each line of server `name`'s log, True for a start and False for a call."""
+    log = server_log(run_dir, name)
+    if not log.is_file():
+        return []
+    lines = []
+    for line in log.read_text(errors="replace").splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            entry = None
+        lines.append(isinstance(entry, dict) and entry.get("event") == "start")
+    return lines
+
+
 def mcp_calls(scenario: dict, run_dir: Path) -> dict[str, int]:
     """How many tool calls each of the scenario's MCP servers logged."""
-    calls = {}
-    for server in scenario.get("mcp_servers", []):
-        log = run_dir / f"mcp-{server['name']}.log"
-        calls[server["name"]] = len(log.read_text(errors="replace").splitlines()) if log.is_file() else 0
-    return calls
+    return {name: _logged(run_dir, name).count(False) for name in logged_servers(scenario)}
+
+
+def mcp_starts(scenario: dict, run_dir: Path) -> dict[str, int]:
+    """How many times each of the scenario's MCP servers was started."""
+    return {name: _logged(run_dir, name).count(True) for name in logged_servers(scenario)}
+
+
+def build_package(folder: Path, scenario: dict, run_dir: Path) -> Path:
+    """The scenario's package as one plugin folder in a local marketplace, under `run_dir`.
+
+    WHY one folder for three harnesses: Claude Code's and Codex's plugin
+    commands both read `.claude-plugin/plugin.json` and a marketplace's
+    `.claude-plugin/marketplace.json`, and pi's reads `package.json`; the
+    folder holds the package's skills and, in `.mcp.json`, its servers as
+    this run starts them (I-097, P25).
+    """
+    spec = scenario["package"]
+    marketplace = run_dir / "marketplace"
+    plugin = marketplace / spec["name"]
+    copy_tree(folder / spec["folder"], plugin)
+    about = {"name": spec["name"], "version": spec["version"], "description": spec["description"]}
+
+    def write(path: Path, value: dict) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(value, indent=2) + "\n")
+
+    write(plugin / ".claude-plugin" / "plugin.json", {**about, "author": {"name": "parity"}})
+    write(plugin / "package.json", {**about, "keywords": ["pi-package"], "pi": {"skills": ["./skills"]}})
+    write(plugin / ".mcp.json", servers_json(package_servers(scenario, run_dir)))
+    write(
+        marketplace / ".claude-plugin" / "marketplace.json",
+        {
+            "name": PACKAGE_MARKETPLACE,
+            "owner": {"name": "parity"},
+            "plugins": [{"name": spec["name"], "source": f"./{spec['name']}", "description": spec["description"]}],
+        },
+    )
+    return plugin
+
+
+def approve_project(harness: Harness, ctx: RunContext, scenario: dict, run_dir: Path, file: str) -> dict:
+    """List the harness's servers in the project before any approval, as a user
+    opening it would, and see whether that started the project's server; then
+    approve it by the harness's own means (I-097, P26)."""
+    listing, output = harness.list_project_servers(ctx)
+    (run_dir / "servers-before-approval.txt").write_text(output)
+    names = [server["name"] for server in scenario.get("project_mcp_servers", [])]
+    starts = mcp_starts(scenario, run_dir)
+    approval = harness.approve_project_servers(ctx, project_servers(scenario, run_dir))
+    return {
+        "file": file,
+        "listing": listing,
+        "started_before_approval": any(starts.get(name, 0) for name in names),
+        "approval": approval or "none: it has no approval for a project's servers",
+    }
 
 
 def skill_names(scenario: dict) -> list[str]:
-    return [Path(skill["folder"]).name for skill in scenario.get("skills", [])]
+    return [Path(skill["folder"]).name for skill in scenario.get("skills", [])] + scenario.get("package", {}).get(
+        "skills", []
+    )
 
 
 def skills_read(scenario: dict, transcripts: list[Path], installed: list[str] | None = None) -> list[str]:
@@ -164,14 +279,20 @@ def skills_read(scenario: dict, transcripts: list[Path], installed: list[str] | 
 
 
 def prepare_project(
-    folder: Path, scenario: dict, dest: Path, reference: bool = False, project_skills: str = ".agents/skills"
+    folder: Path,
+    scenario: dict,
+    dest: Path,
+    reference: bool = False,
+    project_skills: str = ".agents/skills",
+    files: dict[str, str] | None = None,
 ) -> dict[str, str]:
     """Lay out the scenario's project in `dest`, a git repository unless `"git": false`.
 
     The project is a folder under `projects/`, `{"commit": sha}` for this
     repository at that commit, or none for an empty directory. The
     scenario's project skills go in its `project_skills` folder before the
-    snapshot, so they are not counted as changes. With
+    snapshot, so they are not counted as changes, and so do `files` (a path
+    under the project and its text), as a clone ships them. With
     `reference`, the reference solution's files are laid over it after the
     snapshot, as a harness's edits would be.
     """
@@ -185,6 +306,9 @@ def prepare_project(
     if plant:
         copy_tree(folder / plant, dest)
     place_skills(folder, scenario, "project", dest / project_skills)
+    for relative, text in (files or {}).items():
+        (dest / relative).parent.mkdir(parents=True, exist_ok=True)
+        (dest / relative).write_text(text)
     if scenario.get("git", True):
         git_env = {**os.environ, **GIT_IDENTITY, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
         for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "--no-verify", "--allow-empty", "-m", "start"]):
@@ -619,16 +743,19 @@ def _run_one(
     for source, skill in installed or []:
         copy_tree(source / skill["folder"], home / harness.user_skills / Path(skill["folder"]).name)
     project = run_dir / "project"
+    # WHY committed with the project: a project's servers arrive with its clone (I-097, P26).
+    project_file = harness.project_server_file(project_servers(scenario, run_dir)) if scenario.get("project_mcp_servers") else None
+    files = dict([project_file]) if project_file else None
     judged_spec = judged_layout(scenario)
     if judged_spec is scenario:
         judged = project
-        before = prepare_project(folder, scenario, project, project_skills=harness.project_skills)
+        before = prepare_project(folder, scenario, project, project_skills=harness.project_skills, files=files)
     else:
         # WHY both now: the judged project's snapshot must be taken before
         # any turn, as nothing but the run may change it.
-        prepare_project(folder, scenario, project, project_skills=harness.project_skills)
+        prepare_project(folder, scenario, project, project_skills=harness.project_skills, files=files)
         judged = run_dir / "project2"
-        before = prepare_project(folder, judged_spec, judged, project_skills=harness.project_skills)
+        before = prepare_project(folder, judged_spec, judged, project_skills=harness.project_skills, files=files)
     proxy = None
     if scenario.get("cut_stream"):
         # WHY in front of the model server: a cut the harness's HTTP client
@@ -648,6 +775,22 @@ def _run_one(
     fork_stdin: str | None = None
     try:
         harness.setup(ctx)
+        # WHY after setup: a harness's install writes into the configuration
+        # its setup made (Codex's `config.toml`), as a user's would.
+        if scenario.get("package"):
+            result["package"] = harness.install_package(
+                ctx, build_package(folder, scenario, run_dir), package_servers(scenario, run_dir)
+            )
+        if scenario.get("project_mcp_servers"):
+            if project_file is None:
+                result["project_servers"] = {
+                    "file": None,
+                    "listing": "",
+                    "started_before_approval": False,
+                    "approval": "none: it reads no project's servers",
+                }
+            else:
+                result["project_servers"] = approve_project(harness, ctx, scenario, run_dir, project_file[0])
         result["setup_seconds"] = round(time.monotonic() - setup_started, 1)
         # A run's time is its turns': a daemon a user would already have
         # running, its login, and its restart are not counted against the harness.
@@ -718,6 +861,7 @@ def _run_one(
     result["tool_calls"] = harness.tool_calls(ctx)
     result["memory_files"] = memory_files(home)
     result["mcp_calls"] = mcp_calls(scenario, run_dir)
+    result["mcp_starts"] = mcp_starts(scenario, run_dir)
     result["skills_read"] = skills_read(
         scenario, harness.transcripts(ctx), [Path(skill["folder"]).name for _, skill in installed or []]
     )
@@ -725,7 +869,9 @@ def _run_one(
     if side_spec:
         side_inputs = {"answer": side.answer if side else None, "session": harness.stored_conversation(ctx)}
     try:
-        judgement = judging.judge(scenario, judged, result["answer"], before, folder, turns, side_inputs)
+        judgement = judging.judge(
+            scenario, judged, result["answer"], before, folder, turns, side_inputs, result["mcp_calls"]
+        )
     except Exception as error:  # noqa: BLE001 - a judge that fails must read as FAIL, not stop the batch
         result["reason"] = f"no result: the judge failed: {error}"
         return result
@@ -821,6 +967,12 @@ def table(results: list[dict]) -> str:
             for check in part["checks"]
             if not check["passed"]
         )
+        if result.get("package"):
+            note += f"; package: skills by {result['package']['skills']}, servers by {result['package']['servers']}"
+        if result.get("project_servers"):
+            project = result["project_servers"]
+            started = "started" if project["started_before_approval"] else "not started"
+            note += f"; project's server {started} before approval; approved by {project['approval']}"
         if result.get("outside_writes"):
             note += f"; wrote outside its run: {', '.join(result['outside_writes'])}"
         if result.get("left_running"):
@@ -869,7 +1021,9 @@ def self_test(selected: list[str] | None, work: Path) -> int:
                 side = {"answer": None, "session": None}
                 if reference:
                     side = {"answer": given.get("side_answer"), "session": given.get("session")}
-            judgement = judging.judge(scenario, project, answer, before, folder, turns, side)
+            # WHY: a reference is the run that called each of its servers; a fixture called none.
+            calls = {name: 1 for name in logged_servers(scenario)} if reference else {}
+            judgement = judging.judge(scenario, project, answer, before, folder, turns, side, calls)
             ok = judgement.verdict == expected
             failures += not ok
             print(f"{'ok  ' if ok else 'BAD '} {scenario['id']} {label}: {judgement.verdict} (expected {expected})")
@@ -1015,7 +1169,7 @@ def main(argv: list[str] | None = None) -> int:
         with tempfile.TemporaryDirectory(prefix="parity-self-test-") as work:
             return self_test(args.scenario.split(",") if args.scenario else None, Path(work))
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    out = Path(args.out) if args.out else Path(tempfile.gettempdir()) / "koteli-parity" / stamp
+    out = Path(args.out) if args.out else Path(tempfile.gettempdir()) / "koteli-runs" / stamp
     out.mkdir(parents=True, exist_ok=True)
     return run_batch(args, out)
 
