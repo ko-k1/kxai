@@ -39,7 +39,10 @@ Highlights since 0.1.0:
   as yours and its `.mcp.json` servers' tools (`${CLAUDE_PLUGIN_ROOT}` read as its folder), each
   call confirmed and its result untrusted data. `koteli-cli extension list`, `/plugins` in the TUI
   and in `koteli-cli chat` (no longer a hint) list each extension with its state, skills, and
-  servers; `remove`, `enable`, and `disable` take effect on the next turn. A broken
+  servers, each server started as a turn would and shown running with its tools or failed with
+  why; `remove`, `enable`, and `disable` take effect on the next turn. `add`, `remove`, `enable`,
+  and `disable` change this machine's extensions, wait for one another
+  (`~/.koteli/extensions/.lock`), and are refused with `--daemon` naming a remote. A broken
   `plugin.json` or `.mcp.json` is skipped and listed with why while the others load, and a server
   name your `[mcp_servers]` holds stays yours. New typed RPC `extension.list`, listed as
   `extensions` in `daemon_status.features`; a project's `.mcp.json` that is not a JSON object is
@@ -51,7 +54,8 @@ Highlights since 0.1.0:
   approval holds for the server's command line, `env`, and `cwd` as they were: a change makes it
   pending again. Each call of a project's server is confirmed, whatever the file's `allow` says,
   and a name in your `[mcp_servers]` stays yours. `/mcp` and `koteli-cli mcp list` show the
-  project's servers apart, a pending one with its command line; a session's first turn names the
+  project's servers apart, a pending one with its command line, in the TUI in one notice with the
+  project's servers first; a session's first turn names the
   pending ones, and each turn tells the model their names so it asks you rather than running
   them. New typed RPCs `mcp.approve` and `mcp.revoke`, listed as `project_mcp_servers` in
   `daemon_status.features`; `mcp.list` gains optional `source`, `args`, `env`, `cwd`, and
