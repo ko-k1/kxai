@@ -260,6 +260,13 @@ pub trait McpGateway: Send + Sync {
     async fn revoke_mcp(&self, name: &str) -> CliResult<koteli_protocol::McpApprovalResult>;
 }
 
+/// The extensions the daemon's turns get, for `/plugins` in a chat and
+/// `koteli-cli extension list` (I-097 S3).
+#[async_trait]
+pub trait ExtensionGateway: Send + Sync {
+    async fn extensions(&self) -> CliResult<koteli_protocol::ExtensionListResult>;
+}
+
 /// The skills a turn would find, for `/skills` in a chat and
 /// `koteli-cli skills list` (I-095 S3).
 #[async_trait]

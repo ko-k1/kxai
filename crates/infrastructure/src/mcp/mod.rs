@@ -15,8 +15,8 @@ mod servers;
 pub use client::{McpCallOutcome, McpClient, McpToolInfo, PROTOCOL_VERSION};
 pub use config::{McpServerConfig, McpServerEntry, mcp_server_entries};
 pub use project::{
-    APPROVALS_FILE, ApprovalStoreError, PROJECT_FILE, ProjectApprovals, ProjectFile, approval_key,
-    parse_project_file, read_project_file,
+    APPROVALS_FILE, ApprovalStoreError, PLUGIN_ROOT, PROJECT_FILE, ProjectApprovals, ProjectFile,
+    approval_key, parse_project_file, parse_server_file, read_project_file, read_server_file,
 };
 pub use servers::{
     McpApprovalError, McpServerState, McpServers, McpTool, ProjectServerState, ProjectServerView,

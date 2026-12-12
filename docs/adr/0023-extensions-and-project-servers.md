@@ -11,8 +11,9 @@ reading_order: 23
 
 Status: **Partial — accepted decision; I-097 S2 built a project's
 `.mcp.json` servers, their approval, and `/mcp approve` (decisions 5 and
-6, `mcp.*` only); S3 builds extensions, `koteli-cli extension`, and
-`/plugins`** as of 2026-12-12.
+6, `mcp.*` only); S3 built extensions, `koteli-cli extension`, and
+`/plugins` (decisions 1–4 and 6); S4 measures them live** as of
+2026-12-12.
 D43–D47 of the
 [agentic core reset](../../.agents/plans/2026-12-06-agentic-core-reset.md#decisions-for-the-user)
 were decided by the user on 2026-12-12; at S1's checkpoint the same day the
@@ -230,6 +231,28 @@ outside koteli's client, on both models.
   may turn on: the gate's build of `koteli-cli` and its own `kotelid`
   hashed one server differently, and an approval made in the chat was
   pending in the daemon.
+- S3: an extension's `.mcp.json` is read by S2's reader, `${CLAUDE_PLUGIN_ROOT}`
+  read as the installed folder in `command`, `args`, `env`, and `cwd`; it
+  may also hold the servers map bare, with no `mcpServers` key, as Claude
+  Code's plugin form does, which a project's file may not. A `.mcp.json`
+  that is not a JSON object is refused, a project's included, where S2 read
+  one as naming no server.
+- S3: `add` stages the copy in `~/.koteli/extensions/.staging-*` and
+  installs it with one rename, so a turn never reads half a copy; a path's
+  links are left out and listed, a top-level `.git` is not copied, and a
+  source over 10,000 files or 100 MiB is refused. A git source is cloned
+  with `--no-recurse-submodules`, the `ext::` transport refused, and no
+  terminal prompt; the clone's `.git` is not kept. `remove` moves the
+  folder aside before deleting it, so a turn never reads half of one.
+- S3: a folder in `~/.koteli/extensions/` whose `plugin.json` names another
+  name, or whose name is outside `[A-Za-z0-9_-]{1,64}`, is skipped with
+  why; while `extensions.toml` cannot be read no extension loads.
+- S3: an extension's servers are listed by `/plugins` and `koteli-cli
+  extension list`, not `/mcp`; a project's server whose name an
+  extension's holds is listed `shadowed` with that extension's name, and
+  cannot be approved. The TUI shows `/plugins` as one notice with each
+  extension's skills and servers by name, since its notice pane holds
+  eight rows; `koteli-cli extension list` prints the command lines.
 
 ## Verification
 

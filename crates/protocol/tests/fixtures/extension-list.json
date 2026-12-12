@@ -1,0 +1,32 @@
+{
+  "request": {"protocol_version": 1, "id": 41, "method": "extension.list", "params": null},
+  "listing": {
+    "extensions": [
+      {
+        "name": "release-tools",
+        "state": "enabled",
+        "version": "0.1.0",
+        "description": "How this project writes release entries.",
+        "source": "file:///srv/release-tools.git",
+        "commit": "0123456789abcdef0123456789abcdef01234567",
+        "skills": [
+          {"name": "release-notes", "description": "How a release entry is written."}
+        ],
+        "servers": [
+          {"name": "release-info", "command": "python3",
+           "state": "offered",
+           "args": ["/home/u/.koteli/extensions/release-tools/mcp/release_info.py"]},
+          {"name": "docs", "command": "docs-mcp", "state": "skipped",
+           "reason": "your [mcp_servers.docs] is used instead"}
+        ],
+        "not_loaded": ["commands", "hooks"]
+      },
+      {
+        "name": "broken",
+        "state": "skipped",
+        "reason": ".claude-plugin/plugin.json is not valid JSON: EOF while parsing"
+      }
+    ],
+    "error": "~/.koteli/extensions.toml could not be read: schema_version 2 is not 1"
+  }
+}

@@ -115,6 +115,7 @@ async fn answer(
             let params: koteli_protocol::McpServerNameParams = parse_params_or_reply(request)?;
             reply(id, state.revoke_mcp(&params.name).await)
         }
+        RpcMethod::ListExtensions => reply(id, state.list_extensions().await),
         RpcMethod::RemoveMemory => reply(
             id,
             state.remove_memory(parse_params_or_reply(request)?).await,

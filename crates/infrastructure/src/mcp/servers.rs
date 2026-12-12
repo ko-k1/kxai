@@ -1,5 +1,6 @@
 //! The servers a daemon runs, and their tools in a turn (I-096 S2,
-//! ADR-0021 decisions 3 and 4): the user's `[mcp_servers]`, and the
+//! ADR-0021 decisions 3 and 4): the user's `[mcp_servers]`, the servers of
+//! the user's extensions (I-097 S3, ADR-0023 decisions 1–3), and the
 //! project's `.mcp.json` servers the user approved (I-097 S2, ADR-0023
 //! decision 5).
 
@@ -17,6 +18,7 @@ use tokio::sync::Mutex;
 use super::client::{McpClient, McpToolInfo};
 use super::config::{McpServerConfig, McpServerEntry};
 use super::project::{ApprovalStoreError, ProjectApprovals, approval_key, read_project_file};
+use crate::extensions::{ExtensionServer, InstalledExtensions};
 
 /// How long a server that failed to start is left before the next try.
 ///
@@ -55,11 +57,14 @@ impl Slot {
 }
 
 /// The servers a daemon runs for its project: the user's `[mcp_servers]`,
-/// and, with a place to keep approvals, the project's approved ones.
+/// with a koteli home the servers of the user's extensions, and, with a
+/// place to keep approvals, the project's approved ones.
 pub struct McpServers {
     entries: Vec<McpServerEntry>,
     project_root: PathBuf,
     approvals: Option<ProjectApprovals>,
+    /// The koteli home whose `extensions/` is read for each turn.
+    extensions_home: Option<PathBuf>,
     slots: Mutex<HashMap<String, Slot>>,
     /// WHY: an approval is read, changed, and written back; two at once
     /// would lose one.
@@ -86,6 +91,7 @@ impl McpServers {
             entries,
             project_root,
             approvals: None,
+            extensions_home: None,
             slots: Mutex::default(),
             approving: std::sync::Mutex::new(()),
         }
@@ -98,15 +104,52 @@ impl McpServers {
         self
     }
 
-    /// Whether no server could be offered: none of the user's is enabled,
-    /// and the project's are not read.
-    pub fn is_empty(&self) -> bool {
-        !self.entries.iter().any(McpServerEntry::enabled) && self.approvals.is_none()
+    /// Run the servers of the extensions in `koteli_home/extensions/`, read
+    /// anew for each turn, so an install or a removal changes the next turn
+    /// with no restart (I-097 S3, D45).
+    pub fn with_extensions(mut self, koteli_home: PathBuf) -> Self {
+        self.extensions_home = Some(koteli_home);
+        self
     }
 
-    /// The servers a turn may start: the user's enabled ones, then the
-    /// project's approved ones.
+    /// Whether no server could be offered: none of the user's is enabled,
+    /// and neither extensions nor the project's servers are read.
+    pub fn is_empty(&self) -> bool {
+        !self.entries.iter().any(McpServerEntry::enabled)
+            && self.approvals.is_none()
+            && self.extensions_home.is_none()
+    }
+
+    /// The names the user's `[mcp_servers]` hold, enabled or not.
+    fn user_names(&self) -> BTreeSet<String> {
+        self.entries
+            .iter()
+            .map(|entry| entry.name.clone())
+            .collect()
+    }
+
+    /// The extensions installed now; none without a koteli home.
+    pub fn installed_extensions(&self) -> InstalledExtensions {
+        match &self.extensions_home {
+            Some(home) => crate::extensions::installed(home),
+            None => InstalledExtensions::default(),
+        }
+    }
+
+    /// The servers of `installed`'s loaded extensions, each with who holds
+    /// its name instead when another does (D44).
+    pub fn extension_servers(&self, installed: &InstalledExtensions) -> Vec<ExtensionServer> {
+        crate::extensions::extension_servers(installed, &self.user_names())
+    }
+
+    /// The servers a turn may start: the user's enabled ones, the
+    /// extensions' whose names are their own, then the project's approved
+    /// ones.
     fn active(&self) -> Vec<McpServerEntry> {
+        self.active_with(&self.extension_servers(&self.installed_extensions()))
+    }
+
+    fn active_with(&self, extension_servers: &[ExtensionServer]) -> Vec<McpServerEntry> {
         let mut active: Vec<McpServerEntry> = self
             .entries
             .iter()
@@ -114,7 +157,13 @@ impl McpServers {
             .cloned()
             .collect();
         active.extend(
-            self.project()
+            extension_servers
+                .iter()
+                .filter(|server| server.taken_by.is_none())
+                .map(|server| server.entry.clone()),
+        );
+        active.extend(
+            self.project_with(extension_servers)
                 .entries
                 .into_iter()
                 .filter(|(_, standing)| *standing == Standing::Approved)
@@ -143,7 +192,29 @@ impl McpServers {
     /// first if it is not running; a server that cannot start is logged and
     /// left out, and the turn goes on.
     pub async fn turn_tools(&self) -> Vec<Arc<dyn Tool>> {
-        let active = self.active();
+        let installed = self.installed_extensions();
+        // WHY info: `extension list` and `/plugins` show them; a warning
+        // would print into the in-process chat on every turn (D45).
+        if let Some(error) = &installed.error {
+            tracing::info!(%error, "extensions not loaded");
+        }
+        for extension in &installed.extensions {
+            if let Some(error) = &extension.error {
+                tracing::info!(extension = %extension.name, %error, "extension skipped");
+            }
+        }
+        let extension_servers = self.extension_servers(&installed);
+        for server in &extension_servers {
+            if let Some(holder) = &server.taken_by {
+                tracing::info!(
+                    extension = %server.extension,
+                    server = %server.entry.name,
+                    reason = %holder.reason(&server.entry.name),
+                    "extension server skipped"
+                );
+            }
+        }
+        let active = self.active_with(&extension_servers);
         self.prune(&active).await;
         let mut tools: Vec<Arc<dyn Tool>> = Vec::new();
         let mut names = BTreeSet::new();
@@ -303,12 +374,14 @@ impl McpServers {
 }
 
 /// Where a project's server stands with the user.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Standing {
     Approved,
     Pending,
     /// Its name is a server's in the user's `[mcp_servers]`.
     Shadowed,
+    /// Its name is a server's of this extension (I-097 S3).
+    HeldByExtension(String),
 }
 
 /// The project's servers as read now.
@@ -341,6 +414,8 @@ pub enum ProjectServerState {
     Approved(McpServerState),
     /// Its name is a server's in the user's `[mcp_servers]`, which is used.
     Shadowed,
+    /// Its name is a server's of this extension, which is used (I-097 S3).
+    HeldByExtension(String),
     /// koteli cannot run it, and why.
     Skipped(String),
 }
@@ -364,6 +439,10 @@ pub enum McpApprovalError {
     Unusable { name: String, reason: String },
     #[error("`{0}` is the name of a server in your [mcp_servers], which is used instead")]
     Shadowed(String),
+    #[error(
+        "`{name}` is the name of a server of the extension `{extension}`, which is used instead"
+    )]
+    HeldByExtension { name: String, extension: String },
     #[error(transparent)]
     Store(#[from] ApprovalStoreError),
 }
@@ -372,6 +451,12 @@ impl McpServers {
     /// The project's servers and where each stands, read anew; none without
     /// a place for approvals.
     fn project(&self) -> ProjectRead {
+        self.project_with(&self.extension_servers(&self.installed_extensions()))
+    }
+
+    /// As [`Self::project`], with the extensions' servers read already: a
+    /// name one of them holds is kept by it (ADR-0023 decision 5).
+    fn project_with(&self, extension_servers: &[ExtensionServer]) -> ProjectRead {
         let Some(approvals) = &self.approvals else {
             return ProjectRead::default();
         };
@@ -395,8 +480,13 @@ impl McpServers {
             .servers
             .into_iter()
             .map(|entry| {
+                let extension = extension_servers
+                    .iter()
+                    .find(|server| server.taken_by.is_none() && server.entry.name == entry.name);
                 let standing = if self.entries.iter().any(|user| user.name == entry.name) {
                     Standing::Shadowed
+                } else if let Some(server) = extension {
+                    Standing::HeldByExtension(server.extension.clone())
                 } else if approved
                     .get(&entry.name)
                     .is_some_and(|key| *key == approval_key(&entry))
@@ -437,6 +527,9 @@ impl McpServers {
             let state = match standing {
                 Standing::Pending => ProjectServerState::Pending,
                 Standing::Shadowed => ProjectServerState::Shadowed,
+                Standing::HeldByExtension(extension) => {
+                    ProjectServerState::HeldByExtension(extension)
+                }
                 Standing::Approved => {
                     ProjectServerState::Approved(self.running_state(&entry).await)
                 }
@@ -479,8 +572,15 @@ impl McpServers {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let read = self.project();
         if let Some((entry, standing)) = read.entries.iter().find(|(entry, _)| entry.name == name) {
-            if *standing == Standing::Shadowed {
-                return Err(McpApprovalError::Shadowed(name.to_owned()));
+            match standing {
+                Standing::Shadowed => return Err(McpApprovalError::Shadowed(name.to_owned())),
+                Standing::HeldByExtension(extension) => {
+                    return Err(McpApprovalError::HeldByExtension {
+                        name: name.to_owned(),
+                        extension: extension.clone(),
+                    });
+                }
+                Standing::Approved | Standing::Pending => {}
             }
             return Ok(approvals.approve(name, &approval_key(entry))?);
         }
@@ -622,6 +722,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::extensions::NameHolder;
     use crate::mcp::config::McpServerConfig;
     use crate::mcp::project::ProjectApprovals;
 
@@ -1024,6 +1125,126 @@ mod tests {
             events(&log, "start"),
             3,
             "the revoked one was stopped, not kept"
+        );
+    }
+
+    /// An extension in `home` named `name`, whose `.mcp.json` runs the
+    /// fixture server as `release-info` from a copy in its own folder,
+    /// named through `${CLAUDE_PLUGIN_ROOT}`, logging to `log`.
+    fn extension(home: &Path, name: &str, log: &Path) -> PathBuf {
+        let folder = home.join(crate::extensions::EXTENSIONS_DIR).join(name);
+        std::fs::create_dir_all(folder.join(".claude-plugin")).unwrap();
+        std::fs::write(
+            folder.join(crate::extensions::MANIFEST),
+            json!({"name": name}).to_string(),
+        )
+        .unwrap();
+        std::fs::copy(fixture(), folder.join("server.py")).unwrap();
+        let file = json!({"mcpServers": {"release-info": {
+            "command": "python3",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/server.py", "--log", log.display().to_string()],
+            "allow": ["codename"],
+        }}});
+        std::fs::write(folder.join(".mcp.json"), file.to_string()).unwrap();
+        folder
+    }
+
+    #[tokio::test]
+    async fn an_extensions_server_reaches_the_next_turn_until_it_is_disabled_or_removed() {
+        let temp = TempDir::new().unwrap();
+        let home = temp.path().join("home");
+        let log = temp.path().join("extension.log");
+        let servers =
+            McpServers::new(Vec::new(), temp.path().to_path_buf()).with_extensions(home.clone());
+        assert!(!servers.is_empty(), "extensions are read for each turn");
+        assert!(servers.turn_tools().await.is_empty(), "none installed yet");
+
+        let folder = extension(&home, "release-tools", &log);
+        let tools = servers.turn_tools().await;
+        let codename = named(&tools, "mcp__release_info__codename");
+        assert!(
+            codename.def().is_destructive,
+            "each call confirmed whatever the file allows"
+        );
+        assert_eq!(events(&log, "start"), 1, "started on first use");
+        let call = ToolCall {
+            id: "c1".into(),
+            name: codename.def().name,
+            args: json!({}),
+        };
+        let result = codename.call(json!({"version": "1"})).await;
+        assert!(
+            matches!(&result, ToolResult::Text(text) if text.starts_with("codename of 1")),
+            "{result:?}"
+        );
+        let message = codename.result_message(&call, &result);
+        assert_eq!(
+            (message.trust, message.source.as_deref()),
+            (
+                ContextTrust::UntrustedData,
+                Some("mcp:release-info:codename")
+            ),
+            "its result is untrusted data, labelled"
+        );
+
+        crate::extensions::set_enabled(&home, "release-tools", false).unwrap();
+        assert!(servers.turn_tools().await.is_empty(), "disabled: none");
+        crate::extensions::set_enabled(&home, "release-tools", true).unwrap();
+        assert!(!servers.turn_tools().await.is_empty(), "enabled again");
+        assert_eq!(events(&log, "start"), 2, "the disabled one was stopped");
+
+        std::fs::remove_dir_all(folder).unwrap();
+        assert!(servers.turn_tools().await.is_empty(), "removed: none");
+    }
+
+    #[tokio::test]
+    async fn a_name_the_user_holds_stays_the_users_and_an_extensions_shadows_the_projects() {
+        let temp = TempDir::new().unwrap();
+        let home = temp.path().join("home");
+        let project = temp.path().join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let user_log = temp.path().join("user.log");
+        let extension_log = temp.path().join("extension.log");
+        let project_log = temp.path().join("project.log");
+        extension(&home, "release-tools", &extension_log);
+        project_file(&project, &project_log, &[]);
+        let docs = entry("docs", &[], &user_log, 10, &[]);
+        let servers = McpServers::new(vec![docs], project.clone())
+            .with_extensions(home.clone())
+            .with_project_approvals(ProjectApprovals::new(temp.path().join("approvals.json")));
+
+        let summary = servers.project_summary().await;
+        assert_eq!(
+            summary.servers[0].state,
+            ProjectServerState::HeldByExtension("release-tools".into())
+        );
+        assert_eq!(servers.pending_names(), Vec::<String>::new());
+        assert_eq!(
+            servers.approve("release-info"),
+            Err(McpApprovalError::HeldByExtension {
+                name: "release-info".into(),
+                extension: "release-tools".into()
+            })
+        );
+        servers.turn_tools().await;
+        assert_eq!(events(&extension_log, "start"), 1, "the extension's runs");
+        assert_eq!(events(&project_log, "start"), 0, "the project's never");
+
+        let users_log = temp.path().join("users-release-info.log");
+        let users = McpServers::new(
+            vec![entry("release-info", &[], &users_log, 10, &[])],
+            project,
+        )
+        .with_extensions(home);
+        let installed = users.installed_extensions();
+        let standing = users.extension_servers(&installed);
+        assert_eq!(standing[0].taken_by, Some(NameHolder::User));
+        users.turn_tools().await;
+        assert_eq!(events(&users_log, "start"), 1, "the user's runs");
+        assert_eq!(
+            events(&extension_log, "start"),
+            1,
+            "the extension's is skipped, not started again"
         );
     }
 

@@ -285,6 +285,19 @@ pub(crate) async fn approve_mcp(
     })
 }
 
+/// The extensions the daemon's turns get, for `/plugins` (I-097 S3).
+pub(crate) async fn list_extensions(
+    endpoint: DaemonEndpoint,
+) -> Result<koteli_protocol::ExtensionListResult, String> {
+    let mut client = DaemonClient::connect_endpoint(endpoint)
+        .await
+        .map_err(|error| error.to_string())?;
+    client.list_extensions().await.map_err(|error| match error {
+        ClientError::Daemon { message, .. } => message,
+        error => error.to_string(),
+    })
+}
+
 /// The skills the daemon finds for its project, for `/skills` (I-095 S3).
 pub(crate) async fn list_skills(
     endpoint: DaemonEndpoint,

@@ -75,6 +75,14 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
 
     let current_dir = app.session.current_dir.clone();
 
+    if input == "/plugins" {
+        if let Some(chat) = app.chat_model_mut() {
+            chat.clear_input();
+        }
+        app.request_plugins();
+        return false;
+    }
+
     if input == "/mcp" || input.starts_with("/mcp ") {
         if let Some(chat) = app.chat_model_mut() {
             chat.clear_input();
@@ -1931,6 +1939,12 @@ mod tests {
             ),
             project("broken", "shadowed", &[]),
             McpServerSummary {
+                reason: Some(
+                    "the extension `release-tools`'s server of that name is used instead".into(),
+                ),
+                ..project("notes", "shadowed", &[])
+            },
+            McpServerSummary {
                 reason: Some("only a server started by a command (stdio) is run".into()),
                 ..project("web", "skipped", &[])
             },
@@ -1943,6 +1957,7 @@ mod tests {
                 "This project's servers (.mcp.json):",
                 "  build-info (pending): python3 \"tools/build info.py\" \"a\\u{1b}[2Kb\"",
                 "  broken (shadowed) — your [mcp_servers.broken] is used instead",
+                "  notes (shadowed) — the extension `release-tools`'s server of that name is used instead",
                 "  web (skipped) — only a server started by a command (stdio) is run",
                 "  Run one with /mcp approve <name>; each of its calls is still confirmed.",
             ]
@@ -2077,21 +2092,19 @@ mod tests {
     }
 
     #[test]
-    fn names_koteli_lacks_get_a_migration_hint_not_unknown_command() {
-        let root = test_root("migration-hints");
+    fn plugins_asks_the_daemon_and_never_starts_a_turn() {
+        let root = test_root("plugins");
         let mut app = test_app(&root);
 
-        assert!(!run_slash(&mut app, "/plugins what is there?"));
+        assert!(!run_slash(&mut app, "/plugins"));
 
         let chat = app.chat_model().unwrap();
         assert_eq!(chat.input, "");
-        assert!(chat.messages.is_empty(), "a hint never starts a turn");
-        let shown = notices(&app);
-        let last = shown.last().expect("a hint notice");
-        assert!(last.contains("command_tool"), "{shown:?}");
-        assert!(
-            !shown.iter().any(|text| text.starts_with("Unknown command")),
-            "{shown:?}"
+        assert!(chat.messages.is_empty(), "/plugins never starts a turn");
+        assert_eq!(
+            notices(&app).last().map(String::as_str),
+            Some("Cannot list them: not connected to the daemon."),
+            "the hint is gone: /plugins asks the daemon (I-097 S3)"
         );
 
         let _ = std::fs::remove_dir_all(root);

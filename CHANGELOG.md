@@ -32,6 +32,18 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **Extensions (I-097 S3)**: `koteli-cli extension add <path or git URL>` installs a Claude
+  Code plugin folder in `~/.koteli/extensions/`, after listing its skills, each server's command
+  line, and the parts koteli does not load, and only once you type `y` (`--yes` answers for you);
+  a git source is pinned to its commit. The next turn, with no restart, has the extension's skills
+  as yours and its `.mcp.json` servers' tools (`${CLAUDE_PLUGIN_ROOT}` read as its folder), each
+  call confirmed and its result untrusted data. `koteli-cli extension list`, `/plugins` in the TUI
+  and in `koteli-cli chat` (no longer a hint) list each extension with its state, skills, and
+  servers; `remove`, `enable`, and `disable` take effect on the next turn. A broken
+  `plugin.json` or `.mcp.json` is skipped and listed with why while the others load, and a server
+  name your `[mcp_servers]` holds stays yours. New typed RPC `extension.list`, listed as
+  `extensions` in `daemon_status.features`; a project's `.mcp.json` that is not a JSON object is
+  now reported as an error ([ADR-0023](docs/adr/0023-extensions-and-project-servers.md)).
 - **A project's MCP servers (I-097 S2)**: koteli reads the project's `.mcp.json`, the
   `{"mcpServers": …}` file Claude Code reads, and keeps each stdio server pending, never started
   and offering no tool, until you approve it with `/mcp approve <name>` in the TUI or

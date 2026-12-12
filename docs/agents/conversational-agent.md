@@ -331,7 +331,10 @@ followed by its instructions ([ADR-0020](../adr/0020-skills.md), I-095 S2).
 A daemon turn finds skills when it starts, in the user's `~/.koteli/skills/`
 and `~/.agents/skills/` (the user's home being the folder holding
 `~/.koteli`) and in the project's `.agents/skills/` and `.claude/skills/`,
-from the project root up to the repository root, nearest first. On a name
+from the project root up to the repository root, nearest first. An
+enabled [extension](#extensions)'s `skills/` folder is the user's too,
+after the user's own two folders and before the project's, extensions in
+name order. On a name
 found more than once the user's skill wins, then the nearer folder, then
 `.agents` over `.claude`. A project's skill folder, skill, or `SKILL.md`
 that is a link is skipped; the user's may link anywhere. Only three
@@ -432,6 +435,42 @@ the approval back and stops it; a session's first turn in a project with a
 pending server shows one line naming `/mcp`. `${VAR}` in a `.mcp.json`
 value is not expanded.
 
+## Extensions
+
+An extension is a Claude Code plugin folder in `~/.koteli/extensions/<name>/`
+([ADR-0023](../adr/0023-extensions-and-project-servers.md) decisions 1–4,
+I-097 S3), read by a runtime with a koteli home: the daemon, and
+`koteli-cli chat`. Each turn reads the folder and `~/.koteli/extensions.toml`
+anew, so an extension added, disabled, or removed reaches the next turn
+with no restart. Two parts are read: its `skills/` folder, whose skills are
+the user's ([skills](#skills)), and its `.mcp.json`, read as a project's
+is, with `${CLAUDE_PLUGIN_ROOT}` read as the folder and the servers map
+allowed with no `mcpServers` key. An extension's server runs as the user's
+do, started when a turn first uses one, except that each of its calls is
+confirmed, whatever its `allow` says, and its result is untrusted data
+labelled `mcp:<server>:<tool>`. A server name the user's `[mcp_servers]`
+holds stays the user's, and one an extension earlier in name order holds
+stays that extension's: the later one is skipped and listed with why, never
+renamed; a project's `.mcp.json` server of a name an extension holds is
+`shadowed`. Nothing of an extension runs inside koteli: its commands,
+agents, hooks, output styles, and LSP servers are listed as not loaded. An
+extension whose `.claude-plugin/plugin.json` or `.mcp.json` is not valid,
+whose manifest names another name, or whose folder name is outside
+letters, digits, `_`, and `-` (at most 64) is skipped with why, logged at
+info, while the others load.
+
+`koteli-cli extension add <path or git URL>` copies a plugin folder (links
+left out and listed, no `.git`, at most 10,000 files and 100 MiB) or clones
+a git repository and keeps its commit, then lists the extension as it
+would load: its skills, each server's command line, and the parts not
+loaded. It installs only after the user types `y` (`--yes` answers for
+them), and refuses a name already installed, naming `remove`. `list`,
+`/plugins` in the TUI, and `/plugins` in `koteli-cli chat` ask the daemon
+(`extension.list`, [interaction model](interaction-model.md)); `remove`,
+`enable`, and `disable` change `~/.koteli/` directly. `extensions.toml`
+(`schema_version` 1) holds each extension's `source`, its git `commit`,
+and `enabled`.
+
 ## Tool availability and authorization
 
 Presence is authorization; confirmation is a separate step:
@@ -479,7 +518,7 @@ The shell itself follows the daemon's configured `[agent_shell].mode`.
 | `web_search` | `{ query, max_results? }` | Configured search backend; read-only, no project access |
 | `web_fetch` | `{ url, format?, max_chars?, offset? }` | Public http/https only; private, loopback, and link-local targets refused; page chrome stripped, returned as Markdown or JSON, cached by the daemon outside the project |
 | `create_image` | `{ prompt, path, size? }` | Daemon turns with an `[image]` endpoint only; destructive, so each call is confirmed (each costs money); prompt at most 4,000 characters; `path` must end in `.png` and lies under the turn root; `size` is `WIDTHxHEIGHT` or `auto`; written through the turn's overlay, so `/undo` takes it back; overwrites |
-| `mcp__<server>__<tool>` | the server's input schema | Daemon turns with `bash` and a server in `[mcp_servers]`, or one of the project's `.mcp.json` the user approved; the call goes to the server over stdio with its `timeout`; confirmed unless the server's `allow` names the tool, always for a project's server; the result's text parts, at most 32 KiB, as untrusted data labelled `mcp:<server>:<tool>`, an `isError` result a tool error ([MCP servers](#mcp-servers)) |
+| `mcp__<server>__<tool>` | the server's input schema | Daemon turns with `bash` and a server in `[mcp_servers]`, one of an enabled [extension](#extensions)'s, or one of the project's `.mcp.json` the user approved; the call goes to the server over stdio with its `timeout`; confirmed unless the server's `allow` names the tool, always for an extension's or a project's server; the result's text parts, at most 32 KiB, as untrusted data labelled `mcp:<server>:<tool>`, an `isError` result a tool error ([MCP servers](#mcp-servers)) |
 | `[[command_tool]]` entries | the declared parameters, all strings | Daemon turns with `bash` only; run like `bash` (on the host or in the OCI sandbox, in the turn's materialized workspace, changes staged into the overlay) but as the declared program with argv, never a shell; a value starting with `-` or `@`, naming an absolute or parent path, holding NUL, or over 4,096 characters is refused; confirmed unless the entry sets `destructive = false`; output like `bash` |
 | `run_checks` | `{ directory? }` | Destructive, offered wherever `run_coding_task` is; runs validation's enabled Cargo checks (`TypeCheck`, `Lint`, `Tests`, the [current checks](../core/workflow.md#current-checks)' command lines) on the project's files with the turn's uncommitted ones, in validation's warm slot or sandbox, with no task, no worker, and no commit; `directory`, inside the turn root, names the crate to build when the project root has no `Cargo.toml` (a turn rooted below the repository defaults to its own root), and with none found the crates below the root are named; returns each check's outcome, time, command, and up to 40 lines of its output; a failed check is the result, not an error (I-085 S3) |
 | `remember` | `{ scope, text }` | Daemon turns only; destructive, so confirmed as a write; `scope` is `user` (`~/.koteli/MEMORY.md`, every project) or `project` (the project's `MEMORY.md` under its runtime directory), anything else refused; `text` is one line of at most 500 characters; appended as `- <text> (session <id>, <date>)`, an item the file already holds not written twice ([taught memory](#taught-memory)) |

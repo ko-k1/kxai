@@ -98,7 +98,8 @@ pub(crate) struct Skills {
 }
 
 /// Where a turn's skills are looked for, in the order a name is decided:
-/// the user's folders, then the project's, nearest first.
+/// the user's folders, then the user's extensions', then the project's,
+/// nearest first.
 pub(crate) struct SkillFolders {
     folders: Vec<(SkillScope, PathBuf)>,
 }
@@ -106,15 +107,27 @@ pub(crate) struct SkillFolders {
 impl SkillFolders {
     /// The folders for work in `project_root`, with the user's under
     /// `koteli_home` (`~/.koteli/skills`) and under the folder holding it
-    /// (`~/.agents/skills`).
+    /// (`~/.agents/skills`), then each loaded extension's in
+    /// `koteli_home/extensions/`, in name order.
     ///
     /// WHY the user's home from the koteli home: the daemon then reads the
     /// same user as taught memory does, and a test's scratch home holds both.
+    ///
+    /// WHY an extension's skills are the user's, after the user's own: the
+    /// user chose to install it, and the user's own skill wins a name, as
+    /// the user's wins over a project's (I-097 S3, D44).
     pub(crate) fn new(koteli_home: &Path, project_root: &Path) -> Self {
         let mut folders = vec![(SkillScope::User, koteli_home.join(KOTELI_FOLDER))];
         if let Some(home) = koteli_home.parent() {
             folders.push((SkillScope::User, home.join(SHARED_FOLDER)));
         }
+        let extensions = koteli_infrastructure::extensions::installed(koteli_home);
+        folders.extend(
+            extensions
+                .loaded()
+                .filter_map(koteli_infrastructure::extensions::Extension::skills_folder)
+                .map(|folder| (SkillScope::User, folder)),
+        );
         for dir in project_dirs(project_root) {
             for folder in PROJECT_FOLDERS {
                 folders.push((SkillScope::Project, dir.join(folder)));
@@ -140,6 +153,15 @@ impl SkillFolders {
         }
         skills
     }
+}
+
+/// The skills directly inside `folder`, read as the user's, and the
+/// `SKILL.md` files that could not be read, for listing what an extension
+/// adds (I-097 S3).
+pub(crate) fn skills_in(folder: &Path) -> (Vec<Skill>, Vec<Skipped>) {
+    let mut skipped = Vec::new();
+    let skills = read_folder(SkillScope::User, folder, &mut skipped);
+    (skills, skipped)
 }
 
 /// The project root and each directory above it up to the repository root,
@@ -679,6 +701,69 @@ mod tests {
             skills.skipped.is_empty() && skills.hidden.is_empty(),
             "{skills:?}"
         );
+    }
+
+    /// An extension `name` in the fixture's koteli home with the skills
+    /// `skills`, as `koteli-cli extension add` leaves it.
+    fn extension(fixture: &Fixture, name: &str, skills: &[&str]) -> PathBuf {
+        let folder = fixture.koteli_home().join("extensions").join(name);
+        std::fs::create_dir_all(folder.join(".claude-plugin")).unwrap();
+        std::fs::write(
+            folder.join(".claude-plugin/plugin.json"),
+            format!(r#"{{"name": "{name}"}}"#),
+        )
+        .unwrap();
+        for skill_name in skills {
+            skill(&folder.join("skills"), skill_name, &format!("{name}'s."));
+        }
+        folder
+    }
+
+    #[test]
+    fn an_extensions_skills_are_the_users_after_the_users_own_and_before_the_projects() {
+        let fixture = Fixture::new();
+        skill(&fixture.koteli_home().join("skills"), "own", "the user's.");
+        skill(
+            &fixture.project.join(".agents/skills"),
+            "shared",
+            "the project's.",
+        );
+        let folder = extension(
+            &fixture,
+            "release-tools",
+            &["release-notes", "own", "shared"],
+        );
+        extension(&fixture, "off", &["never"]);
+        koteli_infrastructure::extensions::set_enabled(&fixture.koteli_home(), "off", false)
+            .unwrap();
+
+        let skills = fixture.find();
+
+        assert_eq!(
+            names(&skills),
+            [
+                ("own".into(), "user"),
+                ("release-notes".into(), "user"),
+                ("shared".into(), "user"),
+            ],
+            "a disabled extension's skill is never found"
+        );
+        assert_eq!(
+            skills.found[0].description, "the user's.",
+            "the user's own wins"
+        );
+        assert_eq!(
+            skills.found[2].description, "release-tools's.",
+            "an extension's wins over a project's"
+        );
+        assert_eq!(skills.found[1].folder, folder.join("skills/release-notes"));
+        assert_eq!(skills.found[1].source(), "skill:user:release-notes");
+        let hidden: Vec<(&str, &str)> = skills
+            .hidden
+            .iter()
+            .map(|hidden| (hidden.skill.name.as_str(), hidden.skill.scope.as_str()))
+            .collect();
+        assert_eq!(hidden, [("own", "user"), ("shared", "project")]);
     }
 
     #[test]

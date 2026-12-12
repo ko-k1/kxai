@@ -48,6 +48,16 @@ impl StatusGateway for LocalGateway {
 }
 
 #[async_trait]
+impl super::ExtensionGateway for LocalGateway {
+    async fn extensions(&self) -> CliResult<koteli_protocol::ExtensionListResult> {
+        self.application
+            .list_extensions()
+            .await
+            .map_err(map_application_error)
+    }
+}
+
+#[async_trait]
 impl super::McpGateway for LocalGateway {
     async fn mcp(&self) -> CliResult<koteli_protocol::McpListResult> {
         self.application

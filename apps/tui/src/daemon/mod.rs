@@ -13,8 +13,8 @@ pub(crate) use chat::{
 };
 pub(crate) use conversation::{
     ConversationEdit, Forked, MemoryAnswer, MemoryAsk, approve_mcp, edit_daemon_conversation,
-    fork_session, list_daemon_conversations, list_daemon_models, list_mcp, list_skills,
-    read_stored_conversation, session_permissions, side_question, taught_memory,
+    fork_session, list_daemon_conversations, list_daemon_models, list_extensions, list_mcp,
+    list_skills, read_stored_conversation, session_permissions, side_question, taught_memory,
 };
 pub use endpoint::SharedDaemonEndpoint;
 pub use ledger::ChatSessionLedger;

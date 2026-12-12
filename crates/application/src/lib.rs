@@ -7,6 +7,7 @@ pub mod chat_undo;
 mod code_graph;
 pub mod compaction;
 pub mod daemon;
+pub mod extensions;
 pub mod grants;
 pub mod idempotency;
 pub mod ledger;

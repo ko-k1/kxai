@@ -20,6 +20,9 @@ use crate::execution_store::{create_private_dir, project_runtime_dir};
 
 /// The file a project names its servers in, as Claude Code reads it.
 pub const PROJECT_FILE: &str = ".mcp.json";
+/// What an extension's `.mcp.json` names its own folder by, as Claude
+/// Code's plugins do (I-097 S3, ADR-0023 decision 1).
+pub const PLUGIN_ROOT: &str = "${CLAUDE_PLUGIN_ROOT}";
 /// The file under a project's runtime directory that keeps its approvals.
 pub const APPROVALS_FILE: &str = "mcp-approvals.json";
 /// The approvals file's format.
@@ -62,7 +65,18 @@ pub struct ProjectFile {
 
 /// Read `project_root/.mcp.json`; nothing when there is none.
 pub fn read_project_file(project_root: &Path) -> ProjectFile {
-    let path = project_root.join(PROJECT_FILE);
+    read_server_file(project_root, None)
+}
+
+/// Read `folder/.mcp.json`, with `${CLAUDE_PLUGIN_ROOT}` in a server's
+/// command, arguments, `env` values, and `cwd` read as `plugin_root` when
+/// one is given; nothing when there is no file.
+///
+/// WHY one reader for a project's file and an extension's: both are the
+/// `{"mcpServers": …}` file Claude Code reads, and an extension's servers
+/// must meet the same checks (I-097 S3, ADR-0023 decision 5).
+pub fn read_server_file(folder: &Path, plugin_root: Option<&Path>) -> ProjectFile {
+    let path = folder.join(PROJECT_FILE);
     let refused = |error: String| ProjectFile {
         error: Some(error),
         ..ProjectFile::default()
@@ -84,11 +98,17 @@ pub fn read_project_file(project_root: &Path) -> ProjectFile {
         Ok(text) => text,
         Err(error) => return refused(format!("{PROJECT_FILE} could not be read: {error}")),
     };
-    parse_project_file(&text)
+    parse_server_file(&text, plugin_root)
 }
 
-/// The servers of a `.mcp.json`'s text.
+/// The servers of a project's `.mcp.json` text.
 pub fn parse_project_file(text: &str) -> ProjectFile {
+    parse_server_file(text, None)
+}
+
+/// The servers of a `.mcp.json`'s text, `${CLAUDE_PLUGIN_ROOT}` read as
+/// `plugin_root` when one is given.
+pub fn parse_server_file(text: &str, plugin_root: Option<&Path>) -> ProjectFile {
     let value: Value = match serde_json::from_str(text) {
         Ok(value) => value,
         Err(error) => {
@@ -98,7 +118,17 @@ pub fn parse_project_file(text: &str) -> ProjectFile {
             };
         }
     };
-    let servers = match value.get("mcpServers") {
+    let Value::Object(top) = &value else {
+        return ProjectFile {
+            error: Some(format!("{PROJECT_FILE} is not a JSON object")),
+            ..ProjectFile::default()
+        };
+    };
+    let servers = match top.get("mcpServers") {
+        // WHY a plugin's file may be the servers alone: Claude Code reads a
+        // plugin's `.mcp.json` either way; a project's names them under
+        // `mcpServers` (I-097 S3).
+        None if plugin_root.is_some() => top.clone(),
         None => serde_json::Map::new(),
         Some(Value::Object(servers)) => servers.clone(),
         Some(_) => {
@@ -120,7 +150,7 @@ pub fn parse_project_file(text: &str) -> ProjectFile {
             ));
             continue;
         }
-        match project_entry(name.clone(), value) {
+        match project_entry(name.clone(), value, plugin_root) {
             Ok(entry) => file.servers.push(entry),
             // WHY escaped: a reason can quote the file's text, an env name
             // say, and it is printed on the user's terminal.
@@ -130,7 +160,11 @@ pub fn parse_project_file(text: &str) -> ProjectFile {
     file
 }
 
-fn project_entry(name: String, value: Value) -> Result<McpServerEntry, String> {
+fn project_entry(
+    name: String,
+    value: Value,
+    plugin_root: Option<&Path>,
+) -> Result<McpServerEntry, String> {
     let server: FileServer =
         serde_json::from_value(value).map_err(|error| format!("not a server entry: {error}"))?;
     if server.url.is_some() || server.kind.as_deref().is_some_and(|kind| kind != "stdio") {
@@ -139,13 +173,25 @@ fn project_entry(name: String, value: Value) -> Result<McpServerEntry, String> {
     let command = server
         .command
         .ok_or_else(|| "it names no command".to_owned())?;
+    // WHY before the checks: `${CLAUDE_PLUGIN_ROOT}/server` is an absolute
+    // path once read, and only then can it be checked as one.
+    let root = |text: String| match plugin_root {
+        Some(root) => text.replace(PLUGIN_ROOT, &root.to_string_lossy()),
+        None => text,
+    };
     checked_entry(
         name,
         McpServerConfig {
-            command,
-            args: server.args,
-            env: server.env,
-            cwd: server.cwd,
+            command: root(command),
+            args: server.args.into_iter().map(root).collect(),
+            env: server
+                .env
+                .into_iter()
+                .map(|(key, value)| (key, root(value)))
+                .collect(),
+            cwd: server
+                .cwd
+                .map(|cwd| PathBuf::from(root(cwd.to_string_lossy().into_owned()))),
             timeout: None,
             enabled: None,
             // WHY empty whatever the file says: every call of a project's
@@ -402,10 +448,62 @@ mod tests {
     }
 
     #[test]
+    fn a_plugins_root_is_read_as_its_folder_and_a_projects_file_keeps_the_text() {
+        let text = r#"{"mcpServers": {"release-info": {
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/server",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/s.py", "--plain"],
+            "env": {"DATA": "${CLAUDE_PLUGIN_ROOT}/data"},
+            "cwd": "${CLAUDE_PLUGIN_ROOT}"
+        }}}"#;
+
+        let plugin = parse_server_file(text, Some(Path::new("/home/u/.koteli/extensions/rt")));
+        assert_eq!(plugin.error, None);
+        assert_eq!(plugin.skipped, Vec::<(String, String)>::new());
+        let config = &plugin.servers[0].config;
+        assert_eq!(config.command, "/home/u/.koteli/extensions/rt/bin/server");
+        assert_eq!(
+            config.args,
+            ["/home/u/.koteli/extensions/rt/s.py", "--plain"]
+        );
+        assert_eq!(config.env["DATA"], "/home/u/.koteli/extensions/rt/data");
+        assert_eq!(
+            config.cwd.as_deref(),
+            Some(Path::new("/home/u/.koteli/extensions/rt"))
+        );
+
+        let bare = parse_server_file(
+            r#"{"release-info": {"command": "${CLAUDE_PLUGIN_ROOT}/bin/server"}}"#,
+            Some(Path::new("/x")),
+        );
+        assert_eq!(
+            bare.servers[0].config.command, "/x/bin/server",
+            "a plugin's file may be the servers alone"
+        );
+        assert_eq!(
+            parse_project_file(r#"{"release-info": {"command": "server"}}"#),
+            ProjectFile::default(),
+            "a project's names them under mcpServers"
+        );
+
+        let project = parse_project_file(text);
+        assert_eq!(
+            project.servers,
+            Vec::new(),
+            "a project names no plugin root"
+        );
+        assert!(
+            project.skipped[0].1.contains("found on PATH"),
+            "{:?}",
+            project.skipped
+        );
+    }
+
+    #[test]
     fn a_file_that_cannot_be_read_names_none_and_says_why() {
         for (text, why) in [
             ("{", "not valid JSON"),
             (r#"{"mcpServers": []}"#, "not an object"),
+            ("[]", "not a JSON object"),
         ] {
             let file = parse_project_file(text);
             assert!(file.servers.is_empty(), "{text}");

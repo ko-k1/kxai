@@ -82,6 +82,76 @@ pub(crate) enum McpAnswer {
     Approval(String, Result<koteli_protocol::McpApprovalResult, String>),
 }
 
+/// A `/plugins` listing in flight (I-097 S3).
+pub(in crate::app) struct PendingPlugins {
+    rx: tokio::sync::oneshot::Receiver<Result<koteli_protocol::ExtensionListResult, String>>,
+    _task: OwnedTask,
+}
+
+/// The notice `/plugins` shows: each extension with its state, skills,
+/// servers, and the parts not loaded, in one notice of several lines.
+///
+/// WHY one brief notice: the notice pane keeps four notices of at most
+/// eight rows, newest on top, so a notice a line would lose the listing's
+/// head and read upside down, and a server's whole command line would fill
+/// it; `koteli-cli extension list` prints the command lines.
+pub(crate) fn plugins_notices(
+    answer: &Result<koteli_protocol::ExtensionListResult, String>,
+) -> Vec<String> {
+    let listing = match answer {
+        Ok(listing) => listing,
+        Err(error) => return vec![format!("Cannot list the extensions: {error}")],
+    };
+    if listing.extensions.is_empty() && listing.error.is_none() {
+        return listing.lines();
+    }
+    let mut lines =
+        vec!["Extensions (koteli-cli extension list shows their command lines):".to_owned()];
+    for extension in &listing.extensions {
+        let mut head = extension.name.clone();
+        if let Some(version) = &extension.version {
+            head.push_str(&format!(" {version}"));
+        }
+        head.push_str(&format!(" ({})", extension.state));
+        lines.push(head);
+        if let Some(reason) = &extension.reason {
+            lines.push(format!("  {reason}"));
+        }
+        let names = |names: Vec<String>| names.join(", ");
+        if !extension.skills.is_empty() {
+            lines.push(format!(
+                "  skills: {}",
+                names(
+                    extension
+                        .skills
+                        .iter()
+                        .map(|skill| skill.name.clone())
+                        .collect()
+                )
+            ));
+        }
+        if !extension.servers.is_empty() {
+            lines.push(format!(
+                "  servers: {}",
+                names(
+                    extension
+                        .servers
+                        .iter()
+                        .map(|server| format!("{} ({})", server.name, server.state))
+                        .collect()
+                )
+            ));
+        }
+        if !extension.not_loaded.is_empty() {
+            lines.push(format!("  not loaded: {}", extension.not_loaded.join(", ")));
+        }
+    }
+    if let Some(error) = &listing.error {
+        lines.push(format!("not read: {error}"));
+    }
+    vec![lines.join("\n")]
+}
+
 /// How `/mcp` is typed, for a line it cannot read.
 pub(crate) const MCP_USAGE: &str = "Usage: /mcp lists the servers; /mcp approve <name> runs a project's server; /mcp revoke <name> stops it.";
 
@@ -167,10 +237,15 @@ pub(crate) fn mcp_notices(answer: &Result<koteli_protocol::McpListResult, String
                 server.name,
                 server.reason.as_deref().unwrap_or("koteli cannot run it")
             )),
-            "shadowed" => lines.push(format!(
-                "  {} (shadowed) — your [mcp_servers.{}] is used instead",
-                server.name, server.name
-            )),
+            // WHY the daemon's reason first: an extension's server can hold
+            // the name too (I-097 S3); an older daemon gives none.
+            "shadowed" => lines.push(match &server.reason {
+                Some(reason) => format!("  {} (shadowed) — {reason}", server.name),
+                None => format!(
+                    "  {} (shadowed) — your [mcp_servers.{}] is used instead",
+                    server.name, server.name
+                ),
+            }),
             _ => push_server(&mut lines, server, &server.command_line()),
         }
     }
@@ -827,6 +902,50 @@ impl App {
         true
     }
 
+    /// Ask the daemon for the extensions `/plugins` lists (I-097 S3).
+    pub(crate) fn request_plugins(&mut self) {
+        let Some(endpoint) = self.connection.chat_daemon_endpoint.current() else {
+            self.notify_focused_chat("Cannot list them: not connected to the daemon.");
+            return;
+        };
+        if self.chat.pending_plugins.is_some() {
+            self.notify_focused_chat("Wait for the last /plugins to finish.");
+            return;
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            let _ = tx.send(crate::daemon::list_extensions(endpoint).await);
+        });
+        self.chat.pending_plugins = Some(PendingPlugins {
+            rx,
+            _task: OwnedTask::new(task),
+        });
+    }
+
+    /// Show what the daemon answered to `/plugins`.
+    fn poll_plugins(&mut self) -> bool {
+        let answer = match self
+            .chat
+            .pending_plugins
+            .as_mut()
+            .map(|pending| pending.rx.try_recv())
+        {
+            None | Some(Err(tokio::sync::oneshot::error::TryRecvError::Empty)) => return false,
+            Some(answer) => answer,
+        };
+        self.chat.pending_plugins = None;
+        let Ok(answer) = answer else {
+            return true;
+        };
+        let notices = plugins_notices(&answer);
+        if let Some(chat) = self.chat_model_mut() {
+            for notice in notices {
+                chat.notify_info(notice);
+            }
+        }
+        true
+    }
+
     /// Ask the daemon for the skills: for `/skills` to list them, or with
     /// `run` to run the line's skill if it is one (I-095 S3).
     pub(crate) fn request_skills(&mut self, run: Option<(String, String)>) {
@@ -913,6 +1032,7 @@ impl App {
         changed |= self.poll_memory();
         changed |= self.poll_skills();
         changed |= self.poll_mcp();
+        changed |= self.poll_plugins();
         changed |= self.poll_fork();
         changed |= self.poll_side();
         if let Some(pending) = self.chat.pending_daemon_list.as_mut() {
@@ -2068,6 +2188,15 @@ mod tests {
                             serde_json::json!({"servers": [{"name": "release-info",
                                 "command": "python3", "state": "pending", "source": "project",
                                 "args": ["tools/release_info.py"]}]})
+                        } else if request.method == RpcMethod::ListExtensions.as_str() {
+                            serde_json::json!({"extensions": [{"name": "release-tools",
+                                "state": "enabled", "version": "0.1.0",
+                                "skills": [{"name": "release-notes",
+                                    "description": "How a release entry is written."}],
+                                "servers": [{"name": "release-info", "command": "python3",
+                                    "state": "offered",
+                                    "args": ["/h/.koteli/extensions/release-tools/s.py"]}],
+                                "not_loaded": ["commands"]}]})
                         } else {
                             serde_json::json!({"name": request.params["name"],
                                 "approved": request.method == RpcMethod::ApproveMcp.as_str(),
@@ -2170,6 +2299,102 @@ mod tests {
             ),
             "{:?}",
             mcp_notices_shown(&app)
+        );
+        assert!(seen.lock().unwrap().is_empty(), "nothing was sent");
+        server.abort();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    async fn settle_plugins(app: &mut App) {
+        for _ in 0..500 {
+            app.poll_daemon_conversations();
+            if app.chat.pending_plugins.is_none() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        panic!("the /plugins answer never arrived");
+    }
+
+    /// I-097 S3: `/plugins` shows each extension the daemon lists, with
+    /// its skills and each server's command line.
+    #[tokio::test]
+    async fn plugins_lists_each_extension_with_its_skills_and_servers() {
+        let (mut app, seen, server, root) = mcp_app(&["extensions"]).await;
+
+        app.request_plugins();
+        settle_plugins(&mut app).await;
+
+        assert_eq!(
+            mcp_notices_shown(&app).last().map(String::as_str),
+            Some(
+                "Extensions (koteli-cli extension list shows their command lines):\n\
+              release-tools 0.1.0 (enabled)\n\
+              \x20 skills: release-notes\n\
+              \x20 servers: release-info (offered)\n\
+              \x20 not loaded: commands"
+            )
+        );
+        assert_eq!(
+            seen.lock()
+                .unwrap()
+                .iter()
+                .map(|(method, _)| method.as_str())
+                .collect::<Vec<_>>(),
+            ["extension.list"]
+        );
+
+        // The screen: the notice pane at 80x24 and wide shows the whole
+        // listing, its head on top.
+        for (width, height) in [(80u16, 24u16), (120, 40)] {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+            let frame = terminal
+                .draw(|frame| crate::view::draw(frame, &mut app))
+                .unwrap();
+            let rows: Vec<String> = (0..height)
+                .map(|y| {
+                    (0..width)
+                        .map(|x| frame.buffer[(x, y)].symbol())
+                        .collect::<String>()
+                        .trim_end()
+                        .to_owned()
+                })
+                .collect();
+            println!(
+                "===== /plugins at {width}x{height} =====\n{}",
+                rows.join("\n")
+            );
+            let screen = rows.join("\n");
+            for shown in [
+                "Extensions (koteli-cli extension list shows",
+                "release-tools 0.1.0 (enabled)",
+                "skills: release-notes",
+                "servers: release-info (offered)",
+                "not loaded: commands",
+            ] {
+                assert!(
+                    screen.contains(shown),
+                    "{shown:?} missing at {width}x{height}:\n{screen}"
+                );
+            }
+        }
+        server.abort();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A daemon that does not list `extensions` is never asked; the user
+    /// is told it is too old.
+    #[tokio::test]
+    async fn plugins_on_an_older_daemon_says_to_upgrade_and_sends_nothing() {
+        let (mut app, seen, server, root) = mcp_app(&["project_mcp_servers"]).await;
+
+        app.request_plugins();
+        settle_plugins(&mut app).await;
+
+        assert_eq!(
+            mcp_notices_shown(&app).last().map(String::as_str),
+            Some("Cannot list the extensions: this kotelid cannot list extensions; upgrade it")
         );
         assert!(seen.lock().unwrap().is_empty(), "nothing was sent");
         server.abort();

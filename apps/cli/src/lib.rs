@@ -108,6 +108,10 @@ pub enum Command {
     #[command(subcommand)]
     Skills(commands::skills::SkillsCommand),
 
+    /// Install and list extensions: Claude Code plugin folders of skills and MCP servers
+    #[command(subcommand)]
+    Extension(commands::extension::ExtensionCommand),
+
     /// List recorded security decisions (the audit trail)
     Audit(commands::audit::AuditCommand),
 
@@ -166,6 +170,9 @@ pub async fn run(cli: Cli) -> CliResult<()> {
         Some(Command::Memory(command)) => commands::memory::handle_memory(command, output).await,
         Some(Command::Mcp(command)) => commands::mcp::handle_mcp(command, output).await,
         Some(Command::Skills(command)) => commands::skills::handle_skills(command, output).await,
+        Some(Command::Extension(command)) => {
+            commands::extension::handle_extension(command, output).await
+        }
         Some(Command::Audit(command)) => commands::audit::handle_audit(command, output).await,
         Some(Command::Pair(command)) => commands::clients::handle_pair(command, output).await,
         Some(Command::Clients(command)) => commands::clients::handle_clients(command, output).await,
@@ -309,6 +316,7 @@ mod tests {
                 "memory",
                 "mcp",
                 "skills",
+                "extension",
                 "audit",
                 "pair",
                 "clients",
