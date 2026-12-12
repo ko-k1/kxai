@@ -266,7 +266,7 @@ fn a_path_is_staged_without_links_or_git_and_installed_only_when_asked() {
     let dropped = std::fs::read_dir(home.path().join(EXTENSIONS_DIR))
         .unwrap()
         .flatten()
-        .filter(|entry| entry.file_name().to_string_lossy().starts_with('.'))
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(".staging-"))
         .count();
     assert_eq!(dropped, 0, "a refused or installed copy leaves no staging");
 }
@@ -366,12 +366,13 @@ fn remove_takes_the_folder_and_its_record() {
             .unwrap()
             .is_empty()
     );
-    assert!(
+    assert_eq!(
         std::fs::read_dir(home.path().join(EXTENSIONS_DIR))
             .unwrap()
-            .next()
-            .is_none(),
-        "nothing left aside"
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<Vec<_>>(),
+        [LOCK_FILE],
+        "nothing left aside but the lock"
     );
     for name in ["release-tools", "../outside", ""] {
         assert_eq!(
@@ -383,6 +384,36 @@ fn remove_takes_the_folder_and_its_record() {
         .unwrap()
         .install()
         .expect("installed again once removed");
+}
+
+/// I-097 S5: each change to the records waits for the lock another
+/// `koteli-cli extension` holds, so two at once never lose one's change,
+/// such as a `disable` that leaves the extension enabled.
+#[test]
+fn a_records_change_waits_for_the_lock_another_holds() {
+    let home = TempDir::new().unwrap();
+    let sources = TempDir::new().unwrap();
+    let source = plugin(sources.path(), "release-tools");
+    stage(home.path(), source.to_str().unwrap())
+        .unwrap()
+        .install()
+        .unwrap();
+    let held = std::fs::File::create(home.path().join(EXTENSIONS_DIR).join(LOCK_FILE)).unwrap();
+    held.lock().unwrap();
+    let enabled =
+        |home: &Path| ExtensionRecords::in_home(home).load().unwrap()["release-tools"].enabled;
+
+    let at = home.path().to_path_buf();
+    let disabling = std::thread::spawn(move || set_enabled(&at, "release-tools", false));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+
+    assert!(
+        enabled(home.path()) && !disabling.is_finished(),
+        "nothing changes while another holds the lock"
+    );
+    drop(held);
+    assert_eq!(disabling.join().unwrap(), Ok(true));
+    assert!(!enabled(home.path()), "changed once the lock is free");
 }
 
 #[test]

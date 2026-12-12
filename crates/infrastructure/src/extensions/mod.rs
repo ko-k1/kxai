@@ -30,6 +30,10 @@ pub const EXTENSIONS_DIR: &str = "extensions";
 /// The file under the koteli home keeping each extension's source, commit,
 /// and whether it is enabled.
 pub const EXTENSIONS_FILE: &str = "extensions.toml";
+/// The file in `extensions/` whose lock `add`, `remove`, `enable`, and
+/// `disable` hold while they read, change, and write the records (I-097
+/// S5); a name starting with `.` is never read as an extension.
+const LOCK_FILE: &str = ".lock";
 /// The file that makes a folder a Claude Code plugin.
 pub const MANIFEST: &str = ".claude-plugin/plugin.json";
 /// The folder of an extension's skills.

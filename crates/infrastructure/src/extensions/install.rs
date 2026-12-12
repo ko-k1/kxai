@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use super::{
-    EXTENSIONS_DIR, Extension, ExtensionError, ExtensionRecord, ExtensionRecords, MANIFEST,
-    read_extension, valid_name,
+    EXTENSIONS_DIR, Extension, ExtensionError, ExtensionRecord, ExtensionRecords, LOCK_FILE,
+    MANIFEST, read_extension, valid_name,
 };
 use crate::execution_store::create_private_dir;
 
@@ -100,6 +100,7 @@ impl StagedExtension {
     pub fn install(self) -> Result<Extension, ExtensionError> {
         let name = self.extension.name.clone();
         let target = self.home.join(EXTENSIONS_DIR).join(&name);
+        let _locked = lock(&self.home)?;
         refuse_installed(&self.home, &name, &target)?;
         let records = ExtensionRecords::in_home(&self.home);
         let mut kept = records.load()?;
@@ -128,6 +129,28 @@ impl StagedExtension {
     }
 }
 
+/// Wait for, then hold until it drops, the lock on `koteli_home`'s
+/// extensions.
+///
+/// WHY: `add`, `remove`, `enable`, and `disable` each read, change, and
+/// write `extensions.toml`, and two `koteli-cli extension` processes at once
+/// would otherwise lose one's change (I-097 S5); a turn only reads, so it
+/// takes none.
+fn lock(koteli_home: &Path) -> Result<std::fs::File, ExtensionError> {
+    let dir = koteli_home.join(EXTENSIONS_DIR);
+    create_private_dir(&dir).map_err(|error| ExtensionError::io(&dir, error))?;
+    let path = dir.join(LOCK_FILE);
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|error| ExtensionError::io(&path, error))?;
+    file.lock()
+        .map_err(|error| ExtensionError::io(&path, error))?;
+    Ok(file)
+}
+
 fn refuse_installed(koteli_home: &Path, name: &str, target: &Path) -> Result<(), ExtensionError> {
     let recorded = ExtensionRecords::in_home(koteli_home)
         .load()?
@@ -146,6 +169,7 @@ pub fn remove(koteli_home: &Path, name: &str) -> Result<(), ExtensionError> {
     }
     let dir = koteli_home.join(EXTENSIONS_DIR);
     let folder = dir.join(name);
+    let _locked = lock(koteli_home)?;
     let records = ExtensionRecords::in_home(koteli_home);
     let mut kept = records.load()?;
     let recorded = kept.remove(name).is_some();
@@ -177,6 +201,7 @@ pub fn set_enabled(koteli_home: &Path, name: &str, enabled: bool) -> Result<bool
     if !valid_name(name) || !folder.is_dir() {
         return Err(ExtensionError::NotInstalled(name.to_owned()));
     }
+    let _locked = lock(koteli_home)?;
     let records = ExtensionRecords::in_home(koteli_home);
     let mut kept = records.load()?;
     let record = kept.entry(name.to_owned()).or_insert(ExtensionRecord {
