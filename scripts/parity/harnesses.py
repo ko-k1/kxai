@@ -522,6 +522,8 @@ def _sqlite_rows(database: Path, query: str) -> list[tuple] | None:
 # Codex's `spawn_agent`. koteli's are its delegation and, from I-091 S2, `agent`.
 CLAUDE_SUBAGENT_TOOLS = ("Agent", "Task")
 OPENCODE_SUBAGENT_TOOLS = ("task", "subagent")
+# pi run for one prompt through a shell command: `pi -p` or `pi --print`.
+PI_PRINT_RUN = re.compile(r"(?:^|[\s;&|(])pi\s+(?:[^\n;&|]*\s)?(?:-p|--print)\b")
 CODEX_SUBAGENT_TOOLS = ("spawn_agent",)
 KOTELI_SUBAGENT_TOOLS = ("agent", "run_coding_task")
 
@@ -1449,9 +1451,24 @@ class Pi(Harness):
         )
 
     def subagents(self, ctx: RunContext) -> dict[str, int] | None:
-        # WHY none: pi 1.8 has no subagent tool built in, and the runner
-        # installs no extension that adds one.
-        return {} if self.transcripts(ctx) else None
+        # WHY its shell: pi 1.8 has no subagent tool, and the runner installs
+        # no extension that adds one. Asked on P28 for an agent per fix, its
+        # model ran `pi -p --no-session "<prompt>" &` three times in one
+        # `bash` call (I-091 S1), and such a run keeps no session to count.
+        files = self.transcripts(ctx)
+        if not files:
+            return None
+        started = 0
+        for path in files:
+            for record in _records(path):
+                message = record.get("message")
+                if not isinstance(message, dict) or not isinstance(message.get("content"), list):
+                    continue
+                for block in message["content"]:
+                    if isinstance(block, dict) and block.get("type") == "toolCall" and block.get("name") == "bash":
+                        command = _arguments(block.get("arguments")).get("command")
+                        started += len(PI_PRINT_RUN.findall(command)) if isinstance(command, str) else 0
+        return {"pi -p (shell)": started} if started else {}
 
     def largest_request(self, ctx: RunContext) -> int | None:
         sizes = []

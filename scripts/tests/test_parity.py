@@ -769,6 +769,18 @@ class SubagentsTest(unittest.TestCase):
         )
         self.assertEqual(pi.subagents(self.ctx), {}, "pi 1.8 has no subagent tool")
         self.assertEqual(pi.largest_request(self.ctx), 6438)
+        bash = lambda command: {"type": "toolCall", "name": "bash", "arguments": {"command": command}}
+        # As pi did on P28: its own CLI through the shell, one `pi -p` an agent.
+        self.write(
+            ".pi/agent/sessions/p/s.jsonl",
+            [
+                {"type": "message", "message": {"role": "assistant", "content": [bash("pi --help | head; which pi")]}},
+                {"type": "message", "message": {"role": "assistant", "content": [
+                    bash('cd /p && \\\n( pi -p --no-session "fix a" > /tmp/a.log ) & \\\n( pi --no-session --print "fix b" ) & wait; api -p x; epi -p y')
+                ]}},
+            ],
+        )
+        self.assertEqual(pi.subagents(self.ctx), {"pi -p (shell)": 2}, "a help call and other programs are not agents")
 
     def test_a_run_records_its_subagents_and_largest_request(self) -> None:
         result = run.run_one(StandIn("print('see src/area.rs')"), run.SCENARIOS, QUESTION, self.base / "run", MODEL, 60)
