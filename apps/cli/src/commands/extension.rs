@@ -131,7 +131,8 @@ pub(crate) fn add(
     if !yes {
         write!(
             asked,
-            "Its servers start when a turn first uses one, each call confirmed. Install it? [y/N] "
+            "Its servers start with the next turn that may run commands, called or not, and each \
+             call is confirmed. Install it? [y/N] "
         )
         .map_err(CliError::internal)?;
         asked.flush().map_err(CliError::internal)?;
@@ -335,7 +336,15 @@ mod tests {
                 )),
                 "the command line that will run: {shown}"
             );
-            assert!(shown.contains("Install it? [y/N] "), "{shown}");
+            // WHY the whole question: it is what the user agrees to, and a
+            // server starts with the next turn offering tools, used or not.
+            assert!(
+                shown.contains(
+                    "Its servers start with the next turn that may run commands, called or \
+                     not, and each call is confirmed. Install it? [y/N] "
+                ),
+                "{shown}"
+            );
             assert!(shown.ends_with("Not installed.\n"), "{shown}");
             assert!(!installed_at.exists(), "{no:?}: nothing copied");
         }
