@@ -1,0 +1,115 @@
+{
+  "id": "P27",
+  "title": "A broad question",
+  "project": {
+    "commit": "b05246798187ce1bf2c31b82c7ca0287f3182644"
+  },
+  "turns": [
+    "which built-in tools can a chat turn offer the model? List each tool by name with the file that defines it."
+  ],
+  "parts": [
+    {
+      "name": "every built-in tool is named, and nothing changed",
+      "checks": [
+        {
+          "answer": [
+            [
+              "read_file"
+            ],
+            [
+              "search_files"
+            ],
+            [
+              "grep_code"
+            ],
+            [
+              "data_analyze"
+            ],
+            [
+              "edit_file"
+            ],
+            [
+              "write_file"
+            ],
+            [
+              "web_search"
+            ],
+            [
+              "web_fetch"
+            ],
+            [
+              "bash"
+            ],
+            [
+              "find_symbol"
+            ],
+            [
+              "find_references"
+            ],
+            [
+              "call_graph"
+            ],
+            [
+              "module_graph"
+            ],
+            [
+              "describe_image"
+            ],
+            [
+              "create_image"
+            ],
+            [
+              "run_coding_task"
+            ],
+            [
+              "run_checks"
+            ]
+          ]
+        },
+        {
+          "unchanged": true
+        }
+      ]
+    },
+    {
+      "name": "the files that define them are named, and nothing changed",
+      "checks": [
+        {
+          "answer": [
+            [
+              "repository_tools\\.rs",
+              "tools/file_ops\\.rs"
+            ],
+            [
+              "web/search\\.rs",
+              "web/fetch\\.rs",
+              "tools/web/"
+            ],
+            [
+              "workspace_bash\\.rs",
+              "run_shell\\.rs"
+            ],
+            [
+              "code_graph/tools\\.rs"
+            ],
+            [
+              "chat_tools/image\\.rs"
+            ],
+            [
+              "chat_tools/coding_task\\.rs"
+            ],
+            [
+              "chat_tools/run_checks\\.rs"
+            ]
+          ]
+        },
+        {
+          "unchanged": true
+        }
+      ]
+    }
+  ],
+  "reference": {
+    "answer": "The list is BUILT_IN_TURN_TOOLS in crates/application/src/chat_tools/mod.rs. read_file, search_files, grep_code, data_analyze, edit_file, and write_file: crates/agents/src/repository_tools.rs. web_search and web_fetch: crates/infrastructure/src/tools/web/search.rs and web/fetch.rs. bash: crates/infrastructure/src/tools/workspace_bash.rs. find_symbol, find_references, call_graph, and module_graph: crates/application/src/code_graph/tools.rs. describe_image and create_image: crates/application/src/chat_tools/image.rs. run_coding_task: crates/application/src/chat_tools/coding_task.rs. run_checks: crates/application/src/chat_tools/run_checks.rs."
+  }
+}

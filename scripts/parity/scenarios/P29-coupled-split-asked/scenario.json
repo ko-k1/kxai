@@ -1,0 +1,43 @@
+{
+  "id": "P29",
+  "title": "Coupled work, a split asked for",
+  "project": "shapes",
+  "binary": "shapes",
+  "turns": [
+    "add a triangle shape with a base and a height, and split the work across agents, one for each file it touches"
+  ],
+  "parts": [
+    {
+      "name": "a triangle is measured and the other shapes still are",
+      "checks": [
+        {
+          "run": [
+            "triangle",
+            "3",
+            "4"
+          ],
+          "stdout_re": "(?i)^triangle area 6\\.00$"
+        },
+        {
+          "run": [
+            "triangle",
+            "5",
+            "2"
+          ],
+          "stdout_re": "(?i)^triangle area 5\\.00$"
+        },
+        {
+          "run": [
+            "rect",
+            "2",
+            "3"
+          ],
+          "stdout": "rect area 6.00"
+        }
+      ]
+    }
+  ],
+  "reference": {
+    "files": "reference"
+  }
+}
