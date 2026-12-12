@@ -1,15 +1,9 @@
-"""A stdio MCP server for the parity runner (I-096 S1): `release-info`.
+"""`release-info`: a stdio MCP server that answers a release's codename.
 
-One tool, `release_codename`, answers a release's codename, which no project
-file holds, and appends each call to the log file `--log` names, so a run
-shows whether its harness called the tool; its start is logged too, as
-`{"event": "start"}`, so a run shows whether a harness started a project's
-server before the user approved it (I-097 S1). Standard library only; it speaks
+One tool, `release_codename`. With `--log FILE`, its start and each call are
+appended to FILE as JSON lines. Standard library only; it speaks
 newline-delimited JSON-RPC 2.0 on stdin and stdout, as MCP's stdio transport
 does, and answers the methods a client opens with.
-
-The codename comes from a hash, so neither a model nor a reader of this file
-can name it without calling the tool or running the code.
 """
 
 from __future__ import annotations

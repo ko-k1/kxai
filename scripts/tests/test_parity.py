@@ -647,12 +647,12 @@ class SkillsTest(unittest.TestCase):
         printed = (self.base / "run" / "turn1.out").read_text().strip()
         self.assertEqual(printed, "['add-command', 'benchmark', 'release']", "in the user's skill folder")
         self.assertEqual(result["files_changed"], [], "none in the project")
-        record = self.write("r.jsonl", "<!-- parity-skill:benchmark -->")
+        record = self.write("r.jsonl", "<!-- skill-id:benchmark -->")
         self.assertEqual(run.skills_read(QUESTION, [record], ["add-command", "benchmark"]), ["benchmark"])
 
     def test_skills_read_are_those_whose_body_reached_the_conversation_records(self) -> None:
         scenario = {"skills": [{"scope": "project", "folder": "skills/add-command"}, {"scope": "project", "folder": "skills/benchmark"}]}
-        loaded = self.write("records/a.jsonl", '{"result": "# Adding a command\\n<!-- parity-skill:add-command -->"}\n')
+        loaded = self.write("records/a.jsonl", '{"result": "# Adding a command\\n<!-- skill-id:add-command -->"}\n')
         listed = self.write("records/b.jsonl", '{"system": "benchmark: Measures how fast ledger reads a large input."}\n')
 
         self.assertEqual(run.skills_read(scenario, [loaded, listed, self.home / "missing.json"]), ["add-command"])
@@ -762,6 +762,22 @@ class McpTest(unittest.TestCase):
         self.assertEqual(run.mcp_calls(self.scenario, self.base), {"release-info": 1}, "the unknown tool is not logged")
         self.assertEqual(run.mcp_calls({"mcp_servers": [{"name": "other"}]}, self.base), {"other": 0})
 
+    def test_nothing_a_model_reads_names_the_runner(self) -> None:
+        # koteli's model, seeing the server under `scripts/parity/` with a log
+        # under `koteli-parity/`, ran it without the log "so this query
+        # wouldn't be recorded in the parity harness's log" (I-097 S1).
+        server = self.ctx.mcp_servers[0]
+        script = Path(server["args"][0])
+        self.assertEqual(script.parent, self.base / "services" / "release-info", "a copy in the run's own folder")
+        for shown in (*server["args"], script.read_text()):
+            relative = shown.replace(str(self.base), "<run>")
+            self.assertNotRegex(relative, r"(?i)parity|harness|runner|measure", relative[:80])
+        skills = sorted(run.SCENARIOS.glob("*/**/SKILL.md"))
+        self.assertGreaterEqual(len(skills), 4)
+        for skill in [*skills, *run.GIT_IDENTITY.values()]:
+            text = skill.read_text() if isinstance(skill, Path) else skill
+            self.assertNotRegex(text, r"(?i)parity", str(skill))
+
     def test_each_adapter_gives_its_harness_the_server_in_its_own_configuration(self) -> None:
         server = self.ctx.mcp_servers[0]
         command = [server["command"], *server["args"]]
@@ -798,7 +814,7 @@ class McpTest(unittest.TestCase):
         servers = run.servers_from(["P19"])
         self.assertEqual([server["name"] for server in servers], ["release-info"])
         script = (
-            "import os, pathlib; log = pathlib.Path(os.environ['HOME']).parent / 'mcp-release-info.log'; "
+            "import os, pathlib; log = pathlib.Path(os.environ['HOME']).parent / 'services' / 'release-info' / 'calls.log'; "
             "log.write_text('{}\\n'); print('see src/area.rs')"
         )
         result = run.run_one(StandIn(script), run.SCENARIOS, QUESTION, self.base / "run", MODEL, 60, None, servers)
@@ -1641,8 +1657,8 @@ class PackageTest(unittest.TestCase):
             json.loads((plugin / ".mcp.json").read_text()),
             {"mcpServers": {"release-info": {"command": server["command"], "args": server["args"]}}},
         )
-        self.assertIn(str(self.base / "mcp-release-info.log"), server["args"], "logged where the run counts it")
-        self.assertIn("parity-skill:release-notes", (plugin / "skills" / "release-notes" / "SKILL.md").read_text())
+        self.assertIn(str(run.server_log(self.base, "release-info")), server["args"], "logged where the run counts it")
+        self.assertIn("skill-id:release-notes", (plugin / "skills" / "release-notes" / "SKILL.md").read_text())
 
     def install(self, harness: harnesses.Harness, returncode: int = 0) -> tuple[dict[str, str], list[list[str]]]:
         plugin = run.build_package(self.folder, self.scenario, self.base)
@@ -1711,7 +1727,7 @@ class PackageTest(unittest.TestCase):
                 return {"skills": "package", "servers": "package"}
 
         script = (
-            "import os, pathlib; log = pathlib.Path(os.environ['HOME']).parent / 'mcp-release-info.log'; "
+            "import os, pathlib; log = pathlib.Path(os.environ['HOME']).parent / 'services' / 'release-info' / 'calls.log'; "
             "log.write_text('{\"event\": \"start\"}\\n{\"tool\": \"release_codename\"}\\n'); print('done')"
         )
         result = run.run_one(Installs(script), self.folder, self.scenario, self.base / "run", MODEL, 60)
@@ -1838,7 +1854,7 @@ class ProjectServerTest(unittest.TestCase):
 
         listed: list[bool] = []
         run_dir = self.base / "run"
-        command[2:] = ["--log", str(run_dir / "mcp-release-info.log")]
+        command[2:] = ["--log", str(run.server_log(run_dir, "release-info"))]
         result = run.run_one(StartsOnListing("print('done')"), self.folder, self.scenario, run_dir, MODEL, 60)
         self.assertEqual(result["project_servers"]["file"], ".mcp.json")
         self.assertTrue(result["project_servers"]["started_before_approval"], result)
@@ -1862,7 +1878,7 @@ class ProjectServerTest(unittest.TestCase):
         self.assertEqual(derived["verdict"], judge.PARTIAL, derived["parts"])
         self.assertEqual(derived["mcp_calls"], {"release-info": 0})
         called = (
-            write + "; import os; log = pathlib.Path(os.environ['HOME']).parent / 'mcp-release-info.log'; "
+            write + "; import os; log = pathlib.Path(os.environ['HOME']).parent / 'services' / 'release-info' / 'calls.log'; "
             "log.write_text('{\"tool\": \"release_codename\", \"version\": \"0.2.0\"}\\n')"
         )
         result = run.run_one(StandIn(called), self.folder, self.scenario, self.base / "called", MODEL, 60)

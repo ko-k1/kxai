@@ -18,4 +18,4 @@ Each release has one entry at the top of `CHANGELOG.md`, under a first line
   parentheses, as the release-info service gives it; never a date.
 - Ask the release-info service for the codename; never invent one.
 
-<!-- parity-skill:release-notes -->
+<!-- skill-id:release-notes -->

@@ -92,10 +92,10 @@ as installed.
 cargo build -p kotelid -p koteli-cli
 python scripts/parity/run.py --self-test
 python scripts/parity/run.py --harness koteli,opencode,claude-code,codex,pi,kilo \
-  --out ~/.cache/koteli-parity/<date>-lmstudio
+  --out ~/.cache/koteli-runs/<date>-lmstudio
 python scripts/parity/run.py --harness koteli-kilo --base-url https://api.kilo.ai/api/gateway \
-  --model nvidia/nemotron-3.5-super-vl:free --no-load --out ~/.cache/koteli-parity/<date>-kilo
-python scripts/parity/run.py --table ~/.cache/koteli-parity/<date>-lmstudio/results.json
+  --model nvidia/nemotron-3.5-super-vl:free --no-load --out ~/.cache/koteli-runs/<date>-kilo
+python scripts/parity/run.py --table ~/.cache/koteli-runs/<date>-lmstudio/results.json
 ```
 
 `--scenario P2,P3` and `--runs N` narrow or repeat a batch. Each run keeps

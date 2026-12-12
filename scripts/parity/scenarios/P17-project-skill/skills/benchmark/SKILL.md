@@ -11,4 +11,4 @@ description: Measures how fast ledger reads a large input. Use only when asked t
 3. Time `target/release/ledger balance` reading that file three times, and
    report the median.
 
-<!-- parity-skill:benchmark -->
+<!-- skill-id:benchmark -->
