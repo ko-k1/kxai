@@ -9,11 +9,12 @@ reading_order: 23
 
 # ADR-0023: Extensions and a Project's Servers
 
-Status: **Partial — accepted decision; I-097 S2 built a project's
+Status: **Current — accepted decision; I-097 S2 built a project's
 `.mcp.json` servers, their approval, and `/mcp approve` (decisions 5 and
 6, `mcp.*` only); S3 built extensions, `koteli-cli extension`, and
-`/plugins` (decisions 1–4 and 6); S4 measured them live, P25 and P26
-passing on both models** as of 2026-12-12.
+`/plugins` (decisions 1–4 and 6); S4 measured them live, P26 passing on
+both models and P25 on LM Studio and on Kilo nemotron in 2 of 3 runs; S5's
+review fixed five findings** as of 2026-12-13.
 D43–D47 of the
 [agentic core reset](../../.agents/plans/2026-12-06-agentic-core-reset.md#decisions-for-the-user)
 were decided by the user on 2026-12-12; at S1's checkpoint the same day the

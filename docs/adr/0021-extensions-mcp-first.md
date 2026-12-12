@@ -15,8 +15,8 @@ Status: **Partial — accepted decision; built: the MCP client, servers in
 [conversational agent](../agents/conversational-agent.md#mcp-servers)), but
 for showing a server's annotations in the confirmation; seen live on both
 models, P19 passing ([parity baseline](../quality/parity-baseline.md#mcp-live-2026-12-10), S4);
-extensions and a project's servers (decisions 6 and 7) are designed for a
-later Initiative** as of 2026-12-10.
+extensions and a project's servers (decisions 6 and 7) built by I-097
+under [ADR-0023](0023-extensions-and-project-servers.md)** as of 2026-12-13.
 D28–D32 of the
 [agentic core reset](../../.agents/plans/2026-12-06-agentic-core-reset.md#decisions-for-the-user)
 were decided by the user on 2026-12-09; whether S2 is built as designed is
