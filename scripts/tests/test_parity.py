@@ -688,17 +688,23 @@ class SubagentsTest(unittest.TestCase):
         self.database(
             "opencode",
             ("session_v2", "session_message", "session_part"),
-            [("root", None), ("child1", "root"), ("child2", "root")],
+            [("root", None), ("child1", "root"), ("child2", "root"), ("child3", "root")],
             [
                 ("root", {"tokens": {"input": 300, "output": 9, "cache": {"read": 700, "write": 0}}}),
                 ("child1", {"tokens": {"input": 50000, "cache": {"read": 0, "write": 0}}}),
             ],
-            [("root", task({"subagent_type": "explore"})), ("root", {"type": "tool", "name": "read"}), ("child1", task({"subagent_type": "general"}))],
+            [
+                ("root", task({"subagent_type": "explore"})),
+                # As opencode 2.4.6 recorded P28: its `subagent` tool, the kind under `agent`.
+                ("root", {"type": "tool", "name": "subagent", "state": {"input": {"agent": "explore", "description": "d", "prompt": "p"}}}),
+                ("root", {"type": "tool", "name": "read"}),
+                ("child1", task({"subagent_type": "general"})),
+            ],
         )
         self.assertEqual(
             harnesses.Opencode().subagents(self.ctx),
-            {"explore": 1, "(unnamed)": 1},
-            "a child session no call accounts for still counts",
+            {"explore": 2, "(unnamed)": 1},
+            "a call in a child session is the child's own; a child no call accounts for still counts",
         )
         self.assertEqual(harnesses.Opencode().largest_request(self.ctx), 1000)
         # Kilo 7.8: `session`, `message`, `part`, the tool under `tool`.
@@ -707,9 +713,9 @@ class SubagentsTest(unittest.TestCase):
             ("session", "message", "part"),
             [("root", None), ("child", "root")],
             [("root", {"role": "assistant", "tokens": {"input": 2000, "cache": {"read": 10}}}), ("child", {"tokens": {"input": 9999}})],
-            [("root", {"type": "tool", "tool": "task", "state": {"input": {"subagent_type": "general"}}})],
+            [("root", {"type": "tool", "tool": "task", "state": {"input": {"subagent_type": "explore"}}})],
         )
-        self.assertEqual(harnesses.Kilo().subagents(self.ctx), {"general": 1})
+        self.assertEqual(harnesses.Kilo().subagents(self.ctx), {"explore": 1})
         self.assertEqual(harnesses.Kilo().largest_request(self.ctx), 2010)
 
     def test_pi_starts_none_and_reads_its_largest_request_from_usage(self) -> None:
