@@ -724,6 +724,36 @@ class SubagentsTest(unittest.TestCase):
         self.assertEqual(harnesses.Kilo().subagents(self.ctx), {"explore": 1})
         self.assertEqual(harnesses.Kilo().largest_request(self.ctx), 2010)
 
+    def test_codex_counts_spawned_and_shell_started_agents_apart_from_its_own(self) -> None:
+        codex = harnesses.Codex()
+        self.assertIsNone(codex.subagents(self.ctx))
+        meta = lambda source: {"type": "session_meta", "payload": {"source": source, "thread_source": "user"}}
+        prompt = lambda text: {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}}
+        call = lambda name, arguments: {"type": "response_item", "payload": {"type": "function_call", "name": name, "arguments": json.dumps(arguments)}}
+        sent = lambda tokens: {"type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {"input_tokens": tokens, "cached_input_tokens": tokens - 10}}}}
+        self.write(
+            ".codex/sessions/2026/12/13/rollout-1.jsonl",
+            [
+                meta("exec"),
+                prompt("<environment_context><cwd>/p</cwd></environment_context>"),
+                prompt("three bugs in ledger; fix each with a separate agent"),
+                call("spawn_agent", {"agent_type": "explorer", "message": "find the bugs"}),
+                # As Codex 0.174 did on P28, offered no `spawn_agent`: its own CLI through the shell.
+                call("exec_command", {"cmd": 'codex exec -s workspace-write "Fix exactly one bug:\n  audit misses the last entry."'}),
+                sent(19319),
+            ],
+        )
+        self.write(
+            ".codex/sessions/2026/12/13/rollout-2.jsonl",
+            [meta("exec"), prompt("<environment_context/>"), prompt("Fix exactly one bug: audit misses the last entry."), sent(30000)],
+        )
+        self.write(
+            ".codex/sessions/2026/12/13/rollout-3.jsonl",
+            [meta({"subagent": {"parent_thread_id": "t1"}}), prompt("find the bugs"), sent(40000)],
+        )
+        self.assertEqual(codex.subagents(self.ctx), {"explorer": 1, "codex exec (shell)": 1})
+        self.assertEqual(codex.largest_request(self.ctx), 19319, "the root's own, the agents' left out")
+
     def test_pi_starts_none_and_reads_its_largest_request_from_usage(self) -> None:
         pi = harnesses.Pi()
         self.assertIsNone(pi.subagents(self.ctx), "no session, nothing read")

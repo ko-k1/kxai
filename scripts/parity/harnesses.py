@@ -403,6 +403,32 @@ def _codex_spawned(meta: dict) -> bool:
     return False
 
 
+def _codex_commands(records: list[dict]) -> list[str]:
+    """The shell commands a Codex rollout ran, spaces collapsed."""
+    commands = []
+    for record in records:
+        payload = record.get("payload")
+        if isinstance(payload, dict) and payload.get("type") == "function_call" and payload.get("name") == "exec_command":
+            command = _arguments(payload.get("arguments")).get("cmd")
+            if isinstance(command, str):
+                commands.append(" ".join(command.split()))
+    return commands
+
+
+def _codex_first_prompt(records: list[dict]) -> str:
+    """The start of a Codex rollout's first user prompt, spaces collapsed:
+    its first user message not wrapped in a tag, as `<environment_context>`."""
+    for record in records:
+        payload = record.get("payload")
+        if not isinstance(payload, dict) or payload.get("type") != "message" or payload.get("role") != "user":
+            continue
+        for item in payload.get("content") or []:
+            text = item.get("text") if isinstance(item, dict) else None
+            if isinstance(text, str) and text.strip() and not text.lstrip().startswith("<"):
+                return " ".join(text.split())[:80]
+    return ""
+
+
 def _claude_tool_uses(records) -> list[dict]:
     """Each `tool_use` block of Claude Code's records once. Claude Code 2.1
     also keeps each request's body as `api-request-blob` records, holding the
@@ -1254,27 +1280,42 @@ class Codex(Harness):
     def transcripts(self, ctx: RunContext) -> list[Path]:
         return sorted((ctx.home / ".codex" / "sessions").rglob("*.jsonl"))
 
-    def _main_rollouts(self, ctx: RunContext) -> list[list[dict]] | None:
-        # WHY by `session_meta`: a spawned agent keeps a rollout of its own,
-        # whose `source` names the thread that spawned it.
+    def _rollouts(self, ctx: RunContext) -> list[tuple[list[dict], str]] | None:
+        """Each rollout and who started it: `user`; `spawned`, its
+        `session_meta` naming the thread that spawned it; or `shell`, its first
+        prompt one that a command in another rollout passed on. Codex 0.174,
+        asked on P28 for agents and offered no `spawn_agent`, ran
+        `codex exec "<prompt>"` once a fix (I-091 S1)."""
         files = self.transcripts(ctx)
         if not files:
             return None
-        rollouts = []
-        for path in files:
-            records = _records(path)
+        rollouts = [_records(path) for path in files]
+        commands = [_codex_commands(records) for records in rollouts]
+        started = []
+        for index, records in enumerate(rollouts):
             meta = next((r.get("payload") for r in records if r.get("type") == "session_meta"), None)
+            prompt = _codex_first_prompt(records)
+            others = (command for other, own in enumerate(commands) if other != index for command in own)
             if isinstance(meta, dict) and _codex_spawned(meta):
-                continue
-            rollouts.append(records)
-        return rollouts
+                started.append((records, "spawned"))
+            elif prompt and any(prompt in command for command in others):
+                started.append((records, "shell"))
+            else:
+                started.append((records, "user"))
+        return started
+
+    def _main_rollouts(self, ctx: RunContext) -> list[list[dict]] | None:
+        rollouts = self._rollouts(ctx)
+        return None if rollouts is None else [records for records, by in rollouts if by == "user"]
 
     def subagents(self, ctx: RunContext) -> dict[str, int] | None:
-        rollouts = self._main_rollouts(ctx)
+        rollouts = self._rollouts(ctx)
         if rollouts is None:
             return None
-        kinds: list[str] = []
-        for records in rollouts:
+        kinds: list[str] = ["codex exec (shell)" for _, by in rollouts if by == "shell"]
+        for records, by in rollouts:
+            if by != "user":
+                continue
             for record in records:
                 payload = record.get("payload")
                 if not isinstance(payload, dict) or payload.get("type") not in ("function_call", "custom_tool_call"):
