@@ -857,3 +857,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-12 | curate | curation: no suggestions in status, Learned empty, no overlaps; nothing proposed | used: - | helped: - | misled: - | changed: -
 - 2026-12-12 | task | fix(daemon,tui): a closed side question stops its model call; Esc stops an answer still being made (T-408) | used: debug-issue, review-change, rules/clients, rules/git, rules/rust, select-work, verify-change | helped: debug-issue, review-change | misled: - | changed: P82
 - 2026-12-12 | review | approve change P82, applied by hand | used: - | helped: - | misled: - | changed: P82, review-change
+- 2026-12-12 | task | docs(dev): propose I-097, extensions and a project's servers | used: rules/docs, rules/git, select-work | helped: select-work | misled: - | changed: -
