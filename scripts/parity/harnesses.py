@@ -403,6 +403,29 @@ def _codex_spawned(meta: dict) -> bool:
     return False
 
 
+def _claude_tool_uses(records) -> list[dict]:
+    """Each `tool_use` block of Claude Code's records once. Claude Code 2.1
+    also keeps each request's body as `api-request-blob` records, holding the
+    conversation's earlier tool uses again (I-091 S1: P28's three `Agent`
+    calls read as six), so a block's id counts once."""
+    seen: set[str] = set()
+    blocks: list[dict] = []
+    for record in records:
+        message = record.get("message")
+        if not isinstance(message, dict) or not isinstance(message.get("content"), list):
+            continue
+        for block in message["content"]:
+            if not isinstance(block, dict) or block.get("type") != "tool_use":
+                continue
+            key = block.get("id")
+            if isinstance(key, str):
+                if key in seen:
+                    continue
+                seen.add(key)
+            blocks.append(block)
+    return blocks
+
+
 def _claude_request_size(usage: dict) -> int:
     """One request's input from a `/v1/messages` usage. Anthropic's API counts
     cached input apart from `input_tokens`; LM Studio counts it inside (I-091
@@ -1089,7 +1112,10 @@ class ClaudeCode(Harness):
     user_skills = ".claude/skills"  # its scratch `CLAUDE_CONFIG_DIR` is `~/.claude`
 
     def tool_calls(self, ctx: RunContext) -> dict[str, int] | None:
-        return _jsonl_tool_calls(ctx.home / ".claude" / "projects", lambda r: _message_blocks(r, ("tool_use",)))
+        files = self.transcripts(ctx)
+        if not files:
+            return None
+        return _counted([str(block.get("name") or "?") for block in _claude_tool_uses(r for path in files for r in _records(path))])
 
     def transcripts(self, ctx: RunContext) -> list[Path]:
         return sorted((ctx.home / ".claude" / "projects").rglob("*.jsonl"))
@@ -1108,15 +1134,13 @@ class ClaudeCode(Harness):
         records = self._main_records(ctx)
         if records is None:
             return None
-        kinds: list[str] = []
-        for record in records:
-            message = record.get("message")
-            if not isinstance(message, dict) or not isinstance(message.get("content"), list):
-                continue
-            for block in message["content"]:
-                if isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") in CLAUDE_SUBAGENT_TOOLS:
-                    kinds.append(_kind(_arguments(block.get("input")), ("subagent_type",), "general-purpose"))
-        return _counted(kinds)
+        return _counted(
+            [
+                _kind(_arguments(block.get("input")), ("subagent_type",), "general-purpose")
+                for block in _claude_tool_uses(records)
+                if block.get("name") in CLAUDE_SUBAGENT_TOOLS
+            ]
+        )
 
     def largest_request(self, ctx: RunContext) -> int | None:
         records = self._main_records(ctx)

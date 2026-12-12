@@ -660,7 +660,8 @@ class SubagentsTest(unittest.TestCase):
     def test_claude_code_counts_agent_calls_by_type_and_leaves_out_subagent_transcripts(self) -> None:
         claude = harnesses.ClaudeCode()
         self.assertIsNone(claude.subagents(self.ctx))
-        spawn = lambda kind: {"type": "tool_use", "name": "Agent", "input": {"description": "d", "prompt": "p", **kind}}
+        spawn = lambda kind, key="": {"type": "tool_use", "id": key or f"toolu_{kind}", "name": "Agent", "input": {"description": "d", "prompt": "p", **kind}}
+        read = {"type": "tool_use", "id": "toolu_read", "name": "Read", "input": {}}
         # Anthropic's API counts cached input apart; LM Studio's counts it inside `input_tokens`.
         usage = {"input_tokens": 120, "cache_creation_input_tokens": 30, "cache_read_input_tokens": 25000, "output_tokens": 5}
         lm_studio = {"input_tokens": 20000, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 16904, "output_tokens": 5}
@@ -668,9 +669,11 @@ class SubagentsTest(unittest.TestCase):
             ".claude/projects/p/s1.jsonl",
             [
                 {"type": "assistant", "isSidechain": False, "message": {"content": [spawn({"subagent_type": "Explore"})], "usage": usage}},
-                {"type": "assistant", "message": {"content": [spawn({}), {"type": "tool_use", "name": "Read", "input": {}}], "usage": lm_studio}},
+                {"type": "assistant", "message": {"content": [spawn({}), read], "usage": lm_studio}},
+                # Claude Code 2.1 keeps each request's body too, the earlier tool uses again.
+                {"type": "api-request-blob", "message": {"content": [spawn({"subagent_type": "Explore"}), spawn({}), read]}},
                 "not json",
-                {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Task", "input": {"subagent_type": "Explore"}}]}},
+                {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "toolu_task", "name": "Task", "input": {"subagent_type": "Explore"}}]}},
                 # An older layout: a subagent's record in the session's own file.
                 {"type": "assistant", "isSidechain": True, "message": {"content": [spawn({"subagent_type": "Plan"})], "usage": {"input_tokens": 70000}}},
             ],
@@ -678,9 +681,10 @@ class SubagentsTest(unittest.TestCase):
         # A subagent's own conversation: its requests and calls are not the main agent's.
         self.write(
             ".claude/projects/p/s1/subagents/agent-a1.jsonl",
-            [{"type": "api-request", "message": {"content": [spawn({"subagent_type": "Plan"})], "usage": {"input_tokens": 60000}}}],
+            [{"type": "api-request", "message": {"content": [spawn({"subagent_type": "Plan"}, "toolu_sub")], "usage": {"input_tokens": 60000}}}],
         )
-        self.assertEqual(claude.subagents(self.ctx), {"Explore": 2, "general-purpose": 1})
+        self.assertEqual(claude.subagents(self.ctx), {"Explore": 2, "general-purpose": 1}, "a request body's copy is not a call")
+        self.assertEqual(claude.tool_calls(self.ctx), {"Agent": 4, "Read": 1, "Task": 1}, "each call once, the subagent's own included")
         self.assertEqual(claude.largest_request(self.ctx), 25150, "20,000 from LM Studio already holds its cached part")
 
     def test_opencode_and_kilo_count_task_calls_in_their_main_sessions(self) -> None:
