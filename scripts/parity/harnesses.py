@@ -403,6 +403,16 @@ def _codex_spawned(meta: dict) -> bool:
     return False
 
 
+def _claude_request_size(usage: dict) -> int:
+    """One request's input from a `/v1/messages` usage. Anthropic's API counts
+    cached input apart from `input_tokens`; LM Studio counts it inside (I-091
+    S1: `input_tokens` 17,478 with `cache_read_input_tokens` 16,904), so an
+    input at least as large as the cached part already holds it."""
+    sent = _number(usage.get("input_tokens"))
+    cached = _number(usage.get("cache_read_input_tokens")) + _number(usage.get("cache_creation_input_tokens"))
+    return sent if sent >= cached else sent + cached
+
+
 def _records(path: Path) -> list[dict]:
     """The JSON objects of a JSONL file, a line that is not one skipped."""
     records = []
@@ -1110,9 +1120,8 @@ class ClaudeCode(Harness):
         records = self._main_records(ctx)
         if records is None:
             return None
-        keys = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
         sizes = [
-            sum(_number(record["message"]["usage"].get(key)) for key in keys)
+            _claude_request_size(record["message"]["usage"])
             for record in records
             if isinstance(record.get("message"), dict) and isinstance(record["message"].get("usage"), dict)
         ]

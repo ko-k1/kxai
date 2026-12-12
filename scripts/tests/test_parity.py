@@ -661,12 +661,14 @@ class SubagentsTest(unittest.TestCase):
         claude = harnesses.ClaudeCode()
         self.assertIsNone(claude.subagents(self.ctx))
         spawn = lambda kind: {"type": "tool_use", "name": "Agent", "input": {"description": "d", "prompt": "p", **kind}}
-        usage = {"input_tokens": 120, "cache_creation_input_tokens": 30, "cache_read_input_tokens": 9000, "output_tokens": 5}
+        # Anthropic's API counts cached input apart; LM Studio's counts it inside `input_tokens`.
+        usage = {"input_tokens": 120, "cache_creation_input_tokens": 30, "cache_read_input_tokens": 25000, "output_tokens": 5}
+        lm_studio = {"input_tokens": 20000, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 16904, "output_tokens": 5}
         self.write(
             ".claude/projects/p/s1.jsonl",
             [
                 {"type": "assistant", "isSidechain": False, "message": {"content": [spawn({"subagent_type": "Explore"})], "usage": usage}},
-                {"type": "assistant", "message": {"content": [spawn({}), {"type": "tool_use", "name": "Read", "input": {}}]}},
+                {"type": "assistant", "message": {"content": [spawn({}), {"type": "tool_use", "name": "Read", "input": {}}], "usage": lm_studio}},
                 "not json",
                 {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Task", "input": {"subagent_type": "Explore"}}]}},
             ],
@@ -677,7 +679,7 @@ class SubagentsTest(unittest.TestCase):
             [{"isSidechain": True, "message": {"content": [spawn({"subagent_type": "Plan"})], "usage": {"input_tokens": 60000}}}],
         )
         self.assertEqual(claude.subagents(self.ctx), {"Explore": 2, "general-purpose": 1})
-        self.assertEqual(claude.largest_request(self.ctx), 9150)
+        self.assertEqual(claude.largest_request(self.ctx), 25150, "20,000 from LM Studio already holds its cached part")
 
     def test_opencode_and_kilo_count_task_calls_in_their_main_sessions(self) -> None:
         self.assertIsNone(harnesses.Opencode().subagents(self.ctx))
@@ -709,6 +711,22 @@ class SubagentsTest(unittest.TestCase):
         )
         self.assertEqual(harnesses.Kilo().subagents(self.ctx), {"general": 1})
         self.assertEqual(harnesses.Kilo().largest_request(self.ctx), 2010)
+
+    def test_pi_starts_none_and_reads_its_largest_request_from_usage(self) -> None:
+        pi = harnesses.Pi()
+        self.assertIsNone(pi.subagents(self.ctx), "no session, nothing read")
+        usage = lambda sent, cached: {"input": sent, "output": 40, "cacheRead": cached, "cacheWrite": 0, "reasoning": 0, "totalTokens": 0, "cost": {}}
+        self.write(
+            ".pi/agent/sessions/p/s.jsonl",
+            [
+                {"type": "session", "cwd": "/p"},
+                {"type": "message", "message": {"role": "assistant", "content": [], "usage": usage(900, 5000)}},
+                {"type": "message", "message": {"role": "assistant", "content": [], "usage": usage(6438, 0)}},
+                {"type": "message", "message": {"role": "user", "content": []}},
+            ],
+        )
+        self.assertEqual(pi.subagents(self.ctx), {}, "pi 1.8 has no subagent tool")
+        self.assertEqual(pi.largest_request(self.ctx), 6438)
 
     def test_a_run_records_its_subagents_and_largest_request(self) -> None:
         result = run.run_one(StandIn("print('see src/area.rs')"), run.SCENARIOS, QUESTION, self.base / "run", MODEL, 60)
