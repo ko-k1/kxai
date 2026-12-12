@@ -2590,3 +2590,7 @@ P1–P10, and the greenfield prompt).
   criteria: S1–S5 done; P25 passes on LM Studio and on Kilo in 2 of 3 runs,
   P26 and P26 unapproved on both, P1–P10 no worse with an extension
   installed. Next: the user decides on closing I-097.
+- 2026-12-13 — I-097 closed by the user ("next") on its exit criteria,
+  after its review Slice (T-413), whose five findings were all fixed.
+  Left in the program: I-091, to be restated as it depended on I-090's
+  deferred task list.
