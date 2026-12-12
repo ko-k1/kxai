@@ -917,7 +917,8 @@ Kilo reads PASS in 2 of 3.
 
 | Finding | Evidence | Owner |
 |---|---|---|
-| `koteli-cli extension add` says an extension's servers "start when a turn first uses one", and the conversational agent page says the same, where a server starts on the first turn that offers its tools, used or not | P1–P10 each started `release-info` once and never called it | I-097 S5 |
+| `koteli-cli extension add` says an extension's servers "start when a turn first uses one", and the conversational agent page says the same, where a server starts on the first turn that offers its tools, used or not | P1–P10 each started `release-info` once and never called it | I-097 S5: fixed, the question and the page reworded (T-413) |
+| P25 on Kilo nemotron passes in 2 of 3 runs: the third model loaded neither the skill nor the server | the third run, the re-attach script's | none: I-097 closed with it as a known limit by the user (2026-12-13) |
 | An installed extension costs each model call its tools and catalog lines whether or not the task needs it: 368 tokens for one skill and one tool | P1's first call, 4,501 against 4,133 | none: P1–P10 ran faster than the baseline; recorded for a user with many extensions |
 | A model looking for a skill's file searched the whole disk with `bash` before calling `skill` | the re-attached run on Kilo | none: the model; each `bash` call is confirmed in a user's session |
 

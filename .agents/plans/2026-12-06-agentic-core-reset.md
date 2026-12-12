@@ -2768,11 +2768,11 @@ greenfield prompt).
   criteria: S1–S5 done; P25 passes on LM Studio and on Kilo in 2 of 3 runs,
   P26 and P26 unapproved on both, P1–P10 no worse with an extension
   installed. Next: the user decides on closing I-097.
-- 2026-12-13 — I-097 closed by the user ("next") on its exit criteria,
-  after its review Slice (T-413), whose five findings were all fixed.
-  Left in the program: I-091, to be restated as it depended on I-090's
-  deferred task list.
-- 2026-12-13 — I-091 restated and proposed at the same "next": the one
+- 2026-12-13 — I-097 closed by the user ("close it") on its exit criteria,
+  after its review Slice (T-413), P25 on Kilo nemotron passing in 2 of 3
+  runs kept as a known limit. Left in the program: I-091, to be restated
+  as it depended on I-090's deferred task list.
+- 2026-12-13 — I-091 restated and proposed (the user: "next"): the one
   Initiative left in the program, its first outcome (a spawned agent
   working one task of the list) waiting on I-090's deferred build. Now
   subagents, the user's first point of 2026-12-06: an explore agent for a

@@ -42,33 +42,28 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Last closed
 
 I-097 (extensions and a project's servers) closed 2026-12-13 by the user
-("next") on its exit criteria, after its review Slice: S1 (T-409) measured
-P25 (a package the task needs) and P26 (a project's server, approved) on six
-harnesses, where koteli, with no package and no project servers, read FAIL
-and PARTIAL (its model running the server with `bash`), and opencode and
-Kilo started a project's server before any approval; the design in
-ADR-0023 (D43–D47), changed by the user at S1's checkpoint to Claude Code's
-plugin folder only and a project's servers first; S2 (T-410) built a
-project's `.mcp.json` servers, pending (never started, no tool) until
-`/mcp approve` or `koteli-cli mcp approve`, the approval a hash of the
-command line, each pending one named to the turn; S3 (T-411) built
-extensions in `~/.koteli/extensions/`, installed by `koteli-cli extension
-add` from a path or a git URL after listing each command line, their
-skills and servers in the next turn with no restart, and `/plugins`; S4
-(T-412), live, saw P25 pass on LM Studio `qwen4-35b-a3b` and on Kilo
-nemotron in 2 of 3 runs (the third used neither part), P26 pass on both
-with the server not started before approval, P26 unapproved ask for `/mcp
-approve release-info` and run nothing, P1–P10 pass with an extension
-installed in 1,514 s against the baseline's 2,040 s (each call 368 tokens
-larger), P12 PARTIAL on LM Studio within the hour and PASS on Kilo, and a
-client killed mid-turn re-attach; S5 (T-413), the review, fixed `extension`
-changes made here while `--daemon` named a remote, an extension's server
-that failed to start being seen nowhere, the start-time wording, the TUI's
-`/mcp` losing a long listing's head, and `extensions.toml` changed with no
-lock; none deferred. Left as found, older than I-097: `McpServers::ready`
-holding its lock while a server starts; the TUI's `/skills` notice. Not
-built: marketplaces, `update`, an extension's hooks, commands, and agents,
-HTTP servers, the GUI.
+("close it") on its exit criteria, after its review Slice, with P25 on Kilo
+nemotron passing in 2 of 3 runs kept as a known limit: S1 (T-409) measured
+P25 (a package the task needs) and P26 (a project's server, approved) on
+six harnesses, where opencode, Codex, and pi passed P25 and koteli, with no
+extensions, read FAIL, and koteli's model ran P26's server itself with
+`bash`; the design in ADR-0023 (D43–D47, changed at S1's checkpoint to
+Claude Code's plugin folder only and a project's servers first); S2
+(T-410) built a project's `.mcp.json` servers, pending until `/mcp
+approve` or `koteli-cli mcp approve`, the approval a hash of the command
+line, each pending one named to the turn; S3 (T-411) built extensions in
+`~/.koteli/extensions/`, `koteli-cli extension`, `extension.list`, and
+`/plugins`, the next turn having an extension's skills and confirmed
+server tools with no restart; S4 (T-412), live, saw P25 pass on LM Studio
+and on Kilo in 2 of 3 runs, P26 pass on both and its unapproved run ask for
+`/mcp approve`, P1–P10 pass with an extension installed in 1,514 s against
+the baseline's 2,040 s, and a client killed mid-turn re-attach; S5 (T-413),
+the review, fixed `extension` changes made here with `--daemon` naming a
+remote, an extension's server failing unseen, the start-time wording, the
+TUI's `/mcp` losing pending command lines, and `extensions.toml` changed
+with no lock. Not built: marketplaces, npm and archive sources, `update`;
+an extension's hooks, commands, and agents; HTTP and OAuth servers; the
+GUI.
 
 I-094 (`/btw` and `/fork`) closed 2026-12-12 by the user ("close it") on
 its exit criteria, after its review Slice: S1 (T-403) measured the fork on
