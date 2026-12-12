@@ -689,11 +689,11 @@ fn a_chat_names_waiting_servers_on_its_first_turn_and_approves_and_revokes_them(
         ),
         "{in_process}"
     );
+    let listed = mcp(&scenario, &["list"]);
     assert!(
-        mcp(&scenario, &["list"])
-            .stdout
-            .contains("release-info (running)"),
-        "the daemon reads the same approval"
+        listed.stdout.contains("release-info (running)"),
+        "the daemon reads the same approval\n{listed}\ndaemon log:\n{}",
+        scenario.daemon_log()
     );
 
     let started = scenario.cli(

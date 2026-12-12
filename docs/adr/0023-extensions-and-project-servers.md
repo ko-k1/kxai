@@ -224,6 +224,12 @@ outside koteli's client, on both models.
 - S2: `/mcp` shows a pending server's `env` and `cwd` with its program and
   arguments, since the approval covers them; `${VAR}` in `.mcp.json` is not
   expanded.
+- S2: the approval key hashes a fixed-order text, tagged
+  `koteli-mcp-approval/1` (`env` as sorted pairs, no JSON object), because
+  serde_json orders an object's keys by a feature another crate of a build
+  may turn on: the gate's build of `koteli-cli` and its own `kotelid`
+  hashed one server differently, and an approval made in the chat was
+  pending in the daemon.
 
 ## Verification
 

@@ -183,17 +183,22 @@ fn shown_name(name: &str) -> String {
     }
 }
 
+/// The first part of the text an approval key hashes; a new text gets a new
+/// one, which makes every approval pending again.
+const APPROVAL_TEXT_VERSION: &str = "koteli-mcp-approval/1";
+
 /// The key an approval keeps for `entry`: a hash of its command, arguments,
 /// `env`, and `cwd`, so a change to any of them makes it pending again, and
 /// the approvals file holds none of their values.
 pub fn approval_key(entry: &McpServerEntry) -> String {
     let config = &entry.config;
-    let canonical = serde_json::json!({
-        "command": config.command,
-        "args": config.args,
-        "env": config.env,
-        "cwd": config.cwd,
-    });
+    // WHY an array, `env` as pairs: serde_json orders an object's keys by
+    // a feature another crate of a build may turn on, so the daemon and
+    // `koteli-cli chat`, built apart, hashed different texts for one server.
+    let env: Vec<[&String; 2]> = config.env.iter().map(|(key, value)| [key, value]).collect();
+    let cwd = config.cwd.as_ref().map(|cwd| cwd.to_string_lossy());
+    let canonical =
+        serde_json::json!([APPROVAL_TEXT_VERSION, config.command, config.args, env, cwd]);
     blake3::hash(canonical.to_string().as_bytes())
         .to_hex()
         .to_string()
@@ -425,6 +430,36 @@ mod tests {
             read_project_file(project.path())
                 .error
                 .is_some_and(|error| error.contains("larger than"))
+        );
+    }
+
+    /// WHY pinned to its bytes: the daemon and `koteli-cli chat` are built
+    /// apart, and serde_json orders an object's keys by a feature another
+    /// crate of a build may turn on; a key from a JSON object then differed
+    /// between them, and an approval made in one was pending in the other.
+    #[test]
+    fn an_approval_key_hashes_a_fixed_text_whatever_the_build() {
+        let entry = McpServerEntry {
+            name: "release-info".into(),
+            config: McpServerConfig {
+                command: "python3".into(),
+                args: vec!["a.py".into(), "--log".into()],
+                env: [
+                    ("B".to_owned(), "2".to_owned()),
+                    ("A".to_owned(), "1".to_owned()),
+                ]
+                .into(),
+                cwd: Some("tools".into()),
+                timeout: None,
+                enabled: None,
+                allow: Vec::new(),
+            },
+        };
+        let text =
+            r#"["koteli-mcp-approval/1","python3",["a.py","--log"],[["A","1"],["B","2"]],"tools"]"#;
+        assert_eq!(
+            approval_key(&entry),
+            blake3::hash(text.as_bytes()).to_hex().to_string()
         );
     }
 

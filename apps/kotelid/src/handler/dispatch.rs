@@ -348,6 +348,8 @@ mod tests {
             "graph.node {} => InvalidRequest: invalid graph.node parameters: missing field `id`",
             "memory.list {\"file\":5} => InvalidRequest: invalid memory.list parameters: invalid type: integer `5`, expected a string",
             "memory.remove {\"number\":1} => InvalidRequest: invalid memory.remove parameters: missing field `text`",
+            "mcp.approve {} => InvalidRequest: invalid mcp.approve parameters: missing field `name`",
+            "mcp.revoke {\"name\":5} => InvalidRequest: invalid mcp.revoke parameters: invalid type: integer `5`, expected a string",
             "model.list 5 => InvalidRequest: invalid model.list parameters: invalid type: integer `5`, expected struct ModelListParams",
             "conversation.create 5 => InvalidRequest: invalid conversation.create parameters: invalid type: integer `5`, expected struct SessionCreateParams",
             "conversation.get {} => InvalidRequest: invalid conversation.get parameters: missing field `session_id`",
