@@ -177,6 +177,18 @@ class Harness:
         it into the conversation; empty when it keeps none."""
         return []
 
+    def subagents(self, ctx: RunContext) -> dict[str, int] | None:
+        """The subagents the main agent started, each kind with how many, read
+        from the harness's own record: `{}` when it started none, None when the
+        runner reads no record of it (I-091 S1)."""
+        return None
+
+    def largest_request(self, ctx: RunContext) -> int | None:
+        """The input tokens of the main agent's largest model request, cached
+        input included and its subagents' requests left out; None when its
+        record holds no usage (I-091 S1)."""
+        return None
+
     def install_package(self, ctx: RunContext, plugin: Path, servers: list[dict]) -> dict[str, str]:
         """Install the scenario's package, the plugin folder `plugin` (which brings
         `servers`), by the harness's own command, after setup (I-097, P25).
@@ -377,6 +389,82 @@ def _codex_calls(record: dict) -> list[str]:
     return []
 
 
+def _codex_spawned(meta: dict) -> bool:
+    """Whether a Codex rollout's `session_meta` is a spawned agent's: its
+    `source` (or `thread_source`) names a parent thread or a subagent."""
+    for key in ("source", "thread_source"):
+        source = meta.get(key)
+        if isinstance(source, dict) and any("agent" in str(name).lower() or "parent" in str(name).lower() for name in source):
+            return True
+        if isinstance(source, str) and ("subagent" in source.lower() or "spawn" in source.lower()):
+            return True
+    return False
+
+
+def _records(path: Path) -> list[dict]:
+    """The JSON objects of a JSONL file, a line that is not one skipped."""
+    records = []
+    for line in path.read_text(errors="replace").splitlines():
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(record, dict):
+            records.append(record)
+    return records
+
+
+def _arguments(value) -> dict:
+    """A tool call's arguments, given as an object or as JSON text."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _kind(arguments: dict, keys: tuple[str, ...], default: str) -> str:
+    """The subagent kind a spawn call named under the first of `keys` it has."""
+    for key in keys:
+        value = arguments.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return default
+
+
+def _number(value) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _sqlite_rows(database: Path, query: str) -> list[tuple] | None:
+    """The rows `query` reads from `database`, opened read-only; None when
+    the database or a table it names is missing."""
+    if not database.is_file():
+        return None
+    try:
+        connection = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
+        try:
+            return list(connection.execute(query))
+        finally:
+            connection.close()
+    except sqlite3.Error:
+        return None
+
+
+# The tool by which each harness's main agent starts a subagent, as its own
+# record names it (I-091 S1): Claude Code's `Agent` (`Task` before 2.1),
+# opencode's and Kilo's `task` (opencode 2.4 also has `subagent`), and
+# Codex's `spawn_agent`. koteli's are its delegation and, from I-091 S2, `agent`.
+CLAUDE_SUBAGENT_TOOLS = ("Agent", "Task")
+OPENCODE_SUBAGENT_TOOLS = ("task", "subagent")
+CODEX_SUBAGENT_TOOLS = ("spawn_agent",)
+KOTELI_SUBAGENT_TOOLS = ("agent", "run_coding_task")
+
+
 class Koteli(Harness):
     """koteli: a scratch `kotelid` in the project, logged in to the model's server."""
 
@@ -394,6 +482,24 @@ class Koteli(Harness):
         # WHY the session records: they hold each tool result, a file read
         # included; the daemon's log names the tool only.
         return sorted(ctx.home.glob(".koteli/runtime/*/sessions/*.json"))
+
+    def subagents(self, ctx: RunContext) -> dict[str, int] | None:
+        # WHY by tool name: the log names the tool, not its arguments, and a
+        # delegation's sub-tasks are its own business.
+        calls = self.tool_calls(ctx)
+        if calls is None:
+            return None
+        return {name: calls[name] for name in KOTELI_SUBAGENT_TOOLS if calls.get(name)}
+
+    def largest_request(self, ctx: RunContext) -> int | None:
+        # WHY every `chat model turn done`: only the chat agent logs it; a
+        # delegated worker's calls never do.
+        try:
+            log = (ctx.logs / "kotelid.log").read_text(errors="replace")
+        except OSError:
+            return None
+        calls = MODEL_CALL_TOKENS.findall(ANSI.sub("", log))
+        return max(int(sent) for sent, _ in calls) if calls else None
     PROVIDER = "lm-studio"
 
     def __init__(self, bin_dir: Path) -> None:
@@ -686,6 +792,86 @@ class Opencode(Harness):
     def transcripts(self, ctx: RunContext) -> list[Path]:
         # WHY the write-ahead log too: recent pages may not be in the database yet.
         return sorted((ctx.home / ".local" / "share" / self.binary).glob(f"{self.binary}.db*"))
+
+    def _database(self, ctx: RunContext) -> Path:
+        return ctx.home / ".local" / "share" / self.binary / f"{self.binary}.db"
+
+    def _tables(self, ctx: RunContext) -> tuple[str, str, str] | None:
+        """The session, message, and part tables this database writes:
+        opencode 2.4's `session_v2`, `session_message`, and `session_part`,
+        or Kilo's `session`, `message`, and `part`."""
+        rows = _sqlite_rows(self._database(ctx), "select name from sqlite_master where type='table'")
+        if rows is None:
+            return None
+        names = {row[0] for row in rows}
+        newer = ("session_v2", "session_message", "session_part")
+        if all(name in names for name in newer):
+            counted = _sqlite_rows(self._database(ctx), "select count(*) from session_message")
+            if counted and counted[0][0]:
+                return newer
+        return ("session", "message", "part")
+
+    def subagents(self, ctx: RunContext) -> dict[str, int] | None:
+        tables = self._tables(ctx)
+        if tables is None:
+            return None
+        sessions, _, parts = tables
+        roots = self._root_sessions(ctx, sessions)
+        rows = _sqlite_rows(self._database(ctx), f"select session_id, data from {parts}")
+        if rows is None or roots is None:
+            return None
+        kinds: list[str] = []
+        for session, data in rows:
+            if session not in roots:
+                continue
+            try:
+                part = json.loads(data)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(part, dict) or part.get("type") != "tool":
+                continue
+            if str(part.get("tool") or part.get("name") or "") not in OPENCODE_SUBAGENT_TOOLS:
+                continue
+            state = part.get("state") if isinstance(part.get("state"), dict) else {}
+            kinds.append(_kind(_arguments(state.get("input")), ("subagent_type", "agent"), "general"))
+        counted = _counted(kinds)
+        # WHY the child sessions too: each subagent runs in one, so a spawn
+        # this did not recognise still shows as a kind not named.
+        children = _sqlite_rows(self._database(ctx), f"select count(*) from {sessions} where parent_id is not null")
+        missed = (children[0][0] if children else 0) - sum(counted.values())
+        if missed > 0:
+            counted["(unnamed)"] = missed
+        return counted
+
+    def _root_sessions(self, ctx: RunContext, table: str) -> set[str] | None:
+        rows = _sqlite_rows(self._database(ctx), f"select id from {table} where parent_id is null")
+        return None if rows is None else {row[0] for row in rows}
+
+    def largest_request(self, ctx: RunContext) -> int | None:
+        tables = self._tables(ctx)
+        if tables is None:
+            return None
+        sessions, messages, _ = tables
+        roots = self._root_sessions(ctx, sessions)
+        rows = _sqlite_rows(self._database(ctx), f"select session_id, data from {messages}")
+        if rows is None or roots is None:
+            return None
+        largest = None
+        for session, data in rows:
+            if session not in roots:
+                continue
+            try:
+                message = json.loads(data)
+            except (TypeError, ValueError):
+                continue
+            tokens = message.get("tokens") if isinstance(message, dict) else None
+            if not isinstance(tokens, dict):
+                continue
+            cache = tokens.get("cache") if isinstance(tokens.get("cache"), dict) else {}
+            sent = _number(tokens.get("input")) + _number(cache.get("read")) + _number(cache.get("write"))
+            if sent:
+                largest = max(largest or 0, sent)
+        return largest
     binary = "opencode"
     PROVIDER = "parity"
 
@@ -884,6 +1070,41 @@ class ClaudeCode(Harness):
 
     def transcripts(self, ctx: RunContext) -> list[Path]:
         return sorted((ctx.home / ".claude" / "projects").rglob("*.jsonl"))
+
+    def _main_records(self, ctx: RunContext) -> list[dict] | None:
+        # WHY not under `subagents/`: Claude Code keeps each subagent's
+        # conversation in `<session>/subagents/agent-*.jsonl`, marked `isSidechain`.
+        files = [path for path in self.transcripts(ctx) if "subagents" not in path.parts]
+        if not files:
+            return None
+        return [record for path in files for record in _records(path) if not record.get("isSidechain")]
+
+    def subagents(self, ctx: RunContext) -> dict[str, int] | None:
+        records = self._main_records(ctx)
+        if records is None:
+            return None
+        kinds: list[str] = []
+        for record in records:
+            message = record.get("message")
+            if not isinstance(message, dict) or not isinstance(message.get("content"), list):
+                continue
+            for block in message["content"]:
+                if isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") in CLAUDE_SUBAGENT_TOOLS:
+                    kinds.append(_kind(_arguments(block.get("input")), ("subagent_type",), "general-purpose"))
+        return _counted(kinds)
+
+    def largest_request(self, ctx: RunContext) -> int | None:
+        records = self._main_records(ctx)
+        if records is None:
+            return None
+        keys = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+        sizes = [
+            sum(_number(record["message"]["usage"].get(key)) for key in keys)
+            for record in records
+            if isinstance(record.get("message"), dict) and isinstance(record["message"].get("usage"), dict)
+        ]
+        sizes = [size for size in sizes if size]
+        return max(sizes) if sizes else None
     binary = "claude"
 
     def missing(self) -> str | None:
@@ -984,6 +1205,53 @@ class Codex(Harness):
 
     def transcripts(self, ctx: RunContext) -> list[Path]:
         return sorted((ctx.home / ".codex" / "sessions").rglob("*.jsonl"))
+
+    def _main_rollouts(self, ctx: RunContext) -> list[list[dict]] | None:
+        # WHY by `session_meta`: a spawned agent keeps a rollout of its own,
+        # whose `source` names the thread that spawned it.
+        files = self.transcripts(ctx)
+        if not files:
+            return None
+        rollouts = []
+        for path in files:
+            records = _records(path)
+            meta = next((r.get("payload") for r in records if r.get("type") == "session_meta"), None)
+            if isinstance(meta, dict) and _codex_spawned(meta):
+                continue
+            rollouts.append(records)
+        return rollouts
+
+    def subagents(self, ctx: RunContext) -> dict[str, int] | None:
+        rollouts = self._main_rollouts(ctx)
+        if rollouts is None:
+            return None
+        kinds: list[str] = []
+        for records in rollouts:
+            for record in records:
+                payload = record.get("payload")
+                if not isinstance(payload, dict) or payload.get("type") not in ("function_call", "custom_tool_call"):
+                    continue
+                if payload.get("name") in CODEX_SUBAGENT_TOOLS:
+                    arguments = _arguments(payload.get("arguments") or payload.get("input"))
+                    kinds.append(_kind(arguments, ("agent_type", "role", "agent"), "default"))
+        return _counted(kinds)
+
+    def largest_request(self, ctx: RunContext) -> int | None:
+        rollouts = self._main_rollouts(ctx)
+        if rollouts is None:
+            return None
+        sizes = []
+        for records in rollouts:
+            for record in records:
+                payload = record.get("payload")
+                if not isinstance(payload, dict) or payload.get("type") != "token_count":
+                    continue
+                info = payload.get("info") if isinstance(payload.get("info"), dict) else {}
+                last = info.get("last_token_usage") if isinstance(info.get("last_token_usage"), dict) else {}
+                # WHY input alone: the Responses API counts cached input inside it.
+                sizes.append(_number(last.get("input_tokens")))
+        sizes = [size for size in sizes if size]
+        return max(sizes) if sizes else None
     binary = "codex"
     PROVIDER = "parity"
     FLAGS = ["--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox"]
@@ -1090,6 +1358,22 @@ class Pi(Harness):
         return _jsonl_tool_calls(
             ctx.home / ".pi" / "agent" / "sessions", lambda r: _message_blocks(r, ("toolCall", "tool_use"))
         )
+
+    def subagents(self, ctx: RunContext) -> dict[str, int] | None:
+        # WHY none: pi 1.8 has no subagent tool built in, and the runner
+        # installs no extension that adds one.
+        return {} if self.transcripts(ctx) else None
+
+    def largest_request(self, ctx: RunContext) -> int | None:
+        sizes = []
+        for path in self.transcripts(ctx):
+            for record in _records(path):
+                message = record.get("message")
+                usage = message.get("usage") if isinstance(message, dict) else None
+                if isinstance(usage, dict):
+                    sizes.append(sum(_number(usage.get(key)) for key in ("input", "cacheRead", "cacheWrite")))
+        sizes = [size for size in sizes if size]
+        return max(sizes) if sizes else None
     binary = "pi"
     PROVIDER = "parity"
 

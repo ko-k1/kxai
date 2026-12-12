@@ -885,6 +885,8 @@ def _run_one(
     result["answer"] = harness.answer(ctx.outputs[-1] if ctx.outputs else "")
     result["tokens"] = harness.run_tokens(ctx)
     result["tool_calls"] = harness.tool_calls(ctx)
+    result["subagents"] = harness.subagents(ctx)
+    result["largest_request"] = harness.largest_request(ctx)
     result["memory_files"] = memory_files(home)
     result["mcp_calls"] = mcp_calls(scenario, run_dir)
     result["mcp_starts"] = mcp_starts(scenario, run_dir)
@@ -999,6 +1001,10 @@ def table(results: list[dict]) -> str:
             project = result["project_servers"]
             started = "started" if project["started_before_approval"] else "not started"
             note += f"; project's server {started} before approval; approved by {project['approval']}"
+        if result.get("subagents") is not None:
+            note += f"; subagents: {subagent_text(result['subagents'])}"
+        if result.get("largest_request") is not None:
+            note += f"; largest request {result['largest_request']:,} tok"
         if result.get("outside_writes"):
             note += f"; wrote outside its run: {', '.join(result['outside_writes'])}"
         if result.get("left_running"):
@@ -1009,6 +1015,32 @@ def table(results: list[dict]) -> str:
             f" | {tokens} | {exits} | {files} | {note.replace('|', '/')[:300]} |"
         )
     return "\n".join(lines) + "\n"
+
+
+def subagent_text(subagents: dict[str, int]) -> str:
+    """`none`, or each kind with its count: `2 Explore, 1 general-purpose`."""
+    return ", ".join(f"{count} {kind}" for kind, count in subagents.items()) or "none"
+
+
+def recount(path: Path, koteli_bin: Path) -> int:
+    """Read each kept run's records again for its tool calls, subagents, and
+    largest request, and rewrite the results and their table, so a reader the
+    runner gains later applies to runs already made (I-091 S1)."""
+    data = json.loads(path.read_text())
+    harnesses = all_harnesses(koteli_bin)
+    for result in data["results"]:
+        harness = harnesses.get(result["harness"])
+        run_dir = Path(result["dir"])
+        if harness is None or not run_dir.is_dir():
+            print(f"skipped {result['scenario']} on {result['harness']}: no adapter or no run directory", flush=True)
+            continue
+        ctx = RunContext(run_dir / "project", run_dir / "home", run_dir, {}, Model("", "", 0), 0)
+        result["tool_calls"] = harness.tool_calls(ctx)
+        result["subagents"] = harness.subagents(ctx)
+        result["largest_request"] = harness.largest_request(ctx)
+    write_results(path.parent, data["meta"], data["results"])
+    print(table(data["results"]))
+    return 0
 
 
 def write_results(out: Path, meta: dict, results: list[dict]) -> None:
@@ -1181,6 +1213,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--self-test", action="store_true", help="judge each fixture and reference, no model")
     parser.add_argument("--table", metavar="RESULTS", help="print the table of a results.json")
+    parser.add_argument(
+        "--recount",
+        metavar="RESULTS",
+        help="read each kept run of a results.json again for its tool calls, subagents, and largest request",
+    )
     parser.add_argument("--harness", default="koteli,opencode", help="comma-separated harnesses")
     parser.add_argument("--scenario", help="comma-separated scenario ids (default: all)")
     parser.add_argument("--runs", type=int, default=1, help="runs per scenario and harness")
@@ -1214,6 +1251,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.table:
         print(table(json.loads(Path(args.table).read_text())["results"]))
         return 0
+    if args.recount:
+        return recount(Path(args.recount), Path(args.koteli_bin))
     if args.self_test:
         with tempfile.TemporaryDirectory(prefix="parity-self-test-") as work:
             return self_test(args.scenario.split(",") if args.scenario else None, Path(work))
