@@ -495,3 +495,39 @@ fn slash_plugins_lists_them_in_the_in_process_and_resumed_chats() {
         );
     }
 }
+
+#[test]
+fn a_remote_named_with_daemon_is_never_changed_from_here() {
+    let scenario = Scenario::start(append_marker);
+    let logs = tempfile::TempDir::new().unwrap();
+    let (_sources, source) = plugin(&logs.path().join("extension.log"));
+
+    let refused = scenario.cli(
+        &[
+            "--daemon",
+            "nothere",
+            "extension",
+            "add",
+            "--yes",
+            source.to_str().unwrap(),
+        ],
+        READ_DEADLINE,
+    );
+    assert_eq!(refused.code, Some(2), "{refused}");
+    assert!(
+        refused.stderr.contains("remote `nothere`"),
+        "it names the remote\n{refused}"
+    );
+    assert!(
+        !installed_folder(&scenario).exists(),
+        "nothing installed here"
+    );
+
+    install(&scenario, &source);
+    let refused = scenario.cli(
+        &["--daemon", "nothere", "extension", "remove", NAME],
+        READ_DEADLINE,
+    );
+    assert_eq!(refused.code, Some(2), "{refused}");
+    assert!(installed_folder(&scenario).exists(), "nothing removed here");
+}
