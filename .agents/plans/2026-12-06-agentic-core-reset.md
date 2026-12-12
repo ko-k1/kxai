@@ -1616,9 +1616,9 @@ its feature list (2026-12-13):
 | Harness | Subagents | Who starts one | What it starts with |
 |---|---|---|---|
 | Claude Code 2.1.346 | the Agent tool (`subagent_type`): general-purpose, Explore (read-only), Plan, and custom agents; no nesting | the model, by its own choice | the prompt its parent writes; returns its final message |
-| opencode 2.4.6 | the `task` tool (`subagent_type`): General and Explore, each in a child session; no nesting | the model, or the user with `@name` | the parent's prompt; returns its final message |
-| Codex 0.174.0 | `multi_agent` (on by default: `spawn_agent`, `send_input`, wait, resume, close); `multi_agent_v2` stable and off | only when the user asks | its prompt, or a fork of the conversation |
-| pi 1.8.0 | none built in | — | — |
+| opencode 2.4.6 | the `task` tool (`subagent_type`): General and Explore, each in a child session; no nesting (in S1 the model called it as `subagent`, its kind under `agent`) | the model, or the user with `@name` | the parent's prompt; returns its final message |
+| Codex 0.174.0 | `multi_agent` (on by default: `spawn_agent`, `send_input`, wait, resume, close); `multi_agent_v2` stable and off (corrected in S1: no run under `codex exec` was offered `spawn_agent`; asked for agents, its model ran `codex exec` through the shell) | only when the user asks | its prompt, or a fork of the conversation |
+| pi 1.8.0 | none built in (in S1, asked for agents, its model ran `pi -p` through the shell) | — | — |
 | Kilo 7.8.18 | the Task tool (`subagent_type`) from Code, Plan, and Debug | the model | the parent's prompt; returns its final message |
 
 Four of five have subagents, the most used a read-only explorer that keeps
@@ -2788,3 +2788,27 @@ greenfield prompt).
   ("go ahead"). S1 starts (T-414): each harness's subagent count and the
   root's largest request in the runner, P27–P29, P27–P29 and P13 live on
   all six harnesses, then the design in a new ADR.
+- 2026-12-13 — S1 done (T-414). The runner counts each harness's
+  subagents by kind and the root's largest request from the harness's own
+  record, each reader tested on its record's shape and seen failing on a
+  mutation; P27–P29, each fixture FAIL and reference PASS. Live on LM
+  Studio, no harness started an agent unasked on P13 or P27. Asked on P28,
+  Claude Code, opencode, and Kilo started three agents at once through
+  their tools, and Codex and pi, offered no agent tool, ran their own
+  command line three times through the shell; every run passed. koteli's
+  model delegated each fix as one file, each refused before starting, and
+  made the fixes itself, on both models. On P29 Claude Code and opencode
+  split coupled work per file, naming the shared variant in each agent's
+  prompt and checking once at the end, and passed; Kilo's agents, about
+  20,000 tokens each, failed on LM Studio's shared 65,536-token context
+  (four slots) where Claude Code's and opencode's, about 10,000, fit.
+  koteli's P27 on LM Studio: FAIL in 1 of 2 (one search asked 10 times
+  until the guard ended the turn), PASS on Kilo. Corrected from the
+  proposal: Codex was offered no `spawn_agent`. The runner learned that
+  Claude Code 2.1.346 repeats each request's body in its transcript and
+  that LM Studio counts cached input inside `input_tokens`. The design in
+  ADR-0024 (D48–D52). Checkpoint: the user reads who spawned subagents,
+  whether it helped, and the design, and S2 and S3 are built as designed,
+  changed, or dropped; S1 asks in particular whether a coupled split stays
+  refused (Decision 2), as two references split P29 and passed, and how
+  many agents run at once on a local model (Decision 5).

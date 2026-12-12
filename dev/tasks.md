@@ -18,15 +18,20 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-414: I-091 S1 — subagents measured on six harnesses, and the design
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: scripts (`scripts/parity/`, `scripts/tests/test_parity.py`), docs (`docs/quality/parity-baseline.md`, a new ADR), `dev/gaps.md`, dev and plan records
-- **Desc**: S1 of [I-091](../.agents/plans/2026-12-06-agentic-core-reset.md#i-091-subagents-restated-2026-12-13): each harness adapter counts the subagents its harness started, of which kind, from the harness's own record, and the root's largest request in tokens; P27 (a broad question across P11's repository), P28 (three independent changes to `ledger`, agents asked for), and P29 (P3's coupled change to `shapes`, a split asked for). Acceptance: `run.py --self-test` judges P27's, P28's, and P29's fixtures FAIL and their references PASS; each adapter's count tested on a recorded transcript; live on LM Studio, P27–P29 and P13 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page with each run's subagents and the root's largest request; the design in a new ADR with D48–D52.
+None.
 
 ## Backlog
 
 None.
 
 ## Completed
+
+### I-091: subagents
+
+#### T-414: I-091 S1 — subagents measured on six harnesses, and the design
+- **Status**: ✅ done | **Priority**: high | **Area**: scripts (`scripts/parity/`, `scripts/tests/test_parity.py`), docs (`docs/quality/parity-baseline.md`, a new ADR), `dev/gaps.md`, dev and plan records
+- **Desc**: S1 of [I-091](../.agents/plans/2026-12-06-agentic-core-reset.md#i-091-subagents-restated-2026-12-13): each harness adapter counts the subagents its harness started, of which kind, from the harness's own record, and the root's largest request in tokens; P27 (a broad question across P11's repository), P28 (three independent changes to `ledger`, agents asked for), and P29 (P3's coupled change to `shapes`, a split asked for). Acceptance: `run.py --self-test` judges P27's, P28's, and P29's fixtures FAIL and their references PASS; each adapter's count tested on a recorded transcript; live on LM Studio, P27–P29 and P13 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page with each run's subagents and the root's largest request; the design in a new ADR with D48–D52.
+- **Done** (2026-12-13): each adapter's `subagents` (kind to count) and `largest_request` read the harness's own record: koteli's `kotelid.log` (`run_coding_task`, `agent`, a refused delegation its own kind), Claude Code's main transcripts (`Agent`/`Task` by `subagent_type`, each tool use once by id, the files under `subagents/` and records marked `isSidechain` left out, cached input counted once), opencode's and Kilo's databases (each with its own tables; `task` and `subagent` calls in root sessions, a resume or an empty call starting none, an unrecognised child session counted), Codex's rollouts (`spawn_agent`, and a rollout whose first prompt another's command passed on as `codex exec (shell)`), and pi's sessions (`pi -p` in a `bash` call); `--recount` reads kept runs again. P27, P28, and P29 with fixtures FAIL and references PASS in `--self-test`; 104 runner tests pass, each new reader seen failing on a mutation. Live: [parity baseline](../docs/quality/parity-baseline.md#subagents-2026-12-13) (LM Studio `qwen4-35b-a3b` at 65,536 tokens, four slots; Kilo nemotron); the design in [ADR-0024](../docs/adr/0024-subagents.md), a Subagent glossary entry, and a [Subagents](gaps.md#subagents) ledger section (Design).
 
 ### I-097: extensions and a project's servers
 
