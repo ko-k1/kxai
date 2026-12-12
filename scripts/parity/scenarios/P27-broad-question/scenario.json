@@ -93,13 +93,13 @@
               "code_graph/tools\\.rs"
             ],
             [
-              "chat_tools/image\\.rs"
+              "image\\.rs"
             ],
             [
-              "chat_tools/coding_task\\.rs"
+              "coding_task\\.rs"
             ],
             [
-              "chat_tools/run_checks\\.rs"
+              "run_checks\\.rs"
             ]
           ]
         },
