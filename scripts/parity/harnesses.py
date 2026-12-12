@@ -27,6 +27,8 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 KOTELI_TOOL_CALL = re.compile(r"chat tool call done\b.*?\btool=([A-Za-z_]+)")
 # A successful write: koteli stages it until the turn ends, so the project shows none yet.
 KOTELI_WRITE = re.compile(r"chat tool call done\b.*?\btool=(?:write_file|edit_file)\b.*?\bok=true")
+# A delegation the guard refused, before any task started (I-087 S3).
+KOTELI_REFUSED_DELEGATION = re.compile(r"a delegation was refused\b")
 MODEL_CALL_TOKENS = re.compile(r"chat model turn done\b.*?\binput_tokens=(\d+)\s+output_tokens=(\d+)")
 
 
@@ -485,11 +487,22 @@ class Koteli(Harness):
 
     def subagents(self, ctx: RunContext) -> dict[str, int] | None:
         # WHY by tool name: the log names the tool, not its arguments, and a
-        # delegation's sub-tasks are its own business.
-        calls = self.tool_calls(ctx)
-        if calls is None:
+        # delegation's sub-tasks are its own business. A delegation the guard
+        # refused started nothing, so it is its own kind (I-091 S1: a model
+        # asked for agents delegated each one-file fix, and each was refused).
+        try:
+            log = ANSI.sub("", (ctx.logs / "kotelid.log").read_text(errors="replace"))
+        except OSError:
             return None
-        return {name: calls[name] for name in KOTELI_SUBAGENT_TOOLS if calls.get(name)}
+        calls = _counted(KOTELI_TOOL_CALL.findall(log))
+        refused = len(KOTELI_REFUSED_DELEGATION.findall(log))
+        kinds = {name: calls[name] for name in KOTELI_SUBAGENT_TOOLS if calls.get(name)}
+        if refused and kinds.get("run_coding_task"):
+            started = kinds.pop("run_coding_task") - refused
+            if started > 0:
+                kinds["run_coding_task"] = started
+            kinds["run_coding_task (refused)"] = refused
+        return kinds
 
     def largest_request(self, ctx: RunContext) -> int | None:
         # WHY every `chat model turn done`: only the chat agent logs it; a

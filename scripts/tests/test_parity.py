@@ -645,11 +645,16 @@ class SubagentsTest(unittest.TestCase):
         log.write_text(
             "INFO koteli_core::chat: chat model turn done turn=0 elapsed_ms=9 tool_calls=1 input_tokens=4519 output_tokens=27\n"
             "\x1b[2mINFO\x1b[0m koteli_core::chat: chat tool call done tool=run_coding_task ok=true elapsed_ms=90\n"
+            "INFO koteli_application::daemon::chat::coding_task: a delegation was refused: its change is one agent's targets=[\"src/a.rs\"]\n"
             "INFO koteli_core::chat: chat tool call done tool=run_coding_task ok=false elapsed_ms=2\n"
             "INFO koteli_core::chat: chat tool call done tool=agent ok=true elapsed_ms=40\n"
             "INFO koteli_core::chat: chat model turn done turn=1 elapsed_ms=9 tool_calls=0 input_tokens=6419 output_tokens=72\n"
         )
-        self.assertEqual(koteli.subagents(self.ctx), {"run_coding_task": 2, "agent": 1})
+        self.assertEqual(
+            koteli.subagents(self.ctx),
+            {"agent": 1, "run_coding_task": 1, "run_coding_task (refused)": 1},
+            "a refused delegation started nothing",
+        )
         self.assertEqual(koteli.largest_request(self.ctx), 6419)
 
     def test_claude_code_counts_agent_calls_by_type_and_leaves_out_subagent_transcripts(self) -> None:
