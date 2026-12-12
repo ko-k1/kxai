@@ -173,7 +173,7 @@ Architecture Decision Records (immutable once accepted)
 | [ADR-0020: Skills](adr/0020-skills.md) | Current | 2026-12-09 | recommended | 20 | adr, decision, skills, instructions, tools, commands |
 | [ADR-0021: Extensions, MCP First](adr/0021-extensions-mcp-first.md) | Partial | 2026-12-10 | recommended | 21 | adr, decision, extensions, plugins, mcp, tools, trust |
 | [ADR-0022: Side Questions and Forks](adr/0022-side-questions-and-forks.md) | Current | 2026-12-11 | recommended | 22 | adr, decision, sessions, side-question, fork, commands, protocol |
-| [ADR-0023: Extensions and a Project's Servers](adr/0023-extensions-and-project-servers.md) | Future | 2026-12-12 | recommended | 23 | adr, decision, extensions, plugins, mcp, skills, trust, configuration |
+| [ADR-0023: Extensions and a Project's Servers](adr/0023-extensions-and-project-servers.md) | Partial | 2026-12-12 | recommended | 23 | adr, decision, extensions, plugins, mcp, skills, trust, configuration |
 
 ### migrations/
 

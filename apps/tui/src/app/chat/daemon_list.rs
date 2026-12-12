@@ -65,42 +65,142 @@ pub(crate) fn fork_title(request: &str) -> String {
     title
 }
 
-/// An `/mcp` listing in flight (I-096 S3).
+/// An `/mcp` request in flight (I-096 S3, I-097 S2).
 pub(in crate::app) struct PendingMcp {
-    rx: tokio::sync::oneshot::Receiver<Result<koteli_protocol::McpListResult, String>>,
+    rx: tokio::sync::oneshot::Receiver<McpAnswer>,
     _task: OwnedTask,
 }
 
-/// The notices `/mcp`'s answer shows, one per line.
+/// What the daemon answered to an `/mcp` request.
+pub(crate) enum McpAnswer {
+    /// `/mcp`: the servers.
+    Listing(Result<koteli_protocol::McpListResult, String>),
+    /// A session's first turn: the servers, for the line naming those that
+    /// wait for approval (ADR-0023 decision 5).
+    FirstTurn(Result<koteli_protocol::McpListResult, String>),
+    /// `/mcp approve` or `/mcp revoke`, and the server's name.
+    Approval(String, Result<koteli_protocol::McpApprovalResult, String>),
+}
+
+/// How `/mcp` is typed, for a line it cannot read.
+pub(crate) const MCP_USAGE: &str = "Usage: /mcp lists the servers; /mcp approve <name> runs a project's server; /mcp revoke <name> stops it.";
+
+/// The notices an `/mcp` answer shows, one per line.
+pub(crate) fn mcp_answer_notices(answer: &McpAnswer) -> Vec<String> {
+    match answer {
+        McpAnswer::Listing(listing) => mcp_notices(listing),
+        // WHY nothing on an error: the line is a hint.
+        McpAnswer::FirstTurn(listing) => listing
+            .as_ref()
+            .ok()
+            .and_then(first_turn_notice)
+            .into_iter()
+            .collect(),
+        McpAnswer::Approval(_, Ok(result)) => vec![approval_notice(result)],
+        McpAnswer::Approval(name, Err(error)) => vec![format!("{name} was not changed: {error}")],
+    }
+}
+
+/// The line a session's first turn shows when the project has servers
+/// waiting for approval.
+pub(crate) fn first_turn_notice(listing: &koteli_protocol::McpListResult) -> Option<String> {
+    let names: Vec<&str> = listing
+        .servers
+        .iter()
+        .filter(|server| is_project(server) && server.state == "pending")
+        .map(|server| server.name.as_str())
+        .collect();
+    (!names.is_empty()).then(|| {
+        format!(
+            "This project's .mcp.json has servers waiting for your approval: {}. \
+             /mcp shows their command lines.",
+            names.join(", ")
+        )
+    })
+}
+
+/// What approving or revoking did, in one line.
+pub(crate) fn approval_notice(result: &koteli_protocol::McpApprovalResult) -> String {
+    let name = &result.name;
+    match (result.approved, result.changed) {
+        (true, true) => {
+            format!("Approved {name}: its tools reach the next turn, and each call is confirmed.")
+        }
+        (true, false) => format!("{name} was approved already."),
+        (false, true) => format!("Revoked {name}: it is stopped, and waits for approval again."),
+        (false, false) => format!("{name} had no approval."),
+    }
+}
+
+fn is_project(server: &koteli_protocol::McpServerSummary) -> bool {
+    server.source.as_deref() == Some(koteli_protocol::MCP_SOURCE_PROJECT)
+}
+
+/// The notices `/mcp`'s listing shows, one per line: the user's servers,
+/// then the project's apart, a pending one with its command line.
 pub(crate) fn mcp_notices(answer: &Result<koteli_protocol::McpListResult, String>) -> Vec<String> {
     let listing = match answer {
         Ok(listing) => listing,
         Err(error) => return vec![format!("Cannot list the MCP servers: {error}")],
     };
-    if listing.servers.is_empty() {
+    let (project, user): (Vec<_>, Vec<_>) = listing.servers.iter().partition(|s| is_project(s));
+    if user.is_empty() && project.is_empty() && listing.project_error.is_none() {
         return vec![
             "No MCP servers. Add one as [mcp_servers.<name>] in ~/.koteli/koteli.toml.".to_owned(),
         ];
     }
-    let mut lines = vec!["MCP servers:".to_owned()];
-    for server in &listing.servers {
-        let mut line = format!("  {} ({}): {}", server.name, server.state, server.command);
-        if let Some(reason) = &server.reason {
-            line.push_str(&format!(" — {reason}"));
-        }
-        lines.push(line);
-        for tool in &server.tools {
-            let mut line = format!("    {}", tool.turn_name);
-            if !tool.description.trim().is_empty() {
-                line.push_str(&format!(" — {}", tool.description.trim()));
-            }
-            if tool.allowed {
-                line.push_str(" (runs unconfirmed)");
-            }
-            lines.push(line);
+    let mut lines = Vec::new();
+    if !user.is_empty() {
+        lines.push("MCP servers:".to_owned());
+        for server in user {
+            push_server(&mut lines, server, &server.command);
         }
     }
+    if project.is_empty() && listing.project_error.is_none() {
+        return lines;
+    }
+    lines.push("This project's servers (.mcp.json):".to_owned());
+    for server in &project {
+        match server.state.as_str() {
+            "skipped" => lines.push(format!(
+                "  {} (skipped) — {}",
+                server.name,
+                server.reason.as_deref().unwrap_or("koteli cannot run it")
+            )),
+            "shadowed" => lines.push(format!(
+                "  {} (shadowed) — your [mcp_servers.{}] is used instead",
+                server.name, server.name
+            )),
+            _ => push_server(&mut lines, server, &server.command_line()),
+        }
+    }
+    if let Some(error) = &listing.project_error {
+        lines.push(format!("  not read: {error}"));
+    }
+    if project.iter().any(|server| server.state == "pending") {
+        lines.push(
+            "  Run one with /mcp approve <name>; each of its calls is still confirmed.".to_owned(),
+        );
+    }
     lines
+}
+
+fn push_server(lines: &mut Vec<String>, server: &koteli_protocol::McpServerSummary, command: &str) {
+    let mut line = format!("  {} ({}): {command}", server.name, server.state);
+    if let Some(reason) = &server.reason {
+        line.push_str(&format!(" — {reason}"));
+    }
+    lines.push(line);
+    for tool in &server.tools {
+        let mut line = format!("    {}", tool.turn_name);
+        if !tool.description.trim().is_empty() {
+            line.push_str(&format!(" — {}", tool.description.trim()));
+        }
+        if tool.allowed {
+            line.push_str(" (runs unconfirmed)");
+        }
+        lines.push(line);
+    }
 }
 
 /// A `/skills` listing in flight (I-095 S3).
@@ -656,9 +756,46 @@ impl App {
             self.notify_focused_chat("Wait for the last /mcp to finish.");
             return;
         }
+        self.spawn_mcp(async move { McpAnswer::Listing(crate::daemon::list_mcp(endpoint).await) });
+    }
+
+    /// Approve the project's server `name`, or with `approve` false revoke
+    /// it (`/mcp approve`, `/mcp revoke`, I-097 S2).
+    pub(crate) fn request_mcp_approval(&mut self, name: &str, approve: bool) {
+        let Some(endpoint) = self.connection.chat_daemon_endpoint.current() else {
+            self.notify_focused_chat("Cannot change it: not connected to the daemon.");
+            return;
+        };
+        if self.chat.pending_mcp.is_some() {
+            self.notify_focused_chat("Wait for the last /mcp to finish.");
+            return;
+        }
+        let name = name.to_owned();
+        self.spawn_mcp(async move {
+            let answer = crate::daemon::approve_mcp(endpoint, name.clone(), approve).await;
+            McpAnswer::Approval(name, answer)
+        });
+    }
+
+    /// On a session's first turn, ask which of the project's servers wait
+    /// for approval, to name them in one line (ADR-0023 decision 5); not
+    /// while another `/mcp` is in flight, the line being a hint.
+    pub(in crate::app) fn request_first_turn_mcp(&mut self) {
+        let Some(endpoint) = self.connection.chat_daemon_endpoint.current() else {
+            return;
+        };
+        if self.chat.pending_mcp.is_some() {
+            return;
+        }
+        self.spawn_mcp(
+            async move { McpAnswer::FirstTurn(crate::daemon::list_mcp(endpoint).await) },
+        );
+    }
+
+    fn spawn_mcp(&mut self, ask: impl std::future::Future<Output = McpAnswer> + Send + 'static) {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
-            let _ = tx.send(crate::daemon::list_mcp(endpoint).await);
+            let _ = tx.send(ask.await);
         });
         self.chat.pending_mcp = Some(PendingMcp {
             rx,
@@ -681,7 +818,7 @@ impl App {
         let Ok(answer) = answer else {
             return true;
         };
-        let notices = mcp_notices(&answer);
+        let notices = mcp_answer_notices(&answer);
         if let Some(chat) = self.chat_model_mut() {
             for notice in notices {
                 chat.notify_info(notice);
@@ -1908,6 +2045,172 @@ mod tests {
                 .map(|s| s.title.as_str()),
             Some("Local only")
         );
+        server.abort();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A fake daemon that lists `release-info`, a project's server waiting
+    /// for approval, approves anything, and records what it is sent.
+    async fn serve_mcp(listener: TcpListener, features: &'static [&'static str], seen: Seen) {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                while let Ok(Some(frame)) = transport::recv_frame(&mut stream).await {
+                    let request: RequestEnvelope = serde_json::from_value(frame).unwrap();
+                    let result = if request.method == RpcMethod::DaemonStatus.as_str() {
+                        serde_json::json!({"running_tasks": 0, "queued_tasks": 0,
+                            "total_events": 0, "uptime_secs": 0, "features": features})
+                    } else {
+                        seen.lock()
+                            .unwrap()
+                            .push((request.method.clone(), request.params.clone()));
+                        if request.method == RpcMethod::ListMcp.as_str() {
+                            serde_json::json!({"servers": [{"name": "release-info",
+                                "command": "python3", "state": "pending", "source": "project",
+                                "args": ["tools/release_info.py"]}]})
+                        } else {
+                            serde_json::json!({"name": request.params["name"],
+                                "approved": request.method == RpcMethod::ApproveMcp.as_str(),
+                                "changed": true})
+                        }
+                    };
+                    let response = ResponseEnvelope::ok(request.id, result);
+                    transport::send_frame(&mut stream, &response).await.unwrap();
+                }
+            });
+        }
+    }
+
+    async fn mcp_app(
+        features: &'static [&'static str],
+    ) -> (App, Seen, tokio::task::JoinHandle<()>, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!("koteli-daemon-mcp-{}", Uuid::now_v7()));
+        let mut app = App::new_disconnected();
+        app.session.store = SessionStore::new(&root);
+        app.create_blank_chat_tab();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint =
+            koteli_protocol::DaemonEndpoint::loopback(listener.local_addr().unwrap().port());
+        app.connection.chat_daemon_endpoint.replace(Some(endpoint));
+        let seen = Seen::default();
+        let server = tokio::spawn(serve_mcp(listener, features, seen.clone()));
+        (app, seen, server, root)
+    }
+
+    async fn settle_mcp(app: &mut App) {
+        for _ in 0..500 {
+            app.poll_daemon_conversations();
+            if app.chat.pending_mcp.is_none() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        panic!("the /mcp answer never arrived");
+    }
+
+    fn mcp_notices_shown(app: &App) -> Vec<String> {
+        app.chat_model()
+            .unwrap()
+            .notifications
+            .iter()
+            .map(|notice| notice.text.clone())
+            .collect()
+    }
+
+    /// I-097 S2: `/mcp approve` and `/mcp revoke` ask the daemon by the
+    /// server's name and say what changed; a daemon too old to approve is
+    /// never asked.
+    #[tokio::test]
+    async fn mcp_approve_and_revoke_ask_the_daemon_by_name() {
+        let (mut app, seen, server, root) = mcp_app(&["project_mcp_servers"]).await;
+
+        app.request_mcp_approval("release-info", true);
+        settle_mcp(&mut app).await;
+        app.request_mcp_approval("release-info", false);
+        settle_mcp(&mut app).await;
+
+        let notices = mcp_notices_shown(&app);
+        assert!(
+            notices.contains(
+                &"Approved release-info: its tools reach the next turn, and each call is confirmed."
+                    .to_owned()
+            ),
+            "{notices:?}"
+        );
+        assert!(
+            notices.contains(
+                &"Revoked release-info: it is stopped, and waits for approval again.".to_owned()
+            ),
+            "{notices:?}"
+        );
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                (
+                    "mcp.approve".to_owned(),
+                    serde_json::json!({"name": "release-info"})
+                ),
+                (
+                    "mcp.revoke".to_owned(),
+                    serde_json::json!({"name": "release-info"})
+                ),
+            ]
+        );
+        server.abort();
+        let _ = std::fs::remove_dir_all(root);
+
+        let (mut app, seen, server, root) = mcp_app(&[]).await;
+        app.request_mcp_approval("release-info", true);
+        settle_mcp(&mut app).await;
+        assert!(
+            mcp_notices_shown(&app).contains(
+                &"release-info was not changed: this kotelid cannot approve a project's MCP \
+                  servers; upgrade it"
+                    .to_owned()
+            ),
+            "{:?}",
+            mcp_notices_shown(&app)
+        );
+        assert!(seen.lock().unwrap().is_empty(), "nothing was sent");
+        server.abort();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// ADR-0023 decision 5: a session's first turn names the project's
+    /// servers waiting for approval in one line; a later turn does not ask.
+    #[tokio::test]
+    async fn a_first_turn_names_the_servers_waiting_for_approval() {
+        let (mut app, seen, server, root) = mcp_app(&["project_mcp_servers"]).await;
+        let line = "This project's .mcp.json has servers waiting for your approval: \
+                    release-info. /mcp shows their command lines.";
+
+        let turn = app.prepare_chat_turn("hello".into(), &[]);
+        app.send_prepared_chat_turn(turn);
+        assert!(app.chat.pending_mcp.is_some(), "the first turn asks");
+        settle_mcp(&mut app).await;
+        assert!(
+            mcp_notices_shown(&app).contains(&line.to_owned()),
+            "{:?}",
+            mcp_notices_shown(&app)
+        );
+
+        let asked = seen.lock().unwrap().len();
+        app.chat_model_mut()
+            .unwrap()
+            .messages
+            .push(koteli_core::tool::ChatMessage::assistant("an answer"));
+        let turn = app.prepare_chat_turn("again".into(), &[]);
+        app.send_prepared_chat_turn(turn);
+        assert!(app.chat.pending_mcp.is_none(), "a later turn does not ask");
+        assert_eq!(
+            seen.lock()
+                .unwrap()
+                .iter()
+                .filter(|(method, _)| method == "mcp.list")
+                .count(),
+            1
+        );
+        assert!(asked >= 1);
         server.abort();
         let _ = std::fs::remove_dir_all(root);
     }

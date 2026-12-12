@@ -534,9 +534,10 @@ pub struct ResolvedDaemonConfig {
     /// only, so a daemon started by a test never writes under a user's home.
     pub execution_home: Option<PathBuf>,
     /// The `~/.koteli` whose `MEMORY.md` files hold what the user taught
-    /// (ADR-0019); `None` uses `execution_home`, or the runtime's temporary
-    /// state. Set by `koteli-cli chat`, whose in-process runtime keeps
-    /// nothing else between runs (I-093 D22).
+    /// (ADR-0019), and whose runtime directory keeps the user's approvals of
+    /// a project's MCP servers (I-097 S2); `None` uses `execution_home`, or
+    /// the runtime's temporary state. Set by `koteli-cli chat`, whose
+    /// in-process runtime keeps nothing else between runs (I-093 D22).
     pub memory_home: Option<PathBuf>,
     /// How delegated changes are validated; the warm slot also needs
     /// `execution_home`.

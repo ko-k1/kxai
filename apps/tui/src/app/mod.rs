@@ -1,4 +1,5 @@
 mod chat;
+pub(crate) use chat::MCP_USAGE;
 #[cfg(test)]
 pub(crate) use chat::{mcp_notices, memory_notices, skills_notices};
 mod chat_runtime;

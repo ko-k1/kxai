@@ -538,3 +538,62 @@ fn a_fork_and_a_side_question_keep_their_field_names() {
         fixture["side_result"]
     );
 }
+
+const MCP_PROJECT_SERVERS: &str = include_str!("fixtures/mcp-project-servers.json");
+
+/// I-097 S2: `mcp.approve` and `mcp.revoke` keep their wire spellings and
+/// field names; a project's server in `mcp.list` carries `source` and
+/// `args`, a listing from an older daemon has neither, and a field a later
+/// client adds is ignored.
+#[test]
+fn a_projects_servers_keep_their_field_names() {
+    use koteli_protocol::{
+        MCP_SOURCE_PROJECT, McpApprovalResult, McpListResult, McpServerNameParams,
+    };
+    let fixture: serde_json::Value = serde_json::from_str(MCP_PROJECT_SERVERS).unwrap();
+    let request =
+        |name: &str| -> RequestEnvelope { serde_json::from_value(fixture[name].clone()).unwrap() };
+
+    let approve = request("approve");
+    assert_eq!(
+        approve.method.parse::<RpcMethod>().unwrap(),
+        RpcMethod::ApproveMcp
+    );
+    let params: McpServerNameParams = serde_json::from_value(approve.params.clone()).unwrap();
+    assert_eq!(params.name, "release-info");
+    assert_eq!(serde_json::to_value(&params).unwrap(), approve.params);
+    let revoke = request("revoke");
+    assert_eq!(
+        revoke.method.parse::<RpcMethod>().unwrap(),
+        RpcMethod::RevokeMcp
+    );
+    let params: McpServerNameParams = serde_json::from_value(revoke.params).unwrap();
+    assert_eq!(params.name, "release-info");
+
+    let result: McpApprovalResult = serde_json::from_value(fixture["approved"].clone()).unwrap();
+    assert!(result.approved && result.changed);
+    assert_eq!(serde_json::to_value(&result).unwrap(), fixture["approved"]);
+
+    let listing: McpListResult = serde_json::from_value(fixture["listing"].clone()).unwrap();
+    assert_eq!(
+        listing.servers[0].source, None,
+        "the user's server names no source"
+    );
+    assert!(listing.servers[0].args.is_empty());
+    assert_eq!(
+        listing.servers[1].source.as_deref(),
+        Some(MCP_SOURCE_PROJECT)
+    );
+    assert_eq!(listing.servers[1].state, "pending");
+    assert_eq!(listing.servers[1].args.len(), 3);
+    assert_eq!(listing.servers[1].env["LOG_LEVEL"], "info");
+    assert_eq!(listing.servers[1].cwd.as_deref(), Some("tools"));
+    assert!(listing.project_error.is_some());
+    assert_eq!(serde_json::to_value(&listing).unwrap(), fixture["listing"]);
+    let older: McpListResult = serde_json::from_value(serde_json::json!({"servers": [
+        {"name": "docs", "command": "docs-mcp", "state": "running"}
+    ]}))
+    .unwrap();
+    assert_eq!(older.project_error, None);
+    assert_eq!(older.servers[0].source, None);
+}

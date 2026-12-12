@@ -26,6 +26,13 @@ pub enum RpcMethod {
     ListSkills,
     /// List the MCP servers and their tools (I-096 S3).
     ListMcp,
+    /// Approve a server of the project's `.mcp.json` for its command line
+    /// (I-097 S2, ADR-0023); answered by a daemon that lists
+    /// [`crate::PROJECT_MCP_SERVERS`].
+    ApproveMcp,
+    /// Take back the approval of a project's server (I-097 S2); answered by
+    /// a daemon that lists [`crate::PROJECT_MCP_SERVERS`].
+    RevokeMcp,
     /// List who each queued task waits on (I-057 S4).
     TaskWaits,
     /// Check a signed capability grant (I-058 S2).
@@ -182,6 +189,8 @@ impl RpcMethod {
             Self::RemoveMemory => "memory.remove",
             Self::ListSkills => "skills.list",
             Self::ListMcp => "mcp.list",
+            Self::ApproveMcp => "mcp.approve",
+            Self::RevokeMcp => "mcp.revoke",
             Self::TaskWaits => "task.waits",
             Self::GrantVerify => "grant.verify",
             Self::PeerRunTask => "peer.run_task",
@@ -292,6 +301,8 @@ impl FromStr for RpcMethod {
             "memory.remove" => Ok(Self::RemoveMemory),
             "skills.list" => Ok(Self::ListSkills),
             "mcp.list" => Ok(Self::ListMcp),
+            "mcp.approve" => Ok(Self::ApproveMcp),
+            "mcp.revoke" => Ok(Self::RevokeMcp),
             "task.waits" => Ok(Self::TaskWaits),
             "grant.verify" => Ok(Self::GrantVerify),
             "peer.run_task" => Ok(Self::PeerRunTask),
@@ -378,6 +389,8 @@ mod tests {
             RpcMethod::RemoveMemory,
             RpcMethod::ListSkills,
             RpcMethod::ListMcp,
+            RpcMethod::ApproveMcp,
+            RpcMethod::RevokeMcp,
             RpcMethod::TaskWaits,
             RpcMethod::GrantVerify,
             RpcMethod::PeerRunTask,

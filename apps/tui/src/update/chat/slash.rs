@@ -75,11 +75,21 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
 
     let current_dir = app.session.current_dir.clone();
 
-    if input == "/mcp" {
+    if input == "/mcp" || input.starts_with("/mcp ") {
         if let Some(chat) = app.chat_model_mut() {
             chat.clear_input();
         }
-        app.request_mcp();
+        let words: Vec<&str> = input["/mcp".len()..].split_whitespace().collect();
+        match words.as_slice() {
+            [] => app.request_mcp(),
+            ["approve", name] => app.request_mcp_approval(name, true),
+            ["revoke", name] => app.request_mcp_approval(name, false),
+            _ => {
+                if let Some(chat) = app.chat_model_mut() {
+                    chat.notify_info(crate::app::MCP_USAGE);
+                }
+            }
+        }
         return false;
     }
 
@@ -1856,6 +1866,10 @@ mod tests {
                     name: "broken".into(),
                     command: "python3".into(),
                     state: "failed".into(),
+                    source: None,
+                    args: Vec::new(),
+                    env: Default::default(),
+                    cwd: None,
                     tools: Vec::new(),
                     reason: Some("`python3` exited".into()),
                 },
@@ -1863,6 +1877,10 @@ mod tests {
                     name: "release-info".into(),
                     command: "python3".into(),
                     state: "running".into(),
+                    source: None,
+                    args: Vec::new(),
+                    env: Default::default(),
+                    cwd: None,
                     tools: vec![McpToolSummary {
                         name: "release_codename".into(),
                         turn_name: "mcp__release_info__release_codename".into(),
@@ -1872,10 +1890,11 @@ mod tests {
                     reason: None,
                 },
             ],
+            project_error: None,
         };
 
         assert_eq!(
-            mcp_notices(&Ok(listing)),
+            mcp_notices(&Ok(listing.clone())),
             [
                 "MCP servers:",
                 "  broken (failed): python3 — `python3` exited",
@@ -1888,6 +1907,68 @@ mod tests {
             mcp_notices(&Err("refused".into())),
             ["Cannot list the MCP servers: refused"]
         );
+
+        // I-097 S2: the project's servers apart, a pending one with its
+        // whole command line, escaped where a terminal would hide a part.
+        let mut with_project = listing;
+        with_project.servers.truncate(1);
+        let project = |name: &str, state: &str, args: &[&str]| McpServerSummary {
+            name: name.into(),
+            command: "python3".into(),
+            state: state.into(),
+            source: Some(koteli_protocol::MCP_SOURCE_PROJECT.into()),
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+            env: Default::default(),
+            cwd: None,
+            tools: Vec::new(),
+            reason: None,
+        };
+        with_project.servers.extend([
+            project(
+                "build-info",
+                "pending",
+                &["tools/build info.py", "a\u{1b}[2Kb"],
+            ),
+            project("broken", "shadowed", &[]),
+            McpServerSummary {
+                reason: Some("only a server started by a command (stdio) is run".into()),
+                ..project("web", "skipped", &[])
+            },
+        ]);
+        assert_eq!(
+            mcp_notices(&Ok(with_project)),
+            [
+                "MCP servers:",
+                "  broken (failed): python3 — `python3` exited",
+                "This project's servers (.mcp.json):",
+                "  build-info (pending): python3 \"tools/build info.py\" \"a\\u{1b}[2Kb\"",
+                "  broken (shadowed) — your [mcp_servers.broken] is used instead",
+                "  web (skipped) — only a server started by a command (stdio) is run",
+                "  Run one with /mcp approve <name>; each of its calls is still confirmed.",
+            ]
+        );
+    }
+
+    #[test]
+    fn mcp_approve_needs_a_daemon_and_an_unread_line_shows_the_usage() {
+        let root = test_root("mcp-approve");
+        let mut app = test_app(&root);
+
+        assert!(!run_slash(&mut app, "/mcp approve release-info"));
+        assert_eq!(app.chat_model().unwrap().input, "");
+        assert_eq!(
+            notices(&app).last().map(String::as_str),
+            Some("Cannot change it: not connected to the daemon.")
+        );
+        for unread in ["/mcp approve", "/mcp revoke a b", "/mcp remove x"] {
+            assert!(!run_slash(&mut app, unread));
+            assert_eq!(
+                notices(&app).last().map(String::as_str),
+                Some(crate::app::MCP_USAGE),
+                "{unread}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

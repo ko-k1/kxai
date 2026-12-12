@@ -160,7 +160,10 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     slash_command("/unsplit", "Collapse split panes"),
     slash_command("/tasks", "Show background tasks"),
     slash_command("/skills", "List the skills; /<name> <request> runs one"),
-    slash_command("/mcp", "List the MCP servers and their tools"),
+    slash_command(
+        "/mcp",
+        "List the MCP servers; /mcp approve <name> runs a project's server",
+    ),
     slash_command(
         "/memory",
         "List what koteli was taught; /memory remove <n> removes one",

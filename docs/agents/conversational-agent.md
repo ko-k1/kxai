@@ -402,6 +402,36 @@ listing share the same servers (I-096 S3,
 is logged at info, so it stays out of the in-process chat, where `/mcp`
 shows it.
 
+A project's servers are read too (I-097 S2,
+[ADR-0023](../adr/0023-extensions-and-project-servers.md) decision 5), by a
+runtime with a koteli home: the daemon, and `koteli-cli chat`, which keeps
+them where it keeps what the user taught. Each turn reads the project's
+`.mcp.json` (`{"mcpServers": …}`, at most 256 KiB) anew. A server started
+by a command (stdio) whose name follows the `[mcp_servers]` rule is
+pending until the user approves it: never started, and none of its tools
+offered. An approval is kept in the project's runtime directory
+(`mcp-approvals.json`, `schema_version` 1) as a hash of the server's
+command, arguments, `env`, and `cwd`, so any change makes it pending again
+and stops the old process; an approved server then runs as the user's do,
+except that the file's `allow` is never read, so each of its calls is
+confirmed. A server named by a url or another `type`, one with no command
+or an entry `[mcp_servers]` would refuse, and a name outside the rule are
+skipped with why; a name the user's `[mcp_servers]` holds stays the
+user's (`shadowed`); a file that is not valid JSON names no server and says
+why, and an approvals file that cannot be read keeps every project's server
+pending and says why. While any is pending, each turn with `bash` carries
+one untrusted line, labelled `mcp`, naming each pending server by its name
+only (at most 20) as waiting for the user's `/mcp approve <name>`, and
+asking the model to ask the user rather than run its command; the command
+line never reaches the model. `/mcp` and `koteli-cli mcp list` show the
+project's servers apart, a pending one with its command line (`env`, the
+program, its arguments, and `cwd`, each part with a space, a quote, or a
+character a terminal would act on or hide shown escaped); `/mcp approve
+<name>` and `koteli-cli mcp approve <name>` approve one, and `revoke` takes
+the approval back and stops it; a session's first turn in a project with a
+pending server shows one line naming `/mcp`. `${VAR}` in a `.mcp.json`
+value is not expanded.
+
 ## Tool availability and authorization
 
 Presence is authorization; confirmation is a separate step:
@@ -449,7 +479,7 @@ The shell itself follows the daemon's configured `[agent_shell].mode`.
 | `web_search` | `{ query, max_results? }` | Configured search backend; read-only, no project access |
 | `web_fetch` | `{ url, format?, max_chars?, offset? }` | Public http/https only; private, loopback, and link-local targets refused; page chrome stripped, returned as Markdown or JSON, cached by the daemon outside the project |
 | `create_image` | `{ prompt, path, size? }` | Daemon turns with an `[image]` endpoint only; destructive, so each call is confirmed (each costs money); prompt at most 4,000 characters; `path` must end in `.png` and lies under the turn root; `size` is `WIDTHxHEIGHT` or `auto`; written through the turn's overlay, so `/undo` takes it back; overwrites |
-| `mcp__<server>__<tool>` | the server's input schema | Daemon turns with `bash` and a server in `[mcp_servers]`; the call goes to the server over stdio with its `timeout`; confirmed unless the server's `allow` names the tool; the result's text parts, at most 32 KiB, as untrusted data labelled `mcp:<server>:<tool>`, an `isError` result a tool error ([MCP servers](#mcp-servers)) |
+| `mcp__<server>__<tool>` | the server's input schema | Daemon turns with `bash` and a server in `[mcp_servers]`, or one of the project's `.mcp.json` the user approved; the call goes to the server over stdio with its `timeout`; confirmed unless the server's `allow` names the tool, always for a project's server; the result's text parts, at most 32 KiB, as untrusted data labelled `mcp:<server>:<tool>`, an `isError` result a tool error ([MCP servers](#mcp-servers)) |
 | `[[command_tool]]` entries | the declared parameters, all strings | Daemon turns with `bash` only; run like `bash` (on the host or in the OCI sandbox, in the turn's materialized workspace, changes staged into the overlay) but as the declared program with argv, never a shell; a value starting with `-` or `@`, naming an absolute or parent path, holding NUL, or over 4,096 characters is refused; confirmed unless the entry sets `destructive = false`; output like `bash` |
 | `run_checks` | `{ directory? }` | Destructive, offered wherever `run_coding_task` is; runs validation's enabled Cargo checks (`TypeCheck`, `Lint`, `Tests`, the [current checks](../core/workflow.md#current-checks)' command lines) on the project's files with the turn's uncommitted ones, in validation's warm slot or sandbox, with no task, no worker, and no commit; `directory`, inside the turn root, names the crate to build when the project root has no `Cargo.toml` (a turn rooted below the repository defaults to its own root), and with none found the crates below the root are named; returns each check's outcome, time, command, and up to 40 lines of its output; a failed check is the result, not an error (I-085 S3) |
 | `remember` | `{ scope, text }` | Daemon turns only; destructive, so confirmed as a write; `scope` is `user` (`~/.koteli/MEMORY.md`, every project) or `project` (the project's `MEMORY.md` under its runtime directory), anything else refused; `text` is one line of at most 500 characters; appended as `- <text> (session <id>, <date>)`, an item the file already holds not written twice ([taught memory](#taught-memory)) |

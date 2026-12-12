@@ -59,6 +59,11 @@ impl App {
             }
             AutoCompaction::NotDue | AutoCompaction::NothingToCut => {}
         }
+        // WHY before sending: the session's first turn is the one with no
+        // message yet (ADR-0023 decision 5).
+        let first_turn = self
+            .chat_model()
+            .is_some_and(|chat| chat.messages.is_empty());
         let sent = if let Some(chat) = self.chat_model_mut() {
             chat.fit_prepared_turn(&mut turn);
             chat.send_prepared(turn)
@@ -67,6 +72,9 @@ impl App {
         };
         if sent {
             self.sync_chat_session();
+            if first_turn {
+                self.request_first_turn_mcp();
+            }
         }
     }
 

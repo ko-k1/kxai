@@ -5,6 +5,7 @@ mod coding_task;
 mod injection;
 mod instructions;
 mod notices;
+mod pending_servers;
 mod prompt;
 mod remember;
 mod run_checks;
@@ -1245,12 +1246,18 @@ impl ChatService {
         );
         let command_tools = command_turn_tools(workspace.shell(), &self.workspace.command_tools);
         // WHY with `bash`, as command tools: a server is a program with the
-        // user's permissions (ADR-0021 decision 4).
-        let mcp_tools = if workspace.shell().is_some() && !self.workspace.mcp.is_empty() {
-            self.workspace.mcp.turn_tools().await
-        } else {
-            Vec::new()
-        };
+        // user's permissions (ADR-0021 decision 4). The project's servers
+        // that wait for approval are named only then too: a turn without
+        // `bash` could not use one approved (I-097 S2).
+        let (mcp_tools, pending_servers) =
+            if workspace.shell().is_some() && !self.workspace.mcp.is_empty() {
+                (
+                    self.workspace.mcp.turn_tools().await,
+                    pending_servers::note(&self.workspace.mcp.pending_names()),
+                )
+            } else {
+                (Vec::new(), None)
+            };
         // WHY with `read` and a world: the answer reads the project's
         // recorded history, and without a world there is none (I-079 S3).
         let why_tool = match (&self.router_world, &self.task_ledger) {
@@ -1394,6 +1401,9 @@ impl ChatService {
                 // WHY after memory: what to load is reference data, below
                 // what the user taught (ADR-0020).
                 .chain(offers_skills.then(|| skills.catalog()).flatten())
+                // WHY beside the catalog: which servers wait is reference
+                // data too (I-097 S2).
+                .chain(pending_servers)
                 // WHY last of the guidance before routing: the skill the user
                 // ran is this request's own instruction (ADR-0020).
                 .chain(ran_skill)
