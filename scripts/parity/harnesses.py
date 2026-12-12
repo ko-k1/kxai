@@ -1095,9 +1095,11 @@ class ClaudeCode(Harness):
         return sorted((ctx.home / ".claude" / "projects").rglob("*.jsonl"))
 
     def _main_records(self, ctx: RunContext) -> list[dict] | None:
-        # WHY `isSidechain`: Claude Code marks each record of a subagent's
-        # conversation so, kept in `<session>/subagents/agent-*.jsonl`.
-        files = self.transcripts(ctx)
+        # WHY both: Claude Code 2.1 keeps a subagent's conversation in
+        # `<session>/subagents/agent-*.jsonl`, where its request records carry
+        # no `isSidechain` (I-091 S1); an older one kept it in the session's
+        # own file, each record marked `isSidechain`.
+        files = [path for path in self.transcripts(ctx) if "subagents" not in path.parts]
         if not files:
             return None
         return [record for path in files for record in _records(path) if not record.get("isSidechain")]

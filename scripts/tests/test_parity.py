@@ -671,12 +671,14 @@ class SubagentsTest(unittest.TestCase):
                 {"type": "assistant", "message": {"content": [spawn({}), {"type": "tool_use", "name": "Read", "input": {}}], "usage": lm_studio}},
                 "not json",
                 {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Task", "input": {"subagent_type": "Explore"}}]}},
+                # An older layout: a subagent's record in the session's own file.
+                {"type": "assistant", "isSidechain": True, "message": {"content": [spawn({"subagent_type": "Plan"})], "usage": {"input_tokens": 70000}}},
             ],
         )
         # A subagent's own conversation: its requests and calls are not the main agent's.
         self.write(
             ".claude/projects/p/s1/subagents/agent-a1.jsonl",
-            [{"isSidechain": True, "message": {"content": [spawn({"subagent_type": "Plan"})], "usage": {"input_tokens": 60000}}}],
+            [{"type": "api-request", "message": {"content": [spawn({"subagent_type": "Plan"})], "usage": {"input_tokens": 60000}}}],
         )
         self.assertEqual(claude.subagents(self.ctx), {"Explore": 2, "general-purpose": 1})
         self.assertEqual(claude.largest_request(self.ctx), 25150, "20,000 from LM Studio already holds its cached part")
