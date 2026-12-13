@@ -198,7 +198,7 @@ impl ProgressSink {
 
     /// Offer one progress line to the turn. Never blocks: a full or closed
     /// channel drops the line, and a turn that never set a sink skips it.
-    async fn publish(&self, task_id: TaskId, text: String) {
+    pub(super) async fn publish(&self, task_id: TaskId, text: String) {
         let guard = self.sender.lock().await;
         if let Some(sender) = guard.as_ref() {
             let _ = sender.try_send(self.progress(task_id, text));

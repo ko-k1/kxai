@@ -15,8 +15,9 @@
 //! - a chat turn is one offered `agent` or `run_coding_task`; offered
 //!   `run_coding_task`, it delegates the paths after `TARGETS:` in the
 //!   user's message; offered `agent`, a message starting [`PARTS_PROMPT`]
-//!   hands its parts to change agents, and its answer to the call's result
-//!   is [`AGENTS_PREFIX`] and that result on one line; otherwise it answers
+//!   hands its parts to change agents and one starting [`EXPLORE_PROMPT`]
+//!   hands reads to explorers, and its answer to the call's result is
+//!   [`AGENTS_PREFIX`] and that result on one line; otherwise it answers
 //!   [`ANSWER_PREFIX`] followed by that message; a message starting
 //!   `WRITE: <path>` instead makes the chat turn itself write that path
 //!   with [`CHAT_WRITE`], through its own `write_file` tool, and a message
@@ -30,7 +31,11 @@
 //!   scope, it writes [`SCOPE_FILE`] in it from nothing. A change agent (its
 //!   system prompt opens [`CHANGE_AGENT_OPENING`]) writes its part's files
 //!   the same way, after [`AGENT_PAUSE`] on its first request, so a test
-//!   reads from [`FixtureModel::agents_at_once`] how many ran together.
+//!   reads from [`FixtureModel::agents_at_once`] how many ran together;
+//! - an explorer (its system prompt opens [`EXPLORER_OPENING`]) reads the
+//!   path its prompt names, tries the tools it names, pauses on its first
+//!   request as a change agent does, and answers [`EXPLORED_PREFIX`] with
+//!   what it read and what was refused.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -62,6 +67,32 @@ pub const AGENTS_PREFIX: &str = "agents answered: ";
 
 /// How a change agent's system prompt opens.
 pub const CHANGE_AGENT_OPENING: &str = "You are a change agent";
+
+/// `EXPLORE: <path> [words] | <path> [words] …`: a chat turn offered
+/// `agent` makes one explore call per `|`-separated group (I-091 S2), each
+/// prompt `Read <path> [words]`.
+pub const EXPLORE_PROMPT: &str = "EXPLORE:";
+
+/// A word `try:<tool>` after an explore path makes its explorer call
+/// `<tool>` too (`write_file`, `bash`, `agent`), as an explorer reaching
+/// past reading does.
+pub const EXPLORE_TRY: &str = "try:";
+
+/// A word after an explore path that makes its explorer search again on
+/// each request, [`SLOW_EXPLORER_PAUSE`] apart, until its turn stops.
+pub const EXPLORE_SLOW: &str = "slow";
+
+/// How an explorer's system prompt opens.
+pub const EXPLORER_OPENING: &str = "You are an explorer";
+
+/// What an explorer answers, before what it read and what was refused.
+pub const EXPLORED_PREFIX: &str = "explored: ";
+
+/// The file an explorer told to `try:write_file` tries to write.
+pub const EXPLORER_WRITE: &str = "notes/explorer-wrote.md";
+
+/// How long a slow explorer's requests wait before they are answered.
+const SLOW_EXPLORER_PAUSE: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// How long a change agent's first request waits before it is answered:
 /// time for the agents the daemon runs together to overlap.
@@ -294,7 +325,8 @@ impl FixtureModel {
         }
     }
 
-    /// The most change agents whose first requests were answered at once.
+    /// The most agents, change agents and explorers, whose first requests
+    /// were answered at once.
     pub fn agents_at_once(&self) -> usize {
         self.agents.most.load(Ordering::SeqCst)
     }
@@ -485,6 +517,10 @@ fn serve(stream: TcpStream, edit: WorkerEdit, logs: &Logs) {
             std::thread::sleep(QUIET_PAUSE);
             write_answer(stream, &request, &text(QUIET_DONE.into()))
         }
+        None if is_slow_explorer(&request) => {
+            std::thread::sleep(SLOW_EXPLORER_PAUSE);
+            write_answer(stream, &request, &answer)
+        }
         None if is_first_agent_request(&request) => {
             let now = logs.agents.now.fetch_add(1, Ordering::SeqCst) + 1;
             logs.agents.most.fetch_max(now, Ordering::SeqCst);
@@ -507,9 +543,32 @@ fn is_change_agent(request: &Value) -> bool {
         })
 }
 
-/// Whether `request` is a change agent's first: it carries no tool result.
+/// Whether `request` is an explorer's, by its system prompt.
+fn is_explorer(request: &Value) -> bool {
+    request["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|m| m["role"].as_str() == Some("system") && text_of(m).starts_with(EXPLORER_OPENING))
+}
+
+/// Whether `request` is a slow explorer's, after its first.
+fn is_slow_explorer(request: &Value) -> bool {
+    is_explorer(request)
+        && explorer_brief(
+            request["messages"]
+                .as_array()
+                .map_or(&[][..], Vec::as_slice),
+        )
+        .split_whitespace()
+        .any(|word| word == EXPLORE_SLOW)
+        && !is_first_agent_request(request)
+}
+
+/// Whether `request` is an agent's first, a change agent's or an
+/// explorer's: it carries no tool result.
 fn is_first_agent_request(request: &Value) -> bool {
-    is_change_agent(request)
+    (is_change_agent(request) || is_explorer(request))
         && !request["messages"]
             .as_array()
             .into_iter()
@@ -814,6 +873,9 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
         });
         return (text(answer.to_string()), "gateway".into());
     }
+    if is_explorer(request) {
+        return explorer_answer(messages, &role);
+    }
     let checked = messages
         .iter()
         .filter(|m| role(m, "tool"))
@@ -839,6 +901,16 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
             body.lines().collect::<Vec<_>>().join(" / ")
         );
         return (text(answer), "chat answers the agents' result".into());
+    }
+    let explored: Vec<String> = messages
+        .iter()
+        .filter(|m| role(m, "tool"))
+        .map(|m| unwrapped(&text_of(m)))
+        .filter(|body| body.starts_with(EXPLORED_PREFIX))
+        .collect();
+    if !explored.is_empty() {
+        let answer = format!("{AGENTS_PREFIX}{}", explored.join(" / "));
+        return (text(answer), "chat answers the explorers' result".into());
     }
     let commanded = messages
         .iter()
@@ -957,6 +1029,27 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
             Answer {
                 content: String::new(),
                 calls: vec![("agent", json!({"kind": "change", "parts": parts}))],
+            },
+            line,
+        );
+    }
+    if tools.contains(&"agent")
+        && let Some(listed) = asked.trim().strip_prefix(EXPLORE_PROMPT)
+    {
+        let calls: Vec<(&'static str, Value)> = listed
+            .split('|')
+            .map(|group| {
+                (
+                    "agent",
+                    json!({"kind": "explore", "prompt": format!("Read {}", group.trim())}),
+                )
+            })
+            .collect();
+        let line = format!("chat hands {} reads to explorers", calls.len());
+        return (
+            Answer {
+                content: String::new(),
+                calls,
             },
             line,
         );
@@ -1097,6 +1190,75 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
         );
     }
     (text("ok".into()), "other".into())
+}
+
+/// An explorer's brief: its user message that starts `Read `.
+fn explorer_brief(messages: &[Value]) -> String {
+    messages
+        .iter()
+        .filter(|m| m["role"].as_str() == Some("user"))
+        .map(|m| unwrapped(&text_of(m)))
+        .find(|text| text.starts_with("Read "))
+        .unwrap_or_default()
+}
+
+/// An explorer's answer: first `read_file` of its path and a call to each
+/// tool it is told to try; a slow one then searches again on each request;
+/// any other then answers [`EXPLORED_PREFIX`], the lines its path holds,
+/// and each refusal it met.
+fn explorer_answer(messages: &[Value], role: &dyn Fn(&Value, &str) -> bool) -> (Answer, String) {
+    let brief = explorer_brief(messages);
+    let mut words = brief.trim_start_matches("Read ").split_whitespace();
+    let path = words.next().unwrap_or_default().to_owned();
+    let rest: Vec<&str> = words.collect();
+    let results: Vec<String> = messages
+        .iter()
+        .filter(|m| role(m, "tool"))
+        .map(|m| unwrapped(&text_of(m)))
+        .collect();
+    if results.is_empty() {
+        let mut calls = vec![("read_file", json!({"path": path}))];
+        for tool in rest
+            .iter()
+            .filter_map(|word| word.strip_prefix(EXPLORE_TRY))
+        {
+            calls.push(match tool {
+                "write_file" => (
+                    "write_file",
+                    json!({"path": EXPLORER_WRITE, "content": "an explorer wrote this"}),
+                ),
+                "bash" => ("bash", json!({"command": "ls"})),
+                _ => ("agent", json!({"kind": "explore", "prompt": "Read again"})),
+            });
+        }
+        let line = format!("explorer reads {path:?}");
+        return (
+            Answer {
+                content: String::new(),
+                calls,
+            },
+            line,
+        );
+    }
+    if rest.contains(&EXPLORE_SLOW) {
+        let pattern = format!("step {}", results.len());
+        return (
+            Answer {
+                content: String::new(),
+                calls: vec![("search_files", json!({"pattern": pattern}))],
+            },
+            format!("explorer searches {pattern:?}"),
+        );
+    }
+    let lines = results.first().map_or(0, |read| read.lines().count());
+    let mut answer = format!("{EXPLORED_PREFIX}read {path} ({lines} lines)");
+    for refused in results
+        .iter()
+        .filter(|result| result.contains("unknown tool"))
+    {
+        answer.push_str(&format!("; refused: {}", refused.trim()));
+    }
+    (text(answer), format!("explorer answers about {path:?}"))
 }
 
 /// The calls of a chat turn asked [`REPEAT_PROMPT`] or [`LIMIT_PROMPT`]:

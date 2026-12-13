@@ -86,6 +86,23 @@ pub(crate) fn tool_call_entry_text(name: &str, args: &serde_json::Value) -> Stri
     format!("[{name}] {args}")
 }
 
+/// What opens each progress line a running call's entry text carries after
+/// the call ([`tool_call_entry_text`]): a delegated task's or an agent's
+/// step.
+///
+/// WHY it cannot open a line of the call: the call's arguments are JSON,
+/// whose strings escape their line breaks.
+pub(crate) const PROGRESS_MARK: &str = "\n  … ";
+
+/// A tool call's entry text split into the call and the progress lines
+/// after it, which start with [`PROGRESS_MARK`].
+pub(crate) fn split_progress(text: &str) -> (&str, &str) {
+    match text.find(PROGRESS_MARK) {
+        Some(at) => text.split_at(at),
+        None => (text, ""),
+    }
+}
+
 /// File mutations keep their diff open once finished; other tools collapse to
 /// their heading. `entry_text` is the tool call row text
 /// ([`tool_call_entry_text`]).

@@ -240,6 +240,40 @@ pub(super) fn semantic_tool_heading(
                 ]
             })
             .map(|heading| (heading, false)),
+        // An explorer names its prompt, change agents their parts' files
+        // (ADR-0024 Decision 7).
+        "agent" => match value("kind") {
+            Some("explore") => value("prompt").map(|prompt| {
+                vec![
+                    verb("Exploring", "Explored"),
+                    Span::raw(" "),
+                    primary_span(prompt),
+                ]
+            }),
+            _ => args
+                .and_then(|args| args.get("parts"))
+                .and_then(|parts| parts.as_array())
+                .map(|parts| {
+                    let files: Vec<String> = parts
+                        .iter()
+                        .map(|part| {
+                            part.get("files")
+                                .and_then(|files| files.as_array())
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|file| file.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        })
+                        .collect();
+                    vec![
+                        verb("Changing with agents", "Changed with agents"),
+                        Span::raw(" "),
+                        primary_span(&files.join(" | ")),
+                    ]
+                }),
+        }
+        .map(|heading| (heading, false)),
         "learn_add" => value("content")
             .map(|content| {
                 vec![

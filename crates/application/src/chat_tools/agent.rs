@@ -1,9 +1,11 @@
 //! The `agent` tool's definition and arguments (ADR-0024 Decision 1).
 //!
-//! Its `change` kind hands two or more parts of a change to change agents,
-//! one per part, each writing only its part's files into the root turn's
-//! staged writes. The daemon runs them (`daemon::chat::subagents`); this
-//! module only says what the model may ask for and refuses the rest.
+//! Its `explore` kind hands a broad read to an explorer, which reads in a
+//! context of its own and returns its answer; its `change` kind hands two or
+//! more parts of a change to change agents, one per part, each writing only
+//! its part's files into the root turn's staged writes. The daemon runs them
+//! (`daemon::chat::subagents`); this module only says what the model may ask
+//! for and refuses the rest.
 
 use std::collections::BTreeMap;
 
@@ -13,6 +15,9 @@ use serde_json::Value;
 use super::coding_task::normalize_target;
 
 pub const AGENT_TOOL: &str = "agent";
+
+/// The kind that reads and answers.
+pub const EXPLORE_KIND: &str = "explore";
 
 /// The kind that changes files.
 pub const CHANGE_KIND: &str = "change";
@@ -26,57 +31,172 @@ pub const MAX_PARTS: usize = 8;
 /// Most files one part may name.
 const MAX_PART_FILES: usize = 32;
 
-/// Longest prompt one part may carry.
+/// Longest prompt one agent may carry.
 const MAX_PROMPT_BYTES: usize = 16 * 1024;
 
-pub fn definition() -> ToolDef {
+/// The kinds a turn's `agent` tool offers (ADR-0024 Decision 5): `explore`
+/// wherever the turn may read, `change` where it may write and run commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentKinds {
+    pub explore: bool,
+    pub change: bool,
+}
+
+impl AgentKinds {
+    /// Whether the tool is offered at all.
+    pub fn any(self) -> bool {
+        self.explore || self.change
+    }
+
+    fn names(self) -> Vec<&'static str> {
+        [(self.explore, EXPLORE_KIND), (self.change, CHANGE_KIND)]
+            .into_iter()
+            .filter_map(|(offered, name)| offered.then_some(name))
+            .collect()
+    }
+
+    /// The offered kinds, quoted, for a refusal: `"explore" or "change"`.
+    fn quoted(self) -> String {
+        self.names()
+            .iter()
+            .map(|name| format!("\"{name}\""))
+            .collect::<Vec<_>>()
+            .join(" or ")
+    }
+}
+
+const EXPLORE_DESCRIPTION: &str = "`explore`: hand a broad read to an explorer. It starts from \
+    your `prompt` alone, not from this conversation, reads the project with read_file, \
+    search_files, grep_code, and the code-graph tools, and cannot change files or run commands; \
+    its final answer is the call's result, and what it read never enters your context. Use it \
+    for a question that needs many files read (where something is done, how a part works); \
+    read one or two files yourself. Say in the prompt what to find out and what the answer \
+    must name. Several explore calls in one response run at the same time.";
+
+const CHANGE_DESCRIPTION: &str = "`change`: hand two or more parts of one change to change \
+    agents, one agent per part. Each agent starts from a brief koteli writes for it (your \
+    prompt for the part, the part's files, and what it uses of the other parts' files), not \
+    from this conversation, and may change only its part's files; its writes join this turn's \
+    changes, each confirmed as yours are. When every agent is done, the project's checks run \
+    once, and the result holds each agent's answer, the files it changed, and the checks. Use \
+    it only when the user asks for agents or when a change has parts that can be made apart; \
+    make a small change, or a change of one part, yourself. Two parts may not name the same \
+    file. In each part's prompt, say what the part must do and name anything the parts share \
+    (a type, a function, a format).";
+
+/// The tool as a turn offering `kinds` describes it.
+pub fn definition(kinds: AgentKinds) -> ToolDef {
+    let mut description = String::from("Hand work to agents that run beside this turn.");
+    let mut properties = serde_json::Map::new();
+    let mut kind_lines = Vec::new();
+    if kinds.explore {
+        description.push(' ');
+        description.push_str(EXPLORE_DESCRIPTION);
+        kind_lines.push("`explore`: an explorer reads and answers.");
+        properties.insert(
+            "prompt".into(),
+            serde_json::json!({
+                "type": "string",
+                "description": "For `explore`: what the explorer must find out, and what its answer must name."
+            }),
+        );
+    }
+    if kinds.change {
+        description.push(' ');
+        description.push_str(CHANGE_DESCRIPTION);
+        kind_lines.push("`change`: each part's agent changes its own files.");
+        properties.insert(
+            "parts".into(),
+            serde_json::json!({
+                "type": "array",
+                "minItems": 2,
+                "maxItems": MAX_PARTS,
+                "description": "For `change`: the parts of the change, one agent each.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "prompt": {
+                            "type": "string",
+                            "description": "What this part's agent must do, with anything it shares with the other parts."
+                        },
+                        "files": {
+                            "type": "array",
+                            "minItems": 1,
+                            "items": { "type": "string" },
+                            "description": "The files this part may create or change, relative to the workspace root."
+                        }
+                    },
+                    "required": ["prompt", "files"]
+                }
+            }),
+        );
+    }
+    properties.insert(
+        "kind".into(),
+        serde_json::json!({
+            "type": "string",
+            "enum": kinds.names(),
+            "description": kind_lines.join(" ")
+        }),
+    );
     ToolDef {
         name: AGENT_TOOL.into(),
-        description: "Hand two or more parts of one change to change agents, one agent per \
-            part. Each agent starts from a brief koteli writes for it (your prompt for the part, \
-            the part's files, and what it uses of the other parts' files), not from this \
-            conversation, and may change only its part's files; its writes join this turn's \
-            changes, each confirmed as yours are. When every agent is done, the project's \
-            checks run once, and the result holds each agent's answer, the files it changed, \
-            and the checks. Use it only when the user asks for agents or when a change has \
-            parts that can be made apart; make a small change, or a change of one part, \
-            yourself. Two parts may not name the same file. In each part's prompt, say what \
-            the part must do and name anything the parts share (a type, a function, a format)."
-            .into(),
+        description,
         input_schema: serde_json::json!({
             "type": "object",
-            "properties": {
-                "kind": {
-                    "type": "string",
-                    "enum": [CHANGE_KIND],
-                    "description": "`change`: each part's agent changes its own files."
-                },
-                "parts": {
-                    "type": "array",
-                    "minItems": 2,
-                    "maxItems": MAX_PARTS,
-                    "description": "The parts of the change, one agent each.",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "prompt": {
-                                "type": "string",
-                                "description": "What this part's agent must do, with anything it shares with the other parts."
-                            },
-                            "files": {
-                                "type": "array",
-                                "minItems": 1,
-                                "items": { "type": "string" },
-                                "description": "The files this part may create or change, relative to the workspace root."
-                            }
-                        },
-                        "required": ["prompt", "files"]
-                    }
-                }
-            },
-            "required": ["kind", "parts"]
+            "properties": properties,
+            "required": ["kind"]
         }),
-        is_destructive: true,
+        // WHY only with `change`: an explorer only reads, and the tool asks
+        // per call (`requires_confirmation`) where both kinds are offered.
+        is_destructive: kinds.change,
+    }
+}
+
+/// The kind `args` asks for, unchecked: what the tool loop needs to decide
+/// whether the call may run beside others before it is parsed.
+pub fn requested_kind(args: &Value) -> Option<&str> {
+    args.get("kind").and_then(Value::as_str)
+}
+
+/// One `agent` call, checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentCall {
+    /// An explorer, started from `prompt`.
+    Explore {
+        prompt: String,
+    },
+    Change(ChangeArgs),
+}
+
+impl AgentCall {
+    /// Parse and check `args` against the kinds this turn offers, or say
+    /// why the call is refused.
+    pub fn parse(args: &Value, kinds: AgentKinds) -> Result<Self, String> {
+        match requested_kind(args) {
+            Some(EXPLORE_KIND) if kinds.explore => {
+                let prompt = args
+                    .get("prompt")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|prompt| !prompt.is_empty())
+                    .ok_or_else(|| {
+                        "an explore call needs a `prompt` saying what to find out".to_owned()
+                    })?;
+                if prompt.len() > MAX_PROMPT_BYTES {
+                    return Err(format!("the prompt exceeds {MAX_PROMPT_BYTES} bytes"));
+                }
+                Ok(Self::Explore {
+                    prompt: prompt.to_owned(),
+                })
+            }
+            Some(CHANGE_KIND) if kinds.change => ChangeArgs::parse(args).map(Self::Change),
+            Some(other) => Err(format!(
+                "kind {other:?} is not available in this turn: use {}",
+                kinds.quoted()
+            )),
+            None => Err(format!("`kind` must be {}", kinds.quoted())),
+        }
     }
 }
 
@@ -95,21 +215,13 @@ pub struct ChangeArgs {
 }
 
 impl ChangeArgs {
-    /// Parse and check `args`, or say why the call is refused.
+    /// Parse and check a `change` call's parts, or say why the call is
+    /// refused.
     ///
     /// WHY refused here, before any agent starts (ADR-0024 Decision 2): one
     /// part is the turn's own change, and two parts writing one file would
     /// overwrite each other's staged bytes.
-    pub fn parse(args: &Value) -> Result<Self, String> {
-        match args.get("kind").and_then(Value::as_str) {
-            Some(CHANGE_KIND) => {}
-            Some(other) => {
-                return Err(format!(
-                    "kind {other:?} is not available: use \"{CHANGE_KIND}\""
-                ));
-            }
-            None => return Err(format!("`kind` must be \"{CHANGE_KIND}\"")),
-        }
+    fn parse(args: &Value) -> Result<Self, String> {
         let raw_parts = match args.get("parts") {
             Some(Value::Array(parts)) => parts,
             _ => return Err("`parts` must be a list of parts".into()),
@@ -219,8 +331,20 @@ mod tests {
 
     use super::*;
 
+    const BOTH: AgentKinds = AgentKinds {
+        explore: true,
+        change: true,
+    };
+
     fn part(prompt: &str, files: &[&str]) -> Value {
         json!({"prompt": prompt, "files": files})
+    }
+
+    fn change(args: &Value) -> Result<ChangeArgs, String> {
+        match AgentCall::parse(args, BOTH)? {
+            AgentCall::Change(change) => Ok(change),
+            other => panic!("not a change call: {other:?}"),
+        }
     }
 
     #[test]
@@ -233,7 +357,7 @@ mod tests {
             ]
         });
 
-        let parsed = ChangeArgs::parse(&args).unwrap();
+        let parsed = change(&args).unwrap();
 
         assert_eq!(
             parsed.parts,
@@ -254,7 +378,7 @@ mod tests {
     fn fewer_than_two_parts_are_refused_as_the_turns_own_change() {
         let one = json!({"kind": "change", "parts": [part("do it", &["src/a.rs"])]});
 
-        let error = ChangeArgs::parse(&one).unwrap_err();
+        let error = change(&one).unwrap_err();
 
         assert!(
             error.contains("needs two or more parts, and this one has 1"),
@@ -277,7 +401,7 @@ mod tests {
             ]
         });
 
-        let error = ChangeArgs::parse(&args).unwrap_err();
+        let error = change(&args).unwrap_err();
 
         assert!(
             error.contains("`src/shared.rs` (parts 1 and 3) is named by more than one"),
@@ -288,11 +412,6 @@ mod tests {
     #[test]
     fn malformed_parts_are_refused_saying_why() {
         let cases = [
-            (json!({"parts": []}), "`kind` must be \"change\""),
-            (
-                json!({"kind": "explore", "parts": []}),
-                "kind \"explore\" is not available",
-            ),
             (json!({"kind": "change"}), "`parts` must be a list"),
             (
                 json!({"kind": "change", "parts": [part("a", &["x.rs"]), {"files": ["y.rs"]}]}),
@@ -320,29 +439,104 @@ mod tests {
             ),
         ];
         for (args, expected) in cases {
-            let error = ChangeArgs::parse(&args).unwrap_err();
+            let error = change(&args).unwrap_err();
             assert!(error.contains(expected), "{args}: {error}");
         }
         let many: Vec<Value> = (0..=MAX_PARTS)
             .map(|index| part("p", &[&format!("f{index}.rs")]))
             .collect();
-        let error = ChangeArgs::parse(&json!({"kind": "change", "parts": many})).unwrap_err();
+        let error = change(&json!({"kind": "change", "parts": many})).unwrap_err();
         assert!(error.contains("at most 8 parts"), "{error}");
     }
 
     #[test]
-    fn the_definition_is_destructive_and_offers_the_change_kind() {
-        let definition = definition();
+    fn an_explore_call_is_taken_with_its_prompt_trimmed() {
+        let args = json!({"kind": "explore", "prompt": "  where is the count kept?\n"});
 
-        assert_eq!(definition.name, "agent");
-        assert!(definition.is_destructive);
         assert_eq!(
-            definition.input_schema["properties"]["kind"]["enum"],
-            json!(["change"])
+            AgentCall::parse(&args, BOTH),
+            Ok(AgentCall::Explore {
+                prompt: "where is the count kept?".into()
+            })
         );
+        let read_only = AgentKinds {
+            explore: true,
+            change: false,
+        };
+        assert!(AgentCall::parse(&args, read_only).is_ok());
+    }
+
+    #[test]
+    fn a_kind_the_turn_does_not_offer_or_a_missing_prompt_is_refused_saying_why() {
+        let read_only = AgentKinds {
+            explore: true,
+            change: false,
+        };
+        let change_only = AgentKinds {
+            explore: false,
+            change: true,
+        };
+        let two_parts = json!({
+            "kind": "change",
+            "parts": [part("a", &["a.rs"]), part("b", &["b.rs"])]
+        });
+        let cases = [
+            (
+                AgentCall::parse(&two_parts, read_only),
+                "kind \"change\" is not available in this turn: use \"explore\"",
+            ),
+            (
+                AgentCall::parse(&json!({"kind": "explore", "prompt": "p"}), change_only),
+                "kind \"explore\" is not available in this turn: use \"change\"",
+            ),
+            (
+                AgentCall::parse(&json!({"prompt": "p"}), BOTH),
+                "`kind` must be \"explore\" or \"change\"",
+            ),
+            (
+                AgentCall::parse(&json!({"kind": "explore"}), BOTH),
+                "an explore call needs a `prompt`",
+            ),
+            (
+                AgentCall::parse(&json!({"kind": "explore", "prompt": " \n"}), BOTH),
+                "an explore call needs a `prompt`",
+            ),
+            (
+                AgentCall::parse(
+                    &json!({"kind": "explore", "prompt": "x".repeat(MAX_PROMPT_BYTES + 1)}),
+                    BOTH,
+                ),
+                "exceeds 16384 bytes",
+            ),
+        ];
+        for (parsed, expected) in cases {
+            let error = parsed.unwrap_err();
+            assert!(error.contains(expected), "{error}");
+        }
+    }
+
+    #[test]
+    fn the_definition_offers_only_the_turns_kinds_and_is_destructive_only_with_change() {
+        let both = definition(BOTH);
+        let read_only = definition(AgentKinds {
+            explore: true,
+            change: false,
+        });
+
+        assert_eq!(both.name, "agent");
+        assert!(both.is_destructive);
         assert_eq!(
-            definition.input_schema["required"],
-            json!(["kind", "parts"])
+            both.input_schema["properties"]["kind"]["enum"],
+            json!(["explore", "change"])
         );
+        assert_eq!(both.input_schema["required"], json!(["kind"]));
+        assert!(both.description.contains("`explore`") && both.description.contains("`change`"));
+        assert!(!read_only.is_destructive);
+        assert_eq!(
+            read_only.input_schema["properties"]["kind"]["enum"],
+            json!(["explore"])
+        );
+        assert!(read_only.input_schema["properties"].get("parts").is_none());
+        assert!(!read_only.description.contains("`change`"));
     }
 }

@@ -583,13 +583,22 @@ mod tests {
             assert!(!names(&read_only).contains(&write_tool));
         }
         assert!(names(&read_only).contains(&"read_file"));
-        // The daemon offers change agents to turns that may write and
-        // execute, so the estimate counts the tool exactly there;
+        // The daemon offers explorers to every turn that may read and
+        // change agents to turns that may also write and execute, so the
+        // estimate counts the tool with the kinds the turn has;
         // `run_coding_task` waits for a daemon setting the client cannot
         // see, and the client-side tool stays gone.
-        assert!(names(&with_shell).contains(&"agent"));
-        assert!(!names(&without_shell).contains(&"agent"));
-        assert!(!names(&read_only).contains(&"agent"));
+        let kinds = |defs: &[koteli_core::tool::ToolDef]| {
+            defs.iter()
+                .find(|def| def.name == "agent")
+                .map(|def| def.input_schema["properties"]["kind"]["enum"].clone())
+        };
+        assert_eq!(
+            kinds(&with_shell),
+            Some(serde_json::json!(["explore", "change"]))
+        );
+        assert_eq!(kinds(&without_shell), Some(serde_json::json!(["explore"])));
+        assert_eq!(kinds(&read_only), Some(serde_json::json!(["explore"])));
         assert!(!names(&with_shell).contains(&"run_coding_task"));
         assert!(!names(&with_shell).contains(&"run_agent_task"));
         // Reading the code graph is reading, so even a read-only turn has it.

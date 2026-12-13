@@ -483,8 +483,10 @@ S5). `extensions.toml` (`schema_version` 1) holds each extension's
 Presence is authorization; confirmation is a separate step:
 `read = false` omits search/grep/read/data_analyze, `describe_image`, the code-graph tools, `world_why`, and `skill`; `write = false` omits edit/write-file and `remember`;
 `bash = false` omits the shell tool, every `[[command_tool]]`, and every MCP server's tools; `create_image` needs both `write` and
-`web`, and a daemon `[image]` section; `agent` needs `write` and the turn's
-own `bash` ([change agents](#change-agents)), and `run_checks` needs both
+`web`, and a daemon `[image]` section; `agent` comes with `read`, its
+`explore` kind there ([explorers](#explorers)) and its `change` kind only
+where the turn also has `write` and its own `bash`
+([change agents](#change-agents)); `run_checks` needs both
 `write` and `bash`, because checking the project builds and tests it;
 `run_coding_task` needs both too, and is offered only under
 `[subagents] run_coding_task = true` (I-091 S3). A present
@@ -529,7 +531,7 @@ The shell itself follows the daemon's configured `[agent_shell].mode`.
 | `create_image` | `{ prompt, path, size? }` | Daemon turns with an `[image]` endpoint only; destructive, so each call is confirmed (each costs money); prompt at most 4,000 characters; `path` must end in `.png` and lies under the turn root; `size` is `WIDTHxHEIGHT` or `auto`; written through the turn's overlay, so `/undo` takes it back; overwrites |
 | `mcp__<server>__<tool>` | the server's input schema | Daemon turns with `bash` and a server in `[mcp_servers]`, one of an enabled [extension](#extensions)'s, or one of the project's `.mcp.json` the user approved; the call goes to the server over stdio with its `timeout`; confirmed unless the server's `allow` names the tool, always for an extension's or a project's server; the result's text parts, at most 32 KiB, as untrusted data labelled `mcp:<server>:<tool>`, an `isError` result a tool error ([MCP servers](#mcp-servers)) |
 | `[[command_tool]]` entries | the declared parameters, all strings | Daemon turns with `bash` only; run like `bash` (on the host or in the OCI sandbox, in the turn's materialized workspace, changes staged into the overlay) but as the declared program with argv, never a shell; a value starting with `-` or `@`, naming an absolute or parent path, holding NUL, or over 4,096 characters is refused; confirmed unless the entry sets `destructive = false`; output like `bash` |
-| `agent` | `{ kind, parts: [{ prompt, files }] }` | Daemon turns whose workspace writes and has `bash`; destructive; `kind` is `change`; 2–8 parts, each a prompt of at most 16 KiB and 1–32 files relative to the turn root, never a directory, git metadata, or a file another part names; one change agent per part ([change agents](#change-agents)) |
+| `agent` | `{ kind, prompt }` or `{ kind, parts: [{ prompt, files }] }` | Daemon turns that may read; `kind` is one the turn offers: `explore` with a prompt of at most 16 KiB, never confirmed, one explorer that reads and answers ([explorers](#explorers)); or, where the workspace writes and has `bash`, `change`, destructive, with 2–8 parts, each a prompt of at most 16 KiB and 1–32 files relative to the turn root, never a directory, git metadata, or a file another part names, one change agent per part ([change agents](#change-agents)) |
 | `run_checks` | `{ directory? }` | Destructive, offered to a turn granted `write` and `bash`; runs validation's enabled Cargo checks (`TypeCheck`, `Lint`, `Tests`, the [current checks](../core/workflow.md#current-checks)' command lines) on the project's files with the turn's uncommitted ones, in validation's warm slot or sandbox, with no task, no worker, and no commit; `directory`, inside the turn root, names the crate to build when the project root has no `Cargo.toml` (a turn rooted below the repository defaults to its own root), and with none found the crates below the root are named; returns each check's outcome, time, command, and up to 40 lines of its output; a failed check is the result, not an error (I-085 S3) |
 | `remember` | `{ scope, text }` | Daemon turns only; destructive, so confirmed as a write; `scope` is `user` (`~/.koteli/MEMORY.md`, every project) or `project` (the project's `MEMORY.md` under its runtime directory), anything else refused; `text` is one line of at most 500 characters; appended as `- <text> (session <id>, <date>)`, an item the file already holds not written twice ([taught memory](#taught-memory)) |
 | `skill` | `{ name, file? }` | Daemon turns with a skill the model may use and `read`; reads only, so it is not confirmed and may run beside other reading calls; returns the named skill's `SKILL.md` without its frontmatter, headed by its name, scope, and folder, or with `file` that file in the skill's folder, each at most 32 KiB and cut with a note past it; refuses an unknown name, a skill kept to the user's command, an empty or absolute path, `..`, a link, and a file that is not text; a user's skill returns as the user's own instruction, a project's as untrusted data ([skills](#skills)) |
@@ -654,6 +656,39 @@ non-file findings go in the turn's final answer). Chart output persists the
 same way — `data_analyze` with `format: 'vega'` or `'svg'`, then `write_file`
 the returned text as `.json` or `.svg`.
 
+## Explorers
+
+A daemon turn that may read can hand a broad read to an explorer with the
+`agent` tool, `kind` `explore` and a `prompt`
+([ADR-0024](../adr/0024-subagents.md), I-091 S2). The auto prompt tells the
+model to do so for a question that needs many files read, and to answer
+from what the explorer finds.
+
+- **Its brief** is the prompt alone, never the conversation; the project's
+  instructions and the user's taught memory go ahead of each of its
+  requests, as the turn's do. It runs as a tool loop on the turn's model
+  with the turn's limit of model turns.
+- **Its tools** are `read_file`, `search_files`, `grep_code`, and the
+  code-graph tools, on the turn's files with what the turn has staged so
+  far. A write, a command, or an `agent` call of its own is refused as an
+  unknown tool. It is never confirmed: it only reads.
+- **Its result** is its final answer, cut at 8 KiB saying so, with a note
+  when it stopped at its turn limit; nothing it read enters the turn's
+  request.
+- **At once**: explore calls of one response run together. Every agent of
+  a turn, explorers and change agents, counts against one limit: one at a
+  time when the turn's model runs on this machine (`lm-studio`, `ollama`)
+  unless `[subagents] local_at_once` raises it, at most 3 on any other
+  provider; more wait their turn. A stopped turn stops its agents.
+- **What clients show**, for both kinds (Decision 7): each step of an
+  agent is a progress line under the `agent` call that started it, a
+  change agent's opening `agent <n>:`. The TUI shows them under the call's
+  heading (`Exploring <prompt>`, `Changing with agents <files>`) while it
+  runs and folds them into its row when it ends; `koteli-cli chat` and
+  `ask` print them as the call runs, without the task label a delegated
+  task's lines carry. Only the call's result enters the conversation, so
+  the session record is unchanged.
+
 ## Change agents
 
 A daemon turn whose workspace writes and has `bash` can hand two or more
@@ -684,14 +719,14 @@ that can be made at the same time, and to make a small change itself.
   <tool>.`; questions come one at a time; an allow for the session given to
   any of them, or before the turn, holds for the turn and its agents, and
   `automate` mode answers them as it answers the turn's.
-- **At once**: one agent at a time when the turn's model runs on this
-  machine (`lm-studio`, `ollama`) unless `[subagents] local_at_once` raises
-  it; on any other provider at most 3.
+- **At once**: the turn's one limit on agents ([explorers](#explorers)):
+  one at a time on a model running on this machine unless
+  `[subagents] local_at_once` raises it, at most 3 elsewhere.
 - **The result**: when every agent is done, `run_checks` runs once on the
   turn's changes, and the call's result is each agent's answer (cut at
   4 KiB), the files it changed, whether it stopped at its turn limit or
-  failed, and the check. The TUI shows one line per agent step as the
-  call's live output; the plain CLI shows the result.
+  failed, and the check. Each agent's start, steps, and end show under the
+  call as [explorers'](#explorers) do.
 
 ## Delegating coding tasks
 
@@ -797,11 +832,12 @@ Tool calls of one model response are decided one at a time, in the model's
 order (confirmations included), before any of them runs. Consecutive calls
 whose tools declare `ToolConcurrency::Shared` then run together, at most 8:
 file reads, search and grep, code-graph queries, `describe_image`,
-`web_search`, `web_fetch`, and `run_coding_task`. Every other tool (edits,
+`web_search`, `web_fetch`, `run_coding_task`, and an `agent` call of kind
+`explore`. Every other tool (edits,
 writes, shells, commands, image creation, `spawn_subtask`, `check_change`) is
 exclusive: it starts after every earlier call finished, and later calls wait
 for it; so are `run_checks`, which waits for validation's build slot anyway,
-and `agent`, whose agents write the turn's files. Results enter the conversation in the model's order; clients hear
+and an `agent` call of kind `change`, whose agents write the turn's files. Results enter the conversation in the model's order; clients hear
 each one as it finishes. The chat turn always allows this; a worker allows it
 only while it runs on its own, so a human steering or interrupting it still
 sees each call's effect before deciding the next.
@@ -935,10 +971,9 @@ in one commit, each file changed once.
   cannot prove safe is kept and stops startup ([repository model](../core/repository-model.md#multi-file-transaction-behavior)).
 - TUI session/compaction persistence is a separate versioned boundary outside
   repository transactions.
-- The `agent` tool has only its `change` kind; read-only explorers
-  (`explore`) and showing an agent's steps folded under its call in the
-  TUI, GUI, and CLI are I-091 S2. Two `agent` calls of one response run
-  one after the other.
+- Two `change` calls of one response run one after the other. The GUI
+  shows an agent's steps under its call by the call's id, as it shows a
+  delegated task's, but no test of I-091 S2 drew it.
 
 ## Related documents
 

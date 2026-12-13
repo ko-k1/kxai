@@ -306,7 +306,7 @@ auto_compact_threshold = 80
 # unattended_wait = 86400     # seconds a prompt waits with no client attached
 # automate_merge = "refuse"   # or "merge": the merge gate in automate mode
 
-# How the `agent` tool's change agents run (ADR-0024).
+# How the `agent` tool's explorers and change agents run (ADR-0024).
 # [subagents]
 # local_at_once = 1           # agents at once on lm-studio or ollama (1 to 8)
 # run_coding_task = false     # true: chat turns are offered run_coding_task too
@@ -423,10 +423,12 @@ migration release, with a warning in the daemon's log and from `koteli-cli
 config validate`; when both are set, `[sessions]` applies
 ([session namespace migration](../migrations/2026-12-session-namespace.md)).
 
-`[subagents]` sets how the `agent` tool's change agents run
-([change agents](../agents/conversational-agent.md#change-agents),
+`[subagents]` sets how the `agent` tool's agents run
+([explorers](../agents/conversational-agent.md#explorers),
+[change agents](../agents/conversational-agent.md#change-agents),
 [ADR-0024](../adr/0024-subagents.md)). `local_at_once` (default 1, from 1 to
-8) is how many run at once when the turn's model runs on this machine
+8) is how many of a turn's agents, explorers and change agents together,
+run at once when the turn's model runs on this machine
 (`lm-studio`, `ollama`), which answers one request at a time; on any other
 provider at most 3 run at once. `run_coding_task` (default `false`) offers
 chat turns `run_coding_task` again, beside `agent`, where the turn may write

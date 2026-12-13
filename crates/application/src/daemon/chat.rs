@@ -168,11 +168,12 @@ const AUTO_PERMISSIONS: ToolPermissions = ToolPermissions {
 /// both to hand every change off and to make small edits itself, and could
 /// obey only one (I-087, F3).
 const AUTO_PROMPT: &str = "You are koteli, a coding assistant. Answer questions by reading the \
-project. Make changes yourself with the file tools, and run commands when you need them: a \
-small change, or a change of one part, is yours to make. Hand a change to agents with the agent \
-tool only when the user asks for agents or the change has parts that can be made at the same \
-time, each part with its own files, and give each part's prompt everything its agent needs, \
-since it sees nothing of this conversation. To check, build, or test the project, call \
+project; for a question that needs many files read, hand the reading to an explorer with the \
+agent tool's explore kind and answer from what it finds. Make changes yourself with the file \
+tools, and run commands when you need them: a small change, or a change of one part, is yours to \
+make. Hand a change to agents with the agent tool's change kind only when the user asks for \
+agents or the change has parts that can be made at the same time, each part with its own files. \
+Give every agent's prompt everything it needs, since it sees nothing of this conversation. To check, build, or test the project, call \
 run_checks or run the command, and answer with what it found. From the conversation, decide \
 which earlier messages belong to the new request.";
 
@@ -1353,11 +1354,38 @@ impl ChatService {
             ),
             _ => None,
         };
-        // WHY where the turn's own workspace writes and runs commands: a
-        // change agent works with the turn's tools, held to its part's files
-        // (ADR-0024 Decision 5).
-        let agent_tool = (workspace_permissions.write && workspace.shell().is_some()).then(|| {
-            Arc::new(subagents::ChangeAgents {
+        // WHY `explore` wherever the turn reads and `change` where its own
+        // workspace writes and runs commands: an agent works with the turn's
+        // tools, an explorer's reading and a change agent's held to its
+        // part's files (ADR-0024 Decision 5).
+        let explore_tools = workspace_permissions.read.then(|| {
+            let mut tools = workspace.part_tools().reading();
+            tools.extend(code_graph::turn_tools(
+                &self.code_graph,
+                &root,
+                workspace.overlay().clone(),
+            ));
+            tools
+        });
+        let change_tools =
+            (workspace_permissions.write && workspace.shell().is_some()).then(|| {
+                subagents::ChangeTools {
+                    parts: workspace.part_tools(),
+                    checks: checks_tool.clone(),
+                    coupling: self.behaviors.clone(),
+                    coupling_prefix: self.workspace.task_repository_root.as_ref().and_then(
+                        |repository| crate::chat_tools::paths::root_prefix(repository, &root).ok(),
+                    ),
+                    code_graph: self.code_graph.clone(),
+                    graph_prefix: crate::chat_tools::paths::root_prefix(
+                        self.code_graph.root(),
+                        &root,
+                    )
+                    .ok(),
+                }
+            });
+        let agent_tool = (explore_tools.is_some() || change_tools.is_some()).then(|| {
+            Arc::new(subagents::AgentTool {
                 backend: subagents::guided_backend(
                     resolved.backend.clone(),
                     instructions::project_instructions(&self.workspace.project_root)
@@ -1365,23 +1393,19 @@ impl ChatService {
                         .chain(self.taught_memory().guidance())
                         .collect(),
                 ),
-                parts: workspace.part_tools(),
-                checks: checks_tool.clone(),
-                coupling: self.behaviors.clone(),
-                coupling_prefix: self.workspace.task_repository_root.as_ref().and_then(
-                    |repository| crate::chat_tools::paths::root_prefix(repository, &root).ok(),
-                ),
-                code_graph: self.code_graph.clone(),
-                graph_prefix: crate::chat_tools::paths::root_prefix(self.code_graph.root(), &root)
-                    .ok(),
+                explore: explore_tools,
+                change: change_tools,
                 // WHY one at a time on a local model: it answers one request
                 // at a time, and agents waiting on it would only time out
                 // (ADR-0024 Decision 5).
-                at_once: if resolved.local {
-                    self.subagents.local_at_once
-                } else {
-                    subagents::REMOTE_AT_ONCE
-                },
+                at_once: Arc::new(tokio::sync::Semaphore::new(
+                    if resolved.local {
+                        self.subagents.local_at_once
+                    } else {
+                        subagents::REMOTE_AT_ONCE
+                    }
+                    .max(1),
+                )),
                 progress: progress.clone(),
                 max_turns: koteli_core::chat::ChatConfig::default().max_turns,
             }) as Arc<dyn koteli_core::tool::Tool>

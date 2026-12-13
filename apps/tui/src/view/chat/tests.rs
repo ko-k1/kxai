@@ -1070,6 +1070,97 @@ fn restored_transcript_with_footers_shows_head_intact_at_the_top() {
     );
 }
 
+/// ADR-0024 Decision 7, drawn at 80x24: an explorer's steps show under its
+/// running `agent` call, headed by its prompt, and fold into the call's one
+/// row when it finishes.
+#[test]
+fn an_explorers_steps_show_under_its_call_and_fold_when_it_ends() {
+    use koteli_core::chat::ChatEvent;
+    use koteli_shared::id::TaskId;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    let (width, height) = (80, 24);
+    let mut chat = chat();
+    chat.notifications.clear();
+    let events = chat.test_events();
+    let mut pane_render = ChatPaneRenderState::default();
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    let mut screen = |chat: &mut ChatModel| {
+        draw_pane(
+            &mut terminal,
+            chat,
+            &mut pane_render,
+            Rect::new(0, 0, width, height),
+        );
+        let text = terminal_text(&terminal, width, height);
+        println!("{text}");
+        text.lines()
+            .map(|row| row.trim_end().to_owned())
+            .collect::<Vec<_>>()
+    };
+    events
+        .try_send(ChatEvent::ToolCallMade {
+            id: "call-1".into(),
+            name: "agent".into(),
+            args: serde_json::json!({"kind": "explore", "prompt": "where is the count kept?"}),
+        })
+        .unwrap();
+    let steps = [
+        "read_file src/count.rs",
+        "grep_code Counter",
+        "find_references Counter",
+    ];
+    for step in steps {
+        events
+            .try_send(ChatEvent::ToolProgress {
+                task_id: TaskId::new(),
+                text: step.into(),
+                call_id: Some("call-1".into()),
+            })
+            .unwrap();
+    }
+    chat.poll_events();
+
+    let running = screen(&mut chat);
+
+    let heading = running
+        .iter()
+        .position(|row| row.contains("Exploring where is the count kept?"))
+        .unwrap_or_else(|| panic!("no heading: {running:#?}"));
+    // The body sits one blank row below its heading, as every call's does.
+    assert_eq!(running[heading + 1], "", "{running:#?}");
+    for (offset, step) in steps.iter().enumerate() {
+        assert!(
+            running[heading + 2 + offset].contains(&format!("… {step}")),
+            "{step:?} is not under the call: {running:#?}"
+        );
+    }
+
+    events
+        .try_send(ChatEvent::ToolSuccess {
+            id: "call-1".into(),
+            output: "The count is kept in src/count.rs.".into(),
+        })
+        .unwrap();
+    chat.poll_events();
+
+    let finished = screen(&mut chat);
+
+    assert!(
+        finished
+            .iter()
+            .any(|row| row.contains("✓ Explored where is the count kept?")),
+        "{finished:#?}"
+    );
+    assert!(
+        !finished
+            .iter()
+            .any(|row| row.contains("read_file src/count.rs")),
+        "the steps fold into the call: {finished:#?}"
+    );
+}
+
 #[test]
 fn adjacent_tool_calls_sit_flush_set_apart_by_blank_rows() {
     use ratatui::Terminal;

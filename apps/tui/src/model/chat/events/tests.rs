@@ -1161,6 +1161,29 @@ fn running_entries_keep_their_heading_and_newest_progress() {
     assert_eq!(short, "[run_coding_task] {}");
 }
 
+/// A call's arguments are pretty JSON over several lines; a long run of
+/// progress keeps all of them, so the view still reads its heading.
+#[test]
+fn trimming_progress_keeps_a_calls_arguments_whole() {
+    let call = crate::model::chat::tool_call_entry_text(
+        "agent",
+        &serde_json::json!({"kind": "explore", "prompt": "where is the count kept?"}),
+    );
+    let mut text = call.clone();
+    for line in 0..30 {
+        text.push_str(&format!("\n  … step {line}"));
+    }
+
+    ChatModel::trim_progress_lines(&mut text);
+
+    let (kept, progress) = crate::model::chat::split_progress(&text);
+    assert_eq!(kept, call);
+    let steps: Vec<_> = progress.lines().filter(|line| !line.is_empty()).collect();
+    assert_eq!(steps.len(), 20, "{text}");
+    assert_eq!(steps[0], "  … step 10");
+    assert_eq!(steps[19], "  … step 29");
+}
+
 #[tokio::test]
 async fn interrupt_detaches_remote_observation_and_pauses_reattach() {
     let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
