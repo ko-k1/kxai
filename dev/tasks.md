@@ -18,7 +18,12 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-091: subagents
+
+#### T-417: I-091 S4 — subagents live on LM Studio and Kilo
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `scripts/parity/` (`harnesses.py`) and `scripts/tests/test_parity.py`, `crates/application` (`daemon/chat/subagents.rs`: a log line per agent step), docs (`docs/quality/parity-baseline.md`, ADR-0024), `dev/gaps.md`, dev records
+- **Desc**: S4 of [I-091](../.agents/plans/2026-12-06-agentic-core-reset.md#i-091-subagents-restated-2026-12-13). Acceptance: live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P27–P29 rerun on koteli and compared with S1; koteli's P1–P10 rerun once and compared with the baseline; the greenfield prompt judged by its rubric; a client detached while a subagent runs re-attaches and follows the turn to its end.
+- **Plan**: (1) The daemon logs each agent's step (`agent tool call`, the agent and the tool), and the runner's koteli reader counts agents from the daemon's log: explorers by `an explorer starts`, change agents by `change agents start parts=<n>`, an `agent` call that started none as refused; its tool calls the root's, an agent's apart; each read seen failing on a fixture first. (2) Build at this branch's head; run `run.py --harness koteli` on LM Studio (`qwen/qwen4-35b-a3b`, the baseline's load) and `--harness koteli-kilo` on Kilo `nvidia/nemotron-3.5-super-vl:free`, scenarios P1–P10, P12, P27–P29, once each. (3) `reattach.py --scenario P28` on each model, killing `ask` while an agent runs, and `chat --resume` following the turn to its `done` line. (4) Record each verdict beside S1's and the baseline's in `parity-baseline.md` with koteli's losses and findings; update ADR-0024's verification and the gaps row. No product behavior change beyond the log line.
 
 ## Backlog
 
