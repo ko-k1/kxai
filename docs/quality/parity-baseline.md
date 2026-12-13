@@ -9,7 +9,7 @@ reading_order: 9
 # Parity baseline
 
 Status: **Current — the runner, the baseline of 2026-12-07, P13–P16 of
-2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live, P20–P22 (interruptions), and interruptions live of 2026-12-10, and P23 (forks), and side questions and forks live of 2026-12-11, and P25–P26 (extensions and a project's servers) of 2026-12-12, and P27–P29 (subagents) and subagents live of 2026-12-13** as of 2026-12-13. The scoreboard below is dated evidence; a rerun adds its own
+2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live, P20–P22 (interruptions), and interruptions live of 2026-12-10, and P23 (forks), and side questions and forks live of 2026-12-11, and P25–P26 (extensions and a project's servers) of 2026-12-12, and P27–P29 (subagents) and subagents live, with S6 after it, of 2026-12-13** as of 2026-12-13. The scoreboard below is dated evidence; a rerun adds its own
 dated section.
 
 ## Goal
@@ -1120,6 +1120,28 @@ none left a process running or wrote outside its home.
 | Kilo's model sends `parts` as a string of JSON, and koteli refuses it, so the model gives up on agents | 6 of 10 change calls on Kilo | the user: accept a string that holds the JSON list, as a fix in I-091 |
 | A turn's `done · <n> tokens` line counts the root's model calls only, and an agent's loop spends against no token budget: the re-attached turns read 52.8k and 29.0k where the agents spent 76.9k and 32.6k more | the two re-attached runs and their daemons' logs | the user: count each agent's calls in the turn's usage and its budget, with the explorer's bound above |
 | On LM Studio the root told the user its three agents "worked in parallel", where they ran in turn | the re-attached P28 on LM Studio | none: the call's result does not say how its agents ran; recorded |
+
+### After S6
+
+I-091 S6 fixed three of the findings above: a budget for each agent, its
+tokens in the turn's, and `parts` sent as a string. On Kilo, P27 and P29
+ran twice and P28's re-attach once, all on S6's build; every run passed.
+
+- **`parts` as a string**: the first P29 run, on the build at `6dd02df1`,
+  which read the string as JSON alone, sent it so in 4 of 5 calls, each
+  refused. Every such string, these four and S4's six, escaped a backtick
+  (`` \` ``), which JSON does not allow. Once a backslash JSON has no
+  escape for is dropped (`84c5e9ea`), all ten read as their lists of parts
+  when replayed from the recorded sessions. The second P29 run sent lists,
+  so no live call took the repaired path.
+- **Tokens**: the re-attached P28 ended `done · 52.5k tokens`, where S4's
+  read 29.0k, the root's calls alone. The daemon's log has the root's calls
+  at 30.5k, reasoning included, and the three change agents' at 21.5k,
+  input and output; that build logged no agent's reasoning, and later ones
+  do.
+- **Budget**: neither P27 run handed its question to an explorer (largest
+  requests 42,233 and 38,118 tokens), and no agent came near 300,000
+  tokens, so no agent on a real model was told to answer.
 
 ## Limits
 

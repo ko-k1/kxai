@@ -1,12 +1,16 @@
-//! Subagents, linked (I-091 S2 and S3, ADR-0024): a chat turn's `agent`
-//! call hands a read to an explorer, or each part of a change to an agent of
-//! its own, on the real daemon and the fixture model, and `run_coding_task`
-//! is gone from a default turn.
+//! Subagents, linked (I-091 S2, S3, and S6, ADR-0024): a chat turn's
+//! `agent` call hands a read to an explorer, or each part of a change to an
+//! agent of its own, on the real daemon and the fixture model, and
+//! `run_coding_task` is gone from a default turn; an agent is told to answer
+//! at its budget, and its tokens are the turn's.
 
 use std::time::{Duration, Instant};
 
 use super::{ASK_DEADLINE, ASK_TIMEOUT_SECS, MARKER, READ_DEADLINE, append_marker, ask, turn};
-use crate::fixture_model::{AGENTS_PREFIX, EXPLORER_WRITE, PARTS_PROMPT, SeenRequest};
+use crate::fixture_model::{
+    AGENTS_PREFIX, EXPLORER_ON_TOKENS, EXPLORER_WRITE, PARTS_PROMPT, PARTS_STRING_PROMPT,
+    SeenRequest,
+};
 use crate::harness::{DELEGATING, Run, Scenario, UTIL_RS};
 
 /// Two parts that use nothing of each other: the project's helper, and a
@@ -161,6 +165,84 @@ fn an_explorer_reads_in_a_context_of_its_own_and_its_answer_is_the_calls_result(
 
 /// ADR-0024 Decisions 1 and 5: an explorer only reads; a write, a command,
 /// or an `agent` call of its own is refused, and nothing changes.
+/// I-091 S6: an explorer that reads on is told at its token budget to
+/// answer from what it found; a tool call after that is not run, and its
+/// answer is the call's result, saying it stopped. Live, one read for 23
+/// minutes and 1.45M tokens.
+#[test]
+fn an_explorer_reading_on_is_told_at_its_budget_to_answer_from_what_it_found() {
+    let scenario = Scenario::start(append_marker);
+
+    let run = ask(&scenario, "EXPLORE: src/util.rs on");
+
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\nmodel saw: {:?}\ndaemon log:\n{}",
+        scenario.model.seen(),
+        scenario.daemon_log()
+    );
+    let answer = agents_answer(&run);
+    // WHY 3 steps: at 100,000 tokens a request, its third request reaches
+    // the 300,000-token budget; that round's calls still run.
+    assert!(
+        answer.contains(
+            "explored: read src/util.rs in 3 steps; refused: error: search_files was not run: \
+             explorer reached its token budget"
+        ),
+        "{answer}"
+    );
+    assert!(
+        run.stdout
+            .contains("(The explorer stopped at its token budget.)"),
+        "{run}"
+    );
+    assert_eq!(
+        explorer_requests(&scenario).len(),
+        5,
+        "{:?}",
+        scenario.model.seen()
+    );
+}
+
+/// I-091 S6: the turn's tokens, as `koteli-cli chat` shows them when the
+/// turn is done, hold its explorer's model calls; live, they held the
+/// root's alone.
+#[test]
+fn a_turns_tokens_hold_its_agents_model_calls() {
+    let scenario = Scenario::start(append_marker);
+    let base_url = scenario.model.base_url();
+
+    let run = scenario.cli_typed(
+        &[
+            "chat",
+            "--provider",
+            "stub",
+            "--base-url",
+            &base_url,
+            "--model",
+            "stub",
+            "--api-key",
+            "stub-key",
+        ],
+        "EXPLORE: src/util.rs on\n/exit\n",
+        ASK_DEADLINE,
+    );
+
+    assert_eq!(run.code, Some(0), "{run}");
+    let done = run
+        .stdout
+        .lines()
+        .find(|line| line.contains("done ·"))
+        .unwrap_or_else(|| panic!("no done line\n{run}"));
+    // The explorer's five requests and the root's two, 15 tokens each.
+    let tokens = 5 * EXPLORER_ON_TOKENS + 2 * 15;
+    assert!(
+        done.contains(&format!("{} tokens", koteli_protocol::tokens_label(tokens))),
+        "{tokens} tokens: {done}"
+    );
+}
+
 #[test]
 fn an_explorer_is_refused_a_write_a_command_and_an_agent_of_its_own() {
     let scenario = Scenario::start(append_marker);
@@ -351,6 +433,29 @@ fn on_a_local_model_agents_run_one_after_the_other_unless_raised() {
             scenario.model.seen()
         );
     }
+}
+
+/// I-091 S6: a `change` call whose `parts` is a string holding the JSON
+/// list runs its agents, as the list would; live, a model sent it so in 6
+/// of 10 calls, each refused.
+#[test]
+fn parts_sent_as_a_string_holding_the_list_run_their_agents() {
+    let scenario = Scenario::start(append_marker);
+
+    let run = ask(
+        &scenario,
+        &TWO_PARTS.replacen(PARTS_PROMPT, PARTS_STRING_PROMPT, 1),
+    );
+
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert!(refusal(&run).is_empty(), "{run}");
+    assert_eq!(read(&scenario, "notes/a.md").as_deref(), Some(MARKER));
+    assert_eq!(briefs(&scenario).len(), 2, "one agent per part");
 }
 
 /// ADR-0024 Decision 4: an agent writes only its part's files; a write to

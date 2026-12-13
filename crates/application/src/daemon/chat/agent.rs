@@ -217,6 +217,13 @@ impl PreparedAgentTurn {
     }
 
     /// Stream `run_coding_task` progress into the turn's event channel.
+    /// Count what the turn's tools add to `spend`, its agents' model calls,
+    /// in the turn's usage (I-091 S6).
+    pub(super) fn with_tool_spend(mut self, spend: Arc<koteli_core::tool_loop::ToolSpend>) -> Self {
+        self.agent = self.agent.with_tool_spend(spend);
+        self
+    }
+
     pub(super) fn with_progress_sink(self, progress: ProgressSink) -> Self {
         Self { progress, ..self }
     }

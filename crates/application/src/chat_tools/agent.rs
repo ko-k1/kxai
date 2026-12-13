@@ -214,6 +214,31 @@ pub struct ChangeArgs {
     pub parts: Vec<Part>,
 }
 
+/// `text` with each backslash JSON knows no escape for dropped, keeping
+/// the character after it.
+///
+/// WHY: every `parts` string a model sent live escaped a backtick
+/// (`` \` ``), which JSON does not allow, so none parsed (I-091 S6).
+fn without_unknown_escapes(text: &str) -> String {
+    let mut kept = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            kept.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some(next @ ('"' | '\\' | '/' | 'b' | 'f' | 'n' | 'r' | 't' | 'u')) => {
+                kept.push('\\');
+                kept.push(next);
+            }
+            Some(next) => kept.push(next),
+            None => kept.push('\\'),
+        }
+    }
+    kept
+}
+
 impl ChangeArgs {
     /// Parse and check a `change` call's parts, or say why the call is
     /// refused.
@@ -222,8 +247,21 @@ impl ChangeArgs {
     /// part is the turn's own change, and two parts writing one file would
     /// overwrite each other's staged bytes.
     fn parse(args: &Value) -> Result<Self, String> {
+        // WHY a string holding the list taken as the list: a model sent
+        // `parts` so in 6 of 10 calls live, and each refusal cost a call or
+        // the split (I-091 S4).
+        let decoded;
         let raw_parts = match args.get("parts") {
             Some(Value::Array(parts)) => parts,
+            Some(Value::String(text)) => match serde_json::from_str(text)
+                .or_else(|_| serde_json::from_str(&without_unknown_escapes(text)))
+            {
+                Ok(Value::Array(parts)) => {
+                    decoded = parts;
+                    &decoded
+                }
+                _ => return Err("`parts` must be a list of parts".into()),
+            },
             _ => return Err("`parts` must be a list of parts".into()),
         };
         if raw_parts.len() < 2 {
@@ -372,6 +410,29 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn parts_sent_as_a_string_holding_the_list_are_taken_as_the_list() {
+        // As Kilo's nemotron sent them in 6 of 10 calls (I-091 S4).
+        let list = json!([part("fix a", &["src/a.rs"]), part("fix b", &["src/b.rs"])]);
+        let sent_as_string = json!({"kind": "change", "parts": list.to_string()});
+
+        let parsed = change(&sent_as_string).unwrap();
+
+        assert_eq!(
+            parsed,
+            change(&json!({"kind": "change", "parts": list})).unwrap()
+        );
+        // As every such string was live: a backtick escaped, which JSON
+        // does not allow.
+        let escaped = list.to_string().replace("fix a", "fix `a` \\` here");
+        let parsed = change(&json!({"kind": "change", "parts": escaped})).unwrap();
+        assert_eq!(parsed.parts[0].prompt, "fix `a` ` here");
+        for not_a_list in [json!("fix a and b"), json!("{\"prompt\": \"p\"}"), json!(3)] {
+            let error = change(&json!({"kind": "change", "parts": not_a_list})).unwrap_err();
+            assert_eq!(error, "`parts` must be a list of parts", "{not_a_list}");
+        }
     }
 
     #[test]

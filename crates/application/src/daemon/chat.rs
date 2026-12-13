@@ -1384,6 +1384,9 @@ impl ChatService {
                     .ok(),
                 }
             });
+        // WHY one per turn: the root's usage counts what its agents spent
+        // (I-091 S6).
+        let tool_spend = Arc::new(koteli_core::tool_loop::ToolSpend::default());
         let agent_tool = (explore_tools.is_some() || change_tools.is_some()).then(|| {
             Arc::new(subagents::AgentTool {
                 backend: subagents::guided_backend(
@@ -1408,6 +1411,10 @@ impl ChatService {
                 )),
                 progress: progress.clone(),
                 max_turns: koteli_core::chat::ChatConfig::default().max_turns,
+                context_window: resolved.context_window,
+                spend: tool_spend.clone(),
+                usage: self.usage.clone(),
+                model: resolved.model.clone(),
             }) as Arc<dyn koteli_core::tool::Tool>
         });
         let workspace = checks_tool
@@ -1492,6 +1499,7 @@ impl ChatService {
         )
         .with_delegated_work(delegated)
         .with_progress_sink(progress)
+        .with_tool_spend(tool_spend)
         .with_usage(self.usage.clone(), model)
         .ephemeral(
             route

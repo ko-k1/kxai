@@ -16,8 +16,9 @@ off the default turn
 explorers (its `explore` kind) with every agent's steps folded under its
 call (Decision 7, [explorers](../agents/conversational-agent.md#explorers));
 S4 measured them on real models
-([subagents live](../quality/parity-baseline.md#subagents-live-2026-12-13))**
-as of 2026-12-13. D48–D52 of the
+([subagents live](../quality/parity-baseline.md#subagents-live-2026-12-13)),
+and S6 bounded each agent's spend and counted its tokens in the turn's
+(Decision 3)** as of 2026-12-13. D48–D52 of the
 [agentic core reset](../../.agents/plans/2026-12-06-agentic-core-reset.md#decisions-for-the-user)
 were decided by the user on 2026-12-13 and changed at S1's checkpoint the
 same day ("go ahead with the three changes"): change agents built first,
@@ -102,7 +103,13 @@ failed on it.
    a change agent its part's files, from the code graph what outside them
    uses them, and for coupled parts what Decision 2 names. Its final answer is the call's result, cut at a limit
    that the result says; its tool calls and their output never enter the
-   root's request.
+   root's request. Changed after S4 (2026-12-13, the user: "go ahead with
+   the fix slice"), as an explorer read for 23 minutes and 1.45M tokens:
+   an agent that has spent 300,000 tokens, whose request reaches the
+   context warning, or that is two turns from its limit is told once to
+   answer from what it has, its later tool calls not run, and its result
+   says what it stopped at; its model calls count in the root turn's
+   usage (S6).
 4. **Where a change agent's writes go** (D51, restating D6). Into the
    working tree through the root turn's staged writes, as the root's own
    writes go: each write and each command confirmed as the root's are,
@@ -215,7 +222,16 @@ change agents in all eight P28 and P29 runs (in one, after refused calls,
 it made two of P29's four files itself), one after another on LM Studio
 and at once on Kilo; P27 went to an explorer in 1 of 4 runs, whose
 reading had no bound but its turn limit; Kilo's model sent `parts` as a
-string of JSON in 6 of 10 calls, each refused.
+string of JSON in 6 of 10 calls, each refused. S6 (T-418) adds linked
+tests on the fixture model: an explorer reading on is told at its budget
+to answer, its next call not run; the turn's tokens in `koteli-cli chat`
+hold the explorer's; `parts` sent as a string, backticks escaped as
+every live one had them, runs its agents; and unit
+tests for the loop's count, the context and turn-limit triggers, and the
+daemon's usage, each seen failing on a mutation. On Kilo, P27 and P29
+twice and P28's re-attach passed; the re-attached turn's `done` line held
+its agents' calls, and no agent came near its budget
+([after S6](../quality/parity-baseline.md#after-s6)).
 
 ## Related documents
 

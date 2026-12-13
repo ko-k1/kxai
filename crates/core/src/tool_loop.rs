@@ -30,6 +30,9 @@ pub struct ToolLoopConfig {
     /// Where the loop records its spend; its reserve counts against
     /// `max_total_tokens`.
     pub meter: Option<Arc<TokenMeter>>,
+    /// What the run's tools spent on models of their own, added to the
+    /// run's tokens after each round of tool calls.
+    pub tool_spend: Option<Arc<ToolSpend>>,
     /// Whether this run resumes an earlier one of the same turn, so even its
     /// first model call is an automatic continuation.
     pub resumed: bool,
@@ -57,6 +60,7 @@ impl ToolLoopConfig {
             max_turn_message: "Reached maximum turn limit.".into(),
             context_warning_percent: DEFAULT_CONTEXT_WARNING_PERCENT,
             meter: None,
+            tool_spend: None,
             resumed: false,
             max_failed_rounds: None,
             max_identical_calls: None,
@@ -108,6 +112,12 @@ impl ToolLoopConfig {
 
     pub fn with_max_total_tokens(mut self, max_total_tokens: u64) -> Self {
         self.max_total_tokens = Some(max_total_tokens);
+        self
+    }
+
+    /// Count what the run's tools report in `spend` as the run's own tokens.
+    pub fn with_tool_spend(mut self, spend: Arc<ToolSpend>) -> Self {
+        self.tool_spend = Some(spend);
         self
     }
 
@@ -186,6 +196,28 @@ impl TokenMeter {
         self.state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// Tokens a run's tools spent on models of their own, such as an agent's
+/// calls, until the run counts them as its own (I-091 S6).
+///
+/// WHY apart from [`TokenMeter`]: a meter is the budget a parent shares
+/// with its children; this is spend that happened inside a tool call and
+/// that the run reports as its usage.
+#[derive(Debug, Default)]
+pub struct ToolSpend(std::sync::atomic::AtomicU64);
+
+impl ToolSpend {
+    /// Add tokens a tool spent.
+    pub fn add(&self, tokens: u64) {
+        self.0
+            .fetch_add(tokens, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The tokens added since the last take, leaving none.
+    pub fn take(&self) -> u64 {
+        self.0.swap(0, std::sync::atomic::Ordering::Relaxed)
     }
 }
 
@@ -522,6 +554,20 @@ pub async fn run_tool_loop(
             conversation.messages.push(ChatMessage::user(message));
         }
         observer.shorten_tool_results(conversation);
+        // WHY after the round: an agent's calls ran inside it, and the
+        // run's usage is what the turn reports and is charged.
+        if let Some(taken) = config
+            .tool_spend
+            .as_ref()
+            .map(|spend| spend.take())
+            .filter(|taken| *taken > 0)
+        {
+            accumulated_tokens = accumulated_tokens.saturating_add(taken);
+            if let Some(meter) = &config.meter {
+                meter.record_spent(accumulated_tokens);
+            }
+            observer.on_token_usage(accumulated_tokens).await;
+        }
         observer
             .after_tool_results(conversation, accumulated_tokens)
             .await;
@@ -2213,6 +2259,74 @@ mod tests {
             self.0.now.fetch_sub(1, Ordering::SeqCst);
             ToolResult::Text("done".into())
         }
+    }
+
+    #[tokio::test]
+    async fn what_a_tool_spent_on_models_counts_in_the_loops_tokens() {
+        // A tool that runs a model of its own, as an agent does.
+        struct Spending(Arc<ToolSpend>);
+
+        #[async_trait]
+        impl Tool for Spending {
+            fn def(&self) -> ToolDef {
+                ToolDef {
+                    name: "spend".into(),
+                    description: String::new(),
+                    input_schema: json!({"type": "object"}),
+                    is_destructive: false,
+                }
+            }
+
+            async fn call(&self, _args: serde_json::Value) -> ToolResult {
+                self.0.add(100);
+                ToolResult::Text("spent".into())
+            }
+        }
+
+        #[derive(Default)]
+        struct Usage(Vec<u64>);
+
+        #[async_trait]
+        impl ToolLoopObserver for Usage {
+            async fn on_token_usage(&mut self, total: u64) {
+                self.0.push(total);
+            }
+        }
+
+        let spend = Arc::new(ToolSpend::default());
+        let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(Spending(spend.clone()))];
+        let call = ToolCall {
+            id: "call_1".into(),
+            name: "spend".into(),
+            args: json!({}),
+        };
+        let backend =
+            ScriptedBackend::new(vec![response("", vec![call]), response("done", vec![])]);
+        let mut conversation = Conversation::new(None);
+        conversation.messages.push(ChatMessage::user("go"));
+        let mut observer = Usage::default();
+
+        let outcome = run_tool_loop(
+            &backend,
+            &tools,
+            &mut conversation,
+            ToolLoopConfig::new(4).with_tool_spend(spend.clone()),
+            &mut observer,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            outcome.token_usage,
+            1 + 100 + 1,
+            "the two calls and the tool's"
+        );
+        assert_eq!(
+            observer.0,
+            vec![1, 101, 102],
+            "reported once the tool's round ended"
+        );
+        assert_eq!(spend.take(), 0, "counted once");
     }
 
     #[tokio::test]

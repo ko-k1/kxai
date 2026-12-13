@@ -1676,7 +1676,8 @@ coupled work across agents shows whether the halves still meet.
 | S3 | First since S1's checkpoint. On the fixture model, linked: the change kind with two independent parts runs one agent per part at once on a remote provider and one after the other on a local one (`local_at_once` raising it), each able to write only its part's files (another path refused), its writes in the root turn's staged writes, each confirmed as the root's are and named by agent, undone by one `/undo`; coupled parts run, each brief naming the other parts' files it uses; fewer than two parts, or two naming one file, refused; one check runs when all are done and its result is the call's; `run_coding_task` is not in a default turn's tools (D49). |
 | S2 | On the fixture model, linked: the root's `agent` call with the explore kind runs a second loop whose request holds the brief (D50) and reading tools only; its tool calls and their output never enter the root's request, its final answer is the call's result (cut at a limit, with the cut said); a write, a command, or an `agent` call from it is refused; a stopped turn stops it. The TUI and `koteli-cli chat` show its steps folded under the call, screens captured. |
 | S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P27–P29 rerun on koteli and compared with S1; koteli's P1–P10 rerun once and compared with the baseline; the greenfield prompt judged by its rubric; a client detached while a subagent runs re-attaches and follows the turn to its end. |
-| S5 | The review: review-change over the Initiative's whole implementation, the diff from before S1 to S4's merge; each verified finding fixed with a test seen failing first or deferred by the user, recorded in its task. |
+| S6 | Added after S4 (the user, 2026-12-13: "go ahead with the fix slice and drop the P27 criterion"). On the fixture model, linked: an explorer that reads on is told at its token budget to answer from what it found, its later tool calls not run, its answer the call's result saying it stopped; the turn's tokens, as `koteli-cli chat` shows them, hold its agents' model calls; a `change` call whose `parts` is a string holding the JSON list runs its agents. |
+| S5 | The review: review-change over the Initiative's whole implementation, the diff from before S1 to S6's merge; each verified finding fixed with a test seen failing first or deferred by the user, recorded in its task. |
 
 ### Changes
 
@@ -2824,3 +2825,21 @@ greenfield prompt).
   sharing a file refused (D48, ADR-0024 Decision 2); and one agent at a
   time on a provider that runs locally unless `[subagents] local_at_once`
   raises it, three elsewhere (D52, Decision 5). Next: S3.
+- 2026-12-13 — S4 done (T-417): every P27–P29 run passed on both models,
+  twice; asked for agents, the root handed the parts to change agents in
+  all eight P28 and P29 runs; P1–P10 no worse than the baseline; a client
+  killed while an agent ran re-attached on both. P27 went to an explorer
+  in 1 of 4 runs, that explorer reading for 23 minutes and 1.45M tokens;
+  Kilo's model sent `parts` as a string of JSON in 6 of 10 calls; a turn's
+  usage left out its agents. The user (2026-12-13): "go ahead with the fix
+  slice and drop the P27 criterion": S6 bounds an agent's reading, counts
+  its tokens in the turn's, and takes `parts` sent as a string; the exit
+  criterion on P27's largest request is dropped. Next: S6 (T-418), then S5.
+- 2026-12-13 — I-091 S6 (T-418) done: an agent is told once to answer at
+  300,000 tokens, its context warning, or two turns from its limit, its
+  later calls not run; each agent's model calls count in the turn's tokens
+  and the daemon's chat usage; `parts` sent as a string is taken, a
+  backslash JSON has no escape for dropped, which every live string
+  needed. On Kilo, P27 and P29 twice and P28's re-attach passed, the
+  re-attached turn's `done` line holding its agents' calls; no live agent
+  reached its budget. Next: S5, the review.

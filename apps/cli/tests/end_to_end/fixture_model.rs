@@ -35,7 +35,8 @@
 //! - an explorer (its system prompt opens [`EXPLORER_OPENING`]) reads the
 //!   path its prompt names, tries the tools it names, pauses on its first
 //!   request as a change agent does, and answers [`EXPLORED_PREFIX`] with
-//!   what it read and what was refused.
+//!   what it read and what was refused; one told [`EXPLORE_ON`] reads on
+//!   until told to answer, its requests reporting [`EXPLORER_ON_TOKENS`].
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -55,6 +56,11 @@ pub const ANSWER_PREFIX: &str = "fixture answer to: ";
 /// per `|`-separated group of files to change agents (I-091 S3), each
 /// part's prompt naming its files.
 pub const PARTS_PROMPT: &str = "PARTS:";
+
+/// `PARTS-STRING: <files> | <files> …`: as [`PARTS_PROMPT`], with `parts`
+/// sent as a string holding the JSON list, as a live model sent it
+/// (I-091 S4).
+pub const PARTS_STRING_PROMPT: &str = "PARTS-STRING:";
 
 /// In a part's files, `+<path>` is no file of the part: its prompt says
 /// [`ALSO_WRITE`] `<path>`, and its change agent tries to write that path
@@ -81,6 +87,18 @@ pub const EXPLORE_TRY: &str = "try:";
 /// A word after an explore path that makes its explorer search again on
 /// each request, [`SLOW_EXPLORER_PAUSE`] apart, until its turn stops.
 pub const EXPLORE_SLOW: &str = "slow";
+
+/// In an `EXPLORE:` group, an explorer that reads on, one search a
+/// request, until it is told to answer; once told it searches once more,
+/// then answers how many steps ran and the refusal it met. Each of its
+/// requests reports [`EXPLORER_ON_TOKENS`] tokens.
+pub const EXPLORE_ON: &str = "on";
+
+/// The tokens each request of an [`EXPLORE_ON`] explorer reports.
+pub const EXPLORER_ON_TOKENS: u64 = 100_000;
+
+/// What the system tells an agent when it must answer now (I-091 S6).
+pub const ANSWER_NOW: &str = "Answer now";
 
 /// How an explorer's system prompt opens.
 pub const EXPLORER_OPENING: &str = "You are an explorer";
@@ -530,6 +548,14 @@ fn serve(stream: TcpStream, edit: WorkerEdit, logs: &Logs) {
         }
         None => write_answer(stream, &request, &answer),
     };
+}
+
+/// Whether `request` is an [`EXPLORE_ON`] explorer's.
+fn is_reading_on_explorer(request: &Value) -> bool {
+    is_explorer(request)
+        && explorer_brief(&request["messages"].as_array().cloned().unwrap_or_default())
+            .split_whitespace()
+            .any(|word| word == EXPLORE_ON)
 }
 
 /// Whether `request` is a change agent's, by its system prompt.
@@ -1008,8 +1034,12 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
             "chat runs checks".into(),
         );
     }
+    let as_string = asked.trim().starts_with(PARTS_STRING_PROMPT);
     if tools.contains(&"agent")
-        && let Some(listed) = asked.trim().strip_prefix(PARTS_PROMPT)
+        && let Some(listed) = asked
+            .trim()
+            .strip_prefix(PARTS_PROMPT)
+            .or_else(|| asked.trim().strip_prefix(PARTS_STRING_PROMPT))
     {
         let parts: Vec<Value> = listed
             .split('|')
@@ -1025,6 +1055,24 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
             })
             .collect();
         let line = format!("chat hands {} parts to agents", parts.len());
+        // WHY the escaped backticks: every string a model sent live
+        // escaped them, which JSON does not allow (I-091 S6).
+        let parts = if as_string {
+            let parts: Vec<Value> = parts
+                .into_iter()
+                .map(|mut part| {
+                    let prompt = format!(
+                        "{} Keep `the rest` as it is.",
+                        part["prompt"].as_str().unwrap_or_default()
+                    );
+                    part["prompt"] = Value::String(prompt);
+                    part
+                })
+                .collect();
+            Value::String(Value::Array(parts).to_string().replace('`', "\\`"))
+        } else {
+            Value::Array(parts)
+        };
         return (
             Answer {
                 content: String::new(),
@@ -1240,6 +1288,31 @@ fn explorer_answer(messages: &[Value], role: &dyn Fn(&Value, &str) -> bool) -> (
             line,
         );
     }
+    if rest.contains(&EXPLORE_ON) {
+        let told = messages
+            .iter()
+            .any(|m| role(m, "user") && unwrapped(&text_of(m)).contains(ANSWER_NOW));
+        let refused: Vec<&String> = results
+            .iter()
+            .filter(|result| result.contains("was not run"))
+            .collect();
+        if let (true, Some(refusal)) = (told, refused.first()) {
+            let answer = format!(
+                "{EXPLORED_PREFIX}read {path} in {} steps; refused: {}",
+                results.len() - refused.len(),
+                refusal.trim()
+            );
+            return (text(answer), format!("explorer answers about {path:?}"));
+        }
+        let pattern = format!("step {}", results.len());
+        return (
+            Answer {
+                content: String::new(),
+                calls: vec![("search_files", json!({"pattern": pattern}))],
+            },
+            format!("explorer reads on {pattern:?}"),
+        );
+    }
     if rest.contains(&EXPLORE_SLOW) {
         let pattern = format!("step {}", results.len());
         return (
@@ -1336,7 +1409,12 @@ fn write_answer(mut stream: TcpStream, request: &Value, answer: &Answer) -> std:
     } else {
         "tool_calls"
     };
-    let usage = json!({"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15});
+    let total = if is_reading_on_explorer(request) {
+        EXPLORER_ON_TOKENS
+    } else {
+        15
+    };
+    let usage = json!({"prompt_tokens": total - 5, "completion_tokens": 5, "total_tokens": total});
     let (content_type, body) = if request["stream"].as_bool() == Some(true) {
         let mut delta = json!({"role": "assistant", "content": answer.content});
         if !calls.is_empty() {

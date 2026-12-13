@@ -13,16 +13,21 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use koteli_core::chat::{ChatBackend, ChatResponse, ConfirmationAction, Conversation, NOT_ALLOWED};
+use koteli_core::chat::{
+    ChatBackend, ChatFailure, ChatResponse, ConfirmationAction, Conversation, NOT_ALLOWED,
+};
 use koteli_core::task_policy::{JoinKind, TargetJoin, target_joins};
 use koteli_core::tool::{ChatMessage, Tool, ToolCall, ToolConcurrency, ToolDef, ToolResult};
-use koteli_core::tool_loop::{ToolDecision, ToolLoopConfig, ToolLoopObserver, run_tool_loop};
+use koteli_core::tool_loop::{
+    ToolDecision, ToolLoopConfig, ToolLoopObserver, ToolSpend, run_tool_loop,
+};
 use koteli_shared::id::TaskId;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 use tracing::info;
 
 use super::coding_task::ProgressSink;
+use super::usage::ChatUsageTotals;
 use crate::agent::TargetCoupling;
 use crate::chat_tools::PartTools;
 use crate::chat_tools::agent::{self as agent_tool, AgentCall, AgentKinds, ChangeArgs, Part};
@@ -68,6 +73,14 @@ pub(super) fn guided_backend(
     }
     backend
 }
+
+/// Tokens one agent may spend before it is told to answer from what it has
+/// (I-091 S6).
+///
+/// WHY this many: live, an explorer read for 23 minutes and 1.45M tokens,
+/// where the change agents of P28 and P29 spent at most 26,000 each and an
+/// explorer that answered P28's question 17,000.
+pub(super) const AGENT_TOKEN_BUDGET: u64 = 300_000;
 
 /// Longest answer of one change agent the call's result keeps.
 const MAX_ANSWER_BYTES: usize = 4 * 1024;
@@ -115,6 +128,14 @@ pub(super) struct AgentTool {
     pub(super) progress: ProgressSink,
     /// Each agent's model turns, the root turn's limit.
     pub(super) max_turns: u32,
+    /// The turn's context window, each agent's too; `None` when unknown.
+    pub(super) context_window: Option<u64>,
+    /// Where each agent's model calls are counted in the turn's tokens.
+    pub(super) spend: Arc<ToolSpend>,
+    /// Where each agent's model calls are counted in the daemon's chat
+    /// usage, under the turn's model.
+    pub(super) usage: ChatUsageTotals,
+    pub(super) model: String,
 }
 
 /// What a turn's change agents are made of.
@@ -134,7 +155,9 @@ pub(super) struct ChangeTools {
 /// One part's agent, as it ended.
 struct Finished {
     answer: Result<String, String>,
-    hit_turn_limit: bool,
+    /// What the agent stopped at, when it was told to answer or ran out of
+    /// turns.
+    stopped: Option<WrapUp>,
     changed: Vec<String>,
 }
 
@@ -188,6 +211,21 @@ impl AgentTool {
         }
     }
 
+    /// An agent's observer, counting its spend in the turn's.
+    fn observer(&self, agent: Agent, lines: Lines) -> AgentObserver {
+        AgentObserver {
+            agent,
+            lines,
+            spend: self.spend.clone(),
+            usage: self.usage.clone(),
+            model: self.model.clone(),
+            spent: 0,
+            max_turns: self.max_turns,
+            wrap_up: None,
+            told: false,
+        }
+    }
+
     fn loop_config(&self) -> ToolLoopConfig {
         ToolLoopConfig::new(self.max_turns)
             .with_max_failed_rounds(koteli_core::chat::MAX_FAILED_TOOL_ROUNDS)
@@ -203,13 +241,11 @@ impl AgentTool {
         let _permit = self.at_once.acquire().await.ok();
         info!("an explorer starts");
         let mut conversation = Conversation::new(Some(EXPLORER_PROMPT.to_owned()));
+        conversation.request_context.context_window = self.context_window;
         conversation
             .messages
             .push(ChatMessage::user(prompt.to_owned()));
-        let mut observer = AgentObserver {
-            agent: Agent::Explorer,
-            lines: Lines::new(progress),
-        };
+        let mut observer = self.observer(Agent::Explorer, Lines::new(progress));
         let outcome = run_tool_loop(
             self.backend.as_ref(),
             tools,
@@ -226,8 +262,11 @@ impl AgentTool {
                 } else {
                     cut(answer, MAX_EXPLORE_ANSWER_BYTES)
                 };
-                if outcome.hit_turn_limit {
-                    text.push_str("\n\n(The explorer stopped at its turn limit.)");
+                if let Some(stopped) = observer.stopped(outcome.hit_turn_limit) {
+                    text.push_str(&format!(
+                        "\n\n(The explorer stopped at {}.)",
+                        stopped.reason()
+                    ));
                 }
                 ToolResult::Text(text)
             }
@@ -309,17 +348,18 @@ impl AgentTool {
         let part = &parts[index];
         let before = change.contents(&part.files).await;
         let mut conversation = Conversation::new(Some(CHANGE_AGENT_PROMPT.to_owned()));
+        conversation.request_context.context_window = self.context_window;
         conversation.messages = change.brief(index, parts, joins, &before).await;
         let tools = change.parts.for_files(&part.files);
-        let mut observer = AgentObserver {
-            agent: Agent::Change {
+        let mut observer = self.observer(
+            Agent::Change {
                 number: index + 1,
                 files: part.files.join(", "),
                 call_id: call_id.to_owned(),
                 progress: self.progress.clone(),
             },
             lines,
-        };
+        );
         let outcome = run_tool_loop(
             self.backend.as_ref(),
             &tools,
@@ -339,12 +379,12 @@ impl AgentTool {
         match outcome {
             Ok(outcome) => Finished {
                 answer: Ok(outcome.final_content),
-                hit_turn_limit: outcome.hit_turn_limit,
+                stopped: observer.stopped(outcome.hit_turn_limit),
                 changed,
             },
             Err(failure) => Finished {
                 answer: Err(failure.to_string()),
-                hit_turn_limit: false,
+                stopped: None,
                 changed,
             },
         }
@@ -487,8 +527,8 @@ fn report(parts: &[Part], finished: &[Finished], checks: Option<&ToolResult>) ->
             index + 1,
             part.files.join(", ")
         ));
-        if finished.hit_turn_limit {
-            text.push_str("; it stopped at its turn limit");
+        if let Some(stopped) = finished.stopped {
+            text.push_str(&format!("; it stopped at {}", stopped.reason()));
         }
         match &finished.answer {
             Ok(answer) => {
@@ -593,13 +633,71 @@ enum Agent {
     },
 }
 
+/// What an agent stopped at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WrapUp {
+    /// It spent [`AGENT_TOKEN_BUDGET`].
+    Budget,
+    /// Its request neared the context window.
+    Context,
+    /// It neared, or reached, its turn limit.
+    Turns,
+}
+
+impl WrapUp {
+    fn reason(self) -> &'static str {
+        match self {
+            WrapUp::Budget => "its token budget",
+            WrapUp::Context => "its context window",
+            WrapUp::Turns => "its turn limit",
+        }
+    }
+}
+
 /// What one agent shows and asks through the root turn.
 struct AgentObserver {
     agent: Agent,
     lines: Lines,
+    spend: Arc<ToolSpend>,
+    usage: ChatUsageTotals,
+    model: String,
+    /// Tokens the agent's model calls spent.
+    spent: u64,
+    max_turns: u32,
+    /// What the agent must stop at, once it must.
+    wrap_up: Option<WrapUp>,
+    /// Whether it was told to answer now; its tool calls are not run after.
+    told: bool,
 }
 
 impl AgentObserver {
+    /// What the agent stopped at: what it was told to answer at, else its
+    /// turn limit when it ran out of turns.
+    fn stopped(&self, hit_turn_limit: bool) -> Option<WrapUp> {
+        match self.wrap_up {
+            Some(wrap_up) if self.told => Some(wrap_up),
+            _ => hit_turn_limit.then_some(WrapUp::Turns),
+        }
+    }
+
+    /// Mark that the agent must answer now, keeping the first reason.
+    fn wrap_up(&mut self, reason: WrapUp) {
+        self.wrap_up.get_or_insert(reason);
+    }
+
+    /// What the agent is told when it must answer now.
+    fn answer_now(&self, reason: WrapUp) -> String {
+        let what = match self.agent {
+            Agent::Explorer => "what you found, and what you could not check",
+            Agent::Change { .. } => "what you changed, and what of your part is left undone",
+        };
+        format!(
+            "Stop: you have reached {}. Answer now with {what}. Tool calls from here on are \
+             not run.",
+            reason.reason()
+        )
+    }
+
     /// The agent as the daemon's log names it.
     fn name(&self) -> String {
         match &self.agent {
@@ -622,8 +720,43 @@ impl ToolLoopObserver for AgentObserver {
             agent = %self.name(),
             input_tokens = usage.and_then(|usage| usage.input_tokens),
             output_tokens = usage.and_then(|usage| usage.output_tokens),
+            reasoning_tokens = usage.and_then(|usage| usage.reasoning_tokens),
             "agent model call done"
         );
+        // WHY the turn's: live, a turn's usage held the root's calls alone
+        // where its agents spent as much again (I-091 S4).
+        self.spend.add(response.token_usage);
+        if let Some(usage) = usage {
+            self.usage.record(&self.model, usage);
+        }
+        self.spent = self.spent.saturating_add(response.token_usage);
+        if self.spent >= AGENT_TOKEN_BUDGET {
+            self.wrap_up(WrapUp::Budget);
+        }
+    }
+
+    /// WHY two turns before the limit: the agent's next answer is its
+    /// last, and the limit's own message holds nothing it found.
+    async fn before_model_turn(&mut self, turn: u32) -> Result<(), ChatFailure> {
+        if turn.saturating_add(2) >= self.max_turns {
+            self.wrap_up(WrapUp::Turns);
+        }
+        Ok(())
+    }
+
+    async fn on_context_pressure(&mut self, _estimated_tokens: u64, _percent: u8) {
+        self.wrap_up(WrapUp::Context);
+    }
+
+    async fn take_user_messages(&mut self) -> Vec<String> {
+        match self.wrap_up {
+            Some(reason) if !self.told => {
+                self.told = true;
+                info!(agent = %self.name(), reason = reason.reason(), spent = self.spent, "an agent is told to answer now");
+                vec![self.answer_now(reason)]
+            }
+            _ => Vec::new(),
+        }
     }
 
     async fn on_tool_call(&mut self, call: &ToolCall) {
@@ -643,6 +776,14 @@ impl ToolLoopObserver for AgentObserver {
     /// authority (ADR-0024 Decision 4). An explorer has only reading
     /// tools; were one destructive, it is refused, never asked.
     async fn before_tool_call(&mut self, call: &ToolCall, def: &ToolDef) -> ToolDecision {
+        if let (true, Some(reason)) = (self.told, self.wrap_up) {
+            return ToolDecision::Skip(ToolResult::Error(format!(
+                "{} was not run: {} reached {}; answer now",
+                call.name,
+                self.name(),
+                reason.reason()
+            )));
+        }
         if !def.is_destructive {
             return ToolDecision::Execute;
         }
@@ -704,5 +845,114 @@ fn step(call: &ToolCall) -> String {
             format!("{} {}", call.name, cut(subject, 120))
         }
         None => call.name.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use koteli_shared::context::{LlmCallTelemetry, LlmUsage};
+
+    use super::*;
+
+    fn observer(max_turns: u32) -> AgentObserver {
+        AgentObserver {
+            agent: Agent::Explorer,
+            lines: Lines::new(ProgressSink::default()),
+            spend: Arc::new(ToolSpend::default()),
+            usage: ChatUsageTotals::default(),
+            model: "stub-model".into(),
+            spent: 0,
+            max_turns,
+            wrap_up: None,
+            told: false,
+        }
+    }
+
+    fn read() -> (ToolCall, ToolDef) {
+        let call = ToolCall {
+            id: "call_1".into(),
+            name: "read_file".into(),
+            args: json!({"path": "src/a.rs"}),
+        };
+        let def = ToolDef {
+            name: "read_file".into(),
+            description: String::new(),
+            input_schema: json!({"type": "object"}),
+            is_destructive: false,
+        };
+        (call, def)
+    }
+
+    async fn runs(agent: &mut AgentObserver) -> Result<(), String> {
+        let (call, def) = read();
+        match agent.before_tool_call(&call, &def).await {
+            ToolDecision::Execute => Ok(()),
+            ToolDecision::Skip(ToolResult::Error(error)) => Err(error),
+            _ => Err("decided otherwise".into()),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_agent_near_its_context_window_is_told_once_to_answer_and_its_calls_then_refused() {
+        let mut agent = observer(50);
+        assert_eq!(runs(&mut agent).await, Ok(()));
+
+        agent.on_context_pressure(52_000, 80).await;
+
+        let told = agent.take_user_messages().await;
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(
+            told[0].contains("reached its context window") && told[0].contains("Answer now"),
+            "{told:?}"
+        );
+        assert!(agent.take_user_messages().await.is_empty(), "told once");
+        assert_eq!(
+            runs(&mut agent).await,
+            Err("read_file was not run: explorer reached its context window; answer now".into())
+        );
+        assert_eq!(agent.stopped(false), Some(WrapUp::Context));
+    }
+
+    #[tokio::test]
+    async fn an_agent_two_turns_from_its_limit_is_told_to_answer() {
+        let mut agent = observer(10);
+
+        agent.before_model_turn(7).await.unwrap();
+        assert!(agent.take_user_messages().await.is_empty());
+        assert_eq!(
+            agent.stopped(true),
+            Some(WrapUp::Turns),
+            "out of turns untold"
+        );
+
+        agent.before_model_turn(8).await.unwrap();
+        let told = agent.take_user_messages().await;
+        assert!(told[0].contains("reached its turn limit"), "{told:?}");
+    }
+
+    #[tokio::test]
+    async fn an_agents_model_call_counts_in_the_turns_tokens_and_the_daemons_usage() {
+        let mut agent = observer(50);
+        let response = ChatResponse {
+            content: String::new(),
+            reasoning: String::new(),
+            reasoning_signature: None,
+            provider_state: None,
+            tool_calls: Vec::new(),
+            token_usage: 120,
+            telemetry: Some(LlmCallTelemetry {
+                usage: LlmUsage::estimated(100, 20),
+                ..LlmCallTelemetry::default()
+            }),
+        };
+
+        agent.on_model_response(&response).await;
+
+        assert_eq!(agent.spend.take(), 120);
+        assert_eq!(agent.usage.snapshot()["stub-model"].model_calls, 1);
+        assert!(
+            agent.take_user_messages().await.is_empty(),
+            "under its budget"
+        );
     }
 }
