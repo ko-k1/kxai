@@ -2,7 +2,7 @@
 
 Status: in progress — 2026-12-13: S1 done (T-420); at its checkpoint the
 user took every recommendation. S2 done (T-421). S3 done (T-422): ADR-0025
-proposed. Next: the user decides ADR-0025, then S4.
+accepted by the user. Next: S4, its build.
 
 ## Goal
 
@@ -129,3 +129,6 @@ Built as the checkpoint decides; a finding kept drops out of its slice.
   the project, `/undo` from git snapshots kept outside it (opencode's and
   Kilo's shape), a stop and a crash keeping what is on disk. Next: the
   user decides ADR-0025's six Decisions; S4 builds what they accept.
+- 2026-12-13 — the user accepted ADR-0025's six Decisions as proposed
+  ("yes"), with its security-boundary, persisted-format, and configuration
+  changes. Next: S4 builds it, in its own task.

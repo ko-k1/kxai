@@ -8,11 +8,13 @@ reading_order: 25
 
 # ADR-0025: Commands and writes in the project
 
-Status: **Future — proposed decision; nothing built: the user decides each
-Decision below before I-098 S4 builds it** as of 2026-12-13. It answers
-findings B1–B3 and C2 of the
+Status: **Future — accepted decision; nothing built: I-098 S4 builds it** as
+of 2026-12-13. It answers findings B1–B3 and C2 of the
 [process audit](../../.agents/plans/2026-12-13-process-audit.md#b-commands-and-writes),
 which the user sent to an ADR at S1's checkpoint ("all as recommended").
+The user accepted its six Decisions as proposed on 2026-12-13 ("yes"),
+with the security-boundary, persisted-format, and configuration changes
+its Consequences list.
 
 **Date:** 2026-12-13
 
@@ -88,7 +90,7 @@ I-092 S1 each of them kept the files it had written before a stop, as each
 writes them as it goes
 ([interruptions](../quality/parity-baseline.md#interruptions-2026-12-10)).
 
-## Decision (proposed)
+## Decision
 
 1. **Commands run in the project.** `bash` and `[[command_tool]]` run with
    the turn's root, or the call's `workdir` under it, as their directory.
