@@ -118,8 +118,10 @@ failed on it.
    done, one check runs (`run_checks`' checks on the project with the
    turn's writes) and its result is the call's, with each agent's summary
    and the files it changed. No agent validates, is reviewed, or commits on
-   its own, and none has a budget of its own: the turn's limits apply. A
-   stopped turn keeps what its agents wrote (I-092), and `/undo` reverts it
+   its own; its one bound of its own is Decision 3's, beside the turn's
+   limits. A stopped turn keeps what its agents wrote (I-092; from S5, an
+   `agent` call stopped while they ran stays with a result naming what
+   they changed), and `/undo` reverts it
    with the turn.
 5. **Limits** (D52; changed at S1's checkpoint). A subagent has no
    `agent` tool. On a provider that runs locally (`provider_runs_locally`,
@@ -232,6 +234,14 @@ daemon's usage, each seen failing on a mutation. On Kilo, P27 and P29
 twice and P28's re-attach passed; the re-attached turn's `done` line held
 its agents' calls, and no agent came near its budget
 ([after S6](../quality/parity-baseline.md#after-s6)).
+
+S5 (T-419) reviewed the whole Initiative and fixed what it found, each
+with a test seen failing first: a turn stopped while its change agents ran
+rolled back what they wrote (now kept, linked); an agent past its context
+warning was told one request late, and the reads of that round could fail
+it on the window (now its calls are refused from that response on); and
+clients drew a `change` call whose `parts` came as a string as its raw
+arguments.
 
 ## Related documents
 

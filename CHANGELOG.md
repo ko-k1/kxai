@@ -2435,6 +2435,9 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A turn stopped while its change agents ran kept nothing they wrote**: the stop rolled back every agent's writes, even an agent that had finished, though `ask` said it kept what the turn changed; the `agent` call now stays in the conversation with a result naming each agent's changed files, and those files are committed (I-091 S5).
+- **An agent near its context window could fail instead of answering**: it was told to answer one request late, and the reads it asked for in between ran, so on a small window its next request could pass the window and fail the call; its tool calls are now refused from the response that reached the warning (I-091 S5).
+- **A `change` call whose `parts` came as a string drew as its raw arguments**: the TUI heading read "Agent" and `koteli-cli chat` printed the JSON; both now name the parts' files, as the daemon reads them (I-091 S5).
 - **A turn's tokens leave out its agents' no more**: the `done · <n> tokens` line, the session's total, and the daemon's chat usage held the root model's calls only, where a turn's agents had spent as much again; each agent's model calls now count in them (I-091 S6).
 - **`agent` takes `parts` sent as a string**: a model that sent the parts list as a string holding its JSON, backticks escaped as JSON does not allow, had each `change` call refused ("`parts` must be a list of parts"), 6 of 10 calls live; the string is now read as the list, such escapes dropped (I-091 S6).
 - **The TUI kept a delegated call's heading only until its first progress line**: a `run_coding_task` or `agent` call drew as its raw tool name and JSON once its steps arrived, and a long run of steps cut its arguments to their first line; the call now keeps its heading, with its steps under it.

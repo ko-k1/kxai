@@ -2843,3 +2843,12 @@ greenfield prompt).
   needed. On Kilo, P27 and P29 twice and P28's re-attach passed, the
   re-attached turn's `done` line holding its agents' calls; no live agent
   reached its budget. Next: S5, the review.
+- 2026-12-13 — I-091 S5 (T-419) done: the review of the whole Initiative
+  found five issues, all fixed with tests seen failing first: a stop
+  while change agents ran rolled back what they wrote (now the `agent`
+  call is kept with what they changed); an agent past its context warning
+  was told one request late and could fail on the window; clients drew
+  `parts` sent as a string as raw JSON; ADR-0024 Decision 4 contradicted
+  S6; the migration guide said a turn without `bash` has no `agent`
+  (corrected with the user's approval). Every Slice is done: I-091 closes
+  on its exit criteria once S4, S6, and S5 merge.

@@ -678,8 +678,9 @@ from what the explorer finds.
 - **Its bound**, for both kinds (I-091 S6): an agent that has spent 300,000
   tokens, whose request reaches 80% of the turn's context window (when the
   window is known), or that is two model turns from its limit is told
-  once to answer now from what it has, and a tool call it makes after that
-  is not run. Its result then says what it stopped at: its token budget,
+  once to answer now from what it has, and its tool calls from the
+  response that reached the bound on are not run, so the reads of that
+  round cannot take its next request past the window (I-091 S5). Its result then says what it stopped at: its token budget,
   its context window, or its turn limit. Live, an explorer with no such
   bound read for 23 minutes and 1.45M tokens.
 - **Its tokens are the turn's**, for both kinds: each agent's model calls
@@ -727,7 +728,9 @@ that can be made at the same time, and to make a small change itself.
   them: a command that changed any other file keeps none of its changes,
   and its result names the files. It has no `agent` tool. Everything it
   writes goes into the turn's own staged changes, so the turn's commit, a
-  stop, and one `/undo` cover it.
+  stop, and one `/undo` cover it: a turn stopped while its agents run
+  keeps what they wrote, and the `agent` call stays in the conversation
+  with a result naming each agent's changed files (I-091 S5).
 - **Confirmations**: each destructive call is asked through the turn as
   the turn's own are, its question opening `agent <n> (<files>) asks to run
   <tool>.`; questions come one at a time; an allow for the session given to
@@ -912,7 +915,9 @@ one whose provider is still down after the three cooldowns below, and one
 that fails for any other reason. The model call or tool call it waits on is
 dropped, as before. When it had completed a tool call, its request and every
 completed tool call, each with its result, stay in the conversation, a call
-still waiting for its result is left out, and the turn's staged writes are
+still waiting for its result is left out (but an `agent` call whose change
+agents wrote, which stays with a result naming what they changed, its
+batch's other waiting calls saying they did not finish), and the turn's staged writes are
 committed, so the files are on disk and "go on" continues from them; the
 failure adds `What this turn changed is kept; say "go on" to continue.`, and
 `/undo` takes the turn back as one, as any committed turn. One that stopped
