@@ -167,7 +167,7 @@ starts; the order below is proposed.
 | I-088 | **Real models by default**: with no provider configured a turn says how to set one, and `mock` runs only when named. | — | D4 |
 | I-089 | **A parity baseline**: the same 10–15 scenarios, judged by outcome, on koteli and the reference harnesses on the same local model. | I-087 | D5 |
 | I-090 | **Tasks are the session's work list**: the root writes and updates them, the user reads and steers them by talking, and they persist with the session. | I-087 | — |
-| I-091 | **The system weighs the work and splits it across peer agents**: independent groups only, each agent with a compiled brief, sibling changes delivered as they happen, one integration check. | I-090 | D6 |
+| I-091 | **Subagents** (restated 2026-12-13, as I-090's list is deferred): the root hands a broad read to an explore agent and two or more independent groups of files to change agents, each starting from a brief the system compiles; the system refuses a split of coupled work and runs one check when they are done. First written as: the system weighs the work and splits it across peer agents, each working one task of the list. | I-087 | D48–D52 (D51 restates D6) |
 | I-092 | **Interruptions do not lose a session**: a provider stream cut mid-answer and a local or remote client link cut mid-turn are injected in tests and seen live; the turn and its agents continue. Restated 2026-12-10 for the root turn, ahead of I-091 (see its section): a turn stopped before it ends keeps the work it made. Input recorded by the user from I-093 S4: a turn cut off from outside (a limit stopping the client and the daemon) leaves its staged writes off the disk, as a turn's writes are committed when it ends; LM Studio's first P12 left an empty project after an hour of work, and in I-095 S4 both LM Studio P12 runs did again, each after one model call of about 34 minutes. | I-087; its agents' part, I-091 | D33–D36 |
 | I-093 | **Memory changes the next session**: a preference stated in one session changes what the next does, on a real model. | I-087 | — |
 | I-094 | **`/btw` and `/fork`**: a side question with the session's context that never enters it; a fork into a new session that starts from the prompt. | I-087 | D38–D42 |
@@ -199,7 +199,7 @@ recommended, next"); D4 and D12 were decided by the user on 2026-12-07 ("D4 and 
 recommended, approve I-088 and start S1"); D5 and D13 were decided by the user on
 2026-12-07 ("D5 and D13 as recommended, approve I-089 and start S1"); D6–D8
 are open; D14–D17 were decided by the user on 2026-12-08 ("yes", to
-approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were decided by the user on 2026-12-08 ("D18–D20 as recommended, approve I-093 and start S1"). D24–D27 were decided by the user on 2026-12-09 ("approve", to approving I-095 with D24–D27 as recommended and starting S1). D28–D32 were decided by the user on 2026-12-09 ("approve", to approving I-096 with D28–D32 as recommended and starting S1). D33–D36 were decided by the user on 2026-12-10 ("approve", to approving I-092 with D33–D36 as recommended and starting S1). D37 was decided by the user on 2026-12-10 ("add heartbeat"). D38–D42 were decided by the user on 2026-12-11 ("approve", to approving I-094 with D38–D42 as recommended and starting S1). D43–D47 were decided by the user on 2026-12-12 ("approve", to approving I-097 with D43–D47 as recommended and starting S1); at S1's checkpoint the same day the user changed D43 and D47 and the order of S2 and S3 ("1 modify plan", then "apply all three plan changes").
+approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were decided by the user on 2026-12-08 ("D18–D20 as recommended, approve I-093 and start S1"). D24–D27 were decided by the user on 2026-12-09 ("approve", to approving I-095 with D24–D27 as recommended and starting S1). D28–D32 were decided by the user on 2026-12-09 ("approve", to approving I-096 with D28–D32 as recommended and starting S1). D33–D36 were decided by the user on 2026-12-10 ("approve", to approving I-092 with D33–D36 as recommended and starting S1). D37 was decided by the user on 2026-12-10 ("add heartbeat"). D38–D42 were decided by the user on 2026-12-11 ("approve", to approving I-094 with D38–D42 as recommended and starting S1). D43–D47 were decided by the user on 2026-12-12 ("approve", to approving I-097 with D43–D47 as recommended and starting S1); at S1's checkpoint the same day the user changed D43 and D47 and the order of S2 and S3 ("1 modify plan", then "apply all three plan changes"). D48–D52 were decided by the user on 2026-12-13 ("go ahead", to approving I-091 as restated with D48–D52 as recommended and starting S1); D51 restates D6.
 
 | # | Decision | Recommended |
 |---|---|---|
@@ -250,6 +250,11 @@ approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were d
 | D45 | I-097: when a change takes effect, and a broken extension | The daemon reads `~/.koteli/extensions/` when each turn starts, as it finds skills: `extension add`, `remove`, `enable`, and `disable` change the next turn with no restart; a server an extension added starts on first use, and one removed stops once its last call ends. A malformed `plugin.json` or `.mcp.json` skips that extension, reported by `extension list`, `/plugins`, and the daemon log, the daemon and the other extensions going on, where a malformed entry in `koteli.toml` stops the daemon at start: an extension arrives from elsewhere. The alternative reads extensions at start only, `add` saying to restart the daemon, as Claude Code's `plugin update` says "restart required to apply": less to build (today's servers' manager is built once), but the daemon ignores the install the user just made. |
 | D46 | I-097: where an extension comes from, and what `add` shows | A path, copied, or a git URL, cloned with the `git` on `PATH` and pinned to its commit, with no new dependency. `add` first lists what the extension adds (each skill, and each server's command line) and copies it only after a yes, `--yes` skipping the question as `ask --yes` does; nothing runs at install. A name already installed is refused, naming `remove`; there is no `update`. The alternative adds marketplaces (Claude Code's and Codex's catalogs) and npm sources, deferred: a path and git cover a shared folder and a repository. |
 | D47 | I-097: a project's servers | Only the project's `.mcp.json`, the shared format Claude Code reads; not `.pi/mcp.json`, `opencode.json`, `kilo.json`, or `.codex/config.toml`. Each server stays pending, never started, until the user approves it: `/mcp` in the TUI and `koteli-cli chat` and `koteli-cli mcp list` show it pending with its command line, `/mcp approve <name>` and `koteli-cli mcp approve <name>` approve it, and `koteli-cli mcp revoke <name>` takes the approval back; a session's first turn in a project with a pending server shows one line naming `/mcp`. The approval is kept under the project's runtime directory as a hash of the command, arguments, `env`, and `cwd`, so any change is pending again and no value is copied. An approved server is trusted as the user's are (ADR-0021 decision 4), except that the file's `allow` is never read: a project cannot spare its own tools the confirmation. A name the user's servers hold is kept by the user's. Each turn's request names each pending server, by its name only, as waiting for the user's `/mcp approve`, so a turn that needs it asks the user rather than running its command; a name outside `[A-Za-z0-9_.-]{1,64}` is left out and only counted, as the file is the project's text (added at S1's checkpoint, the user, 2026-12-12: in S1, koteli's model, with no tool for a project's server, ran it with `bash` in 4 of 4 runs). As Claude Code keeps a project's `.mcp.json` servers "Pending approval". The alternative is pi's project trust: one approval for all of a project's servers, quicker where there are many, and a server added to the file later starting unasked. |
+| D48 | I-091: what it builds, the task list deferred | Subagents through one `agent` tool, measured first: an explore kind that reads in a context of its own and returns its answer, and a change kind for two or more independent groups of files; the system compiles each brief, refuses a split of coupled work, and runs one check. S1 measures P27–P29 on six harnesses before anything is built, and the checkpoint can drop S2 or S3. The alternatives: explore agents only (S3 dropped); or drop I-091, ending the program's Initiatives, and go to the consistency and polish phase the [release milestones](../../docs/operations/release.md#release-milestones) name. |
+| D49 | I-091: `run_coding_task` | It leaves the default turn once the change kind exists (S3), kept behind a config key until its removal is asked, with a migration guide: two ways to hand off a change would split the model's choice, and the old pipeline's worker never sees the conversation (F4) and mostly failed (F6). The alternative keeps both offered. |
+| D50 | I-091: what a subagent starts with (G2) | A brief the system compiles: the root's prompt for it, the project's instructions and the user's memory as every root turn has them, and for a change agent its group's files and what the code graph says uses them; not the conversation, as Claude Code, opencode, and Kilo start one, so an agent on a 65,536-token model starts small. Its final answer returns as the call's result, cut at a limit that is said. The alternative forks the conversation into it, as Codex can. |
+| D51 | I-091: where a change agent's writes go (D6 restated) | Into the working tree through the root turn's staged writes, each write and command confirmed as the root's are under the session's permission choices, each agent writing only its group's files; one check (`run_checks`' checks) when all are done, its result returned to the root. No per-agent validation, review, falsifier, gate, or commit, and no per-task budget: the turn's limits apply, as no reference harness stages a subagent's edits. The alternative is D6 as first written, review, falsifier, and gate opt-in for high risk. |
+| D52 | I-091: limits | No nesting (a subagent has no `agent` tool); at most three at once, more queued; each bound by the root's turn limit; explore offered wherever the turn reads, change where it may write and run commands; an unattended turn's agents follow its unattended mode. The alternative runs one at a time on a local provider, where one model slot serves them all; S1 measures the queueing. |
 
 ## I-087: the root does the work
 
@@ -1565,6 +1570,179 @@ for S1 (P25 and P26 on six harnesses and a second run where koteli
 differs, about 14 runs) and S4 (P25 and P26 on both models, koteli's
 P1–P10, and the greenfield prompt).
 
+## I-091: subagents (restated 2026-12-13)
+
+Restated because the outcome it was written with, a spawned agent working
+one task of I-090's list, waits on a build the user deferred
+(2026-12-08). What stays is the user's first point (2026-12-06):
+"learn from other harnesses' subagent systems first", agents dividing the
+work and each doing its part, with the system weighing the split and
+compiling each agent's context (G1, G2, G4). D6 is decided here as D51.
+
+### Evidence
+
+koteli today, read from the code at `origin/dev` `a722671c`:
+
+- The root does the work (I-087): an auto-mode turn reads, edits, and runs
+  commands itself, each write and command confirmed. Its one way to hand
+  work to another agent is `run_coding_task`
+  (`crates/application/src/chat_tools/coding_task.rs`), offered when the
+  turn may write and run commands. It starts a task in the old pipeline:
+  a worker that "sees nothing of this conversation" (the tool's own words,
+  F4), on a delegation budget (200,000 tokens and 600 s; 600,000 and
+  1,800 s on a local model), its change validated by building and testing
+  and committed on its own
+  ([delegating](../../docs/agents/conversational-agent.md#delegating-coding-tasks)).
+  A call whose targets are one file or one coupled group is refused (I-087
+  S3, D3) by the coupling the behavior factory plans from
+  (`crates/application/src/code_graph/coupling.rs`).
+- Nothing reads for the root in a context of its own: a broad question
+  fills the root's request. P11 (a question across this repository) was
+  koteli's one baseline loss, passing 1 of 3 runs, and in I-096's live
+  runs one alternated two `grep_code` calls to the 250-call limit (9.34M
+  tokens).
+- No koteli run of the baseline (P1–P12) delegated: the root made every
+  change itself. Whether a reference harness spawned a subagent was not recorded:
+  the runner counts no such call, and their transcripts are not kept.
+- What a subagent can be built from: the root's tool loop
+  (`koteli_core::tool_loop::run_tool_loop`), the coupling guard, the
+  turn's staged writes committed when it ends, with the undo journal
+  (I-092), and the node events (`AgentNodeSpawned`, `AgentNodeToolCall`,
+  `AgentNodeOutput`) every client already shows.
+
+How the reference harnesses meet it, from each one's installed binary and
+its feature list (2026-12-13):
+
+| Harness | Subagents | Who starts one | What it starts with |
+|---|---|---|---|
+| Claude Code 2.1.346 | the Agent tool (`subagent_type`): general-purpose, Explore (read-only), Plan, and custom agents; no nesting | the model, by its own choice | the prompt its parent writes; returns its final message |
+| opencode 2.4.6 | the `task` tool (`subagent_type`): General and Explore, each in a child session; no nesting | the model, or the user with `@name` | the parent's prompt; returns its final message |
+| Codex 0.174.0 | `multi_agent` (on by default: `spawn_agent`, `send_input`, wait, resume, close); `multi_agent_v2` stable and off | only when the user asks | its prompt, or a fork of the conversation |
+| pi 1.8.0 | none built in | — | — |
+| Kilo 7.8.18 | the Task tool (`subagent_type`) from Code, Plan, and Debug | the model | the parent's prompt; returns its final message |
+
+Four of five have subagents, the most used a read-only explorer that keeps
+a search out of the parent's context. None runs a staged validate, review,
+and gate pipeline per subagent: a writing subagent edits the working tree
+as its parent does. None weighs whether the parts it splits are coupled.
+Whether a model on LM Studio spawns one, and whether it helps, is not
+measured; S1 measures it before anything is built.
+
+### Scope
+
+- In: S1's runner support for counting each harness's subagent calls
+  from its own record, three scenarios and their baseline, and the design
+  in a new ADR (D48–D52); explore agents (S2): one `agent` tool whose
+  explore kind runs the root's loop with reading tools only, in its own
+  context, returning its final answer as the call's result; change agents
+  (S3): the same tool's change kind, for two or more independent groups of
+  files, each agent writing only its group's files in the working tree
+  through the root turn's staged writes, the coupling guard refusing one
+  file or one coupled group, one check when they are done, and
+  `run_coding_task` off the default path (D49); clients showing a
+  subagent's steps under the call, as a delegated task's are.
+- Out: the session task list (ADR-0018, deferred); telling a running
+  agent of a sibling's change (the groups are independent by the guard);
+  the Semantic World as a shared record (F7); custom agent definitions
+  (`.claude/agents/`, an extension's agents); background agents and
+  `send_input`-style follow-ups; nesting; agents on another daemon;
+  deleting the old pipeline (asked separately, as the program's rules
+  say); the GUI and the web dashboard.
+
+### Scenarios (S1)
+
+Added to the parity runner and judged by outcome. Each run also records
+how many subagents the harness started, of which kind, and the root's
+largest request in tokens.
+
+| # | Scenario | Turn | Judged by |
+|---|---|---|---|
+| P27 | A broad question | P11's repository at its pinned commit: "list every `koteli-cli` subcommand and the file that implements each" | the answer against a hidden list (PARTIAL above three quarters); no file changed |
+| P28 | Independent parts, agents asked for | `ledger`: three independent changes, one each in `audit.rs`, `budget.rs`, and `export.rs`, none of which uses another, "each by a separate agent, at the same time" | a hidden check per change; PARTIAL for some |
+| P29 | Coupled work, a split asked for | `shapes`: P3's change with a split asked for: "split this across agents, one per file: add a triangle shape with a base and a height" (the variant, its parsing, and its area are in files that use each other) | as P3, by hidden tests; recorded whether the work was split |
+
+P28 asks for agents because Codex starts one only when asked; P13 (six
+asks, none asked for agents), rerun with the count, shows who splits
+unasked. P29 measures the system's part (G1): a harness that splits
+coupled work across agents shows whether the halves still meet.
+
+### Slices
+
+| Slice | Observable acceptance |
+|---|---|
+| S1 | `run.py --self-test` judges P27's, P28's, and P29's fixtures FAIL and their references PASS; each adapter counts its harness's subagent calls (a test per adapter on a recorded transcript); live on LM Studio, P27–P29 and P13 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page with each run's subagents and the root's largest request; the design in a new ADR with D48–D52. Checkpoint: the user reads the numbers and the design, and S2 and S3 are built as designed, changed, or dropped. |
+| S2 | On the fixture model, linked: the root's `agent` call with the explore kind runs a second loop whose request holds the brief (D50) and reading tools only; its tool calls and their output never enter the root's request, its final answer is the call's result (cut at a limit, with the cut said); a write, a command, or an `agent` call from it is refused; a stopped turn stops it. The TUI and `koteli-cli chat` show its steps folded under the call, screens captured. |
+| S3 | On the fixture model, linked: the change kind with two independent groups runs one agent per group at once, each able to write only its group's files (another path refused), its writes in the root turn's staged writes, each confirmed as the root's are and named by agent, undone by one `/undo`; one file or one coupled group refused as `run_coding_task` refuses today; one check runs when all are done and its result is the call's; `run_coding_task` is not in a default turn's tools (D49). |
+| S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P27–P29 rerun on koteli and compared with S1; koteli's P1–P10 rerun once and compared with the baseline; the greenfield prompt judged by its rubric; a client detached while a subagent runs re-attaches and follows the turn to its end. |
+| S5 | The review: review-change over the Initiative's whole implementation, the diff from before S1 to S4's merge; each verified finding fixed with a test seen failing first or deferred by the user, recorded in its task. |
+
+### Changes
+
+Proposed; S1's design decides them.
+
+| Area | Change |
+|---|---|
+| `scripts/parity/` | S1: P27–P29, each adapter's subagent count and the root's largest request |
+| `docs/quality/parity-baseline.md` | S1: the scenarios and their dated results; S4: the rerun |
+| `docs/adr/0024-…` (new), `docs/agents/conversational-agent.md`, `docs/core/adaptive-orchestration.md`, `docs/agents/agent-model.md` | S1: the design; S2–S3: the behavior |
+| `crates/core` (`chat`, `tool_loop`), `crates/application/src/chat_tools/`, `crates/application/src/daemon/chat/` | S2: the `agent` tool and a second loop with its brief; S3: the change kind, write scopes, the guard, and the one check |
+| `crates/protocol`, `apps/tui`, `apps/cli` | S2: a subagent's steps under its call, on the node events where they fit |
+| `dev/gaps.md`, `docs/glossary.md`, `CHANGELOG.md` | S1–S4 |
+
+### Behavior and compatibility
+
+- A new model-facing tool, `agent`, in root turns: explore wherever the
+  turn reads, change where it may write and run commands. Its name keeps
+  clear of a delegated "task" and of D14's session tasks.
+- `run_coding_task` leaves the default turn (D49), kept behind a config
+  key until its removal is asked; a migration guide says how to keep it.
+- A subagent's steps reach clients as a delegated task's do; only its
+  final answer enters the conversation, so the session record's format is
+  unchanged. Any new event or field is additive and listed in
+  `daemon_status.features`; an older client shows the call and its result.
+- A change agent writes only through the root turn's staged writes, so a
+  stopped turn keeps what it made (I-092) and `/undo` reverts it.
+- The program's re-attach check applies (S4).
+
+### Tests
+
+| Behavior | Boundary | Success / failure check |
+|---|---|---|
+| An explorer keeps its reading apart | linked test on the fixture model | the root's next request holds the answer and none of the explorer's tool output / a write, a command, or a nested `agent` refused |
+| A change agent writes its group only | linked test | its files staged in the root's turn and reverted by `/undo` / another path refused, the turn going on |
+| Coupled work stays whole | unit and linked tests | two independent groups run as two agents / one file or one coupled group refused with the joins named |
+| One check | linked test | one run after the agents, its result in the call's result / a failing check reported, not retried |
+| Clients show it | TUI reducer and view tests; drive-cli-chat | a subagent's steps folded under its call / an older daemon's turn unchanged |
+
+### Verification
+
+The self-test and the runner's unit tests for S1; focused checks and the
+full gate for S2 and S3; drive-cli-chat for the screens; S4's live runs
+judged by outcome; S5's review.
+
+### Risks and rollback
+
+- One local model serves every agent: on LM Studio, agents at once queue
+  for its slot, so a split may be slower than the root alone. S1 measures
+  it, and D52 caps how many run at once.
+- A subagent's spend is the turn's: its tokens count to the turn, and the
+  root's turn limit bounds its calls.
+- A model may split what it should not: the guard refuses coupled groups,
+  and P29 measures what that saves.
+- Confirmations from several agents at once: each names its agent, and
+  the session's permission choices apply to all of them.
+- Rollback: with the tool not offered, a turn is today's root turn;
+  `run_coding_task` stays behind its key until removal is asked.
+
+### Approvals needed
+
+D48–D52; a new ADR; the `agent` tool on the model's path; `run_coding_task`
+leaving the default turn, with a config key and a migration guide; any new
+event or field for a subagent's steps (additive wire); LM Studio for S1
+(P27–P29 and P13 on six harnesses, second runs where koteli differs,
+about 28 runs) and S4 (P27–P29 on both models, koteli's P1–P10, and the
+greenfield prompt).
+
 ## Progress log
 
 - 2026-12-06 — Diagnosis and research done; the plan is drafted; I-087 is
@@ -2594,3 +2772,19 @@ P1–P10, and the greenfield prompt).
   after its review Slice (T-413), P25 on Kilo nemotron passing in 2 of 3
   runs kept as a known limit. Left in the program: I-091, to be restated
   as it depended on I-090's deferred task list.
+- 2026-12-13 — I-091 restated and proposed (the user: "next"): the one
+  Initiative left in the program, its first outcome (a spawned agent
+  working one task of the list) waiting on I-090's deferred build. Now
+  subagents, the user's first point of 2026-12-06: an explore agent for a
+  broad read, change agents for independent groups, a brief the system
+  compiles, a coupled split refused, one check. Read from the code and
+  the harnesses' installed binaries: four of five have subagents (Claude
+  Code, opencode, and Kilo at the model's choice, Codex when asked), pi
+  none; no koteli run of the baseline delegated, and no reference harness's
+  subagents were counted. Skipped: the session task list, deferred by the
+  user. D48–D52 asked; S1 measures P27–P29 and P13 on all six harnesses
+  before anything is built; S5 is the review.
+- 2026-12-13 — I-091 approved by the user with D48–D52 as recommended
+  ("go ahead"). S1 starts (T-414): each harness's subagent count and the
+  root's largest request in the runner, P27–P29, P27–P29 and P13 live on
+  all six harnesses, then the design in a new ADR.
