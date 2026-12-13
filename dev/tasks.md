@@ -1,6 +1,6 @@
 ---
 title: Project Tasks
-last_updated: 2026-12-08
+last_updated: 2026-12-13
 ---
 
 # Project Tasks
@@ -25,6 +25,13 @@ None.
 None.
 
 ## Completed
+
+### I-098: every process explained or gone
+
+#### T-420: I-098 S1 — the audit of unexplained processes
+- **Status**: ✅ done | **Priority**: high | **Area**: a new plan (`.agents/plans/2026-12-13-process-audit.md`), the reset plan's program, dev records; read-only: `crates/application` (`daemon/bootstrap.rs`, `daemon/chat.rs`, `daemon/chat/scopes.rs`, `agent/factory.rs`, `world.rs`), `crates/core` (`tool_loop.rs`, `chat.rs`), `crates/infrastructure` (`tools/workspace_bash.rs`, `validation.rs`)
+- **Desc**: S1 of [I-098](../.agents/plans/2026-12-13-process-audit.md), asked by the user (2026-12-13: "go ahead with the audit of unexplained processes"). Acceptance: each process a default turn, its commits, and the daemon run unasked, with when it runs, what it costs, what the reference harnesses do, and a recommendation, recorded for the user to decide.
+- **Done** (2026-12-13): [the audit](../.agents/plans/2026-12-13-process-audit.md#findings), 16 findings in four groups. Evidence: the code at `c3c17ae6`; `kotelid` and `koteli-cli` built there and run in a scratch home on a recording stub that kept every request (two turns on a small crate, five on a clone of this repository); 168 kept koteli parity runs (2,942 tool calls, 667 `bash` commands); the sizes under the user's `~/.koteli/runtime`; the reference harnesses' docs. Largest: every `bash` call runs in a fresh copy of the project with no `.git`, `target/`, or `node_modules/`, so `git` fails (30 commands in 10 runs) and every `cargo` starts cold (`cargo check -p koteli-shared` 7.7 s each time through `bash`, 0.24 s warm in the directory), and `run_checks` keeps a second build (20 GB in one project); the router's verdict reaches the model on every turn and a turn it scopes ephemeral later leaves the model's context; a message naming a file adds a Semantic World block that says only that a commit passed; seven of 18 tools, about 1,450 tokens a request, had 21 calls in 168 runs; the guards ended three runs with no answer; the old pipeline is built at every start though no default turn uses it. Every scratch process stopped; the user's `~/.koteli` untouched. Next: the user decides each finding.
 
 ### I-091: subagents
 

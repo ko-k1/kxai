@@ -15,7 +15,31 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-098
+- **Status**: approved for S1 (2026-12-13, the user: "go ahead with the audit of unexplained processes"); S2–S7 proposed, decided at S1's checkpoint
+- **Outcome**: **Every process koteli runs is explained or gone**: each process a default turn, its commits, and the daemon run without being asked is measured, set beside the reference harnesses, and kept, taken off the default path, or redesigned as the user decides, so a default turn sends the model only what it needs and runs commands where the project's git and build output are. The [audit](../.agents/plans/2026-12-13-process-audit.md) holds the findings.
+- **Why now**: [override](../docs/quality/agent-development-flow.md#overrides) 4: the user asked for it (2026-12-13), the audit the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#program) left for after I-091, of "the other unexplained processes" of the user's direction of 2026-12-06. No Design row is actionable (the session task list's build is deferred by the user) and no row is Not Yet Documented.
+- **Source gaps**: [Interaction routing, Semantic World](gaps.md#semantic-world), [Context Compiler](gaps.md#semantic-world), [Per-worker write overlay](gaps.md#repository), [Warm validation](gaps.md#durable-execution-runtime), [Semantic Analysis](gaps.md#semantic-analysis), [Signed capability grants](gaps.md#security-model). Owning pages: the [conversational agent](../docs/agents/conversational-agent.md), [interaction routing](../docs/semantic/interaction-routing.md), and a new ADR for writes on disk (S3).
+- **Scope**: S1, the audit; S2, the model's path (A1–A5); S3, the design of commands and writes in the project (B1–B3), with P30 on six harnesses; S4, its build; S5, the start and the records around a turn (C1, D1, D2); S6, live on both models; S7, the review. Each as decided at S1's checkpoint.
+- **Non-goals**: deleting the old pipeline or any system (asked separately); the clients' views of the old pipeline; the session task list; new features.
+- **First Vertical Slice**: S1.
+- **Dependencies**: the user's decision on each finding at S1's checkpoint; the ask-first items each decision brings (config keys and their defaults, a migration guide for a default changed, the ADR and a persisted-format change in S3–S4); LM Studio `qwen4-35b-a3b` and the Kilo gateway for S3 and S6; the harnesses as installed.
+- **Verification**: the observed run and counts behind each finding (S1); linked tests on the fixture model, each seen failing first, and the gate (S2, S4, S5); P30 on six harnesses (S3); live runs judged by outcome, with the greenfield prompt and a re-attach (S6); review-change over the whole implementation (S7).
+- **Feedback checkpoint**: after S1, the user decides each finding (A1–D4): keep, off the default path, or redesign; the queue below changes to match.
+- **Exit criteria**: S1–S7 done as decided: each finding carries the user's decision and each decided change is built and linked; on both models koteli passes P1–P10 no worse than the baseline and P30; each verified review finding fixed or deferred by the user; or each blocker named and deferred by the user.
+- **Deferred**: what the checkpoint keeps or defers, recorded in the audit.
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | The audit: each process a default turn, its commits, and the daemon run unasked, with when it runs, what it costs (measured on an observed run, the kept parity runs, and the user's runtime sizes), what the reference harnesses do, and a recommendation, recorded in the plan for the user to decide. | T-420 | done |
+| S2 | As decided for A1–A5. On the fixture model, linked: a default turn's request holds no route line, compiled context, or evidence note; the tools taken out are not offered; a turn whose calls keep failing ends at its limit with an answer; P1's first request measured smaller. | to create | pending |
+| S3 | As decided for B1–B3: P30 (a change and its tests in a project with dependencies under git) on six harnesses; an ADR for writes on disk as made, with `/undo` and a stop's kept work. | to create | pending |
+| S4 | The ADR built: `git` and a warm `cargo` work in `bash`, `run_checks` builds in the project, `/undo` and a stopped turn's kept work pass their linked tests. | to create | pending |
+| S5 | As decided for C1, D1, D2: a default daemon writes no world records, builds no task runtime, and makes no node key; with `[subagents] run_coding_task = true` the old pipeline runs as before. | to create | pending |
+| S6 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P1–P10 and P30 against the baseline, the greenfield prompt, a re-attach. | to create | pending |
+| S7 | review-change over the Initiative's whole implementation; each verified finding fixed with a test seen failing first or deferred by the user. | to create | pending |
 
 ## Last closed
 

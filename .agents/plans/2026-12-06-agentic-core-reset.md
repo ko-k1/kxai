@@ -1,8 +1,8 @@
 # Agentic core reset (I-087 onward)
 
 Status: in progress — 2026-12-13: every Initiative of the program closed;
-I-090's build (S2–S4) is deferred by the user, and the audit of the other
-processes waits on the user's ask
+I-090's build (S2–S4) is deferred by the user; the audit of the other
+processes is I-098 ([its plan](2026-12-13-process-audit.md))
 
 ## Goal
 
@@ -176,6 +176,7 @@ starts; the order below is proposed.
 | I-095 | **Skills**: `SKILL.md` packages discovered, listed by name and description, loaded on use, managed with `/skills`. | I-087 | D24–D27 |
 | I-096 | **Extensions and plugins**: designed first (what an extension may add, packaging, trust), then an MCP client as the first piece. | I-095 | D28–D32 |
 | I-097 | **Extensions and a project's servers**: a folder of skills, MCP servers, and command tools, installed with one command, changes the next turn; a project's `.mcp.json` servers run only once the user approves each (ADR-0021 decisions 6 and 7, designed in I-096). | I-096 | D43–D47 |
+| I-098 | **Every process explained or gone** (asked by the user 2026-12-13): the audit of the other processes the user called unexplained, each kept, taken off the default path, or redesigned as the user decides; its own [plan](2026-12-13-process-audit.md). | I-091 | decided at its S1 checkpoint |
 
 Rules for every Initiative in the program:
 
@@ -2860,3 +2861,6 @@ greenfield prompt).
   no worse than the baseline. The program's Initiatives are all closed;
   left for the user: I-090's deferred build, the Semantic World as a shared
   record (I-091's Out list), and the audit of the other processes.
+- 2026-12-13 — the user asked for the audit ("go ahead with the audit of
+  unexplained processes"): I-098, planned in
+  [its own plan](2026-12-13-process-audit.md), S1 done (T-420).
