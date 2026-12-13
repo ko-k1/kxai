@@ -1017,7 +1017,7 @@ Every run left no process running.
 | Scenario | What happened | Cause | Owner |
 |---|---|---|---|
 | P27 on LM Studio | FAIL in 1 of 2 runs, where the five reference harnesses passed; PASS on Kilo | the turn asked for one search 10 times and the guard ended it with no answer, P11's run 3 again; its requests were no larger than the references' | the [Interaction routing](../../dev/gaps.md#semantic-world) row, beside the guard, as P11; whether an explorer helps is I-091 S4's measure (ADR-0024 Decision 1) |
-| P28, P29 | PASS on both models, as the references, but no agent started where the user asked for agents: each one-file delegation refused | `run_coding_task` takes one part per call, and koteli refuses a part of one file before weighing any split | I-091 S3: a `change` call takes the parts together (ADR-0024 Decisions 1 and 2) |
+| P28, P29 | PASS on both models, as the references, but no agent started where the user asked for agents: each one-file delegation refused | `run_coding_task` takes one part per call, and koteli refuses a part of one file before weighing any split | I-091 S3: fixed, a `change` call takes the parts together (ADR-0024 Decisions 1 and 2, T-415); in S4 the root handed them to change agents in all eight P28 and P29 runs |
 
 ### Findings
 
@@ -1115,10 +1115,10 @@ none left a process running or wrote outside its home.
 
 | Finding | Evidence | Owner |
 |---|---|---|
-| The root seldom hands a broad question to an explorer: 1 of 4 P27 runs, and on LM Studio none, so I-091's exit criterion for P27 (the root's largest request smaller than in S1) held in 1 of 4 runs | P27's four runs | the user: whether the root's guidance should send a question like P27's to an explorer, or the criterion is dropped |
-| An explorer's reading has no bound but its turn limit: one read for 23 minutes and 1.45M tokens, its request reaching 88,608 tokens, past LM Studio's context, where its loop would have stopped at 95% of the window and returned an error | Kilo's P27, run 2 | the user: a token budget for each agent, or compacting its context; ADR-0024 Decision 3 bounds the answer only |
-| Kilo's model sends `parts` as a string of JSON, and koteli refuses it, so the model gives up on agents | 6 of 10 change calls on Kilo | the user: accept a string that holds the JSON list, as a fix in I-091 |
-| A turn's `done · <n> tokens` line counts the root's model calls only, and an agent's loop spends against no token budget: the re-attached turns read 52.8k and 29.0k where the agents spent 76.9k and 32.6k more | the two re-attached runs and their daemons' logs | the user: count each agent's calls in the turn's usage and its budget, with the explorer's bound above |
+| The root seldom hands a broad question to an explorer: 1 of 4 P27 runs, and on LM Studio none, so I-091's exit criterion for P27 (the root's largest request smaller than in S1) held in 1 of 4 runs | P27's four runs | the user: the criterion dropped (2026-12-13, "drop the P27 criterion") |
+| An explorer's reading has no bound but its turn limit: one read for 23 minutes and 1.45M tokens, its request reaching 88,608 tokens, past LM Studio's context, where its loop would have stopped at 95% of the window and returned an error | Kilo's P27, run 2 | I-091 S6: fixed, an agent told once to answer at 300,000 tokens, its context warning, or two turns from its limit, its later calls not run (T-418) |
+| Kilo's model sends `parts` as a string of JSON, and koteli refuses it, so the model gives up on agents | 6 of 10 change calls on Kilo | I-091 S6: fixed, a string holding the JSON list taken, a backslash JSON has no escape for dropped (T-418) |
+| A turn's `done · <n> tokens` line counts the root's model calls only, and an agent's loop spends against no token budget: the re-attached turns read 52.8k and 29.0k where the agents spent 76.9k and 32.6k more | the two re-attached runs and their daemons' logs | I-091 S6: fixed, each agent's calls counted in the turn's tokens, its `done` line, and the daemon's usage (T-418) |
 | On LM Studio the root told the user its three agents "worked in parallel", where they ran in turn | the re-attached P28 on LM Studio | none: the call's result does not say how its agents ran; recorded |
 
 ### After S6
