@@ -207,8 +207,17 @@ pub(super) async fn render_chat_event<W: std::io::Write>(
         ChatAgentEvent::ToolCallMade { id, name, args } => view.tool_call(&id, &name, args)?,
         ChatAgentEvent::ToolSuccess { id, output } => view.tool_success(&id, &output)?,
         ChatAgentEvent::ToolError { id, name, error } => view.tool_error(&id, &name, &error)?,
-        ChatAgentEvent::ToolProgress { task_id, text, .. } => {
-            let line = crate::output::format::progress_line(&task_id, &text);
+        // WHY no task label for an agent's step: an agent is no task, and
+        // its lines already name it (`agent 2: …`) where several run.
+        ChatAgentEvent::ToolProgress {
+            task_id,
+            text,
+            call_id,
+        } => {
+            let line = match call_id {
+                Some(call) if view.runs_agent(&call) => text,
+                _ => crate::output::format::progress_line(&task_id, &text),
+            };
             view.progress(&line)?;
         }
         // The live block is a TUI design; the CLI shows the result's row.
@@ -317,6 +326,54 @@ mod tests {
         assert_eq!(format_retry_delay(2000), "2s");
         assert_eq!(format_retry_delay(0), "0s");
         assert_eq!(format_retry_delay(250), "250ms");
+    }
+
+    /// ADR-0024 Decision 7: an agent's steps show under its `agent` call,
+    /// which names its prompt, with no task label; a delegated task's
+    /// lines keep theirs.
+    #[tokio::test]
+    async fn an_agents_steps_show_under_its_call_without_a_task_label() {
+        use koteli_shared::id::TaskId;
+
+        let mut view = ChatView::plain(Vec::new());
+        let mut input: &[u8] = b"";
+        let events = [
+            ChatAgentEvent::ToolCallMade {
+                id: "call-1".into(),
+                name: "agent".into(),
+                args: serde_json::json!({"kind": "explore", "prompt": "where is the count kept?"}),
+            },
+            ChatAgentEvent::ToolProgress {
+                task_id: TaskId::new(),
+                text: "read_file src/count.rs".into(),
+                call_id: Some("call-1".into()),
+            },
+            ChatAgentEvent::ToolProgress {
+                task_id: TaskId::new(),
+                text: "worker thinking".into(),
+                call_id: Some("call-2".into()),
+            },
+            ChatAgentEvent::ToolSuccess {
+                id: "call-1".into(),
+                output: "The count is kept in src/count.rs.".into(),
+            },
+        ];
+        for event in events {
+            render_chat_event(event, &mut view, &mut input)
+                .await
+                .unwrap();
+        }
+
+        let written = String::from_utf8(view.written().clone()).unwrap();
+        assert!(
+            written.contains("  … read_file src/count.rs\n"),
+            "{written}"
+        );
+        assert!(written.contains("  … [task …"), "{written}");
+        assert!(
+            written.contains("agent where is the count kept?"),
+            "{written}"
+        );
     }
 
     #[tokio::test]

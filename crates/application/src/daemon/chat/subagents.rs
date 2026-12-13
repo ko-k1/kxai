@@ -1,23 +1,23 @@
-//! The `agent` tool's `change` kind: one change agent per part of a change
-//! (ADR-0024, I-091 S3).
+//! The `agent` tool: explorers and change agents (ADR-0024, I-091 S2 and
+//! S3).
 //!
 //! Each agent is a tool loop on the turn's model, started from a brief this
-//! module writes rather than from the conversation, with tools that write
-//! only its part's files into the root turn's staged writes. Its
-//! destructive calls are confirmed through the turn as the root's are, with
-//! the agent named. When every agent is done the project's checks run once,
-//! and the call's result is each agent's answer, the files it changed, and
-//! the check.
+//! module writes rather than from the conversation. An explorer reads with
+//! the turn's reading tools and answers. A change agent writes only its
+//! part's files into the root turn's staged writes, its destructive calls
+//! confirmed through the turn as the root's are, with the agent named; when
+//! every change agent is done the project's checks run once. Each agent's
+//! steps reach clients as progress lines under the call that started it,
+//! and only the call's result enters the conversation (Decision 7).
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use koteli_core::chat::{ChatBackend, ConfirmationAction, Conversation, NOT_ALLOWED};
 use koteli_core::task_policy::{JoinKind, TargetJoin, target_joins};
-use koteli_core::tool::{
-    ChatMessage, Tool, ToolCall, ToolDef, ToolOutputSink, ToolOutputStream, ToolResult,
-};
+use koteli_core::tool::{ChatMessage, Tool, ToolCall, ToolConcurrency, ToolDef, ToolResult};
 use koteli_core::tool_loop::{ToolDecision, ToolLoopConfig, ToolLoopObserver, run_tool_loop};
+use koteli_shared::id::TaskId;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 use tracing::info;
@@ -25,20 +25,20 @@ use tracing::info;
 use super::coding_task::ProgressSink;
 use crate::agent::TargetCoupling;
 use crate::chat_tools::PartTools;
-use crate::chat_tools::agent::{self as agent_tool, ChangeArgs, Part};
+use crate::chat_tools::agent::{self as agent_tool, AgentCall, AgentKinds, ChangeArgs, Part};
 use crate::chat_tools::paths::{to_inner, to_outer};
 use crate::chat_tools::run_checks::RUN_CHECKS_TOOL;
 use crate::code_graph::CodeGraphService;
 
-/// Most change agents that run at once on a provider that does not run on
-/// this machine (ADR-0024 Decision 5).
+/// Most agents that run at once on a provider that does not run on this
+/// machine (ADR-0024 Decision 5).
 pub(super) const REMOTE_AT_ONCE: usize = 3;
 
 /// The resolved `[subagents]` settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SubagentSettings {
-    /// Change agents that run at once on a provider running on this
-    /// machine.
+    /// Agents, explorers and change agents together, that run at once on a
+    /// provider running on this machine.
     pub local_at_once: usize,
     /// Whether chat turns are offered `run_coding_task` beside `agent`.
     pub run_coding_task: bool,
@@ -69,8 +69,14 @@ pub(super) fn guided_backend(
     backend
 }
 
-/// Longest answer of one agent the call's result keeps.
+/// Longest answer of one change agent the call's result keeps.
 const MAX_ANSWER_BYTES: usize = 4 * 1024;
+
+/// Longest answer of an explorer the call's result keeps.
+///
+/// WHY larger than a change agent's: the answer is all an explorer gives,
+/// where a change agent's work is in the files it changed.
+const MAX_EXPLORE_ANSWER_BYTES: usize = 8 * 1024;
 
 /// Longest file a brief shows whole; a longer one is named, to be read.
 const MAX_BRIEF_FILE_BYTES: usize = 24 * 1024;
@@ -82,11 +88,37 @@ files your brief names as this part's, and you may read any file. Make the part'
 your tools, check it where you can, and end with a short answer: what you changed, and anything \
 the other parts must know. Nobody answers questions while you work, so decide for yourself.";
 
+/// What an explorer is told before its brief.
+const EXPLORER_PROMPT: &str = "You are an explorer of koteli. You find out what your brief \
+asks by reading the project with your tools: read_file, search_files, grep_code, and the \
+code-graph tools where they are offered. You cannot change files or run commands. Read what the \
+question needs, then end with a short, exact answer: what you found, naming the files and the \
+names it rests on. Nobody answers questions while you work, so decide for yourself.";
+
 /// The `agent` tool of one turn.
-pub(super) struct ChangeAgents {
+pub(super) struct AgentTool {
     /// The turn's model, with the project's instructions and the user's
     /// memory ahead of each request.
     pub(super) backend: Arc<dyn ChatBackend>,
+    /// An explorer's tools, the turn's reading tools; `None` when the turn
+    /// may not read.
+    pub(super) explore: Option<Vec<Arc<dyn Tool>>>,
+    /// What change agents are made of; `None` when the turn may not write
+    /// and run commands.
+    pub(super) change: Option<ChangeTools>,
+    /// One permit per agent running, shared by every `agent` call of the
+    /// turn (ADR-0024 Decision 5).
+    ///
+    /// WHY the turn's, not the call's: explore calls of one response run
+    /// together, and on a local model their agents share its one context.
+    pub(super) at_once: Arc<Semaphore>,
+    pub(super) progress: ProgressSink,
+    /// Each agent's model turns, the root turn's limit.
+    pub(super) max_turns: u32,
+}
+
+/// What a turn's change agents are made of.
+pub(super) struct ChangeTools {
     pub(super) parts: PartTools,
     /// The turn's `run_checks`, run once when every agent is done.
     pub(super) checks: Option<Arc<dyn Tool>>,
@@ -97,11 +129,6 @@ pub(super) struct ChangeAgents {
     pub(super) code_graph: CodeGraphService,
     /// The turn root below the code graph's root; `None` when outside it.
     pub(super) graph_prefix: Option<String>,
-    /// Most agents that run at once.
-    pub(super) at_once: usize,
-    pub(super) progress: ProgressSink,
-    /// Each agent's model turns, the root turn's limit.
-    pub(super) max_turns: u32,
 }
 
 /// One part's agent, as it ended.
@@ -112,9 +139,26 @@ struct Finished {
 }
 
 #[async_trait]
-impl Tool for ChangeAgents {
+impl Tool for AgentTool {
     fn def(&self) -> ToolDef {
-        agent_tool::definition()
+        agent_tool::definition(self.kinds())
+    }
+
+    /// WHY per call (ADR-0024 Decision 1): explorers only read, so several
+    /// explore calls of one response run at the same time; a change call
+    /// writes, and runs alone.
+    fn call_concurrency(&self, args: &Value) -> ToolConcurrency {
+        if agent_tool::requested_kind(args) == Some(agent_tool::EXPLORE_KIND) {
+            ToolConcurrency::Shared
+        } else {
+            ToolConcurrency::Exclusive
+        }
+    }
+
+    /// WHY only a change call: an explorer reads as the turn does unasked;
+    /// a change call's agents write.
+    fn requires_confirmation(&self, args: &Value) -> bool {
+        self.change.is_some() && agent_tool::requested_kind(args) == Some(agent_tool::CHANGE_KIND)
     }
 
     async fn call(&self, args: Value) -> ToolResult {
@@ -123,59 +167,124 @@ impl Tool for ChangeAgents {
             name: agent_tool::AGENT_TOOL.into(),
             args,
         };
-        self.invoke_streaming(&call, None).await
+        self.invoke(&call).await
     }
 
-    async fn invoke_streaming(
+    async fn invoke(&self, call: &ToolCall) -> ToolResult {
+        let progress = self.progress.for_call(&call.id);
+        match AgentCall::parse(&call.args, self.kinds()) {
+            Ok(AgentCall::Explore { prompt }) => self.explore(&prompt, progress).await,
+            Ok(AgentCall::Change(args)) => self.change(call, args, progress).await,
+            Err(reason) => ToolResult::Error(reason),
+        }
+    }
+}
+
+impl AgentTool {
+    fn kinds(&self) -> AgentKinds {
+        AgentKinds {
+            explore: self.explore.is_some(),
+            change: self.change.is_some(),
+        }
+    }
+
+    fn loop_config(&self) -> ToolLoopConfig {
+        ToolLoopConfig::new(self.max_turns)
+            .with_max_failed_rounds(koteli_core::chat::MAX_FAILED_TOOL_ROUNDS)
+            .with_max_identical_calls(koteli_core::chat::MAX_IDENTICAL_TOOL_CALLS)
+    }
+
+    /// Run one explorer on `prompt` and return its answer.
+    async fn explore(&self, prompt: &str, progress: ProgressSink) -> ToolResult {
+        let Some(tools) = &self.explore else {
+            return ToolResult::Error("this turn may not read".into());
+        };
+        // INVARIANT: never closed, so a permit always comes.
+        let _permit = self.at_once.acquire().await.ok();
+        info!("an explorer starts");
+        let mut conversation = Conversation::new(Some(EXPLORER_PROMPT.to_owned()));
+        conversation
+            .messages
+            .push(ChatMessage::user(prompt.to_owned()));
+        let mut observer = AgentObserver {
+            agent: Agent::Explorer,
+            lines: Lines::new(progress),
+        };
+        let outcome = run_tool_loop(
+            self.backend.as_ref(),
+            tools,
+            &mut conversation,
+            self.loop_config(),
+            &mut observer,
+        )
+        .await;
+        match outcome {
+            Ok(outcome) => {
+                let answer = outcome.final_content.trim();
+                let mut text = if answer.is_empty() {
+                    "The explorer ended without an answer.".to_owned()
+                } else {
+                    cut(answer, MAX_EXPLORE_ANSWER_BYTES)
+                };
+                if outcome.hit_turn_limit {
+                    text.push_str("\n\n(The explorer stopped at its turn limit.)");
+                }
+                ToolResult::Text(text)
+            }
+            Err(failure) => ToolResult::Error(format!("the explorer failed: {failure}")),
+        }
+    }
+
+    /// Run one change agent per part, then the checks once.
+    async fn change(
         &self,
         call: &ToolCall,
-        output: Option<Arc<dyn ToolOutputSink>>,
+        args: ChangeArgs,
+        progress: ProgressSink,
     ) -> ToolResult {
-        let args = match ChangeArgs::parse(&call.args) {
-            Ok(args) => args,
-            Err(reason) => return ToolResult::Error(reason),
+        let Some(change) = &self.change else {
+            return ToolResult::Error("this turn may not write and run commands".into());
         };
-        let line = |text: String| {
-            if let Some(output) = &output {
-                output.output(ToolOutputStream::Stdout, format!("{text}\n").as_bytes());
-            }
-        };
-        let joins = self.joins(&args.parts).await;
+        let call_lines = Lines::new(progress.clone());
+        let joins = change.joins(&args.parts).await;
         let total = args.parts.len();
-        let at_once = Arc::new(Semaphore::new(self.at_once.max(1)));
-        info!(parts = total, at_once = self.at_once, "change agents start");
+        info!(parts = total, "change agents start");
         let runs = args.parts.iter().enumerate().map(|(index, part)| {
-            let at_once = at_once.clone();
             let joins = &joins;
             let parts = &args.parts;
-            let line = &line;
-            let output = output.clone();
+            let lines = Lines::new(progress.clone());
             async move {
                 // INVARIANT: never closed, so a permit always comes.
-                let _permit = at_once.acquire().await.ok();
-                line(format!(
-                    "agent {} started: {}",
-                    index + 1,
-                    part.files.join(", ")
-                ));
-                let finished = self.run_part(&call.id, index, parts, joins, output).await;
-                line(format!(
-                    "agent {} {}",
-                    index + 1,
-                    match (&finished.answer, finished.changed.is_empty()) {
-                        (Err(_), _) => "failed".to_owned(),
-                        (Ok(_), true) => "finished: changed nothing".to_owned(),
-                        (Ok(_), false) =>
-                            format!("finished: changed {}", finished.changed.join(", ")),
-                    }
-                ));
+                let _permit = self.at_once.acquire().await.ok();
+                lines
+                    .line(format!(
+                        "agent {} started: {}",
+                        index + 1,
+                        part.files.join(", ")
+                    ))
+                    .await;
+                let finished = self
+                    .run_part(change, &call.id, index, parts, joins, lines.clone())
+                    .await;
+                lines
+                    .line(format!(
+                        "agent {} {}",
+                        index + 1,
+                        match (&finished.answer, finished.changed.is_empty()) {
+                            (Err(_), _) => "failed".to_owned(),
+                            (Ok(_), true) => "finished: changed nothing".to_owned(),
+                            (Ok(_), false) =>
+                                format!("finished: changed {}", finished.changed.join(", ")),
+                        }
+                    ))
+                    .await;
                 finished
             }
         });
         let finished = join_all(runs).await;
-        let checks = match &self.checks {
+        let checks = match &change.checks {
             Some(checks) => {
-                line("checks running".into());
+                call_lines.line("checks running".into()).await;
                 let check = ToolCall {
                     id: format!("{}:checks", call.id),
                     name: RUN_CHECKS_TOOL.into(),
@@ -187,9 +296,62 @@ impl Tool for ChangeAgents {
         };
         ToolResult::Text(report(&args.parts, &finished, checks.as_ref()))
     }
+
+    async fn run_part(
+        &self,
+        change: &ChangeTools,
+        call_id: &str,
+        index: usize,
+        parts: &[Part],
+        joins: &[TargetJoin],
+        lines: Lines,
+    ) -> Finished {
+        let part = &parts[index];
+        let before = change.contents(&part.files).await;
+        let mut conversation = Conversation::new(Some(CHANGE_AGENT_PROMPT.to_owned()));
+        conversation.messages = change.brief(index, parts, joins, &before).await;
+        let tools = change.parts.for_files(&part.files);
+        let mut observer = AgentObserver {
+            agent: Agent::Change {
+                number: index + 1,
+                files: part.files.join(", "),
+                call_id: call_id.to_owned(),
+                progress: self.progress.clone(),
+            },
+            lines,
+        };
+        let outcome = run_tool_loop(
+            self.backend.as_ref(),
+            &tools,
+            &mut conversation,
+            self.loop_config(),
+            &mut observer,
+        )
+        .await;
+        let after = change.contents(&part.files).await;
+        let changed = part
+            .files
+            .iter()
+            .zip(before.iter().zip(after.iter()))
+            .filter(|(_, (before, after))| before != after)
+            .map(|(file, _)| file.clone())
+            .collect();
+        match outcome {
+            Ok(outcome) => Finished {
+                answer: Ok(outcome.final_content),
+                hit_turn_limit: outcome.hit_turn_limit,
+                changed,
+            },
+            Err(failure) => Finished {
+                answer: Err(failure.to_string()),
+                hit_turn_limit: false,
+                changed,
+            },
+        }
+    }
 }
 
-impl ChangeAgents {
+impl ChangeTools {
     /// Every join between the parts' files the plan's coupling shows, named
     /// as the turn names files.
     async fn joins(&self, parts: &[Part]) -> Vec<TargetJoin> {
@@ -211,58 +373,6 @@ impl ChangeAgents {
                 })
             })
             .collect()
-    }
-
-    async fn run_part(
-        &self,
-        call_id: &str,
-        index: usize,
-        parts: &[Part],
-        joins: &[TargetJoin],
-        output: Option<Arc<dyn ToolOutputSink>>,
-    ) -> Finished {
-        let part = &parts[index];
-        let before = self.contents(&part.files).await;
-        let mut conversation = Conversation::new(Some(CHANGE_AGENT_PROMPT.to_owned()));
-        conversation.messages = self.brief(index, parts, joins, &before).await;
-        let tools = self.parts.for_files(&part.files);
-        let mut observer = PartObserver {
-            number: index + 1,
-            files: part.files.join(", "),
-            call_id: call_id.to_owned(),
-            progress: self.progress.clone(),
-            output,
-        };
-        let outcome = run_tool_loop(
-            self.backend.as_ref(),
-            &tools,
-            &mut conversation,
-            ToolLoopConfig::new(self.max_turns)
-                .with_max_failed_rounds(koteli_core::chat::MAX_FAILED_TOOL_ROUNDS)
-                .with_max_identical_calls(koteli_core::chat::MAX_IDENTICAL_TOOL_CALLS),
-            &mut observer,
-        )
-        .await;
-        let after = self.contents(&part.files).await;
-        let changed = part
-            .files
-            .iter()
-            .zip(before.iter().zip(after.iter()))
-            .filter(|(_, (before, after))| before != after)
-            .map(|(file, _)| file.clone())
-            .collect();
-        match outcome {
-            Ok(outcome) => Finished {
-                answer: Ok(outcome.final_content),
-                hit_turn_limit: outcome.hit_turn_limit,
-                changed,
-            },
-            Err(failure) => Finished {
-                answer: Err(failure.to_string()),
-                hit_turn_limit: false,
-                changed,
-            },
-        }
     }
 
     /// Each of `files` as the turn sees it now; an unreadable file reads as
@@ -445,50 +555,94 @@ async fn join_all<F: std::future::Future>(runs: impl IntoIterator<Item = F>) -> 
     outputs.into_iter().flatten().collect()
 }
 
-/// What one part's agent shows and asks through the root turn.
-struct PartObserver {
-    number: usize,
-    files: String,
-    call_id: String,
+/// One agent's progress lines, each under the `agent` call that started
+/// it and marked as this agent's own (ADR-0024 Decision 7).
+///
+/// WHY progress, not the call's live output: a delegated task's steps reach
+/// clients so, folded under its call; they never enter the conversation,
+/// so the session record's format is unchanged.
+#[derive(Clone)]
+struct Lines {
     progress: ProgressSink,
-    output: Option<Arc<dyn ToolOutputSink>>,
+    agent: TaskId,
 }
 
-impl PartObserver {
-    fn line(&self, text: &str) {
-        if let Some(output) = &self.output {
-            output.output(
-                ToolOutputStream::Stdout,
-                format!("agent {}: {text}\n", self.number).as_bytes(),
-            );
+impl Lines {
+    fn new(progress: ProgressSink) -> Self {
+        Self {
+            progress,
+            agent: TaskId::new(),
         }
     }
+
+    async fn line(&self, text: String) {
+        self.progress.publish(self.agent, text).await;
+    }
+}
+
+/// Which agent a loop runs.
+enum Agent {
+    Explorer,
+    Change {
+        number: usize,
+        files: String,
+        /// The root's `agent` call, which names each confirmation.
+        call_id: String,
+        /// The turn's sink, which asks the turn's human.
+        progress: ProgressSink,
+    },
+}
+
+/// What one agent shows and asks through the root turn.
+struct AgentObserver {
+    agent: Agent,
+    lines: Lines,
 }
 
 #[async_trait]
-impl ToolLoopObserver for PartObserver {
+impl ToolLoopObserver for AgentObserver {
     async fn on_tool_call(&mut self, call: &ToolCall) {
-        self.line(&step(call));
+        let text = match &self.agent {
+            Agent::Explorer => step(call),
+            Agent::Change { number, .. } => format!("agent {number}: {}", step(call)),
+        };
+        self.lines.line(text).await;
     }
 
     /// WHY each destructive call asked as the root's is, unless the
-    /// session allowed them: an agent acts with the root turn's authority
-    /// (ADR-0024 Decision 4).
+    /// session allowed them: a change agent acts with the root turn's
+    /// authority (ADR-0024 Decision 4). An explorer has only reading
+    /// tools; were one destructive, it is refused, never asked.
     async fn before_tool_call(&mut self, call: &ToolCall, def: &ToolDef) -> ToolDecision {
-        if !def.is_destructive || self.progress.session_allowed() {
+        if !def.is_destructive {
             return ToolDecision::Execute;
         }
-        let id = format!("{}:agent-{}:{}", self.call_id, self.number, call.id);
+        let Agent::Change {
+            number,
+            files,
+            call_id,
+            progress,
+        } = &self.agent
+        else {
+            return ToolDecision::Skip(ToolResult::Error(format!(
+                "{} was not run: an explorer only reads",
+                call.name
+            )));
+        };
+        if progress.session_allowed() {
+            return ToolDecision::Execute;
+        }
+        let id = format!("{call_id}:agent-{number}:{}", call.id);
         let details = format!(
-            "agent {} ({}) asks to run {}.\n\n{}\n\n{} with args: {}",
-            self.number, self.files, call.name, def.description, call.name, call.args
+            "agent {number} ({files}) asks to run {}.\n\n{}\n\n{} with args: {}",
+            call.name, def.description, call.name, call.args
         );
-        match self.progress.ask_action(id, &call.name, details).await {
+        match progress.ask_action(id, &call.name, details).await {
             Some(ConfirmationAction::AllowOnce | ConfirmationAction::AllowDir) => {
                 ToolDecision::Execute
             }
             Some(ConfirmationAction::AllowSession) => {
-                self.progress.allow_session();
+                progress.allow_session();
                 ToolDecision::Execute
             }
             Some(ConfirmationAction::AskAgent(message)) => ToolDecision::AddUserMessage {

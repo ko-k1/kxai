@@ -452,6 +452,7 @@ async fn render_turn(
     // Text after a tool step comes from the next provider call: start it on
     // a line of its own rather than fuse it onto the previous text.
     let mut after_step = false;
+    let mut agent_calls = std::collections::HashSet::new();
     while let Some(delta) = deltas.recv().await {
         let Some(event) = delta.event else { continue };
         // Keep draining after a failure: the stream blocks on a full channel.
@@ -507,7 +508,7 @@ async fn render_turn(
                 report.error = Some(error.to_string());
                 Ok(())
             }
-            event if request.stream => write_step(&event, report, out, err),
+            event if request.stream => write_step(&event, &mut agent_calls, report, out, err),
             _ => Ok(()),
         };
         if let Err(error) = rendered {
@@ -543,9 +544,12 @@ fn write_reply(
     Ok(())
 }
 
-/// The line a streamed step of the turn writes to `err`.
+/// The line a streamed step of the turn writes to `err`; `agent_calls`
+/// keeps the ids of the turn's `agent` calls, whose progress lines are
+/// their agents' steps.
 fn write_step(
     event: &ChatAgentEvent,
+    agent_calls: &mut std::collections::HashSet<String>,
     report: &mut AskReport,
     out: &mut impl Write,
     err: &mut impl Write,
@@ -554,11 +558,14 @@ fn write_step(
         // WHY end the reply's line first: stdout and stderr share a
         // terminal, and a marker written after unterminated text was
         // glued to it (I-082 F16).
-        ChatAgentEvent::ToolCallMade { name, .. } => {
+        ChatAgentEvent::ToolCallMade { id, name, .. } => {
             if !report.reply.is_empty() && !report.reply.ends_with('\n') {
                 report.reply.push('\n');
                 writeln!(out)?;
                 out.flush()?;
+            }
+            if name == "agent" {
+                agent_calls.insert(id.clone());
             }
             writeln!(err, "⚙ {name}")?;
         }
@@ -570,6 +577,15 @@ fn write_step(
         }
         ChatAgentEvent::Retry(status) => {
             writeln!(err, "{}", super::chat::render::retry_line(status))?;
+        }
+        // WHY no task label for an agent's step: an agent is no task, and
+        // its lines already name it (`agent 2: …`) where several run.
+        ChatAgentEvent::ToolProgress {
+            call_id: Some(call),
+            text,
+            ..
+        } if agent_calls.contains(call) => {
+            writeln!(err, "  {text}")?;
         }
         ChatAgentEvent::ToolProgress { task_id, text, .. } => {
             writeln!(err, "  {}", format::progress_line(task_id, text))?;

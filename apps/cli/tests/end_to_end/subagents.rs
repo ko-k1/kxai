@@ -1,11 +1,12 @@
-//! Change agents, linked (I-091 S3, ADR-0024): a chat turn's `agent` call
-//! hands each part of a change to an agent of its own, on the real daemon
-//! and the fixture model, and `run_coding_task` is gone from a default turn.
+//! Subagents, linked (I-091 S2 and S3, ADR-0024): a chat turn's `agent`
+//! call hands a read to an explorer, or each part of a change to an agent of
+//! its own, on the real daemon and the fixture model, and `run_coding_task`
+//! is gone from a default turn.
 
 use std::time::{Duration, Instant};
 
 use super::{ASK_DEADLINE, ASK_TIMEOUT_SECS, MARKER, READ_DEADLINE, append_marker, ask, turn};
-use crate::fixture_model::{AGENTS_PREFIX, PARTS_PROMPT};
+use crate::fixture_model::{AGENTS_PREFIX, EXPLORER_WRITE, PARTS_PROMPT, SeenRequest};
 use crate::harness::{DELEGATING, Run, Scenario, UTIL_RS};
 
 /// Two parts that use nothing of each other: the project's helper, and a
@@ -47,6 +48,216 @@ fn briefs(scenario: &Scenario) -> Vec<Vec<String>> {
         }
     }
     briefs
+}
+
+/// The line `ask` printed for the turn's answer to its `agent` calls.
+fn agents_answer(run: &Run) -> String {
+    run.stdout
+        .lines()
+        .find(|line| line.starts_with(AGENTS_PREFIX))
+        .unwrap_or_else(|| panic!("no answer to the agents\n{run}"))
+        .to_owned()
+}
+
+/// The explorers' requests, by the fixture's line for them.
+fn explorer_requests(scenario: &Scenario) -> Vec<SeenRequest> {
+    scenario
+        .model
+        .requests()
+        .into_iter()
+        .filter(|request| request.line.starts_with("explorer "))
+        .collect()
+}
+
+/// ADR-0024 Decisions 1 and 3: an explorer starts from the root's prompt
+/// for it, not the conversation, reads with the reading tools only, and
+/// its final answer is the call's result; what it read never enters the
+/// root's request. Its steps show under the call, unasked.
+#[test]
+fn an_explorer_reads_in_a_context_of_its_own_and_its_answer_is_the_calls_result() {
+    let scenario = Scenario::start(append_marker);
+
+    // WHY interactive with nothing typed: a confirmation would read the
+    // end of input as a denial, and the explorer would never run.
+    let run = scenario.cli_typed(
+        &[
+            "ask",
+            "--interactive",
+            "--timeout",
+            ASK_TIMEOUT_SECS,
+            "EXPLORE: src/util.rs",
+        ],
+        "",
+        ASK_DEADLINE,
+    );
+
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\nmodel saw: {:?}\ndaemon log:\n{}",
+        scenario.model.seen(),
+        scenario.daemon_log()
+    );
+    assert!(!run.stderr.contains("[y/N]"), "an explorer is asked: {run}");
+    let answer = agents_answer(&run);
+    assert!(
+        answer.contains("explored: read src/util.rs (1 lines)"),
+        "{answer}"
+    );
+    let explorer = explorer_requests(&scenario);
+    assert!(
+        explorer.iter().any(|request| request
+            .tool_results
+            .iter()
+            .any(|result| result.contains("fn helper"))),
+        "the explorer never read the file: {explorer:?}"
+    );
+    for request in &explorer {
+        for tool in ["read_file", "search_files", "grep_code"] {
+            assert!(request.tools.iter().any(|t| t == tool), "{request:?}");
+        }
+        for tool in ["write_file", "edit_file", "bash", "agent", "run_checks"] {
+            assert!(
+                !request.tools.iter().any(|t| t == tool),
+                "{tool}: {request:?}"
+            );
+        }
+    }
+    let root: Vec<SeenRequest> = scenario
+        .model
+        .requests()
+        .into_iter()
+        .filter(|request| request.tools.iter().any(|tool| tool == "agent"))
+        .collect();
+    assert_eq!(root.len(), 2, "the call, then the answer: {root:?}");
+    for request in &root {
+        assert!(
+            !request
+                .tool_results
+                .iter()
+                .any(|result| result.contains("fn helper")),
+            "what the explorer read reached the root: {request:?}"
+        );
+    }
+    let briefs: Vec<Vec<String>> = scenario
+        .model
+        .user_messages()
+        .into_iter()
+        .filter(|messages| messages.iter().any(|m| m == "Read src/util.rs"))
+        .collect();
+    assert!(!briefs.is_empty(), "no explorer brief");
+    for brief in &briefs {
+        assert!(
+            !brief.iter().any(|m| m.contains("EXPLORE:")),
+            "the explorer saw the conversation: {brief:?}"
+        );
+    }
+    assert!(
+        run.stderr.contains("\n  read_file src/util.rs\n"),
+        "the explorer's step is not shown under its call: {run}"
+    );
+    assert!(!run.stderr.contains("[task "), "{run}");
+}
+
+/// ADR-0024 Decisions 1 and 5: an explorer only reads; a write, a command,
+/// or an `agent` call of its own is refused, and nothing changes.
+#[test]
+fn an_explorer_is_refused_a_write_a_command_and_an_agent_of_its_own() {
+    let scenario = Scenario::start(append_marker);
+
+    let run = ask(
+        &scenario,
+        "EXPLORE: src/util.rs try:write_file try:bash try:agent",
+    );
+
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    let answer = agents_answer(&run);
+    for refused in [
+        "unknown tool: write_file",
+        "unknown tool: bash",
+        "unknown tool: agent",
+    ] {
+        assert!(answer.contains(refused), "{refused:?} missing: {answer}");
+    }
+    assert_eq!(read(&scenario, EXPLORER_WRITE), None);
+    assert_eq!(read(&scenario, "src/util.rs").as_deref(), Some(UTIL_RS));
+    assert_no_task(&scenario);
+}
+
+/// ADR-0024 Decisions 1 and 5: explore calls of one response run at the
+/// same time on a provider that runs elsewhere, and one after the other on
+/// a model running on this machine.
+#[test]
+fn explore_calls_run_at_once_and_one_at_a_time_on_a_local_model() {
+    for (scenario, expected) in [
+        (Scenario::start(append_marker), 2),
+        (Scenario::local(append_marker, ""), 1),
+    ] {
+        let run = ask(&scenario, "EXPLORE: src/util.rs | src/lib.rs");
+
+        assert_eq!(
+            run.code,
+            Some(0),
+            "{run}\ndaemon log:\n{}",
+            scenario.daemon_log()
+        );
+        let answer = agents_answer(&run);
+        for read in ["read src/util.rs", "read src/lib.rs"] {
+            assert!(answer.contains(read), "{read:?} missing: {answer}");
+        }
+        assert_eq!(
+            scenario.model.agents_at_once(),
+            expected,
+            "{:?}",
+            scenario.model.seen()
+        );
+    }
+}
+
+/// ADR-0024 Decision 4, for an explorer: a stopped turn stops it; it asks
+/// its model nothing more.
+#[test]
+fn a_stopped_turn_stops_its_explorer() {
+    let scenario = Scenario::start(append_marker);
+
+    let run = scenario.cli(
+        &[
+            "ask",
+            "--yes",
+            "--timeout",
+            "3",
+            "EXPLORE: src/util.rs slow",
+        ],
+        ASK_DEADLINE,
+    );
+
+    assert_eq!(
+        run.code,
+        Some(3),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    // WHY a pause first: a request sent just before the stop may reach the
+    // fixture after `ask` exits.
+    std::thread::sleep(Duration::from_secs(1));
+    let at_stop = explorer_requests(&scenario).len();
+    assert!(
+        at_stop >= 2,
+        "the explorer was not running when the turn stopped: {:?}",
+        scenario.model.seen()
+    );
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(
+        explorer_requests(&scenario).len(),
+        at_stop,
+        "the explorer went on after its turn stopped: {:?}",
+        scenario.model.seen()
+    );
 }
 
 /// ADR-0024 Decisions 1, 3, 4, 5: on a provider that runs elsewhere, the

@@ -267,6 +267,26 @@ fn tool_argument(name: &str, args: &Value) -> String {
             .or_else(|| text("description").map(str::to_owned)),
         "learn_add" => text("content").map(str::to_owned),
         "learn_search" => text("query").map(str::to_owned),
+        // An explorer's prompt, or each change part's files.
+        "agent" => text("prompt").map(str::to_owned).or_else(|| {
+            let parts = args.get("parts")?.as_array()?;
+            let files: Vec<String> = parts
+                .iter()
+                .map(|part| {
+                    part.get("files")
+                        .and_then(Value::as_array)
+                        .map(|files| {
+                            files
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        })
+                        .unwrap_or_default()
+                })
+                .collect();
+            Some(files.join(" | "))
+        }),
         _ => None,
     };
     let shown = named.unwrap_or_else(|| match args {
@@ -532,6 +552,15 @@ impl<W: Write> ChatView<W> {
     }
 
     /// A delegated task's progress, one line under the steps: `  … line`.
+    /// Whether `id` is a running `agent` call, whose progress lines are its
+    /// agents' steps.
+    pub(super) fn runs_agent(&self, id: &str) -> bool {
+        self.turn
+            .calls
+            .iter()
+            .any(|call| call.id == id && call.name == "agent")
+    }
+
     pub(super) fn progress(&mut self, line: &str) -> io::Result<()> {
         let text = format!("  … {}", one_line(line));
         let text = match self.cells() {

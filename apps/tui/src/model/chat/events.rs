@@ -955,7 +955,7 @@ impl ChatModel {
                     if call_id.as_ref().is_none_or(|call| call == id)
             )
         }) {
-            entry.text.push_str("\n  … ");
+            entry.text.push_str(super::PROGRESS_MARK);
             entry.text.push_str(&text);
             Self::trim_progress_lines(&mut entry.text);
             self.scroll_to_end();
@@ -1149,22 +1149,21 @@ impl ChatModel {
     ///
     /// WHY: a ten-minute delegation sampled at 1 Hz appends hundreds of lines.
     /// The entry is a status hint; the full story arrives with the tool result.
-    /// The heading (first line) always survives the trim.
-    const MAX_TOOL_ENTRY_LINES: usize = 21;
+    const MAX_PROGRESS_LINES: usize = 20;
 
-    /// Keep a running tool-call entry's heading plus its newest progress lines.
+    /// Keep a running tool-call entry's call whole plus its newest progress
+    /// lines.
+    ///
+    /// WHY the whole call: its arguments are JSON over several lines, and
+    /// the view reads its heading from them.
     fn trim_progress_lines(text: &mut String) {
-        if text.lines().count() <= Self::MAX_TOOL_ENTRY_LINES {
+        let (call, progress) = super::split_progress(text);
+        let lines: Vec<&str> = progress.lines().filter(|line| !line.is_empty()).collect();
+        if lines.len() <= Self::MAX_PROGRESS_LINES {
             return;
         }
-        let mut lines = text.lines();
-        let heading = lines.next().unwrap_or_default().to_owned();
-        let tail: Vec<&str> = lines.collect();
-        let keep = &tail[tail.len().saturating_sub(Self::MAX_TOOL_ENTRY_LINES - 1)..];
-        *text = std::iter::once(heading.as_str())
-            .chain(keep.iter().copied())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let keep = &lines[lines.len() - Self::MAX_PROGRESS_LINES..];
+        *text = format!("{call}\n{}", keep.join("\n"));
     }
 
     fn fail_active_tool_actions(&mut self) {

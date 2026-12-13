@@ -25,6 +25,9 @@ struct ParsedToolCall<'a> {
     name: &'a str,
     args_text: &'a str,
     args: Option<serde_json::Value>,
+    /// The progress lines after the call: a delegated task's or an agent's
+    /// steps, each opening with `…`.
+    progress: &'a str,
 }
 
 /// A tool call's rows before they are drawn: the heading, the body and
@@ -65,6 +68,9 @@ impl ToolPart {
 }
 
 fn parse_tool_call_entry(text: &str) -> Option<ParsedToolCall<'_>> {
+    // WHY split first: progress lines after the arguments would keep them
+    // from parsing, and the call would lose its heading.
+    let (text, progress) = crate::model::chat::split_progress(text);
     let rest = text.strip_prefix('[')?;
     let end = rest.find(']')?;
     let name = rest[..end].trim();
@@ -77,6 +83,7 @@ fn parse_tool_call_entry(text: &str) -> Option<ParsedToolCall<'_>> {
         name,
         args_text,
         args,
+        progress,
     })
 }
 
@@ -451,7 +458,7 @@ struct ToolCallBody {
 fn build_generic_body(parsed: &ParsedToolCall<'_>, render: bool, finished: bool) -> ToolCallBody {
     let (heading, show_args) = semantic_tool_heading(parsed, finished);
     let args_text = parsed.args_text.trim();
-    let parts = if render && show_args && !args_text.is_empty() {
+    let mut parts = if render && show_args && !args_text.is_empty() {
         vec![ToolPart::Code {
             label: "json".to_string(),
             text: args_text.to_string(),
@@ -459,6 +466,24 @@ fn build_generic_body(parsed: &ParsedToolCall<'_>, render: bool, finished: bool)
     } else {
         Vec::new()
     };
+    // WHY under the heading, folded with the body: a delegated task's or an
+    // agent's steps show while it runs and when expanded (ADR-0024
+    // Decision 7).
+    let steps: Vec<Line<'static>> = parsed
+        .progress
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            Line::from(Span::styled(
+                line.to_owned(),
+                Style::default().fg(theme().muted),
+            ))
+        })
+        .collect();
+    if render && !steps.is_empty() {
+        parts.push(ToolPart::Lines(steps));
+    }
     ToolCallBody {
         heading,
         parts,

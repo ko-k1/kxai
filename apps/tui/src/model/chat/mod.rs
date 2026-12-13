@@ -23,8 +23,8 @@ pub use self::agent_view::AgentView;
 pub use self::editing::HistorySearch;
 pub use self::entry::{ChatEntry, ChatEntryKind};
 pub(crate) use self::entry::{
-    ToolActionState, duration_to_millis, running_elapsed, tool_call_entry_text,
-    tool_expanded_by_default,
+    PROGRESS_MARK, ToolActionState, duration_to_millis, running_elapsed, split_progress,
+    tool_call_entry_text, tool_expanded_by_default,
 };
 pub use self::events::PendingConfirmation;
 #[cfg(test)]
@@ -667,6 +667,15 @@ impl ChatModel {
 
     pub(crate) fn bind_conversation(&mut self, session_id: Option<uuid::Uuid>) {
         self.conversation_id = session_id.map(|id| id.to_string());
+    }
+
+    /// A sender into this chat's events, in place of its turn's, so a view
+    /// test draws what the model made of them.
+    #[cfg(test)]
+    pub(crate) fn test_events(&mut self) -> mpsc::Sender<ChatEvent> {
+        let (sender, receiver) = mpsc::channel(64);
+        self.event_rx = receiver;
+        sender
     }
 
     #[cfg(test)]

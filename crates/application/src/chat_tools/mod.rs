@@ -155,19 +155,20 @@ pub(crate) struct TurnWorkspace {
     writable: bool,
     /// The executor behind this turn's `bash`, when the turn has one.
     shell: Option<Arc<WorkspaceExecutor>>,
-    /// What a change agent's tools are made of, on this turn's overlay.
+    /// What an agent's tools are made of, on this turn's overlay.
     parts: PartTools,
 }
 
 /// Builds a `bash` that may change only the given files.
 type ScopedShell = Arc<dyn Fn(Vec<PathBuf>) -> Arc<dyn Tool> + Send + Sync>;
 
-/// What a change agent's tools are made of: the root turn's own repository
-/// (its overlay, with the turn's write checks) and, when the turn has
-/// `bash`, a `bash` on the same overlay (ADR-0024 Decision 4).
+/// What an agent's tools are made of: the root turn's own repository (its
+/// overlay, with the turn's write checks) and, when the turn has `bash`, a
+/// `bash` on the same overlay (ADR-0024 Decisions 1 and 4).
 ///
 /// WHY the turn's: an agent's writes are the turn's staged writes, so the
-/// turn's commit, `/undo`, and a stop that keeps its work cover them.
+/// turn's commit, `/undo`, and a stop that keeps its work cover them; an
+/// explorer reads what the turn has staged so far, as the root does.
 #[derive(Clone)]
 pub(crate) struct PartTools {
     repository: Arc<dyn Repository>,
@@ -193,6 +194,22 @@ impl PartTools {
         tools
     }
 
+    /// An explorer's file tools: `read_file`, `search_files`, and
+    /// `grep_code`, the reading tools ADR-0024 Decision 1 names beside the
+    /// code-graph tools; never a tool that writes or runs a command.
+    pub(crate) fn reading(&self) -> Vec<Arc<dyn Tool>> {
+        const READING: [&str; 3] = ["read_file", "search_files", "grep_code"];
+        koteli_agents::code_repository_tools_recorded(
+            self.repository.clone(),
+            true,
+            Vec::new(),
+            self.audit.clone(),
+        )
+        .into_iter()
+        .filter(|tool| READING.contains(&tool.def().name.as_str()))
+        .collect()
+    }
+
     /// `path`'s bytes as the turn sees them now, staged writes included, or
     /// `None` when it does not exist.
     pub(crate) async fn content(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
@@ -215,7 +232,7 @@ impl TurnWorkspace {
         self.shell.as_ref()
     }
 
-    /// What a change agent's tools are made of on this turn's overlay.
+    /// What an agent's tools are made of on this turn's overlay.
     pub(crate) fn part_tools(&self) -> PartTools {
         self.parts.clone()
     }
@@ -627,6 +644,10 @@ impl Tool for ConfirmEachCall {
         self.0.concurrency()
     }
 
+    fn call_concurrency(&self, args: &serde_json::Value) -> koteli_core::tool::ToolConcurrency {
+        self.0.call_concurrency(args)
+    }
+
     fn requires_confirmation(&self, _args: &serde_json::Value) -> bool {
         true
     }
@@ -850,7 +871,14 @@ pub fn tool_definitions(
                 .flatten(),
         )
         .chain(permissions.read.then(image::definition))
-        .chain(coding_task::delegation_granted(permissions).then(agent::definition))
+        .chain(
+            Some(agent::AgentKinds {
+                explore: permissions.read,
+                change: coding_task::delegation_granted(permissions),
+            })
+            .filter(|kinds| kinds.any())
+            .map(agent::definition),
+        )
         .chain(coding_task::delegation_granted(permissions).then(run_checks::definition))
         .chain(permissions.write.then(remember::definition))
         .collect())
@@ -1166,42 +1194,56 @@ mod tests {
     }
 
     #[test]
-    fn definitions_count_the_agent_tool_only_where_writes_and_commands_are_granted() {
+    fn definitions_offer_explore_where_reads_and_change_where_writes_and_commands_are_granted() {
         let root = tempfile::tempdir().unwrap();
         let root_text = root.path().to_string_lossy();
-        let grant = |write, bash| ToolPermissions {
-            read: true,
+        let grant = |read, write, bash| ToolPermissions {
+            read,
             write,
             bash,
             web: false,
         };
-        let delegation_defs = |write, bash| {
-            tool_definitions(&root_text, grant(write, bash))
+        // The kinds the `agent` definition offers, or `None` without it.
+        let kinds = |read, write, bash| {
+            tool_definitions(&root_text, grant(read, write, bash))
                 .unwrap()
                 .into_iter()
-                .filter(|def| def.name == agent::AGENT_TOOL)
-                .count()
+                .find(|def| def.name == agent::AGENT_TOOL)
+                .map(|def| def.input_schema["properties"]["kind"]["enum"].clone())
         };
-        let coding_task_defs = tool_definitions(&root_text, grant(true, true))
+        let coding_task_defs = tool_definitions(&root_text, grant(true, true, true))
             .unwrap()
             .into_iter()
             .filter(|def| def.name == coding_task::CODING_TASK_TOOL)
             .count();
 
-        assert_eq!(delegation_defs(true, true), 1);
+        assert_eq!(
+            kinds(true, true, true),
+            Some(serde_json::json!(["explore", "change"]))
+        );
         assert_eq!(
             coding_task_defs, 0,
             "run_coding_task is offered only under [subagents] run_coding_task (ADR-0024 Decision 6)"
         );
         // A change agent writes and runs commands, so write alone is not
-        // enough, and neither is execute alone.
-        assert_eq!(delegation_defs(true, false), 0);
-        assert_eq!(delegation_defs(false, true), 0);
-        assert_eq!(delegation_defs(false, false), 0);
+        // enough, and neither is execute alone; an explorer only reads.
+        assert_eq!(
+            kinds(true, true, false),
+            Some(serde_json::json!(["explore"]))
+        );
+        assert_eq!(
+            kinds(true, false, true),
+            Some(serde_json::json!(["explore"]))
+        );
+        assert_eq!(
+            kinds(true, false, false),
+            Some(serde_json::json!(["explore"]))
+        );
+        assert_eq!(kinds(false, false, false), None);
         assert!(
             !tool_names(&runtime_with(
                 &root,
-                grant(true, true),
+                grant(true, true, true),
                 AgentShellMode::TransactionalHost
             ))
             .contains(&agent::AGENT_TOOL.to_owned()),
