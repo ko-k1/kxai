@@ -175,6 +175,7 @@ Architecture Decision Records (immutable once accepted)
 | [ADR-0022: Side Questions and Forks](adr/0022-side-questions-and-forks.md) | Current | 2026-12-11 | recommended | 22 | adr, decision, sessions, side-question, fork, commands, protocol |
 | [ADR-0023: Extensions and a Project's Servers](adr/0023-extensions-and-project-servers.md) | Current | 2026-12-13 | recommended | 23 | adr, decision, extensions, plugins, mcp, skills, trust, configuration |
 | [ADR-0024: Subagents](adr/0024-subagents.md) | Current | 2026-12-13 | recommended | 24 | adr, decision, agents, subagents, delegation, orchestration, context |
+| [ADR-0025: Commands and writes in the project](adr/0025-commands-and-writes-in-the-project.md) | Future | 2026-12-13 | recommended | 25 | adr, decision, workspace, shell, undo, writes, security, interruptions |
 
 ### migrations/
 
