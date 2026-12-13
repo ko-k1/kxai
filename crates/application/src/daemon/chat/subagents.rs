@@ -13,7 +13,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use koteli_core::chat::{ChatBackend, ConfirmationAction, Conversation, NOT_ALLOWED};
+use koteli_core::chat::{ChatBackend, ChatResponse, ConfirmationAction, Conversation, NOT_ALLOWED};
 use koteli_core::task_policy::{JoinKind, TargetJoin, target_joins};
 use koteli_core::tool::{ChatMessage, Tool, ToolCall, ToolConcurrency, ToolDef, ToolResult};
 use koteli_core::tool_loop::{ToolDecision, ToolLoopConfig, ToolLoopObserver, run_tool_loop};
@@ -599,15 +599,38 @@ struct AgentObserver {
     lines: Lines,
 }
 
+impl AgentObserver {
+    /// The agent as the daemon's log names it.
+    fn name(&self) -> String {
+        match &self.agent {
+            Agent::Explorer => "explorer".to_owned(),
+            Agent::Change { number, .. } => format!("agent {number}"),
+        }
+    }
+}
+
 #[async_trait]
 impl ToolLoopObserver for AgentObserver {
+    /// WHY logged: the root's model calls are, and a run's tokens then hold
+    /// its agents' work (I-091 S4 measures them).
+    async fn on_model_response(&mut self, response: &ChatResponse) {
+        let usage = response
+            .telemetry
+            .as_ref()
+            .map(|telemetry| &telemetry.usage);
+        info!(
+            agent = %self.name(),
+            input_tokens = usage.and_then(|usage| usage.input_tokens),
+            output_tokens = usage.and_then(|usage| usage.output_tokens),
+            "agent model call done"
+        );
+    }
+
     async fn on_tool_call(&mut self, call: &ToolCall) {
-        let (agent, text) = match &self.agent {
-            Agent::Explorer => ("explorer".to_owned(), step(call)),
-            Agent::Change { number, .. } => (
-                format!("agent {number}"),
-                format!("agent {number}: {}", step(call)),
-            ),
+        let agent = self.name();
+        let text = match &self.agent {
+            Agent::Explorer => step(call),
+            Agent::Change { number, .. } => format!("agent {number}: {}", step(call)),
         };
         // WHY logged: the root's calls are, and a run's record then tells
         // what each agent did (I-091 S4 counts them).

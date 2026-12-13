@@ -34,6 +34,8 @@ KOTELI_REFUSED_DELEGATION = re.compile(r"a delegation was refused\b")
 KOTELI_EXPLORER = re.compile(r"an explorer starts\b")
 KOTELI_CHANGE_AGENTS = re.compile(r"change agents start\b.*?\bparts=(\d+)")
 MODEL_CALL_TOKENS = re.compile(r"chat model turn done\b.*?\binput_tokens=(\d+)\s+output_tokens=(\d+)")
+# An agent's model call, logged apart from the root's (I-091 S4).
+AGENT_CALL_TOKENS = re.compile(r"agent model call done\b.*?\binput_tokens=(\d+)\s+output_tokens=(\d+)")
 
 
 class SetupError(RuntimeError):
@@ -804,7 +806,10 @@ class Koteli(Harness):
             log = (ctx.logs / "kotelid.log").read_text(errors="replace")
         except OSError:
             return None
-        calls = MODEL_CALL_TOKENS.findall(ANSI.sub("", log))
+        # WHY the agents' calls too: a reference's total holds its
+        # subagents' work.
+        plain = ANSI.sub("", log)
+        calls = MODEL_CALL_TOKENS.findall(plain) + AGENT_CALL_TOKENS.findall(plain)
         return sum(int(sent) + int(received) for sent, received in calls) if calls else None
 
     def teardown(self, ctx: RunContext) -> None:

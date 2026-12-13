@@ -1332,6 +1332,12 @@ class AdapterTest(unittest.TestCase):
         self.assertEqual(koteli.run_tokens(self.ctx), 3921 + 52 + 4240 + 29)
         (self.ctx.logs / "kotelid.log").write_text(tool + "\n")
         self.assertIsNone(koteli.run_tokens(self.ctx))
+        # WHY the agents' calls too (I-091 S4): a reference's total holds its
+        # subagents' work, and koteli's root logs none of its agents' calls.
+        agent = "2026-12-13T08:36:49Z  INFO koteli_application::daemon::chat::subagents: agent model call done agent=\"agent 1\" input_tokens=2100 output_tokens=40"
+        (self.ctx.logs / "kotelid.log").write_text("\n".join([call(0, 3921, 52), agent, agent]) + "\n")
+        self.assertEqual(koteli.run_tokens(self.ctx), 3921 + 52 + 2 * (2100 + 40))
+        self.assertEqual(koteli.largest_request(self.ctx), 3921, "the root's requests only, as for every harness")
 
 
 # A turn that writes two files, then waits to be stopped; SIGINT ends it with 130.
