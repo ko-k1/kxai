@@ -38,7 +38,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S2 | On the fixture model, linked: an `agent` call of the explore kind runs a second loop with the brief (D50) and reading tools only; its tool output never enters the root's request, its final answer is the call's result; a write, a command, or a nested `agent` call refused; a stopped turn stops it. The TUI and `koteli-cli chat` show its steps folded under the call, screens captured. | T-416 | done |
 | S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P27–P29 rerun on koteli and compared with S1; koteli's P1–P10 rerun once and compared with the baseline; the greenfield prompt judged by its rubric; a client detached while a subagent runs re-attaches and follows the turn to its end. | T-417 | done |
 | S6 | Added after S4 (the user, 2026-12-13: "go ahead with the fix slice"). On the fixture model, linked: an explorer that reads on is told at its token budget to answer from what it found, its later tool calls not run, its answer the call's result saying it stopped; the turn's tokens, as `koteli-cli chat` shows them, hold its agents' model calls; a `change` call whose `parts` is a string holding the JSON list runs its agents. | T-418 | done |
-| S5 | review-change over the Initiative's whole implementation (the diff from before S1 to S6's merge); each verified finding fixed with a test seen failing first or deferred by the user, recorded in its task. | to create | pending |
+| S5 | review-change over the Initiative's whole implementation (the diff from before S1 to S6's merge); each verified finding fixed with a test seen failing first or deferred by the user, recorded in its task. | T-419 | in_progress |
 
 ## Last closed
 

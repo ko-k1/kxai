@@ -18,7 +18,12 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-091: subagents
+
+#### T-419: I-091 S5 — the review of subagents
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: the I-091 diff, `c0e3ccb3` (I-091 approved, S1 started) to S6's head `9c632c21`, 65 files; the files a verified finding's fix touches, with their tests and docs; dev records
+- **Desc**: S5 of [I-091](../.agents/plans/2026-12-06-agentic-core-reset.md#i-091-subagents-restated-2026-12-13), its review Slice. Acceptance: review-change over the Initiative's whole implementation (the diff from before S1 to S6's merge); each verified finding fixed with a test seen failing first or deferred by the user, recorded here.
+- **Plan**: (1) Read the whole diff against the rules of its paths (architecture, rust, clients, compatibility) and ADR-0024's Decisions 1–7 with S6's change to Decision 3, setting each decision beside the mechanism that ships, closing and stopping included. (2) Verify each finding by reading the code around it or reproducing it; drop what cannot be supported; problems older than I-091 in a separate note. (3) Fix each verified finding on this branch with a test seen failing first, or ask the user to defer it. (4) Gate; record the findings and their outcomes here.
 
 ## Backlog
 
