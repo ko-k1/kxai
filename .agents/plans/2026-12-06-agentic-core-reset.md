@@ -1,6 +1,8 @@
 # Agentic core reset (I-087 onward)
 
-Status: in progress — 2026-12-08
+Status: in progress — 2026-12-13: every Initiative of the program closed;
+I-090's build (S2–S4) is deferred by the user, and the audit of the other
+processes waits on the user's ask
 
 ## Goal
 
@@ -2852,3 +2854,9 @@ greenfield prompt).
   S6; the migration guide said a turn without `bash` has no `agent`
   (corrected with the user's approval). Every Slice is done: I-091 closes
   on its exit criteria once S4, S6, and S5 merge.
+- 2026-12-13 — I-091 closed by the user ("next") on its exit criteria,
+  after its review Slice (T-419), whose five findings were all fixed: P28
+  and P29 pass on both models with the parts made by change agents, P1–P10
+  no worse than the baseline. The program's Initiatives are all closed;
+  left for the user: I-090's deferred build, the Semantic World as a shared
+  record (I-091's Out list), and the audit of the other processes.
