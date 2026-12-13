@@ -2835,3 +2835,11 @@ greenfield prompt).
   slice and drop the P27 criterion": S6 bounds an agent's reading, counts
   its tokens in the turn's, and takes `parts` sent as a string; the exit
   criterion on P27's largest request is dropped. Next: S6 (T-418), then S5.
+- 2026-12-13 — I-091 S6 (T-418) done: an agent is told once to answer at
+  300,000 tokens, its context warning, or two turns from its limit, its
+  later calls not run; each agent's model calls count in the turn's tokens
+  and the daemon's chat usage; `parts` sent as a string is taken, a
+  backslash JSON has no escape for dropped, which every live string
+  needed. On Kilo, P27 and P29 twice and P28's re-attach passed, the
+  re-attached turn's `done` line holding its agents' calls; no live agent
+  reached its budget. Next: S5, the review.

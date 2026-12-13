@@ -1727,6 +1727,7 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **An agent answers within a budget (I-091 S6)**: an explorer or change agent that has spent 300,000 tokens, whose request reaches 80% of the context window, or that is two turns from its limit is told once to answer from what it has; a tool call after that is not run, and the call's result says what it stopped at. Live, an explorer with no such bound read for 23 minutes and 1.45M tokens.
 - **`run_coding_task` is off the default turn (I-091 S3)**: chat turns are offered `agent` instead,
   and `run_coding_task` only under `[subagents] run_coding_task = true` in `koteli.toml`. The auto
   prompt names `agent`; a denied `agent` call fails `koteli-cli ask` (exit 5) as a denied write does;
@@ -2434,6 +2435,8 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A turn's tokens leave out its agents' no more**: the `done · <n> tokens` line, the session's total, and the daemon's chat usage held the root model's calls only, where a turn's agents had spent as much again; each agent's model calls now count in them (I-091 S6).
+- **`agent` takes `parts` sent as a string**: a model that sent the parts list as a string holding its JSON, backticks escaped as JSON does not allow, had each `change` call refused ("`parts` must be a list of parts"), 6 of 10 calls live; the string is now read as the list, such escapes dropped (I-091 S6).
 - **The TUI kept a delegated call's heading only until its first progress line**: a `run_coding_task` or `agent` call drew as its raw tool name and JSON once its steps arrived, and a long run of steps cut its arguments to their first line; the call now keeps its heading, with its steps under it.
 - **Closing a side question stops it**: a `/btw` answer whose asker closed the request kept its
   model call running to the end of the answer, spending tokens and holding a local model's slot

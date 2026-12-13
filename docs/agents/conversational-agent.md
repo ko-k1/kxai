@@ -673,8 +673,19 @@ from what the explorer finds.
   far. A write, a command, or an `agent` call of its own is refused as an
   unknown tool. It is never confirmed: it only reads.
 - **Its result** is its final answer, cut at 8 KiB saying so, with a note
-  when it stopped at its turn limit; nothing it read enters the turn's
+  when it stopped short (below); nothing it read enters the turn's
   request.
+- **Its bound**, for both kinds (I-091 S6): an agent that has spent 300,000
+  tokens, whose request reaches 80% of the turn's context window (when the
+  window is known), or that is two model turns from its limit is told
+  once to answer now from what it has, and a tool call it makes after that
+  is not run. Its result then says what it stopped at: its token budget,
+  its context window, or its turn limit. Live, an explorer with no such
+  bound read for 23 minutes and 1.45M tokens.
+- **Its tokens are the turn's**, for both kinds: each agent's model calls
+  count in the turn's usage, so in the `done · <n> tokens` line clients
+  show and the session's total, and in the daemon's chat usage under the
+  turn's model.
 - **At once**: explore calls of one response run together. Every agent of
   a turn, explorers and change agents, counts against one limit: one at a
   time when the turn's model runs on this machine (`lm-studio`, `ollama`)
@@ -699,7 +710,9 @@ that can be made at the same time, and to make a small change itself.
 
 - **Refused before any agent starts**: fewer than two parts (the turn's own
   change), a part with no file or naming a directory, or two parts naming
-  one file, each saying why.
+  one file, each saying why. `parts` may come as the list or as a string
+  holding it as JSON, a backslash JSON has no escape for (`` \` ``)
+  dropped, as a live model sent it (I-091 S6).
 - **One agent per part**, a tool loop on the turn's model with the turn's
   limit of model turns. It starts from a brief, not the conversation: its
   part's prompt and files; what its files share with the other parts' by
@@ -707,7 +720,8 @@ that can be made at the same time, and to make a small change itself.
   `src/util.rs` ``), said to change at the same time; each of its files as
   a `file:` message (one longer than 24 KiB named, to be read); and the
   code map of its files. The project's instructions and the user's taught
-  memory go ahead of each of its requests, as the turn's do.
+  memory go ahead of each of its requests, as the turn's do. It has an
+  [explorer's bound](#explorers), and its tokens are the turn's.
 - **Its tools** are the turn's reading tools, `write_file` and `edit_file`
   held to its part's files, and a `bash` whose changes are kept only inside
   them: a command that changed any other file keeps none of its changes,
@@ -724,8 +738,8 @@ that can be made at the same time, and to make a small change itself.
   `[subagents] local_at_once` raises it, at most 3 elsewhere.
 - **The result**: when every agent is done, `run_checks` runs once on the
   turn's changes, and the call's result is each agent's answer (cut at
-  4 KiB), the files it changed, whether it stopped at its turn limit or
-  failed, and the check. Each agent's start, steps, and end show under the
+  4 KiB), the files it changed, what it stopped at (its token budget,
+  context window, or turn limit) or that it failed, and the check. Each agent's start, steps, and end show under the
   call as [explorers'](#explorers) do.
 
 ## Delegating coding tasks
