@@ -9,7 +9,7 @@ reading_order: 7
 
 # Configuration
 
-Status: **Current** as of 2026-12-07.
+Status: **Current** as of 2026-12-13.
 
 ## Resolution and ownership
 
@@ -306,6 +306,11 @@ auto_compact_threshold = 80
 # unattended_wait = 86400     # seconds a prompt waits with no client attached
 # automate_merge = "refuse"   # or "merge": the merge gate in automate mode
 
+# How the `agent` tool's change agents run (ADR-0024).
+# [subagents]
+# local_at_once = 1           # agents at once on lm-studio or ollama (1 to 8)
+# run_coding_task = false     # true: chat turns are offered run_coding_task too
+
 # What models cost, in USD per million tokens, for task status.
 # [prices]
 # as_of = "2026-11-03"        # when you took the prices; shown beside every cost
@@ -322,7 +327,7 @@ The accepted top-level fields are exactly:
 port, http_port, workers, repository_mode, repo_path,
 llm_temperature, context_window, auto_compact, auto_compact_threshold, default_agent,
 sandbox, agent_shell, agent_sandbox, image, command_tool, mcp_servers, orchestration,
-allow_destructive, validation, tester, consistency, router, scheduler, node, firecracker, events, prices, telemetry, sessions, conversations, remote
+allow_destructive, validation, tester, consistency, router, scheduler, node, firecracker, events, prices, telemetry, sessions, conversations, remote, subagents
 ```
 
 `conversations` is `sessions` by its name before 2026-12, read for one
@@ -417,6 +422,15 @@ is available. Each automated answer is recorded as decided by `policy`.
 migration release, with a warning in the daemon's log and from `koteli-cli
 config validate`; when both are set, `[sessions]` applies
 ([session namespace migration](../migrations/2026-12-session-namespace.md)).
+
+`[subagents]` sets how the `agent` tool's change agents run
+([change agents](../agents/conversational-agent.md#change-agents),
+[ADR-0024](../adr/0024-subagents.md)). `local_at_once` (default 1, from 1 to
+8) is how many run at once when the turn's model runs on this machine
+(`lm-studio`, `ollama`), which answers one request at a time; on any other
+provider at most 3 run at once. `run_coding_task` (default `false`) offers
+chat turns `run_coding_task` again, beside `agent`, where the turn may write
+and run commands ([run_coding_task off the default turn](../migrations/2026-12-change-agents.md)).
 
 `[telemetry]` sets `otlp_endpoint`, the OTLP/HTTP base URL (`http://` or
 `https://`, for example `http://127.0.0.1:4318`) that `kotelid` exports each

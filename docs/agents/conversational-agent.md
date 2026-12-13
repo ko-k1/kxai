@@ -8,7 +8,7 @@ reading_order: 4
 
 # Conversational Agent
 
-Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-12-11.
+Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-12-13.
 
 ## Current implementation
 
@@ -483,9 +483,11 @@ S5). `extensions.toml` (`schema_version` 1) holds each extension's
 Presence is authorization; confirmation is a separate step:
 `read = false` omits search/grep/read/data_analyze, `describe_image`, the code-graph tools, `world_why`, and `skill`; `write = false` omits edit/write-file and `remember`;
 `bash = false` omits the shell tool, every `[[command_tool]]`, and every MCP server's tools; `create_image` needs both `write` and
-`web`, and a daemon `[image]` section; `run_coding_task` and `run_checks`
-need both `write` and `bash`, because validating a delegated change, or
-checking the project, builds and tests it. A present
+`web`, and a daemon `[image]` section; `agent` needs `write` and the turn's
+own `bash` ([change agents](#change-agents)), and `run_checks` needs both
+`write` and `bash`, because checking the project builds and tests it;
+`run_coding_task` needs both too, and is offered only under
+`[subagents] run_coding_task = true` (I-091 S3). A present
 destructive tool still emits `ConfirmRequest` until the session authorizes it —
 confirmation never adds an omitted tool or overrides a profile permission.
 "Allow for this session" (`AllowSession`) authorizes the whole session, not
@@ -527,10 +529,11 @@ The shell itself follows the daemon's configured `[agent_shell].mode`.
 | `create_image` | `{ prompt, path, size? }` | Daemon turns with an `[image]` endpoint only; destructive, so each call is confirmed (each costs money); prompt at most 4,000 characters; `path` must end in `.png` and lies under the turn root; `size` is `WIDTHxHEIGHT` or `auto`; written through the turn's overlay, so `/undo` takes it back; overwrites |
 | `mcp__<server>__<tool>` | the server's input schema | Daemon turns with `bash` and a server in `[mcp_servers]`, one of an enabled [extension](#extensions)'s, or one of the project's `.mcp.json` the user approved; the call goes to the server over stdio with its `timeout`; confirmed unless the server's `allow` names the tool, always for an extension's or a project's server; the result's text parts, at most 32 KiB, as untrusted data labelled `mcp:<server>:<tool>`, an `isError` result a tool error ([MCP servers](#mcp-servers)) |
 | `[[command_tool]]` entries | the declared parameters, all strings | Daemon turns with `bash` only; run like `bash` (on the host or in the OCI sandbox, in the turn's materialized workspace, changes staged into the overlay) but as the declared program with argv, never a shell; a value starting with `-` or `@`, naming an absolute or parent path, holding NUL, or over 4,096 characters is refused; confirmed unless the entry sets `destructive = false`; output like `bash` |
-| `run_checks` | `{ directory? }` | Destructive, offered wherever `run_coding_task` is; runs validation's enabled Cargo checks (`TypeCheck`, `Lint`, `Tests`, the [current checks](../core/workflow.md#current-checks)' command lines) on the project's files with the turn's uncommitted ones, in validation's warm slot or sandbox, with no task, no worker, and no commit; `directory`, inside the turn root, names the crate to build when the project root has no `Cargo.toml` (a turn rooted below the repository defaults to its own root), and with none found the crates below the root are named; returns each check's outcome, time, command, and up to 40 lines of its output; a failed check is the result, not an error (I-085 S3) |
+| `agent` | `{ kind, parts: [{ prompt, files }] }` | Daemon turns whose workspace writes and has `bash`; destructive; `kind` is `change`; 2–8 parts, each a prompt of at most 16 KiB and 1–32 files relative to the turn root, never a directory, git metadata, or a file another part names; one change agent per part ([change agents](#change-agents)) |
+| `run_checks` | `{ directory? }` | Destructive, offered to a turn granted `write` and `bash`; runs validation's enabled Cargo checks (`TypeCheck`, `Lint`, `Tests`, the [current checks](../core/workflow.md#current-checks)' command lines) on the project's files with the turn's uncommitted ones, in validation's warm slot or sandbox, with no task, no worker, and no commit; `directory`, inside the turn root, names the crate to build when the project root has no `Cargo.toml` (a turn rooted below the repository defaults to its own root), and with none found the crates below the root are named; returns each check's outcome, time, command, and up to 40 lines of its output; a failed check is the result, not an error (I-085 S3) |
 | `remember` | `{ scope, text }` | Daemon turns only; destructive, so confirmed as a write; `scope` is `user` (`~/.koteli/MEMORY.md`, every project) or `project` (the project's `MEMORY.md` under its runtime directory), anything else refused; `text` is one line of at most 500 characters; appended as `- <text> (session <id>, <date>)`, an item the file already holds not written twice ([taught memory](#taught-memory)) |
 | `skill` | `{ name, file? }` | Daemon turns with a skill the model may use and `read`; reads only, so it is not confirmed and may run beside other reading calls; returns the named skill's `SKILL.md` without its frontmatter, headed by its name, scope, and folder, or with `file` that file in the skill's folder, each at most 32 KiB and cut with a note past it; refuses an unknown name, a skill kept to the user's command, an empty or absolute path, `..`, a link, and a file that is not text; a user's skill returns as the user's own instruction, a project's as untrusted data ([skills](#skills)) |
-| `run_coding_task` | `{ description, targets, kind?, acceptance_criteria?, constraints? }` | Destructive; 1–8 targets relative to the turn root, never a path the turn already changed, and from a chat turn never one file or one coupled group ([delegating](#delegating-coding-tasks), I-087 S3); up to 8 criteria and 8 constraints of at most 512 bytes each, listed in the worker's instruction; a high-risk task ([risk](../core/task-system.md#task-contract)) without acceptance criteria is refused before it starts; submits one task and waits for its outcome, which names an elevated or high risk and its factors |
+| `run_coding_task` | `{ description, targets, kind?, acceptance_criteria?, constraints? }` | Only under `[subagents] run_coding_task = true`; destructive; 1–8 targets relative to the turn root, never a path the turn already changed, and from a chat turn never one file or one coupled group ([delegating](#delegating-coding-tasks), I-087 S3); up to 8 criteria and 8 constraints of at most 512 bytes each, listed in the worker's instruction; a high-risk task ([risk](../core/task-system.md#task-contract)) without acceptance criteria is refused before it starts; submits one task and waits for its outcome, which names an elevated or high risk and its factors |
 
 `describe_image` never puts the image in the conversation: history, the
 wire, and stored sessions stay text, so a long chat does not resend it.
@@ -651,9 +654,51 @@ non-file findings go in the turn's final answer). Chart output persists the
 same way — `data_analyze` with `format: 'vega'` or `'svg'`, then `write_file`
 the returned text as `.json` or `.svg`.
 
+## Change agents
+
+A daemon turn whose workspace writes and has `bash` can hand two or more
+parts of one change to change agents with the `agent` tool, `kind` `change`
+([ADR-0024](../adr/0024-subagents.md), I-091 S3). The auto prompt tells the
+model to do so only when the user asks for agents or the change has parts
+that can be made at the same time, and to make a small change itself.
+
+- **Refused before any agent starts**: fewer than two parts (the turn's own
+  change), a part with no file or naming a directory, or two parts naming
+  one file, each saying why.
+- **One agent per part**, a tool loop on the turn's model with the turn's
+  limit of model turns. It starts from a brief, not the conversation: its
+  part's prompt and files; what its files share with the other parts' by
+  the plan's coupling (`` `src/lib.rs` uses `src/util.rs`; part 2 changes
+  `src/util.rs` ``), said to change at the same time; each of its files as
+  a `file:` message (one longer than 24 KiB named, to be read); and the
+  code map of its files. The project's instructions and the user's taught
+  memory go ahead of each of its requests, as the turn's do.
+- **Its tools** are the turn's reading tools, `write_file` and `edit_file`
+  held to its part's files, and a `bash` whose changes are kept only inside
+  them: a command that changed any other file keeps none of its changes,
+  and its result names the files. It has no `agent` tool. Everything it
+  writes goes into the turn's own staged changes, so the turn's commit, a
+  stop, and one `/undo` cover it.
+- **Confirmations**: each destructive call is asked through the turn as
+  the turn's own are, its question opening `agent <n> (<files>) asks to run
+  <tool>.`; questions come one at a time; an allow for the session given to
+  any of them, or before the turn, holds for the turn and its agents, and
+  `automate` mode answers them as it answers the turn's.
+- **At once**: one agent at a time when the turn's model runs on this
+  machine (`lm-studio`, `ollama`) unless `[subagents] local_at_once` raises
+  it; on any other provider at most 3.
+- **The result**: when every agent is done, `run_checks` runs once on the
+  turn's changes, and the call's result is each agent's answer (cut at
+  4 KiB), the files it changed, whether it stopped at its turn limit or
+  failed, and the check. The TUI shows one line per agent step as the
+  call's live output; the plain CLI shows the result.
+
 ## Delegating coding tasks
 
-A daemon turn granted both `write` and `bash` can hand a self-contained
+Off a default turn since I-091 S3: offered only under
+`[subagents] run_coding_task = true`
+([change agents migration](../migrations/2026-12-change-agents.md)).
+A daemon turn granted both `write` and `bash` can then hand a self-contained
 change to the task pipeline with `run_coding_task`; a profile-less turn never
 gets it, since the pipeline's validation runs the project's tests. It is also
 offered only when the daemon's task repository is the project (not
@@ -755,7 +800,8 @@ file reads, search and grep, code-graph queries, `describe_image`,
 `web_search`, `web_fetch`, and `run_coding_task`. Every other tool (edits,
 writes, shells, commands, image creation, `spawn_subtask`, `check_change`) is
 exclusive: it starts after every earlier call finished, and later calls wait
-for it; so is `run_checks`, which waits for validation's build slot anyway. Results enter the conversation in the model's order; clients hear
+for it; so are `run_checks`, which waits for validation's build slot anyway,
+and `agent`, whose agents write the turn's files. Results enter the conversation in the model's order; clients hear
 each one as it finishes. The chat turn always allows this; a worker allows it
 only while it runs on its own, so a human steering or interrupting it still
 sees each call's effect before deciding the next.
@@ -889,6 +935,10 @@ in one commit, each file changed once.
   cannot prove safe is kept and stops startup ([repository model](../core/repository-model.md#multi-file-transaction-behavior)).
 - TUI session/compaction persistence is a separate versioned boundary outside
   repository transactions.
+- The `agent` tool has only its `change` kind; read-only explorers
+  (`explore`) and showing an agent's steps folded under its call in the
+  TUI, GUI, and CLI are I-091 S2. Two `agent` calls of one response run
+  one after the other.
 
 ## Related documents
 
