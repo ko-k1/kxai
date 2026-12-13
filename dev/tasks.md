@@ -18,7 +18,12 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+### I-091: subagents
+
+#### T-418: I-091 S6 — an agent's reading bounded, its tokens in the turn's, and `parts` sent as a string taken
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `crates/core` (`tool_loop.rs`, `chat.rs`), `crates/application` (`chat_tools/agent.rs`, `daemon/chat/subagents.rs`, `daemon/chat/agent.rs`, `daemon/chat.rs`), `apps/cli/tests/end_to_end` (`fixture_model.rs`, `subagents.rs`), docs (`docs/agents/conversational-agent.md`, ADR-0024), `CHANGELOG.md`, `dev/gaps.md`, dev records
+- **Desc**: S6 of [I-091](../.agents/plans/2026-12-06-agentic-core-reset.md#i-091-subagents-restated-2026-12-13), added by the user after S4 (2026-12-13: "go ahead with the fix slice and drop the P27 criterion"), from S4's findings ([subagents live](../docs/quality/parity-baseline.md#subagents-live-2026-12-13)): an explorer read for 23 minutes and 1.45M tokens; Kilo's model sent `parts` as a string of JSON in 6 of 10 change calls, each refused; a turn's usage left out its agents' calls.
+- **Plan**: (1) `koteli_core::tool_loop::ToolSpend`, tokens a turn's tools spent on models of their own: the tool loop adds it to its count after each round of tool calls and reports it, and `ConversationalAgent::with_tool_spend` gives the root's turn one, so its `TokenUsage`, the `done` line, and the session's total hold its agents' calls; what a stopped turn's agents spent is kept too. (2) Each agent adds its model calls to the turn's `ToolSpend` and to the daemon's chat usage, and carries the root's context window. (3) An agent that has spent 300,000 tokens, whose request reaches the context warning, or that is two turns from its turn limit is told once to answer now from what it has; its tool calls after that are not run, and its answer says it stopped. (4) `agent`'s `parts` given as a string holding the JSON list is taken as that list. Tests: linked, an explorer reading on told at its budget to answer, its answer the call's result; the turn's tokens in `koteli-cli chat` holding the explorer's; a change call with `parts` as a string runs its agents; units for the loop's count, the parse, and the context and turn-limit triggers; each seen failing first.
 
 ## Backlog
 
