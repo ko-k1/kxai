@@ -34,7 +34,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | The audit: each process a default turn, its commits, and the daemon run unasked, with when it runs, what it costs (measured on an observed run, the kept parity runs, and the user's runtime sizes), what the reference harnesses do, and a recommendation, recorded in the plan for the user to decide. | T-420 | done |
-| S2 | As decided for A1–A5. On the fixture model, linked: a default turn's request holds no route line, compiled context, or evidence note; the tools taken out are not offered; a turn whose calls keep failing ends at its limit with an answer; P1's first request measured smaller. | to create | pending |
+| S2 | As decided for A1–A5. On the fixture model, linked: a default turn's request holds no route line, compiled context, or evidence note; the tools taken out are not offered; a turn whose calls keep failing ends at its limit with an answer; P1's first request measured smaller. | T-421 | in_progress |
 | S3 | As decided for B1–B3: P30 (a change and its tests in a project with dependencies under git) on six harnesses; an ADR for writes on disk as made, with `/undo` and a stop's kept work. | to create | pending |
 | S4 | The ADR built: `git` and a warm `cargo` work in `bash`, `run_checks` builds in the project, `/undo` and a stopped turn's kept work pass their linked tests. | to create | pending |
 | S5 | As decided for C1, D1, D2: a default daemon writes no world records, builds no task runtime, and makes no node key; with `[subagents] run_coding_task = true` the old pipeline runs as before. | to create | pending |
