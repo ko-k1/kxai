@@ -239,6 +239,26 @@ fn without_unknown_escapes(text: &str) -> String {
     kept
 }
 
+/// The parts a `change` call's `parts` holds: the list, or a string
+/// holding it as JSON, a backslash JSON has no escape for dropped; `None`
+/// for anything else.
+///
+/// WHY a string taken: a model sent `parts` so in 6 of 10 calls live, and
+/// each refusal cost a call or the split (I-091 S4); WHY public: clients
+/// name a change call by its parts' files, as the daemon reads them.
+pub fn change_parts(args: &Value) -> Option<Vec<Value>> {
+    match args.get("parts")? {
+        Value::Array(parts) => Some(parts.clone()),
+        Value::String(text) => match serde_json::from_str(text)
+            .or_else(|_| serde_json::from_str(&without_unknown_escapes(text)))
+        {
+            Ok(Value::Array(parts)) => Some(parts),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 impl ChangeArgs {
     /// Parse and check a `change` call's parts, or say why the call is
     /// refused.
@@ -247,23 +267,8 @@ impl ChangeArgs {
     /// part is the turn's own change, and two parts writing one file would
     /// overwrite each other's staged bytes.
     fn parse(args: &Value) -> Result<Self, String> {
-        // WHY a string holding the list taken as the list: a model sent
-        // `parts` so in 6 of 10 calls live, and each refusal cost a call or
-        // the split (I-091 S4).
-        let decoded;
-        let raw_parts = match args.get("parts") {
-            Some(Value::Array(parts)) => parts,
-            Some(Value::String(text)) => match serde_json::from_str(text)
-                .or_else(|_| serde_json::from_str(&without_unknown_escapes(text)))
-            {
-                Ok(Value::Array(parts)) => {
-                    decoded = parts;
-                    &decoded
-                }
-                _ => return Err("`parts` must be a list of parts".into()),
-            },
-            _ => return Err("`parts` must be a list of parts".into()),
-        };
+        let raw_parts =
+            change_parts(args).ok_or_else(|| "`parts` must be a list of parts".to_owned())?;
         if raw_parts.len() < 2 {
             return Err(format!(
                 "a change call needs two or more parts, and this one has {}: make a change \

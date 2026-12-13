@@ -1,6 +1,7 @@
 //! Application-owned composition of interactive chat tools.
 
 pub(crate) mod agent;
+pub use agent::change_parts;
 pub(crate) mod coding_task;
 pub mod image;
 pub(crate) mod paths;

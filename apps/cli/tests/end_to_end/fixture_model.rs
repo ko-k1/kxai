@@ -62,6 +62,14 @@ pub const PARTS_PROMPT: &str = "PARTS:";
 /// (I-091 S4).
 pub const PARTS_STRING_PROMPT: &str = "PARTS-STRING:";
 
+/// In a part's files, `~stall` is no file of the part: its prompt says
+/// [`AGENT_STALLS`], and its change agent stalls after its first write, as
+/// a turn asked [`STOP_PROMPT`] does, until its turn stops (I-091 S5).
+pub const STALL_PART: &str = "~stall";
+
+/// What a [`STALL_PART`] part's prompt says.
+const AGENT_STALLS: &str = "Its agent stalls after its write.";
+
 /// In a part's files, `+<path>` is no file of the part: its prompt says
 /// [`ALSO_WRITE`] `<path>`, and its change agent tries to write that path
 /// too, as an agent reaching past its part does.
@@ -686,6 +694,14 @@ fn fault_of(request: &Value) -> Option<(Fault, String)> {
     if !offers_write {
         return None;
     }
+    if results > 0
+        && is_change_agent(request)
+        && messages
+            .iter()
+            .any(|m| m["role"].as_str() == Some("user") && text_of(m).contains(AGENT_STALLS))
+    {
+        return Some((Fault::Stall, "agent stalls after its write".into()));
+    }
     if asked.starts_with(HANG_PROMPT) {
         return Some((Fault::Stall, "chat stalls".into()));
     }
@@ -1044,12 +1060,17 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
         let parts: Vec<Value> = listed
             .split('|')
             .map(|group| {
+                let stalls = group.split_whitespace().any(|word| word == STALL_PART);
                 let (files, also): (Vec<&str>, Vec<&str>) = group
                     .split_whitespace()
+                    .filter(|word| *word != STALL_PART)
                     .partition(|file| !file.starts_with('+'));
                 let mut prompt = format!("Append the marker to {}.", files.join(", "));
                 for path in also {
                     prompt.push_str(&format!(" {ALSO_WRITE} {}", &path[1..]));
+                }
+                if stalls {
+                    prompt.push_str(&format!(" {AGENT_STALLS}"));
                 }
                 json!({"prompt": prompt, "files": files})
             })
