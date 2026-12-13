@@ -470,6 +470,9 @@ pub struct ConversationalAgent {
     /// Whether the last turn ended because a [`TurnStop`] asked it to.
     stopped: bool,
     progress: TurnProgress,
+    /// What the turn's tools spent on models of their own, counted in the
+    /// turn's usage (I-091 S6).
+    tool_spend: Option<Arc<crate::tool_loop::ToolSpend>>,
 }
 
 #[derive(Debug, Clone)]
@@ -538,7 +541,15 @@ impl ConversationalAgent {
             stop: Arc::new(watch::channel(false).0),
             stopped: false,
             progress: TurnProgress::default(),
+            tool_spend: None,
         }
+    }
+
+    /// Count what the turn's tools add to `spend`, such as its agents'
+    /// model calls, in the turn's token usage.
+    pub fn with_tool_spend(mut self, spend: Arc<crate::tool_loop::ToolSpend>) -> Self {
+        self.tool_spend = Some(spend);
+        self
     }
 
     /// A handle that stops this agent's running turn (I-092, D33).
@@ -710,6 +721,9 @@ impl ConversationalAgent {
             );
             if resumed {
                 config = config.resumed();
+            }
+            if let Some(spend) = &self.tool_spend {
+                config = config.with_tool_spend(spend.clone());
             }
             // WHY dropped at its await: the model call or tool call the
             // loop waits on ends with it, as the abort did, but the turn goes
