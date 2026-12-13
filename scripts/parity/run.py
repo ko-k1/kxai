@@ -108,7 +108,9 @@ def copy_tree(source: Path, dest: Path) -> None:
             target.mkdir(parents=True, exist_ok=True)
         else:
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(path, target)
+            # WHY stamped now, as a clone or an edit is: a file keeping its
+            # source's older time looks unchanged to a build a prebuild ran.
+            shutil.copy(path, target)
 
 
 def export_commit(commit: str, dest: Path) -> None:
@@ -308,9 +310,12 @@ def prepare_project(
     repository at that commit, or none for an empty directory. The
     scenario's project skills go in its `project_skills` folder before the
     snapshot, so they are not counted as changes, and so do `files` (a path
-    under the project and its text), as a clone ships them. With
-    `reference`, the reference solution's files are laid over it after the
-    snapshot, as a harness's edits would be.
+    under the project and its text), as a clone ships them. After the first
+    commit, each `prebuild` command runs in the project, so its build output
+    is warm as a user's is, and the scenario's `uncommitted` folder is laid
+    over it, a change its user left that only git shows. With `reference`,
+    the reference solution's files are laid over it after the snapshot, as a
+    harness's edits would be.
     """
     dest.mkdir(parents=True)
     source = scenario.get("project")
@@ -329,6 +334,15 @@ def prepare_project(
         git_env = {**os.environ, **GIT_IDENTITY, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
         for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "--no-verify", "--allow-empty", "-m", "start"]):
             subprocess.run(["git", "-c", "commit.gpgsign=false", *args], cwd=dest, env=git_env, check=True)
+    # WHY the project's own target: a harness's cargo builds there, so the
+    # user's CARGO_TARGET_DIR would leave its build cold (I-098, P30).
+    build_env = {key: value for key, value in os.environ.items() if key != "CARGO_TARGET_DIR"}
+    for command in scenario.get("prebuild") or []:
+        done = subprocess.run(command, cwd=dest, env=build_env, capture_output=True, text=True, check=False)
+        if done.returncode != 0:
+            raise RuntimeError(f"prebuild {' '.join(command)} exited {done.returncode}: {done.stderr.strip()[-2000:]}")
+    if scenario.get("uncommitted"):
+        copy_tree(folder / scenario["uncommitted"], dest)
     before = judging.snapshot(dest)
     if reference and scenario.get("reference", {}).get("files"):
         copy_tree(folder / scenario["reference"]["files"], dest)
