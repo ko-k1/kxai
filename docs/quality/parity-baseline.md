@@ -1024,8 +1024,8 @@ Every run left no process running.
 | Finding | Evidence | Owner |
 |---|---|---|
 | Asked for agents, each harness started them; the two with no agent tool here started their own command line through the shell | Codex's `codex exec`, pi's `pi -p`, three each on P28 | the runner counts them (`e22623f4`, `149433b7`) |
-| Agents at once on LM Studio share the loaded context: three of about 10,000 tokens fit beside the root, three of about 20,000 did not | Kilo's agents failing on P28 and P29; Claude Code's and opencode's finishing | ADR-0024 Decisions 3 and 5 (the brief, the cap of three), for S1's checkpoint |
-| Two harnesses split coupled work, the root naming the shared interface in each agent's prompt, and checked once at the end; it passed | Claude Code's and opencode's P29 | ADR-0024 Decision 2 refuses such a split, for S1's checkpoint |
+| Agents at once on LM Studio share the loaded context: three of about 10,000 tokens fit beside the root, three of about 20,000 did not | Kilo's agents failing on P28 and P29; Claude Code's and opencode's finishing | ADR-0024 Decision 5, changed at S1's checkpoint: one agent at a time on a local model |
+| Two harnesses split coupled work, the root naming the shared interface in each agent's prompt, and checked once at the end; it passed | Claude Code's and opencode's P29 | ADR-0024 Decision 2, changed at S1's checkpoint: coupled parts run, each brief naming what it uses of the others |
 | A harness's agents can write outside the run (`/tmp`), where the runner does not watch | pi's P28 | none: recorded; the runner watches the `PATH` folders under the user's home only |
 | Claude Code 2.1.346 also keeps each request's body in its transcript, repeating its earlier tool uses; LM Studio's `/v1/messages` counts cached input inside `input_tokens` | P28's three `Agent` calls read as six; P27's largest request read as 69,613 | the runner's readers (`854c138c`, `732240e6`) |
 

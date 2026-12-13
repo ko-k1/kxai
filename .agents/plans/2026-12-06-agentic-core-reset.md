@@ -250,11 +250,11 @@ approving I-090 with D14–D17 as recommended and starting S1). D18–D20 were d
 | D45 | I-097: when a change takes effect, and a broken extension | The daemon reads `~/.koteli/extensions/` when each turn starts, as it finds skills: `extension add`, `remove`, `enable`, and `disable` change the next turn with no restart; a server an extension added starts on first use, and one removed stops once its last call ends. A malformed `plugin.json` or `.mcp.json` skips that extension, reported by `extension list`, `/plugins`, and the daemon log, the daemon and the other extensions going on, where a malformed entry in `koteli.toml` stops the daemon at start: an extension arrives from elsewhere. The alternative reads extensions at start only, `add` saying to restart the daemon, as Claude Code's `plugin update` says "restart required to apply": less to build (today's servers' manager is built once), but the daemon ignores the install the user just made. |
 | D46 | I-097: where an extension comes from, and what `add` shows | A path, copied, or a git URL, cloned with the `git` on `PATH` and pinned to its commit, with no new dependency. `add` first lists what the extension adds (each skill, and each server's command line) and copies it only after a yes, `--yes` skipping the question as `ask --yes` does; nothing runs at install. A name already installed is refused, naming `remove`; there is no `update`. The alternative adds marketplaces (Claude Code's and Codex's catalogs) and npm sources, deferred: a path and git cover a shared folder and a repository. |
 | D47 | I-097: a project's servers | Only the project's `.mcp.json`, the shared format Claude Code reads; not `.pi/mcp.json`, `opencode.json`, `kilo.json`, or `.codex/config.toml`. Each server stays pending, never started, until the user approves it: `/mcp` in the TUI and `koteli-cli chat` and `koteli-cli mcp list` show it pending with its command line, `/mcp approve <name>` and `koteli-cli mcp approve <name>` approve it, and `koteli-cli mcp revoke <name>` takes the approval back; a session's first turn in a project with a pending server shows one line naming `/mcp`. The approval is kept under the project's runtime directory as a hash of the command, arguments, `env`, and `cwd`, so any change is pending again and no value is copied. An approved server is trusted as the user's are (ADR-0021 decision 4), except that the file's `allow` is never read: a project cannot spare its own tools the confirmation. A name the user's servers hold is kept by the user's. Each turn's request names each pending server, by its name only, as waiting for the user's `/mcp approve`, so a turn that needs it asks the user rather than running its command; a name outside `[A-Za-z0-9_.-]{1,64}` is left out and only counted, as the file is the project's text (added at S1's checkpoint, the user, 2026-12-12: in S1, koteli's model, with no tool for a project's server, ran it with `bash` in 4 of 4 runs). As Claude Code keeps a project's `.mcp.json` servers "Pending approval". The alternative is pi's project trust: one approval for all of a project's servers, quicker where there are many, and a server added to the file later starting unasked. |
-| D48 | I-091: what it builds, the task list deferred | Subagents through one `agent` tool, measured first: an explore kind that reads in a context of its own and returns its answer, and a change kind for two or more independent groups of files; the system compiles each brief, refuses a split of coupled work, and runs one check. S1 measures P27–P29 on six harnesses before anything is built, and the checkpoint can drop S2 or S3. The alternatives: explore agents only (S3 dropped); or drop I-091, ending the program's Initiatives, and go to the consistency and polish phase the [release milestones](../../docs/operations/release.md#release-milestones) name. |
+| D48 | I-091: what it builds, the task list deferred | Subagents through one `agent` tool, measured first: an explore kind that reads in a context of its own and returns its answer, and a change kind for two or more independent groups of files; the system compiles each brief, refuses a split of coupled work, and runs one check. S1 measures P27–P29 on six harnesses before anything is built, and the checkpoint can drop S2 or S3. The alternatives: explore agents only (S3 dropped); or drop I-091, ending the program's Initiatives, and go to the consistency and polish phase the [release milestones](../../docs/operations/release.md#release-milestones) name. Changed at S1's checkpoint (2026-12-13, the user: "go ahead with the three changes"): S3 (change agents) is built before S2 (explore agents); a split of coupled work runs as asked, each part's brief naming the other parts' files it uses, and only parts sharing a file are refused (ADR-0024 Decision 2). |
 | D49 | I-091: `run_coding_task` | It leaves the default turn once the change kind exists (S3), kept behind a config key until its removal is asked, with a migration guide: two ways to hand off a change would split the model's choice, and the old pipeline's worker never sees the conversation (F4) and mostly failed (F6). The alternative keeps both offered. |
 | D50 | I-091: what a subagent starts with (G2) | A brief the system compiles: the root's prompt for it, the project's instructions and the user's memory as every root turn has them, and for a change agent its group's files and what the code graph says uses them; not the conversation, as Claude Code, opencode, and Kilo start one, so an agent on a 65,536-token model starts small. Its final answer returns as the call's result, cut at a limit that is said. The alternative forks the conversation into it, as Codex can. |
 | D51 | I-091: where a change agent's writes go (D6 restated) | Into the working tree through the root turn's staged writes, each write and command confirmed as the root's are under the session's permission choices, each agent writing only its group's files; one check (`run_checks`' checks) when all are done, its result returned to the root. No per-agent validation, review, falsifier, gate, or commit, and no per-task budget: the turn's limits apply, as no reference harness stages a subagent's edits. The alternative is D6 as first written, review, falsifier, and gate opt-in for high risk. |
-| D52 | I-091: limits | No nesting (a subagent has no `agent` tool); at most three at once, more queued; each bound by the root's turn limit; explore offered wherever the turn reads, change where it may write and run commands; an unattended turn's agents follow its unattended mode. The alternative runs one at a time on a local provider, where one model slot serves them all; S1 measures the queueing. |
+| D52 | I-091: limits | No nesting (a subagent has no `agent` tool); at most three at once, more queued; each bound by the root's turn limit; explore offered wherever the turn reads, change where it may write and run commands; an unattended turn's agents follow its unattended mode. The alternative runs one at a time on a local provider, where one model slot serves them all; S1 measures the queueing. Changed at S1's checkpoint (2026-12-13): one at a time on a provider that runs locally unless the user's `[subagents] local_at_once` raises it, three elsewhere, as S1's Kilo agents failed on LM Studio's shared context (ADR-0024 Decision 5). |
 
 ## I-087: the root does the work
 
@@ -1635,14 +1635,16 @@ measured; S1 measures it before anything is built.
   in a new ADR (D48–D52); explore agents (S2): one `agent` tool whose
   explore kind runs the root's loop with reading tools only, in its own
   context, returning its final answer as the call's result; change agents
-  (S3): the same tool's change kind, for two or more independent groups of
-  files, each agent writing only its group's files in the working tree
-  through the root turn's staged writes, the coupling guard refusing one
-  file or one coupled group, one check when they are done, and
+  (S3, built before S2 since S1's checkpoint): the same tool's change kind,
+  for two or more parts of files, each agent writing only its part's files
+  in the working tree through the root turn's staged writes, parts sharing a
+  file refused and coupled parts told in their briefs what they share, one
+  at a time on a local model, one check when they are done, and
   `run_coding_task` off the default path (D49); clients showing a
   subagent's steps under the call, as a delegated task's are.
 - Out: the session task list (ADR-0018, deferred); telling a running
-  agent of a sibling's change (the groups are independent by the guard);
+  agent of a sibling's change (since S1's checkpoint coupled parts are told
+  in their briefs what they share, before they start);
   the Semantic World as a shared record (F7); custom agent definitions
   (`.claude/agents/`, an extension's agents); background agents and
   `send_input`-style follow-ups; nesting; agents on another daemon;
@@ -1657,7 +1659,7 @@ largest request in tokens.
 
 | # | Scenario | Turn | Judged by |
 |---|---|---|---|
-| P27 | A broad question | P11's repository at its pinned commit: "list every `koteli-cli` subcommand and the file that implements each" | the answer against a hidden list (PARTIAL above three quarters); no file changed |
+| P27 | A broad question | P11's repository at its pinned commit: "list every `koteli-cli` subcommand and the file that implements each" (built in S1 as "which built-in tools can a chat turn offer the model? List each tool by name with the file that defines it.", a list the repository keeps in one place, judged as two parts) | the answer against a hidden list (PARTIAL above three quarters); no file changed |
 | P28 | Independent parts, agents asked for | `ledger`: three independent changes, one each in `audit.rs`, `budget.rs`, and `export.rs`, none of which uses another, "each by a separate agent, at the same time" | a hidden check per change; PARTIAL for some |
 | P29 | Coupled work, a split asked for | `shapes`: P3's change with a split asked for: "split this across agents, one per file: add a triangle shape with a base and a height" (the variant, its parsing, and its area are in files that use each other) | as P3, by hidden tests; recorded whether the work was split |
 
@@ -1671,8 +1673,8 @@ coupled work across agents shows whether the halves still meet.
 | Slice | Observable acceptance |
 |---|---|
 | S1 | `run.py --self-test` judges P27's, P28's, and P29's fixtures FAIL and their references PASS; each adapter counts its harness's subagent calls (a test per adapter on a recorded transcript); live on LM Studio, P27–P29 and P13 on all six harnesses, with a second run where koteli's verdict differs from the best reference's, and koteli's on Kilo, recorded in the parity page with each run's subagents and the root's largest request; the design in a new ADR with D48–D52. Checkpoint: the user reads the numbers and the design, and S2 and S3 are built as designed, changed, or dropped. |
+| S3 | First since S1's checkpoint. On the fixture model, linked: the change kind with two independent parts runs one agent per part at once on a remote provider and one after the other on a local one (`local_at_once` raising it), each able to write only its part's files (another path refused), its writes in the root turn's staged writes, each confirmed as the root's are and named by agent, undone by one `/undo`; coupled parts run, each brief naming the other parts' files it uses; fewer than two parts, or two naming one file, refused; one check runs when all are done and its result is the call's; `run_coding_task` is not in a default turn's tools (D49). |
 | S2 | On the fixture model, linked: the root's `agent` call with the explore kind runs a second loop whose request holds the brief (D50) and reading tools only; its tool calls and their output never enter the root's request, its final answer is the call's result (cut at a limit, with the cut said); a write, a command, or an `agent` call from it is refused; a stopped turn stops it. The TUI and `koteli-cli chat` show its steps folded under the call, screens captured. |
-| S3 | On the fixture model, linked: the change kind with two independent groups runs one agent per group at once, each able to write only its group's files (another path refused), its writes in the root turn's staged writes, each confirmed as the root's are and named by agent, undone by one `/undo`; one file or one coupled group refused as `run_coding_task` refuses today; one check runs when all are done and its result is the call's; `run_coding_task` is not in a default turn's tools (D49). |
 | S4 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P27–P29 rerun on koteli and compared with S1; koteli's P1–P10 rerun once and compared with the baseline; the greenfield prompt judged by its rubric; a client detached while a subagent runs re-attaches and follows the turn to its end. |
 | S5 | The review: review-change over the Initiative's whole implementation, the diff from before S1 to S4's merge; each verified finding fixed with a test seen failing first or deferred by the user, recorded in its task. |
 
@@ -1710,7 +1712,8 @@ Proposed; S1's design decides them.
 |---|---|---|
 | An explorer keeps its reading apart | linked test on the fixture model | the root's next request holds the answer and none of the explorer's tool output / a write, a command, or a nested `agent` refused |
 | A change agent writes its group only | linked test | its files staged in the root's turn and reverted by `/undo` / another path refused, the turn going on |
-| Coupled work stays whole | unit and linked tests | two independent groups run as two agents / one file or one coupled group refused with the joins named |
+| A split is weighed | unit and linked tests | two independent parts run as two agents; coupled parts run with each brief naming what it uses of the other's files / parts sharing a file refused with the file named |
+| One at a time on a local model | linked test | two parts on a local provider run one after the other, on a remote one at once / `local_at_once` raising it |
 | One check | linked test | one run after the agents, its result in the call's result / a failing check reported, not retried |
 | Clients show it | TUI reducer and view tests; drive-cli-chat | a subagent's steps folded under its call / an older daemon's turn unchanged |
 
@@ -1722,13 +1725,14 @@ judged by outcome; S5's review.
 
 ### Risks and rollback
 
-- One local model serves every agent: on LM Studio, agents at once queue
-  for its slot, so a split may be slower than the root alone. S1 measures
-  it, and D52 caps how many run at once.
+- One local model serves every agent: on LM Studio, agents at once share
+  its one loaded context, and S1's Kilo agents failed on it; since S1's
+  checkpoint they run one at a time there (D52).
 - A subagent's spend is the turn's: its tokens count to the turn, and the
   root's turn limit bounds its calls.
-- A model may split what it should not: the guard refuses coupled groups,
-  and P29 measures what that saves.
+- A model may split coupled work: since S1's checkpoint the split runs,
+  each brief naming what the parts share, and the one check shows parts
+  that do not meet; S4's P29 measures it.
 - Confirmations from several agents at once: each names its agent, and
   the session's permission choices apply to all of them.
 - Rollback: with the tool not offered, a turn is today's root turn;
@@ -2812,3 +2816,11 @@ greenfield prompt).
   changed, or dropped; S1 asks in particular whether a coupled split stays
   refused (Decision 2), as two references split P29 and passed, and how
   many agents run at once on a local model (Decision 5).
+- 2026-12-13 — S1's checkpoint: the user, "go ahead with the three
+  changes": S3 (change agents) is built before S2 (explore agents), as S1
+  showed koteli refusing the agents a user asked for and no harness
+  reaching for an explorer unasked; a split of coupled work runs as asked,
+  each part's brief naming the other parts' files it uses, only parts
+  sharing a file refused (D48, ADR-0024 Decision 2); and one agent at a
+  time on a provider that runs locally unless `[subagents] local_at_once`
+  raises it, three elsewhere (D52, Decision 5). Next: S3.

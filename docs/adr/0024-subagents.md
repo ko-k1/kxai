@@ -9,13 +9,15 @@ reading_order: 24
 
 # ADR-0024: Subagents
 
-Status: **Future — accepted decision; nothing built: I-091 S2 builds
-explorers (the `agent` tool's `explore` kind), and S3 change agents (its
-`change` kind) with `run_coding_task` off the default turn** as of
+Status: **Future — accepted decision; nothing built: I-091 S3 builds
+change agents (the `agent` tool's `change` kind) with `run_coding_task` off
+the default turn, then S2 explorers (its `explore` kind)** as of
 2026-12-13. D48–D52 of the
 [agentic core reset](../../.agents/plans/2026-12-06-agentic-core-reset.md#decisions-for-the-user)
-were decided by the user on 2026-12-13; whether S2 and S3 are built as
-designed is the user's, at S1's checkpoint.
+were decided by the user on 2026-12-13 and changed at S1's checkpoint the
+same day ("go ahead with the three changes"): change agents built first,
+coupled parts taken with their coupling in each brief (Decision 2), and one
+agent at a time on a local model (Decision 5).
 
 **Date:** 2026-12-13
 
@@ -77,17 +79,23 @@ failed on it.
    or more, each a `prompt` and the `files` that part may create or change,
    and runs one change agent per part at once. Several `agent` calls in one
    response run at the same time.
-2. **The system weighs a split** (D48, G1). A `change` call is refused,
-   naming why, when it has fewer than two parts, when two parts name a file
-   in common, or when a part's files use another part's, by the coupling
-   `run_coding_task`'s guard reads today (the code graph's calls between the
-   files, the paths their text names, and the build structure). Refused, the
-   turn goes on and can make the change itself.
+2. **The system weighs a split** (D48, G1; changed at S1's checkpoint). A
+   `change` call is refused, naming why, when it has fewer than two parts
+   or when two parts name a file in common; refused, the turn goes on and
+   can make the change itself. Parts whose files use each other run as
+   asked: the system finds their coupling as `run_coding_task`'s guard
+   reads it today (the code graph's calls between the files, the paths
+   their text names, and the build structure), and the brief of each such
+   part names the other parts' files it uses and what of them, and says
+   those files are being changed at the same time. The root's prompt for
+   each part names any interface the parts share, as the tool's
+   description asks; parts that still do not meet show in the one check
+   (Decision 4).
 3. **What a subagent starts with** (D50, G2). A brief the system compiles,
    never the conversation: the root's prompt for it; the project's
    instructions and the user's memory, as every root turn has them; and for
-   a change agent its part's files and, from the code graph, what outside
-   them uses them. Its final answer is the call's result, cut at a limit
+   a change agent its part's files, from the code graph what outside them
+   uses them, and for coupled parts what Decision 2 names. Its final answer is the call's result, cut at a limit
    that the result says; its tool calls and their output never enter the
    root's request.
 4. **Where a change agent's writes go** (D51, restating D6). Into the
@@ -101,8 +109,12 @@ failed on it.
    its own, and none has a budget of its own: the turn's limits apply. A
    stopped turn keeps what its agents wrote (I-092), and `/undo` reverts it
    with the turn.
-5. **Limits** (D52). A subagent has no `agent` tool. At most three run at
-   once, more waiting their turn; each is bound by the root's turn limit.
+5. **Limits** (D52; changed at S1's checkpoint). A subagent has no
+   `agent` tool. On a provider that runs locally (`provider_runs_locally`,
+   as the delegation budget tells one today) one runs at a time, unless the
+   user's `[subagents] local_at_once` raises it, because agents at once
+   share its one loaded context; elsewhere at most three run at once. More
+   wait their turn; each is bound by the root's turn limit.
    `explore` is offered wherever the turn may read, `change` where it may
    write and run commands; an unattended turn's agents follow its
    unattended mode.
@@ -126,7 +138,15 @@ failed on it.
 - A change split per call cannot be weighed: each call would be one group.
   Taking the parts in one call lets the system check them against each
   other, the one thing no reference harness does, and what the reset's G1
-  asks for.
+  asks for. Weighing a coupled split means telling each part what it
+  shares, not refusing it: on P29, Claude Code and opencode split coupled
+  work when asked, their roots naming the shared variant in each prompt
+  and checking once at the end, and passed, where a refusal leaves a user
+  who asked for agents with none.
+- One agent at a time on a local model: on LM Studio, S1's three Kilo
+  agents of about 20,000 tokens each failed on the context they shared with
+  the root, where three of about 10,000 fit; how large an agent's requests
+  grow is not known when it starts.
 - A brief, not the conversation, as Claude Code, opencode, and Kilo start
   one: the conversation would fill a small model's context before the agent
   reads a file, and the part's files and their users are what it needs.
@@ -138,11 +158,12 @@ failed on it.
 
 - A new tool on the model's path, and a request a little larger for each
   turn that has it; S4's P1–P10 measures the cost.
-- Agents at once share one local model: LM Studio, loaded with four
-  slots, runs them at once in its one context, so the root's request and
-  its agents' together must fit. In S1 three of about 10,000 tokens did,
-  and three of about 20,000 failed on it; the brief's size and the cap of
-  three decide which, and S4's runs show it.
+- On a local model agents run one after another by default, so a split
+  there is no faster than the parts made in turn; what it keeps is each
+  part's reading out of the root's request. A user whose loaded context
+  holds more can raise `local_at_once`.
+- Coupled parts can disagree on what they share; the one check shows it,
+  and the root fixes or reports it as it would its own change.
 - A change agent's confirmations arrive beside the root's and each other's,
   each naming its agent.
 - `run_coding_task`'s pipeline (validation per task, review, the completion
@@ -166,8 +187,11 @@ failed on it.
 - **D6 as first written**: review, the falsifier, and the gate opt-in for
   high-risk changes; no reference harness stages a subagent's edits, and the
   one check gives the root what it needs to go on.
-- **One agent at a time on a local provider** (D52's): no queueing, and no
-  parallel work either; S1 and S4 measure the queueing.
+- **Refusing coupled parts** (Decision 2 as first decided): the split is
+  never made, so parts never disagree; but a user who asks for agents on
+  coupled work gets none, and S1 saw such splits pass.
+- **Three at once everywhere** (D52 as first decided): parallel work on a
+  local model too; S1's Kilo agents failed on LM Studio's shared context.
 
 ## Verification
 
