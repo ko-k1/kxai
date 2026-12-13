@@ -222,8 +222,19 @@ impl ChangeArgs {
     /// part is the turn's own change, and two parts writing one file would
     /// overwrite each other's staged bytes.
     fn parse(args: &Value) -> Result<Self, String> {
+        // WHY a string holding the list taken as the list: a model sent
+        // `parts` so in 6 of 10 calls live, and each refusal cost a call or
+        // the split (I-091 S4).
+        let decoded;
         let raw_parts = match args.get("parts") {
             Some(Value::Array(parts)) => parts,
+            Some(Value::String(text)) => match serde_json::from_str(text) {
+                Ok(Value::Array(parts)) => {
+                    decoded = parts;
+                    &decoded
+                }
+                _ => return Err("`parts` must be a list of parts".into()),
+            },
             _ => return Err("`parts` must be a list of parts".into()),
         };
         if raw_parts.len() < 2 {
@@ -372,6 +383,24 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn parts_sent_as_a_string_holding_the_list_are_taken_as_the_list() {
+        // As Kilo's nemotron sent them in 6 of 10 calls (I-091 S4).
+        let list = json!([part("fix a", &["src/a.rs"]), part("fix b", &["src/b.rs"])]);
+        let sent_as_string = json!({"kind": "change", "parts": list.to_string()});
+
+        let parsed = change(&sent_as_string).unwrap();
+
+        assert_eq!(
+            parsed,
+            change(&json!({"kind": "change", "parts": list})).unwrap()
+        );
+        for not_a_list in [json!("fix a and b"), json!("{\"prompt\": \"p\"}"), json!(3)] {
+            let error = change(&json!({"kind": "change", "parts": not_a_list})).unwrap_err();
+            assert_eq!(error, "`parts` must be a list of parts", "{not_a_list}");
+        }
     }
 
     #[test]
