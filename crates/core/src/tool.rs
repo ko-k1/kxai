@@ -53,6 +53,16 @@ pub trait Tool: Send + Sync {
         ToolConcurrency::Exclusive
     }
 
+    /// Whether the call with `args` may overlap other shared calls; by
+    /// default, as [`Self::concurrency`] says for every call.
+    ///
+    /// WHY per call: one tool can read for some arguments and write for
+    /// others, as the `agent` tool's `explore` and `change` kinds do
+    /// (ADR-0024 Decision 1).
+    fn call_concurrency(&self, _args: &serde_json::Value) -> ToolConcurrency {
+        self.concurrency()
+    }
+
     /// Return whether this particular invocation needs user confirmation.
     /// Destructive tools default to always requiring confirmation, while tools
     /// with argument-aware risk classification may override this.

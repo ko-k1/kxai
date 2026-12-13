@@ -450,7 +450,8 @@ pub async fn run_tool_loop(
         let mut batch: Vec<(&ToolCall, Arc<dyn Tool>)> = Vec::new();
         for call in &response.tool_calls {
             let tool = tools.iter().find(|tool| tool.def().name == call.name);
-            let shared = tool.is_some_and(|tool| tool.concurrency() == ToolConcurrency::Shared)
+            let shared = tool
+                .is_some_and(|tool| tool.call_concurrency(&call.args) == ToolConcurrency::Shared)
                 && observer.allows_concurrent_tools();
             // WHY before the call is announced: a call that must run alone
             // is decided after every earlier call finished, as before.
@@ -2174,6 +2175,82 @@ mod tests {
         assert_eq!(&heard[2..], ["edit", "read_c"]);
         let ids: Vec<_> = results.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(ids, ["id-read_a", "id-read_b", "id-edit", "id-read_c"]);
+    }
+
+    /// Shared for `{"read": true}`, exclusive otherwise, as the `agent`
+    /// tool's kinds are (ADR-0024 Decision 1).
+    struct ByArgs(Arc<Flight>);
+
+    #[async_trait]
+    impl Tool for ByArgs {
+        fn def(&self) -> ToolDef {
+            ToolDef {
+                name: "by_args".into(),
+                description: "waits".into(),
+                input_schema: json!({"type": "object"}),
+                is_destructive: false,
+            }
+        }
+
+        fn call_concurrency(&self, args: &serde_json::Value) -> ToolConcurrency {
+            if args["read"] == json!(true) {
+                ToolConcurrency::Shared
+            } else {
+                ToolConcurrency::Exclusive
+            }
+        }
+
+        async fn call(&self, args: serde_json::Value) -> ToolResult {
+            use std::sync::atomic::Ordering;
+            let now = self.0.now.fetch_add(1, Ordering::SeqCst) + 1;
+            self.0.max.fetch_max(now, Ordering::SeqCst);
+            self.0
+                .started
+                .lock()
+                .unwrap()
+                .push(args["name"].to_string());
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            self.0.now.fetch_sub(1, Ordering::SeqCst);
+            ToolResult::Text("done".into())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_tool_runs_its_calls_together_or_alone_by_their_arguments() {
+        let run = |reads: [bool; 2]| async move {
+            let flight = Arc::new(Flight::default());
+            let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(ByArgs(flight.clone()))];
+            let calls = reads
+                .iter()
+                .enumerate()
+                .map(|(index, read)| ToolCall {
+                    id: format!("id-{index}"),
+                    name: "by_args".into(),
+                    args: json!({"read": read, "name": index}),
+                })
+                .collect();
+            let backend = ScriptedBackend::new(vec![response("", calls), response("done", vec![])]);
+            let mut conversation = Conversation::new(None);
+            conversation.messages.push(ChatMessage::user("go"));
+            let mut observer = BatchObserver {
+                concurrent: true,
+                ..Default::default()
+            };
+            run_tool_loop(
+                &backend,
+                &tools,
+                &mut conversation,
+                ToolLoopConfig::new(4),
+                &mut observer,
+            )
+            .await
+            .unwrap();
+            flight.max.load(std::sync::atomic::Ordering::SeqCst)
+        };
+
+        assert_eq!(run([true, true]).await, 2, "two reading calls run together");
+        assert_eq!(run([true, false]).await, 1, "a writing call runs alone");
+        assert_eq!(run([false, false]).await, 1);
     }
 
     #[tokio::test]
