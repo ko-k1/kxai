@@ -192,7 +192,7 @@ fn spend_limits(
 #[derive(Debug, Clone, Copy, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct RouterFileConfig {
-    /// `advise` (default) or `off`; `decide` is read as `advise`.
+    /// `off` (default) or `advise`; `decide` is read as `advise`.
     pub mode: Option<RouterModeSetting>,
 }
 
@@ -217,11 +217,15 @@ const DECIDE_READ_AS_ADVISE: &str = "koteli.toml's [router] mode = \"decide\" is
 /// WHY `decide` still loads (I-087 S2): a configuration written for it must
 /// not stop the daemon, and `advise` is what remains of it, the route told
 /// to the turn's model and shown to the user.
+///
+/// WHY `off` unset (I-098 A1): no reference harness sends the model a
+/// verdict about the user's message, and the router's verdict scoped
+/// follow-ups as ephemeral answers, which then left the model's context.
 pub fn router_mode(router: Option<RouterFileConfig>) -> (crate::router::RouterMode, Vec<String>) {
     use crate::router::RouterMode;
     match router.and_then(|router| router.mode) {
-        None | Some(RouterModeSetting::Advise) => (RouterMode::Advise, Vec::new()),
-        Some(RouterModeSetting::Off) => (RouterMode::Off, Vec::new()),
+        Some(RouterModeSetting::Advise) => (RouterMode::Advise, Vec::new()),
+        None | Some(RouterModeSetting::Off) => (RouterMode::Off, Vec::new()),
         Some(RouterModeSetting::Decide) => (RouterMode::Advise, vec![DECIDE_READ_AS_ADVISE.into()]),
     }
 }
@@ -301,6 +305,15 @@ pub struct SubagentsFileConfig {
     /// Offer `run_coding_task` in chat turns again, beside `agent` (default
     /// false).
     pub run_coding_task: Option<bool>,
+}
+
+/// `[tools]`: what a turn is offered beyond the default set (I-098 A4).
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ToolsFileConfig {
+    /// Tools offered again by name: `find_symbol`, `find_references`,
+    /// `call_graph`, `module_graph`, `data_analyze`, `describe_image`.
+    pub extra: Option<Vec<crate::chat_tools::ExtraTool>>,
 }
 
 /// `[telemetry]`: where traces go (I-042). Like every daemon setting it is
@@ -439,6 +452,8 @@ pub struct DaemonFileConfig {
     pub remote: Option<RemoteFileConfig>,
     /// How the `agent` tool's agents run.
     pub subagents: Option<SubagentsFileConfig>,
+    /// What a turn is offered beyond the default set.
+    pub tools: Option<ToolsFileConfig>,
 }
 
 impl fmt::Debug for DaemonFileConfig {
@@ -473,6 +488,7 @@ impl fmt::Debug for DaemonFileConfig {
             .field("telemetry", &self.telemetry)
             .field("remote", &self.remote)
             .field("subagents", &self.subagents)
+            .field("tools", &self.tools)
             .finish()
     }
 }
@@ -564,8 +580,8 @@ pub struct ResolvedDaemonConfig {
     /// How a delegated change's moved files are treated at commit
     /// (`[consistency] level`, default `causal`, I-056 S4).
     pub consistency: koteli_core::workflow::ConsistencyLevel,
-    /// How chat turns are routed (`[router] mode`, default `advise`, I-056
-    /// S5, I-087 S2).
+    /// How chat turns are routed (`[router] mode`, default `off`, I-056
+    /// S5, I-087 S2, I-098 A1).
     pub router: crate::router::RouterMode,
     /// How many tasks of one domain run at once (`[scheduler]`, I-057 S2).
     pub domain_limits: koteli_core::scheduler::DomainLimits,
@@ -593,6 +609,8 @@ pub struct ResolvedDaemonConfig {
     pub remote: Option<RemoteListenerSettings>,
     /// How the `agent` tool's agents run (`[subagents]`).
     pub subagents: super::chat::SubagentSettings,
+    /// What a turn is offered beyond the default set (`[tools] extra`).
+    pub extra_tools: crate::chat_tools::ExtraTools,
 }
 
 impl ResolvedDaemonConfig {
@@ -671,6 +689,7 @@ impl fmt::Debug for ResolvedDaemonConfig {
             .field("otlp_endpoint", &self.otlp_endpoint)
             .field("remote", &self.remote)
             .field("subagents", &self.subagents)
+            .field("extra_tools", &self.extra_tools)
             .finish()
     }
 }
@@ -1015,6 +1034,13 @@ pub fn resolve_daemon_config(
     let otlp_endpoint = otlp_endpoint(file.telemetry.unwrap_or_default(), None)?;
     let remote = remote_listener(file.remote.unwrap_or_default())?;
     let subagents = subagent_settings(file.subagents.unwrap_or_default())?;
+    let extra_tools = file
+        .tools
+        .unwrap_or_default()
+        .extra
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
 
     let repository_mode = overrides
         .repository_mode
@@ -1102,6 +1128,7 @@ pub fn resolve_daemon_config(
         conversations,
         remote,
         subagents,
+        extra_tools,
     })
 }
 
@@ -1687,16 +1714,18 @@ mod tests {
         assert!(resolve_with("[consistency]\nlvl = \"strong\"").is_err());
     }
 
-    /// I-087 S2: the router advises unless set off, `decide` included.
+    /// I-087 S2, I-098 A1: the router is off unless set to advise,
+    /// `decide` read as `advise`.
     #[test]
-    fn the_router_advises_unless_set_off_and_a_bad_mode_is_refused() {
+    fn the_router_is_off_unless_set_to_advise_and_a_bad_mode_is_refused() {
         use crate::router::RouterMode;
         let resolve_with = |section: &str| {
             let file: DaemonFileConfig = toml::from_str(section).map_err(|_| ())?;
             resolve_daemon_config(DaemonConfigOverrides::default(), file, PathBuf::from("/p"))
                 .map_err(|_| ())
         };
-        assert_eq!(resolve_with("").unwrap().router, RouterMode::Advise);
+        assert_eq!(resolve_with("").unwrap().router, RouterMode::Off);
+        assert_eq!(resolve_with("[router]").unwrap().router, RouterMode::Off);
         for mode in ["advise", "decide"] {
             assert_eq!(
                 resolve_with(&format!("[router]\nmode = \"{mode}\""))
@@ -1711,6 +1740,38 @@ mod tests {
             RouterMode::Off
         );
         assert!(resolve_with("[router]\nmode = \"maybe\"").is_err());
+    }
+
+    /// I-098 A4: `[tools] extra` offers the tools it names; an unknown
+    /// name, `world_why` included, refuses the file naming the six it takes.
+    #[test]
+    fn tools_extra_names_the_tools_offered_beyond_the_default_set() {
+        use crate::chat_tools::ExtraTool;
+        let resolve_with = |section: &str| {
+            let file: DaemonFileConfig =
+                toml::from_str(section).map_err(|error| error.to_string())?;
+            resolve_daemon_config(DaemonConfigOverrides::default(), file, PathBuf::from("/p"))
+                .map_err(|error| error.to_string())
+        };
+
+        assert!(resolve_with("").unwrap().extra_tools.is_empty());
+        assert_eq!(
+            resolve_with("[tools]\nextra = [\"describe_image\", \"find_symbol\", \"find_symbol\"]")
+                .unwrap()
+                .extra_tools
+                .into_iter()
+                .collect::<Vec<_>>(),
+            [ExtraTool::FindSymbol, ExtraTool::DescribeImage]
+        );
+        for refused in ["world_why", "read_file", "graph"] {
+            let error =
+                resolve_with(&format!("[tools]\nextra = [\"{refused}\"]")).expect_err(refused);
+            assert!(
+                error.contains("find_symbol") && error.contains("describe_image"),
+                "{refused}: {error}"
+            );
+        }
+        assert!(resolve_with("[tools]\nmore = []").is_err());
     }
 
     /// Only `decide` warns, and the warning says what it is read as.

@@ -9,7 +9,7 @@ reading_order: 7
 
 # Context Compiler
 
-Status: **Partial — the worker code map is the first compiled projection; a first general compiler compiles each worker's and reviewer's hints, the Semantic World facts among them, under one budget with a header ([I-060](#the-first-compiled-projection-design-i-060)); the chat agent's projection is built ([I-062](#the-chat-agents-projection-design-i-062)), and the policy gateway's (I-065); semantic compaction is built as the conversation's ledger (I-069)** as of 2026-11-28.
+Status: **Partial — the worker code map is the first compiled projection; a first general compiler compiles each worker's and reviewer's hints, the Semantic World facts among them, under one budget with a header ([I-060](#the-first-compiled-projection-design-i-060)); the chat agent's projection is built ([I-062](#the-chat-agents-projection-design-i-062)), only under `[subagents] run_coding_task = true` since I-098 S2, and the policy gateway's (I-065); semantic compaction is built as the conversation's ledger (I-069)** as of 2026-12-13.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -336,14 +336,18 @@ change.
   Semantic World facts about their definitions (`review_world_facts`), and,
   since I-068, their recent events (`review_recent_events`), with the same `Omitted`/`UNKNOWN`/`STALE` lines; its prompt says these
   are history, not part of the change to judge.
-- The chat agent's projection (I-062 S2): for each fresh daemon chat turn,
+- The chat agent's projection (I-062 S2): for each fresh daemon chat turn
+  on a daemon with `[subagents] run_coding_task = true` (since I-098 S2,
+  A2: the ledger and project memory it compiles are written only by
+  delegated tasks, and on a default turn the block said only that a commit
+  passed; no reference harness compiles one),
   `router::named_files` finds the files the last user message names (paths
   under the project, and the files defining the definitions it names; at
   most 8), whatever the router's mode; the behavior factory compiles their
   project memory, Semantic World facts, and recent events (S3; the workers'
   selection, cut at whole lines, `UNKNOWN` when the journal cannot be read)
   under a fixed 16 KiB after the header, and the text is one guidance message (source `chat_context`)
-  after the project instructions and the router's line, sent with each of
+  after the project instructions and any router's line, sent with each of
   the turn's calls and never stored. Nothing named, or nothing to say: no
   message.
 - The conversation's ledger (I-069 S2): every fresh chat turn of a

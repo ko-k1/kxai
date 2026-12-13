@@ -601,14 +601,17 @@ mod tests {
         assert_eq!(kinds(&read_only), Some(serde_json::json!(["explore"])));
         assert!(!names(&with_shell).contains(&"run_coding_task"));
         assert!(!names(&with_shell).contains(&"run_agent_task"));
-        // Reading the code graph is reading, so even a read-only turn has it.
-        for graph_tool in [
+        // I-098 A4: the tools only `[tools] extra` offers are not counted;
+        // the daemon's settings, which the client cannot see, add them.
+        for extra in [
             "find_symbol",
             "find_references",
             "call_graph",
             "module_graph",
+            "data_analyze",
+            "describe_image",
         ] {
-            assert!(names(&read_only).contains(&graph_tool), "{graph_tool}");
+            assert!(!names(&with_shell).contains(&extra), "{extra}");
         }
 
         std::fs::remove_dir_all(root).unwrap();

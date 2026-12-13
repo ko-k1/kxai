@@ -99,6 +99,9 @@ pub(crate) struct TurnBase {
     /// are each confirmed). An operator's `[[command_tool]]` keeps its own
     /// `destructive` setting.
     pub confirm_each_command: bool,
+    /// Whether the turn is offered `data_analyze`, which only
+    /// `[tools] extra` asks for (I-098 A4).
+    pub data_analyze: bool,
 }
 
 impl From<ChatWorkspaceStore> for TurnBase {
@@ -111,6 +114,7 @@ impl From<ChatWorkspaceStore> for TurnBase {
             audit: None,
             validation_commands: Vec::new(),
             confirm_each_command: false,
+            data_analyze: false,
         }
     }
 }
@@ -311,6 +315,42 @@ pub const BUILT_IN_TURN_TOOLS: &[&str] = &[
     "agent",
 ];
 
+/// A tool a default turn is not offered, which `[tools] extra` offers again
+/// by name (I-098 A4).
+///
+/// WHY off the default turn: in 168 parity runs these six had 6 calls of
+/// 2,942, and their schemas cost about 1,300 tokens a request; no reference
+/// harness offers a code-graph, data, or image-description tool by default.
+/// `world_why` left with them, but reads only what the old pipeline records,
+/// so `[subagents] run_coding_task` brings it back instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExtraTool {
+    FindSymbol,
+    FindReferences,
+    CallGraph,
+    ModuleGraph,
+    DataAnalyze,
+    DescribeImage,
+}
+
+impl ExtraTool {
+    /// The tool's name, as the model is offered it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::FindSymbol => "find_symbol",
+            Self::FindReferences => "find_references",
+            Self::CallGraph => "call_graph",
+            Self::ModuleGraph => "module_graph",
+            Self::DataAnalyze => "data_analyze",
+            Self::DescribeImage => "describe_image",
+        }
+    }
+}
+
+/// The tools `[tools] extra` offers beside the default set.
+pub type ExtraTools = std::collections::BTreeSet<ExtraTool>;
+
 /// The operator's command tools for a turn, offered only when the turn has
 /// `bash`: they run a program on the same runner, which is what `bash`
 /// grants.
@@ -356,6 +396,7 @@ pub(crate) enum TurnTool {
 pub(crate) fn planned_turn_tools(
     permissions: ToolPermissions,
     shell_mode: AgentShellMode,
+    data_analyze: bool,
 ) -> Vec<TurnTool> {
     let mut planned = Vec::new();
     if permissions.read {
@@ -363,8 +404,10 @@ pub(crate) fn planned_turn_tools(
             TurnTool::ReadFile,
             TurnTool::SearchFiles,
             TurnTool::GrepCode,
-            TurnTool::DataAnalyze,
         ]);
+        if data_analyze {
+            planned.push(TurnTool::DataAnalyze);
+        }
     }
     if permissions.write {
         planned.extend([TurnTool::EditFile, TurnTool::WriteFile]);
@@ -426,6 +469,7 @@ pub(crate) fn turn_workspace(
         audit,
         validation_commands,
         confirm_each_command,
+        data_analyze,
     } = base;
     // WHY only with pins: they are what hands a commit to the world.
     let checks = (pins.is_some() && !validation_commands.is_empty())
@@ -484,7 +528,7 @@ pub(crate) fn turn_workspace(
         None => workspace.clone(),
     };
     let part_repository = tool_repository.clone();
-    let planned = planned_turn_tools(permissions, shell_mode);
+    let planned = planned_turn_tools(permissions, shell_mode, data_analyze);
     let has = |tool: TurnTool| planned.contains(&tool);
     let writable_paths = if has(TurnTool::WriteFile) {
         vec![std::path::PathBuf::from(".")]
@@ -499,6 +543,11 @@ pub(crate) fn turn_workspace(
         writable_paths,
         audit.clone(),
     );
+    // WHY by name, as `PartTools::reading` keeps its tools: the reading set
+    // is the workers' too, and they keep `data_analyze` (I-098 A4).
+    if !has(TurnTool::DataAnalyze) {
+        tools.retain(|tool| tool.def().name != ExtraTool::DataAnalyze.name());
+    }
     let part_audit = audit.clone();
     if has(TurnTool::WebSearch) {
         tools.extend(web_tools(true, web_cache_dir));
@@ -842,11 +891,11 @@ impl TurnTransaction for ReloadingTransaction {
 /// daemon runs them. They are built over the working tree with a host shell:
 /// neither choice changes a definition, and probing a sandbox or creating a
 /// store only to read definitions would be waste. A daemon adds more tools
-/// to its turns, so they are counted too: the code-graph tools and
-/// `describe_image` under `read`, and `agent` and `run_checks` for a grant
-/// that writes and runs commands. `create_image` and `run_coding_task` are
-/// not counted: only the daemon knows whether its `[image]` endpoint is set
-/// and whether `[subagents] run_coding_task` offers the delegation.
+/// to its turns, so they are counted too: `agent` under `read`, `run_checks`
+/// for a grant that writes and runs commands, and `remember` under `write`.
+/// What only the daemon's settings offer is not counted: `create_image`
+/// (`[image]`), `run_coding_task` and `world_why` (`[subagents]
+/// run_coding_task`), and the tools `[tools] extra` names.
 pub fn tool_definitions(
     root_dir: &str,
     permissions: ToolPermissions,
@@ -864,14 +913,6 @@ pub fn tool_definitions(
         .tools()
         .iter()
         .map(|tool| tool.def())
-        .chain(
-            permissions
-                .read
-                .then(crate::code_graph::definitions)
-                .into_iter()
-                .flatten(),
-        )
-        .chain(permissions.read.then(image::definition))
         .chain(
             Some(agent::AgentKinds {
                 explore: permissions.read,
@@ -1055,7 +1096,7 @@ mod tests {
     /// from `TurnTool` identity (`planned.contains`), never from strings.
     /// Names exist only to compare against runtime `def().name`s.
     fn planned_names(permissions: ToolPermissions, shell_mode: AgentShellMode) -> Vec<String> {
-        planned_turn_tools(permissions, shell_mode)
+        planned_turn_tools(permissions, shell_mode, false)
             .iter()
             .map(|tool| {
                 match tool {
@@ -1252,35 +1293,37 @@ mod tests {
         );
     }
 
+    /// I-098 A4: the client counts the default set; the tools only
+    /// `[tools] extra` offers are the daemon's to add.
     #[test]
-    fn definitions_count_the_code_graph_tools_under_read() {
+    fn definitions_count_no_tool_only_tools_extra_offers() {
         let root = tempfile::tempdir().unwrap();
         let root_text = root.path().to_string_lossy();
-        let graph_tools = |read| {
-            let grant = ToolPermissions {
-                read,
-                write: false,
-                bash: false,
-                web: false,
-            };
-            tool_definitions(&root_text, grant)
-                .unwrap()
-                .into_iter()
-                .map(|def| def.name)
-                .filter(|name| {
-                    [
-                        "find_symbol",
-                        "find_references",
-                        "call_graph",
-                        "module_graph",
-                    ]
-                    .contains(&name.as_str())
-                })
-                .count()
-        };
+        let names: Vec<String> = tool_definitions(
+            &root_text,
+            ToolPermissions {
+                read: true,
+                write: true,
+                bash: true,
+                web: true,
+            },
+        )
+        .unwrap()
+        .into_iter()
+        .map(|def| def.name)
+        .collect();
 
-        assert_eq!(graph_tools(true), 4);
-        assert_eq!(graph_tools(false), 0, "the index reads the project");
+        for extra in [
+            ExtraTool::FindSymbol,
+            ExtraTool::FindReferences,
+            ExtraTool::CallGraph,
+            ExtraTool::ModuleGraph,
+            ExtraTool::DataAnalyze,
+            ExtraTool::DescribeImage,
+        ] {
+            assert!(!names.iter().any(|name| name == extra.name()), "{names:?}");
+        }
+        assert!(names.iter().any(|name| name == "read_file"), "{names:?}");
     }
 
     #[test]
@@ -1294,6 +1337,8 @@ mod tests {
             },
             AgentShellMode::TransactionalHost,
         );
+        // WHY: `[tools] extra` offers it beside the planned set.
+        composable.push(ExtraTool::DataAnalyze.name().to_owned());
         composable.extend(
             crate::code_graph::definitions()
                 .into_iter()
@@ -1351,27 +1396,6 @@ mod tests {
 
         assert_eq!(offered(true), ["convert_units"]);
         assert!(offered(false).is_empty());
-    }
-
-    #[test]
-    fn definitions_count_describe_image_under_read() {
-        let root = tempfile::tempdir().unwrap();
-        let root_text = root.path().to_string_lossy();
-        let offered = |read| {
-            let grant = ToolPermissions {
-                read,
-                write: true,
-                bash: false,
-                web: false,
-            };
-            tool_definitions(&root_text, grant)
-                .unwrap()
-                .iter()
-                .any(|def| def.name == "describe_image")
-        };
-
-        assert!(offered(true));
-        assert!(!offered(false), "looking at an image reads it");
     }
 
     #[test]
@@ -1600,6 +1624,7 @@ mod tests {
                 audit: None,
                 validation_commands: Vec::new(),
                 confirm_each_command: false,
+                data_analyze: false,
             },
             None,
             None,
@@ -1668,6 +1693,7 @@ mod tests {
                     audit,
                     validation_commands: Vec::new(),
                     confirm_each_command: false,
+                    data_analyze: false,
                 },
                 None,
                 None,

@@ -1,7 +1,7 @@
 # Process audit (I-098)
 
 Status: in progress — 2026-12-13: S1 done (T-420); at its checkpoint the
-user took every recommendation. Next: S2.
+user took every recommendation. S2 done (T-421). Next: S3.
 
 ## Goal
 
@@ -112,3 +112,12 @@ Built as the checkpoint decides; a finding kept drops out of its slice.
   above. Next: the user decides each finding.
 - 2026-12-13 — S1's checkpoint: the user, "all as recommended". Next: S2,
   the model's path (A1–A5), in its own task.
+- 2026-12-13 — S2 (T-421) done. The user decided its open choices, each as
+  recommended: `[router] mode` defaults to `off` with a migration guide;
+  the compiled context and `world_why` come back under `[subagents]
+  run_coding_task = true`, the other six tools by name in a new `[tools]
+  extra`; the stop is dropped for turns and agents alike. A5's "turn limit
+  (50)" above was wrong: a turn's limit is 250 model calls (50, then 4
+  automatic continuations), an agent's 50. P1's first request: 15,885 bytes
+  and 18 tools before, 10,168 and 11 after. Next: S3, the design of
+  commands and writes in the project.

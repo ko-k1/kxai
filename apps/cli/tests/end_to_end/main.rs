@@ -17,6 +17,7 @@ mod interruptions;
 mod live_model;
 mod loop_guards;
 mod mcp;
+mod model_path;
 mod project_checks;
 mod semantic_world;
 mod side_questions;
@@ -970,13 +971,13 @@ fn settled_session(scenario: &Scenario, before: usize) -> Vec<koteli_protocol::C
     }
 }
 
-/// I-087 S2: with no `[router]` setting, an auto turn asking to change a
-/// named project file reaches the model with the conversation before it,
-/// where the daemon delegated it with no model call; no task starts unless
-/// the model delegates one.
+/// I-087 S2: under `[router] mode = "advise"` (the default until I-098 S2),
+/// an auto turn asking to change a named project file reaches the model
+/// with the conversation before it, where the daemon delegated it with no
+/// model call; no task starts unless the model delegates one.
 #[test]
 fn a_change_naming_a_file_reaches_the_model_with_the_conversation() {
-    let scenario = Scenario::start(append_marker);
+    let scenario = Scenario::advising(append_marker);
     let conversation = "01a23100-0000-7000-8000-000000000087";
 
     scenario.start_turn(turn(conversation, Vec::new(), "what does helper do"));
@@ -1028,7 +1029,7 @@ fn a_change_naming_a_file_reaches_the_model_with_the_conversation() {
 /// routing note, and no task starts without it.
 #[test]
 fn a_change_naming_a_new_file_tells_the_model_it_is_a_target() {
-    let scenario = Scenario::start(append_marker);
+    let scenario = Scenario::advising(append_marker);
 
     let run = ask(
         &scenario,
@@ -1070,7 +1071,7 @@ const GREENFIELD_PROMPT: &str = "create some useful cli for linux terminal qol";
 /// itself or delegates it.
 #[test]
 fn a_build_request_in_an_empty_project_reaches_the_model_as_project_work() {
-    let scenario = Scenario::empty_project(append_marker);
+    let scenario = Scenario::empty_project_advising(append_marker);
 
     let run = ask(&scenario, GREENFIELD_PROMPT);
 
@@ -1132,7 +1133,7 @@ fn a_build_request_in_a_project_with_files_reaches_the_model() {
 /// being marked ephemeral.
 #[test]
 fn a_change_naming_nothing_in_a_project_with_files_reaches_the_model_as_a_task() {
-    let scenario = Scenario::start(append_marker);
+    let scenario = Scenario::advising(append_marker);
 
     let run = ask(&scenario, "add a --verbose flag that prints each step");
 
@@ -1188,7 +1189,7 @@ fn all_tasks(scenario: &Scenario) -> Vec<serde_json::Value> {
 /// note no longer tells it to delegate.
 #[test]
 fn in_auto_mode_the_turn_makes_a_change_itself() {
-    let scenario = Scenario::start(append_marker);
+    let scenario = Scenario::advising(append_marker);
 
     let run = ask(&scenario, CHAT_FIX_PROMPT);
 

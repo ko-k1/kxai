@@ -1115,9 +1115,11 @@ impl ChatBackend for RefusedCallsBackend {
     }
 }
 
-/// WHY (I-083 F28): live, a turn kept making refused calls until its timeout.
+/// I-098 A5: a turn whose calls all fail runs on to its turn limit and
+/// answers with it, as the reference harnesses' turns do; the stop after
+/// five failed rounds (I-083 F28) ended three parity runs with no answer.
 #[tokio::test]
-async fn a_chat_turn_whose_calls_keep_failing_ends_with_the_last_error() {
+async fn a_chat_turn_whose_calls_keep_failing_runs_to_its_turn_limit() {
     let backend = Arc::new(RefusedCallsBackend {
         calls: AtomicUsize::new(0),
     });
@@ -1137,15 +1139,18 @@ async fn a_chat_turn_whose_calls_keep_failing_ends_with_the_last_error() {
         }
         text
     });
-    // The turn may end in the turn-limit error without the stop; the
-    // assertions below say what went wrong either way.
-    let _outcome = agent.process_turn("go".into(), tx).await;
+    let outcome = agent.process_turn("go".into(), tx).await;
     let text = reader.await.unwrap();
-    assert_eq!(
-        backend.calls.load(Ordering::SeqCst),
-        koteli_core::chat::MAX_FAILED_TOOL_ROUNDS as usize
+    let config = ChatConfig::default();
+    // WHY 250: `max_turns` 50 for the first chunk and each of 4 continuations.
+    let limit = config.max_turns * (config.max_turn_continuations + 1);
+    assert_eq!(backend.calls.load(Ordering::SeqCst), limit as usize);
+    assert!(outcome.is_ok(), "{outcome:?}");
+    assert!(
+        text.contains(&format!("reached its limit of {limit} model turns")),
+        "{text}"
     );
-    assert!(text.contains("unknown tool: missing"), "{text}");
+    assert!(!text.contains("every tool call failed"), "{text}");
 }
 
 /// Calls `count` on every request: with arguments that differ each time,
@@ -1260,10 +1265,11 @@ async fn a_turn_at_the_turn_limit_keeps_its_work_and_ends_naming_the_limit() {
     );
 }
 
-/// I-087 S5 (F1, D9): a chat turn refuses a third identical call, and the
-/// failed-rounds guard stops a model that keeps repeating, keeping the work.
+/// I-087 S5 (F1, D9): a chat turn refuses a third identical call and every
+/// later one; a model that keeps repeating goes on to the turn limit, which
+/// keeps the work (I-098 A5).
 #[tokio::test]
-async fn a_chat_turn_stops_a_repeated_call_and_keeps_its_work() {
+async fn a_chat_turn_refuses_a_repeated_call_and_keeps_its_work() {
     let config = ChatConfig {
         allow_destructive: true,
         ..ChatConfig::default()
@@ -1273,10 +1279,16 @@ async fn a_chat_turn_stops_a_repeated_call_and_keeps_its_work() {
 
     assert!(turn.ended_ok, "{}", turn.text);
     assert!(turn.done);
+    // WHY `ran` and not the text: each refusal is a tool result the model
+    // reads; two of the 250 calls ran.
     assert_eq!(turn.ran, 2);
     assert_eq!(turn.transaction.commits.load(Ordering::SeqCst), 1);
     assert_eq!(turn.transaction.rollbacks.load(Ordering::SeqCst), 0);
-    assert!(turn.text.contains("the same `count` call"), "{}", turn.text);
+    assert!(
+        turn.text.contains("reached its limit of 250 model turns"),
+        "{}",
+        turn.text
+    );
 }
 
 /// Calls a tool named by `script` on each model call, in order (`count` or

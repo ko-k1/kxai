@@ -1,7 +1,7 @@
-//! The chat turn's loop guards, linked (I-087 S5): a model that repeats one
-//! tool call is refused the third and stopped, and a turn that reaches the
-//! turn limit keeps what it wrote; either way the turn ends with an answer
-//! naming why, and `ask` exits 0 (D9–D11) ([testing strategy]).
+//! The chat turn's loop guards, linked (I-087 S5, I-098 A5): a model that
+//! repeats one tool call is refused the third and every later one, and a
+//! turn that reaches the turn limit keeps what it wrote; the turn ends with
+//! an answer naming why, and `ask` exits 0 (D9–D11) ([testing strategy]).
 //!
 //! [testing strategy]: ../../../../docs/quality/testing-strategy.md#linked-tests
 
@@ -28,29 +28,40 @@ fn assert_kept(scenario: &Scenario, run: &Run, path: &str) {
 }
 
 /// F1, live on LM Studio: one identical `bash` call ran ~240 times until
-/// the turn limit, and the fix made before it was lost.
+/// the turn limit, and the fix made before it was lost. I-098 A5: the
+/// repeats are refused unrun and the turn goes on to its limit, where it
+/// answers; five refused rounds no longer end it with only the stop notice.
 #[test]
-fn a_model_that_repeats_a_call_is_stopped_and_its_write_kept() {
+fn a_model_that_repeats_a_call_is_refused_to_the_turn_limit_and_its_write_kept() {
     let scenario = Scenario::start(append_marker);
 
     let run = ask(&scenario, &format!("{REPEAT_PROMPT} notes/loop.md"));
 
     assert_kept(&scenario, &run, "notes/loop.md");
-    // WHY seven reads: two run, the third is refused, and five refused
-    // rounds in a row stop the turn (MAX_FAILED_TOOL_ROUNDS).
+    // WHY 249 reads: the write, then a read on each of the turn's other
+    // 249 model turns (`max_turns` 50 times the first chunk and 4
+    // continuations); two run, the rest are refused.
     let mut expected = vec!["chat writes \"notes/loop.md\"".to_owned()];
     expected.extend(std::iter::repeat_n(
         "chat reads \"notes/loop.md\"".to_owned(),
-        7,
+        249,
     ));
     assert_eq!(scenario.model.seen(), expected, "{run}");
+    // WHY stdout and stderr: `ask` prints the answer on stdout and each
+    // call's line on stderr.
     assert!(
-        run.stdout.contains("5 rounds")
-            && run
-                .stdout
-                .contains("not run: the same `read_file` call, with the same arguments"),
+        run.stdout
+            .contains("Stopped: this turn reached its limit of 250 model turns"),
         "{run}"
     );
+    assert_eq!(
+        run.stderr
+            .matches("not run: the same `read_file` call, with the same arguments")
+            .count(),
+        247,
+        "{run}"
+    );
+    assert!(!run.stdout.contains("every tool call failed"), "{run}");
 }
 
 /// F2: a turn that reached the turn limit was rolled back and failed, so a

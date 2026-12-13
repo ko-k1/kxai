@@ -825,6 +825,7 @@ pub async fn bootstrap_daemon_runtime(
     .with_router(config.router, world.clone())
     .with_default_agent(config.default_agent.clone())
     .with_subagents(config.subagents)
+    .with_extra_tools(config.extra_tools.clone())
     .with_turn_context(behaviors.clone());
     let chat = match project_check {
         Some(checks) => chat.with_project_checks(checks),

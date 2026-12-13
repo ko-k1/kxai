@@ -333,6 +333,8 @@ pub struct ChatService {
     /// How the `agent` tool's agents run, and whether `run_coding_task` is
     /// offered (`[subagents]`).
     subagents: SubagentSettings,
+    /// What a turn is offered beyond the default set (`[tools] extra`).
+    extra_tools: crate::chat_tools::ExtraTools,
     /// What takes each committed turn back, for `chat_agent.undo`.
     undo: UndoStore,
     /// Input queues for live interactive `bash` calls, keyed by
@@ -427,6 +429,7 @@ impl ChatService {
             coding_tasks,
             code_graph,
             subagents: SubagentSettings::default(),
+            extra_tools: crate::chat_tools::ExtraTools::new(),
             undo: UndoStore::default(),
             interactive_inputs: Arc::new(InteractiveInputs::new()),
             events,
@@ -468,6 +471,13 @@ impl ChatService {
     /// `settings` say.
     pub fn with_subagents(mut self, settings: SubagentSettings) -> Self {
         self.subagents = settings;
+        self
+    }
+
+    /// Offer each turn `extra` beside the default set (`[tools] extra`,
+    /// I-098 A4).
+    pub fn with_extra_tools(mut self, extra: crate::chat_tools::ExtraTools) -> Self {
+        self.extra_tools = extra;
         self
     }
 
@@ -640,16 +650,22 @@ impl ChatService {
 
     /// The compiled context about the files `params`' last user message
     /// names, as guidance for every call of the turn; none for a retry, a
-    /// message naming nothing, or nothing to say.
+    /// message naming nothing, nothing to say, or a daemon that does not
+    /// offer `run_coding_task`.
     ///
     /// WHY whatever the router's mode: the history answers a question as
     /// much as it steers a change (I-062 S1).
+    ///
+    /// WHY only with `run_coding_task` (I-098 A2): the ledger and project
+    /// memory it compiles are written only by delegated tasks, and the audit
+    /// saw a default turn's block say only that a commit passed; no reference
+    /// harness compiles one, each model reads files with its tools.
     async fn turn_context(
         &self,
         params: &ChatAgentStartParams,
     ) -> Option<koteli_core::tool::ChatMessage> {
         let factory = self.turn_context.as_ref()?;
-        if params.retry.is_some() {
+        if params.retry.is_some() || !self.subagents.run_coding_task {
             return None;
         }
         let message = params
@@ -1234,15 +1250,26 @@ impl ChatService {
                 // unless the session allowed them; a named agent's follow
                 // its shell's risk check.
                 confirm_each_command: auto,
+                data_analyze: self
+                    .extra_tools
+                    .contains(&crate::chat_tools::ExtraTool::DataAnalyze),
             },
             Some(&web_cache_dir),
             interactive,
         )
         .map_err(|error| invalid(error.to_string()))?;
         // Reading the code graph is reading the project, so `read` grants it.
+        // WHY only the ones `[tools] extra` names (I-098 A4): a default turn
+        // is offered none; explorers keep all four (ADR-0024 Decision 1).
+        let extra = &self.extra_tools;
+        let offered = |tool: &Arc<dyn koteli_core::tool::Tool>| {
+            let name = tool.def().name;
+            extra.iter().any(|extra| extra.name() == name)
+        };
         let workspace = if workspace_permissions.read {
             code_graph::turn_tools(&self.code_graph, &root, workspace.overlay().clone())
                 .into_iter()
+                .filter(offered)
                 .fold(workspace, TurnWorkspace::with_tool)
         } else {
             workspace
@@ -1253,7 +1280,8 @@ impl ChatService {
             workspace_permissions,
             workspace.overlay().clone(),
             resolved.backend.clone(),
-        );
+        )
+        .filter(offered);
         let create_tool = image::create_turn_tool(
             workspace_permissions,
             workspace.overlay().clone(),
@@ -1275,11 +1303,18 @@ impl ChatService {
             };
         // WHY with `read` and a world: the answer reads the project's
         // recorded history, and without a world there is none (I-079 S3).
+        // WHY only with `run_coding_task` (I-098 A4): that history is what
+        // delegated tasks record; a default turn's calls were answered with
+        // an error or the chat turn that last wrote the file.
         let why_tool = match (&self.router_world, &self.task_ledger) {
-            (Some(world), Some(tasks)) if workspace_permissions.read => Some(Arc::new(
-                world_why::WorldWhy::new(world.clone(), tasks.clone()),
-            )
-                as Arc<dyn koteli_core::tool::Tool>),
+            (Some(world), Some(tasks))
+                if workspace_permissions.read && self.subagents.run_coding_task =>
+            {
+                Some(
+                    Arc::new(world_why::WorldWhy::new(world.clone(), tasks.clone()))
+                        as Arc<dyn koteli_core::tool::Tool>,
+                )
+            }
             _ => None,
         };
         // WHY with `write`: it changes a file every later session reads, as

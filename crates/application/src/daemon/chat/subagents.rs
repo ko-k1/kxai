@@ -291,7 +291,6 @@ impl AgentTool {
 
     fn loop_config(&self) -> ToolLoopConfig {
         ToolLoopConfig::new(self.max_turns)
-            .with_max_failed_rounds(koteli_core::chat::MAX_FAILED_TOOL_ROUNDS)
             .with_max_identical_calls(koteli_core::chat::MAX_IDENTICAL_TOOL_CALLS)
     }
 

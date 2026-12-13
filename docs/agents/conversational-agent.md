@@ -241,9 +241,13 @@ which takes a `~/.koteli` profile and refuses without one), on 2026-11-20:
 
 ## Routing
 
-Each fresh daemon turn is first classed by the deterministic
-[interaction router](../semantic/interaction-routing.md#what-exists-today)
-(`[router] mode`): its `Routing:` note follows the project instructions on
+A default turn is not routed: `[router] mode` is `off` unless set
+(I-098 S2, A1), so its model gets no verdict about the user's message, the
+conversation no notice, and no turn is marked ephemeral. Under
+`[router] mode = "advise"` each fresh daemon turn is first classed by the
+deterministic
+[interaction router](../semantic/interaction-routing.md#what-exists-today):
+its `Routing:` note follows the project instructions on
 the turn's model calls and is never stored, and the conversation gets the
 same line as a notice when a `new_task` turn with targets ends. Every
 message reaches the turn's model, which makes the change itself or
@@ -255,15 +259,18 @@ an empty one, and elsewhere with no targets, so the turn's model finds the
 files (I-086). A turn's own tools are what its profile grants; an auto
 turn reads, writes, and runs commands itself (I-087 S1).
 
-Whatever the router's mode, a fresh turn whose last user message names
+On a daemon with `[subagents] run_coding_task = true`, whatever the
+router's mode, a fresh turn whose last user message names
 project files or definitions (at most 8 files) also gets their compiled
-history after the `Routing:` note: the project memory, the Semantic World
+history after any `Routing:` note: the project memory, the Semantic World
 facts, and the recent events of those files (I-062 S3), after the
 session's ledger of the tasks it delegated (I-069; also when the
 message names no file), under a fixed 16 KiB with the compiled-context header
 (untrusted data, source `chat_context`), likewise sent with each of the turn's
 model calls and never stored
 ([Context Compiler](../semantic/context-compiler.md#what-exists-today), I-062 S2).
+A default turn gets none (I-098 S2, A2): what it compiles is written by
+delegated tasks, and each model reads the files it needs with its tools.
 
 A message that is not a question, sent while the session's turn still
 runs, joins a task that session delegated and that is still running
@@ -489,7 +496,12 @@ where the turn also has `write` and its own `bash`
 ([change agents](#change-agents)); `run_checks` needs both
 `write` and `bash`, because checking the project builds and tests it;
 `run_coding_task` needs both too, and is offered only under
-`[subagents] run_coding_task = true` (I-091 S3). A present
+`[subagents] run_coding_task = true` (I-091 S3), as is `world_why`. A
+default turn is not offered `find_symbol`, `find_references`,
+`call_graph`, `module_graph`, `data_analyze`, or `describe_image`: a
+daemon's `[tools] extra` list names each it offers again, under the same
+grants (I-098 S2, A4; in 168 parity runs the seven tools had 21 of 2,942
+calls, and their schemas cost about 1,450 tokens a request). A present
 destructive tool still emits `ConfirmRequest` until the session authorizes it —
 confirmation never adds an omitted tool or overrides a profile permission.
 "Allow for this session" (`AllowSession`) authorizes the whole session, not
@@ -516,13 +528,13 @@ The shell itself follows the daemon's configured `[agent_shell].mode`.
 | `search_files` | `{ pattern, max_results? }` | Project-relative paths; skips Git, session, internal store, agent-ignore entries |
 | `grep_code` | `{ pattern, path_glob?, max_results? }` | Bounded regular files under the project |
 | `read_file` | `{ path, max_lines? }` | Bounded regular file under the project |
-| `data_analyze` | `{ path, max_rows?, format? }` | Bounded CSV/JSON summary (counts, columns/keys, samples, numeric stats); `format: 'vega'` returns a Vega-Lite bar spec and `'svg'` an SVG bar chart of the first numeric column, both text and bucket-capped; read-only |
-| `describe_image` | `{ path, question? }` | Daemon turns only; a PNG, JPEG, GIF, or WebP file under the turn root, at most 5 MiB, known by its bytes rather than its name; sent once, in a request of its own, to the turn's model, and only the text answer (at most 8,000 characters) returns. A model that cannot read images returns its provider's error as the tool's error; the `mock` profile names the image instead |
-| `find_symbol` | `{ name, kind?, max_results? }` | Daemon turns only; Rust definitions from the syntactic code index, paths relative to the turn root |
-| `find_references` | `{ name, max_results? }` | Daemon turns only; call sites naming `name` as written, each with its enclosing function |
-| `call_graph` | `{ symbol, direction, depth?, max_nodes? }` | Daemon turns only; callers or callees 1–3 levels deep, each edge tagged with how it was matched |
-| `module_graph` | `{ module, direction, max_results? }` | Daemon turns only; `module` is a `.rs` path, a crate name, or a crate directory, `direction` is `dependencies` or `dependents`; files or crates with the lines naming each, outside crates by name |
-| `world_why` | `{ target, depth? }` | Daemon turns with a Semantic World only; read-only; the chain `koteli-cli world why` prints for a definition (`<path>::<name>`), a path, or a task id ([causal queries](../semantic/causal-graph.md#built-so-far)), as untrusted data |
+| `data_analyze` | `{ path, max_rows?, format? }` | Daemon turns only when `[tools] extra` names it (workers always); bounded CSV/JSON summary (counts, columns/keys, samples, numeric stats); `format: 'vega'` returns a Vega-Lite bar spec and `'svg'` an SVG bar chart of the first numeric column, both text and bucket-capped; read-only |
+| `describe_image` | `{ path, question? }` | Daemon turns only, when `[tools] extra` names it; a PNG, JPEG, GIF, or WebP file under the turn root, at most 5 MiB, known by its bytes rather than its name; sent once, in a request of its own, to the turn's model, and only the text answer (at most 8,000 characters) returns. A model that cannot read images returns its provider's error as the tool's error; the `mock` profile names the image instead |
+| `find_symbol` | `{ name, kind?, max_results? }` | Daemon turns only, when `[tools] extra` names it (explorers always); Rust definitions from the syntactic code index, paths relative to the turn root |
+| `find_references` | `{ name, max_results? }` | As `find_symbol`; call sites naming `name` as written, each with its enclosing function |
+| `call_graph` | `{ symbol, direction, depth?, max_nodes? }` | As `find_symbol`; callers or callees 1–3 levels deep, each edge tagged with how it was matched |
+| `module_graph` | `{ module, direction, max_results? }` | As `find_symbol`; `module` is a `.rs` path, a crate name, or a crate directory, `direction` is `dependencies` or `dependents`; files or crates with the lines naming each, outside crates by name |
+| `world_why` | `{ target, depth? }` | Daemon turns with a Semantic World, only under `[subagents] run_coding_task = true`; read-only; the chain `koteli-cli world why` prints for a definition (`<path>::<name>`), a path, or a task id ([causal queries](../semantic/causal-graph.md#built-so-far)), as untrusted data |
 | `edit_file` | `{ path, old_text, new_text, replace_all? }` | Replaces exact text in an existing UTF-8 file under the project; `old_text` must occur exactly once unless `replace_all` is set |
 | `write_file` | `{ path, content }` | Bounded content under the project, creating parent directories; overwrites |
 | `bash` | `{ command, timeout_secs?, workdir?, interactive? }` | Shell command in the turn workspace (transactional host or OCI sandbox per daemon config); host mode runs in a real terminal so sudo/passwd/ssh/read -p prompts work; set `interactive: true` to type an answer into the running command; risky commands need confirmation |
@@ -544,7 +556,9 @@ and the description returns as an untrusted tool result like any other.
 
 The four code-graph tools read the daemon's index of the
 project's Rust files, which also sees the turn's own staged files; they are
-offered when the turn is rooted inside the project. See
+offered when the turn is rooted inside the project, to explorers always
+(ADR-0024 Decision 1) and to the root turn only as `[tools] extra` names
+them. See
 [Semantic indexing](../operations/semantic-indexing.md) for what an edge's
 provenance means and where the index stops.
 
@@ -888,18 +902,17 @@ replay keeps only the newest tail per call, blanking superseded snapshots so a
 long command cannot grow the retained history without bound. `max_turns`
 (default 50) sizes one tool-loop chunk;
 `max_turn_continuations` (default 4) allows further chunks before the final
-limit. A turn whose tool calls all failed in 5 model turns in a row
-(`MAX_FAILED_TOOL_ROUNDS`; a round with one working call resets the count)
-stops there and answers with the last error, instead of calling on until its
-timeout. A chat turn runs at most 2 calls in a row of one tool with the same
+limit. A chat turn runs at most 2 calls in a row of one tool with the same
 arguments (`MAX_IDENTICAL_TOOL_CALLS`, I-087 S5): a third is not run, and no
 confirmation is asked for it; its result tells the model it repeated itself
-and to use the last result, change the call, or answer. A refused repeat
-counts as a failed call, so a model that keeps repeating is stopped by the
-failed rounds above, after 7 identical calls; an unknown tool keeps its own
-error. Every one of these stops ends the turn as completed, with its writes
-kept: a turn that reaches the final limit (250 model turns by default)
-answers `Stopped: this turn reached its limit of 250 model turns. What it
+and to use the last result, change the call, or answer; an unknown tool
+keeps its own error. A turn whose calls keep failing, refused repeats
+included, goes on to its turn limit, as do its agents (50 model turns
+each): until I-098 S2 (A5) five rounds in a row whose calls all failed
+stopped it with the last error as its answer, which ended three parity runs
+with no answer, and no reference harness stops so. The turn limit ends the
+turn as completed, with its writes kept: a turn that reaches the final
+limit (250 model turns by default) answers `Stopped: this turn reached its limit of 250 model turns. What it
 changed is kept; say "go on" to continue.` Before I-087 S5 such a turn was
 rolled back and failed, and live a correct, checked fix was lost that way.
 A worker's tool loop has no repeat limit, and its turn limit still fails its

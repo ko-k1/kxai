@@ -242,13 +242,13 @@ auto_compact_threshold = 80
 # [consistency]
 # level = "causal"            # default; or "strong", "eventual"
 
-# How chat turns are routed (I-056 S5): "advise" tells the turn's model the
-# route (new_task with targets, answer, control) and why, and every message
-# reaches the model, which makes a change itself or delegates it (I-087 S2);
-# "off" routes nothing. "decide", which delegated a new_task turn without a
-# chat model call (I-066), is read as "advise" with a warning.
+# How chat turns are routed (I-056 S5): "off" routes nothing; "advise" tells
+# the turn's model the route (new_task with targets, answer, control) and
+# why, and every message reaches the model, which makes a change itself or
+# delegates it (I-087 S2). "decide", which delegated a new_task turn without
+# a chat model call (I-066), is read as "advise" with a warning.
 # [router]
-# mode = "advise"             # default (was "decide" from I-082 S5); or "off"
+# mode = "off"                # default since I-098 S2 (was "advise"); or "advise"
 
 # How many tasks of one domain run at once (I-057 S2): a domain is the area
 # of a task's first target (a crate's directory, or "root"). 0 is no limit.
@@ -309,7 +309,15 @@ auto_compact_threshold = 80
 # How the `agent` tool's explorers and change agents run (ADR-0024).
 # [subagents]
 # local_at_once = 1           # agents at once on lm-studio or ollama (1 to 8)
-# run_coding_task = false     # true: chat turns are offered run_coding_task too
+# run_coding_task = false     # true: chat turns are offered run_coding_task too,
+#                             # with world_why and the compiled context of the
+#                             # files a message names (I-098 S2)
+
+# Tools a turn is offered beyond the default set (I-098 S2): any of
+# "find_symbol", "find_references", "call_graph", "module_graph",
+# "data_analyze", "describe_image", under the same grants as before.
+# [tools]
+# extra = []                  # default; e.g. ["describe_image"]
 
 # What models cost, in USD per million tokens, for task status.
 # [prices]
@@ -327,11 +335,18 @@ The accepted top-level fields are exactly:
 port, http_port, workers, repository_mode, repo_path,
 llm_temperature, context_window, auto_compact, auto_compact_threshold, default_agent,
 sandbox, agent_shell, agent_sandbox, image, command_tool, mcp_servers, orchestration,
-allow_destructive, validation, tester, consistency, router, scheduler, node, firecracker, events, prices, telemetry, sessions, conversations, remote, subagents
+allow_destructive, validation, tester, consistency, router, scheduler, node, firecracker, events, prices, telemetry, sessions, conversations, remote, subagents, tools
 ```
 
 `conversations` is `sessions` by its name before 2026-12, read for one
 migration release.
+
+`[tools] extra` names tools a turn is offered beyond the default set
+(I-098 S2): `find_symbol`, `find_references`, `call_graph`, and
+`module_graph` under `read` (explorers have them always), `data_analyze`
+under `read`, and `describe_image` under `read`. Any other name, `world_why`
+included, stops the daemon at startup naming the six it takes; `world_why`
+comes with `[subagents] run_coding_task = true`.
 
 `[image]` accepts `provider` (`openai_compat` or `mock`, required),
 `base_url` (default `https://api.openai.com/v1`), `model` (required for

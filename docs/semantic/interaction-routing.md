@@ -9,7 +9,7 @@ reading_order: 8
 
 # Interaction Routing
 
-Status: **Partial — design, proposed; a deterministic router that classes each chat turn and advises its model is built ([what exists today](#what-exists-today), I-056 S5), and every message reaches the model (I-087 S2; from I-066 `decide` delegated a new task without one); [task injection](#task-injection-design-i-063) built (I-063 S2), interruption from chat (I-074 S2), scopes that keep ephemeral turns out of later context (I-074 S3), and auto mode, the default when no agent is named, and its project checks (`run_checks`, I-085 S3) are built; a change naming nothing is a new task over the whole project in an empty one (I-086 S1) and one with no targets elsewhere (I-086 S2), which the turn's model makes itself or delegates (I-087 S1); an auto turn edits and runs commands itself (I-087 S1), and its delegation of one file or one coupled group is refused (I-087 S3)** as of 2026-12-06.
+Status: **Partial — design, proposed; a deterministic router that classes each chat turn and advises its model is built ([what exists today](#what-exists-today), I-056 S5), off unless `[router] mode = "advise"` since I-098 S2, and every message reaches the model (I-087 S2; from I-066 `decide` delegated a new task without one); [task injection](#task-injection-design-i-063) built (I-063 S2), interruption from chat (I-074 S2), scopes that keep ephemeral turns out of later context (I-074 S3), and auto mode, the default when no agent is named, and its project checks (`run_checks`, I-085 S3) are built; a change naming nothing is a new task over the whole project in an empty one (I-086 S1) and one with no targets elsewhere (I-086 S2), which the turn's model makes itself or delegates (I-087 S1); an auto turn edits and runs commands itself (I-087 S1), and its delegation of one file or one coupled group is refused (I-087 S3)** as of 2026-12-13.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -257,6 +257,14 @@ Amended 2026-12-06 by the user (I-087 D2), replacing decision 2 and the
 change itself or delegates it; `advise` is the default, and `decide` is
 read as `advise` with a warning (built, I-087 S2).
 
+Amended 2026-12-13 by the user (I-098 S1's checkpoint, A1), replacing the
+default of decision 2: `off` is the default, so a default turn's model gets
+no route, the conversation no notice, and no turn is scoped ephemeral;
+`advise` stays for a user who sets it (built, I-098 S2). WHY: no reference
+harness sends the model a verdict about the user's message, and the router
+scoped P8's follow-up "also accept the shape names in upper case" as an
+ephemeral `answer`, which then left the model's later context.
+
 ## Task injection (design, I-063)
 
 **Accepted by the user 2026-11-28 (I-063 S1), with every recommendation below (the trigger, a steering ask refused when no worker runs, no new turn with a notice). Built (S2, [what exists today](#what-exists-today)), with one notice quoting the message instead of a stored user message.**
@@ -331,7 +339,8 @@ files, a change naming nothing is `new_task` with no targets (I-086 S2),
 with the reason `asks to <verb> but names no project file or definition`
 and scope `project`, where it was an ephemeral `answer`: the turn's model
 finds the files (`Route::is_targeted_task` holds only for a `new_task`
-with targets). Under `[router] mode = "advise"`, the default, a
+with targets). Under `[router] mode = "advise"` (the default until I-098
+S2; unset, the mode is now `off`, [migration](../migrations/2026-12-a-plain-default-turn.md)), a
 `Routing: …` note goes ahead of the
 conversation on the turn's model calls (untrusted data, source `router`,
 after the project instructions, never stored), and once a `new_task` turn

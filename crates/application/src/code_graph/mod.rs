@@ -12,7 +12,9 @@ mod dependents;
 mod projection;
 mod tools;
 
-pub(crate) use tools::{definitions, turn_tools};
+#[cfg(test)]
+pub(crate) use tools::definitions;
+pub(crate) use tools::turn_tools;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};

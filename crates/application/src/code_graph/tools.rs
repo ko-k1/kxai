@@ -42,6 +42,10 @@ const MAX_NAMES_SHOWN: usize = 8;
 const MAX_LINES_SHOWN: usize = 8;
 
 /// Definitions of the code-graph tools, identical wherever they are offered.
+///
+/// WHY only in tests (I-098 A4): no client counts them any more; a turn is
+/// offered them only when `[tools] extra` names them.
+#[cfg(test)]
 pub(crate) fn definitions() -> Vec<ToolDef> {
     vec![
         find_symbol_def(),

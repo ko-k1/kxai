@@ -237,8 +237,10 @@ kept`.
   model often runs a narrower one. On the stub every scripted run was the
   exact command; on LM Studio (I-082 F14) the model ran
   `cargo test --lib util::tests`. The user kept C1 (exact command only);
-  since I-082 S5 a narrower run (same program and subcommand, other
-  arguments) is told in its output that it is not kept.
+  from I-082 S5 a narrower run (same program and subcommand, other
+  arguments) was told in its output that it is not kept, and since I-098
+  S2 (A3) it is not: the note asked the model to change its command for
+  koteli's bookkeeping, and no reference harness adds one.
 - A run of a project whose checks are not Cargo's: validation runs only
   Cargo commands, so such a project's chat turns keep no checks.
 

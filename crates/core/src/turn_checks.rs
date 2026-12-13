@@ -69,31 +69,6 @@ impl TurnChecks {
             .map(|(check, _)| check.as_str())
     }
 
-    /// The note a turn's shell adds when `command` narrows one of the
-    /// project's validation commands (its program and subcommand, other
-    /// arguments) and so is not kept as evidence (I-082 F14).
-    ///
-    /// WHY said: a model that ran `cargo test --lib util::tests` read its
-    /// pass as checked, and nothing told it the run counts for nothing.
-    pub fn narrowed_note(&self, command: &str) -> Option<String> {
-        let command = command.trim();
-        if self.check_of(command).is_some() {
-            return None;
-        }
-        fn head(line: &str) -> Vec<&str> {
-            line.split_whitespace().take(2).collect()
-        }
-        let words = head(command);
-        self.commands
-            .iter()
-            .find(|(_, line)| words.len() == 2 && head(line) == words)
-            .map(|(check, line)| {
-                format!(
-                    "koteli: `{command}` is not the project's {check} command (`{line}`), so its result is not kept as evidence; run `{line}` exactly to keep it."
-                )
-            })
-    }
-
     /// Keep `run`.
     pub fn record(&self, run: TurnCheckRun) {
         match self.runs.lock() {
@@ -157,24 +132,6 @@ mod tests {
             ("TypeCheck".into(), "cargo check --quiet".into()),
             ("Tests".into(), "cargo test --quiet".into()),
         ])
-    }
-
-    /// F14: a narrower form of a validation command is told it is not kept;
-    /// the exact command and an unrelated one get no note.
-    #[test]
-    fn a_narrowed_validation_command_is_told_it_is_not_kept() {
-        let checks = checks();
-
-        let note = checks
-            .narrowed_note("cargo test --lib util::tests")
-            .expect("a narrowed run is told");
-        assert!(
-            note.contains("not the project's Tests command (`cargo test --quiet`)"),
-            "{note}"
-        );
-        assert_eq!(checks.narrowed_note(" cargo test --quiet "), None);
-        assert_eq!(checks.narrowed_note("cargo fmt"), None);
-        assert_eq!(checks.narrowed_note("ls src"), None);
     }
 
     fn run(exit_code: i32, files: &[(&str, &str)]) -> TurnCheckRun {

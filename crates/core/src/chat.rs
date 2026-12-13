@@ -52,13 +52,10 @@ pub enum ConfirmationAction {
     Deny,
 }
 
-/// Model turns in a row whose tool calls all failed after which a chat
-/// turn stops and answers with the last error (I-083 F28).
-pub const MAX_FAILED_TOOL_ROUNDS: u32 = 5;
-
-/// Calls in a row of one tool with equal arguments a chat turn runs; a
-/// further one is refused, and a model that keeps repeating is stopped by
-/// [`MAX_FAILED_TOOL_ROUNDS`] (I-087 S5, D9).
+/// Calls in a row of one tool with equal arguments a chat turn runs; each
+/// further one is refused, unrun, and the turn goes on to its turn limit
+/// (I-087 S5, D9; I-098 A5 dropped the stop after five failed rounds, which
+/// ended parity runs with no answer).
 pub const MAX_IDENTICAL_TOOL_CALLS: u32 = 2;
 
 #[derive(Debug, Clone)]
@@ -712,7 +709,6 @@ impl ConversationalAgent {
             let mut config = ToolLoopConfig::new(self.config.max_turns)
                 .with_max_continuations(self.config.max_turn_continuations)
                 .with_context_warning_percent(self.config.auto_compact_threshold)
-                .with_max_failed_rounds(MAX_FAILED_TOOL_ROUNDS)
                 .with_max_identical_calls(MAX_IDENTICAL_TOOL_CALLS);
             config.max_turn_message = turn_limit_message(
                 self.config
