@@ -624,7 +624,7 @@ impl ProgressSink {
 
     /// Ask the turn's human `details` under the confirmation `name`; the
     /// reply as given, or `None` when no turn listens or it expires.
-    async fn ask_action(
+    pub(in crate::daemon::chat) async fn ask_action(
         &self,
         id: String,
         name: &str,

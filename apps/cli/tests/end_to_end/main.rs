@@ -22,6 +22,7 @@ mod semantic_world;
 mod side_questions;
 mod skills;
 mod status_words;
+mod subagents;
 mod taught_memory;
 
 use std::time::Duration;
@@ -473,7 +474,7 @@ fn a_named_model_answers_and_becomes_the_default() {
 /// is made by that model's workers (I-082 F21, when the daemon ran `mock`).
 #[test]
 fn a_delegated_change_runs_on_the_model_its_turn_chose() {
-    let scenario = Scenario::logged_in_with_no_model(append_marker);
+    let scenario = Scenario::logged_in_with_no_model_delegating(append_marker);
 
     let run = scenario.cli(
         &[
@@ -520,7 +521,7 @@ fn a_delegated_change_runs_on_the_model_its_turn_chose() {
 /// was split from the file declaring it).
 #[test]
 fn the_split_question_reaches_the_model_its_turn_chose() {
-    let scenario = Scenario::logged_in_with_no_model(append_marker);
+    let scenario = Scenario::logged_in_with_no_model_delegating(append_marker);
     let seeded = std::fs::read_to_string(scenario.home().join(".koteli/agents.toml"))
         .expect("the daemon seeds agents.toml");
     assert!(seeded.contains("[agent.planner]"), "{seeded}");
@@ -563,7 +564,7 @@ fn the_split_question_reaches_the_model_its_turn_chose() {
 /// workers on `mock-backend`).
 #[test]
 fn a_delegated_change_runs_on_the_profile_its_turn_answered_on() {
-    let scenario = Scenario::profile_with_no_model(append_marker);
+    let scenario = Scenario::profile_with_no_model_delegating(append_marker);
 
     scenario.start_turn(koteli_protocol::ChatAgentStartParams {
         skill: None,
@@ -633,7 +634,7 @@ fn add_tested_module(path: &str, content: &str) -> String {
 /// are one group, which the guard leaves to the turn (I-087 S3).
 #[test]
 fn a_new_module_and_its_declaration_merge_together() {
-    let scenario = Scenario::start(add_tested_module);
+    let scenario = Scenario::delegating(add_tested_module);
 
     let run = ask(&scenario, "TARGETS: src/stats.rs src/lib.rs notes/a.md");
 
@@ -698,7 +699,7 @@ fn settled_task(scenario: &Scenario) -> serde_json::Value {
 /// turn's model delegates.
 #[test]
 fn a_refused_delegation_fails_and_says_how_to_allow_it() {
-    let scenario = Scenario::start(append_marker);
+    let scenario = Scenario::delegating(append_marker);
 
     let run = scenario.cli(
         &["ask", "--timeout", ASK_TIMEOUT_SECS, "TARGETS: src/util.rs"],
@@ -800,7 +801,7 @@ fn a_question_is_answered_by_the_configured_model() {
 
 #[test]
 fn a_delegated_change_merges_and_every_record_agrees() {
-    let scenario = Scenario::start(append_marker);
+    let scenario = Scenario::delegating(append_marker);
 
     let run = ask(&scenario, TWO_GROUPS);
 
@@ -840,7 +841,7 @@ fn a_delegated_change_merges_and_every_record_agrees() {
 
 #[test]
 fn a_change_that_breaks_a_test_is_rejected_and_left_off_disk() {
-    let scenario = Scenario::start(break_helper);
+    let scenario = Scenario::delegating(break_helper);
 
     let run = ask(&scenario, TWO_GROUPS);
 

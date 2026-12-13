@@ -290,6 +290,19 @@ pub struct SessionsFileConfig {
     pub automate_merge: Option<super::chat::AutomateMerge>,
 }
 
+/// `[subagents]`: how the `agent` tool's agents run (ADR-0024 Decisions 5
+/// and 6).
+#[derive(Debug, Clone, Copy, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct SubagentsFileConfig {
+    /// Change agents that run at once on a provider running on this machine
+    /// (default 1, at most 8).
+    pub local_at_once: Option<usize>,
+    /// Offer `run_coding_task` in chat turns again, beside `agent` (default
+    /// false).
+    pub run_coding_task: Option<bool>,
+}
+
 /// `[telemetry]`: where traces go (I-042). Like every daemon setting it is
 /// read from `~/.koteli/koteli.toml` only, so a repository cannot send its
 /// user's traces elsewhere.
@@ -424,6 +437,8 @@ pub struct DaemonFileConfig {
     pub conversations: Option<SessionsFileConfig>,
     /// The opt-in TLS listener for clients on other machines.
     pub remote: Option<RemoteFileConfig>,
+    /// How the `agent` tool's agents run.
+    pub subagents: Option<SubagentsFileConfig>,
 }
 
 impl fmt::Debug for DaemonFileConfig {
@@ -457,6 +472,7 @@ impl fmt::Debug for DaemonFileConfig {
             .field("prices", &self.prices)
             .field("telemetry", &self.telemetry)
             .field("remote", &self.remote)
+            .field("subagents", &self.subagents)
             .finish()
     }
 }
@@ -575,6 +591,8 @@ pub struct ResolvedDaemonConfig {
     /// The TLS listener for remote clients; `None` binds nothing beyond
     /// loopback.
     pub remote: Option<RemoteListenerSettings>,
+    /// How the `agent` tool's agents run (`[subagents]`).
+    pub subagents: super::chat::SubagentSettings,
 }
 
 impl ResolvedDaemonConfig {
@@ -652,6 +670,7 @@ impl fmt::Debug for ResolvedDaemonConfig {
             .field("prices", &self.prices)
             .field("otlp_endpoint", &self.otlp_endpoint)
             .field("remote", &self.remote)
+            .field("subagents", &self.subagents)
             .finish()
     }
 }
@@ -995,6 +1014,7 @@ pub fn resolve_daemon_config(
     // the real daemon adds the fallback (`with_otlp_endpoint_env`).
     let otlp_endpoint = otlp_endpoint(file.telemetry.unwrap_or_default(), None)?;
     let remote = remote_listener(file.remote.unwrap_or_default())?;
+    let subagents = subagent_settings(file.subagents.unwrap_or_default())?;
 
     let repository_mode = overrides
         .repository_mode
@@ -1081,6 +1101,25 @@ pub fn resolve_daemon_config(
         otlp_endpoint,
         conversations,
         remote,
+        subagents,
+    })
+}
+
+/// The `[subagents]` settings in effect.
+fn subagent_settings(
+    file: SubagentsFileConfig,
+) -> Result<super::chat::SubagentSettings, DaemonConfigError> {
+    let defaults = super::chat::SubagentSettings::default();
+    let local_at_once = file.local_at_once.unwrap_or(defaults.local_at_once);
+    if !(1..=crate::chat_tools::agent::MAX_PARTS).contains(&local_at_once) {
+        return Err(DaemonConfigError::Invalid(format!(
+            "subagents.local_at_once must be from 1 to {}",
+            crate::chat_tools::agent::MAX_PARTS
+        )));
+    }
+    Ok(super::chat::SubagentSettings {
+        local_at_once,
+        run_coding_task: file.run_coding_task.unwrap_or(defaults.run_coding_task),
     })
 }
 
@@ -1879,6 +1918,42 @@ mod tests {
         .unwrap_err();
         assert!(no_cache.contains("validation.cache = true"), "{no_cache}");
         assert!(resolve_with("[validation]\nsandbox = \"vm\"").is_err());
+    }
+
+    /// ADR-0024 Decisions 5 and 6: `[subagents]` raises how many change
+    /// agents run at once on a local model, within 1 to 8, and brings
+    /// `run_coding_task` back.
+    #[test]
+    fn the_subagents_section_sets_local_agents_and_run_coding_task() {
+        use super::super::chat::SubagentSettings;
+        let resolve_with = |section: &str| {
+            let file: DaemonFileConfig = toml::from_str(section).map_err(|_| ())?;
+            resolve_daemon_config(DaemonConfigOverrides::default(), file, PathBuf::from("/p"))
+                .map(|config| config.subagents)
+                .map_err(|_| ())
+        };
+        let cases = [
+            (
+                "",
+                Ok(SubagentSettings {
+                    local_at_once: 1,
+                    run_coding_task: false,
+                }),
+            ),
+            (
+                "[subagents]\nlocal_at_once = 8\nrun_coding_task = true",
+                Ok(SubagentSettings {
+                    local_at_once: 8,
+                    run_coding_task: true,
+                }),
+            ),
+            ("[subagents]\nlocal_at_once = 0", Err(())),
+            ("[subagents]\nlocal_at_once = 9", Err(())),
+            ("[subagents]\nremote_at_once = 2", Err(())),
+        ];
+        for (section, expected) in cases {
+            assert_eq!(resolve_with(section), expected, "{section}");
+        }
     }
 
     #[test]

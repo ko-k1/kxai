@@ -89,6 +89,9 @@ pub struct Scenario {
 enum Wiring {
     /// Model, key, and base URL on the daemon's command line.
     Flags,
+    /// As [`Wiring::Flags`], with the fixture served as `lm-studio`, a
+    /// provider that runs on this machine.
+    LocalFlags,
     /// Nothing: a user's first run.
     None,
     /// `koteli-cli login` stored the key and base URL; the daemon is told
@@ -112,6 +115,10 @@ enum Wiring {
     /// `--llm-provider mock`: the daemon runs on the offline model, named.
     Mock,
 }
+
+/// `koteli.toml` that offers `run_coding_task` in chat turns, which a
+/// default turn no longer has since I-091 S3 (ADR-0024 Decision 6).
+pub const DELEGATING: &str = "[subagents]\nrun_coding_task = true\n";
 
 /// The provider [`Scenario::keyless_login`] logs in to: one with no preset.
 pub const KEYLESS_PROVIDER: &str = "kilo";
@@ -150,6 +157,23 @@ impl Scenario {
         Self::launch(edit, Wiring::Flags, Some(koteli_toml))
     }
 
+    /// As [`Self::start`], with chat turns offered `run_coding_task`
+    /// ([`DELEGATING`]).
+    pub fn delegating(edit: WorkerEdit) -> Self {
+        Self::configured(edit, DELEGATING)
+    }
+
+    /// As [`Self::logged_in_with_no_model`], with [`DELEGATING`].
+    pub fn logged_in_with_no_model_delegating(edit: WorkerEdit) -> Self {
+        Self::launch(edit, Wiring::LoginNoModel, Some(DELEGATING))
+    }
+
+    /// As [`Self::configured`], with the fixture served as `lm-studio`, so
+    /// the daemon takes its model for one running on this machine.
+    pub fn local(edit: WorkerEdit, koteli_toml: &str) -> Self {
+        Self::launch(edit, Wiring::LocalFlags, Some(koteli_toml))
+    }
+
     /// Start a daemon after `koteli-cli login stub --key - --base-url
     /// <fixture>` ran in its home with [`LOGIN_KEY`]; the daemon's command
     /// line names only the provider and model.
@@ -179,9 +203,10 @@ impl Scenario {
 
     /// A daemon with no model of its own whose `agents.toml` declares a read-only
     /// [`PICKED_PROFILE`] on the fixture's `stub-large`, as a user's daemon
-    /// is when they pick an `agents.toml` profile as the model in the TUI.
-    pub fn profile_with_no_model(edit: WorkerEdit) -> Self {
-        Self::launch(edit, Wiring::ProfileNoModel, None)
+    /// is when they pick an `agents.toml` profile as the model in the TUI,
+    /// with chat turns offered `run_coding_task` ([`DELEGATING`]).
+    pub fn profile_with_no_model_delegating(edit: WorkerEdit) -> Self {
+        Self::launch(edit, Wiring::ProfileNoModel, Some(DELEGATING))
     }
 
     /// A daemon with no model of its own in a home logged in, with no key, to a provider
@@ -243,15 +268,16 @@ impl Scenario {
         // when the file is missing. A wired scenario declares the one role
         // it drives, with a short prompt and no web tool; a first run keeps
         // the seeded file.
-        if wiring == Wiring::Flags {
+        if matches!(wiring, Wiring::Flags | Wiring::LocalFlags) {
             std::fs::write(
             home.join(".koteli/agents.toml"),
             format!(
-                "[default]\nprovider = \"stub\"\napi-key = \"stub-key\"\nbase_url = \"{url}\"\nmodel = \"stub\"\n\n\
+                "[default]\nprovider = \"{provider}\"\napi-key = \"stub-key\"\nbase_url = \"{url}\"\nmodel = \"stub\"\n\n\
                  [agent.build]\nmodel = \"stub\"\ndescription = \"Build\"\n\
                  prompt = {{ inline = \"You are a coding agent.\" }}\n\
                  tools = {{ write = true, read = true, bash = true, web = false }}\n",
-                url = model.base_url()
+                url = model.base_url(),
+                provider = fixture_provider(wiring)
             ),
         )
         .expect("agents.toml");
@@ -788,12 +814,20 @@ fn login_to(home: &Path, provider: &str, url: &str, key: Option<&str>) {
     assert_eq!(run.code, Some(0), "koteli-cli login failed\n{run}");
 }
 
+/// The provider the fixture is served as under `wiring`'s flags.
+fn fixture_provider(wiring: Wiring) -> &'static str {
+    match wiring {
+        Wiring::LocalFlags => "lm-studio",
+        _ => "stub",
+    }
+}
+
 /// The model flags `kotelid` starts with under `wiring`.
 fn daemon_model_args(wiring: Wiring, model: &FixtureModel) -> Vec<String> {
     match wiring {
-        Wiring::Flags => vec![
+        Wiring::Flags | Wiring::LocalFlags => vec![
             "--llm-provider".into(),
-            "stub".into(),
+            fixture_provider(wiring).into(),
             "--llm-base-url".into(),
             model.base_url(),
             "--llm-model".into(),

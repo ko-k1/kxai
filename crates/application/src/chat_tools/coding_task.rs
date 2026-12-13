@@ -204,7 +204,7 @@ fn brief_items(args: &Value, field: &str) -> Result<Vec<String>, String> {
 }
 
 /// Normalize one target, refusing anything that could leave the turn root.
-fn normalize_target(raw: &str) -> Result<String, String> {
+pub(crate) fn normalize_target(raw: &str) -> Result<String, String> {
     let unified = raw.trim().replace('\\', "/");
     if unified.is_empty() {
         return Err("targets must be non-empty paths".into());

@@ -42,7 +42,7 @@ fn assert_nothing_ran(scenario: &Scenario, run: &Run) {
 
 #[test]
 fn a_delegation_of_one_file_is_refused_and_starts_no_task() {
-    let scenario = Scenario::start(append_marker);
+    let scenario = Scenario::delegating(append_marker);
 
     let run = ask(&scenario, "TARGETS: src/util.rs");
 
@@ -62,7 +62,7 @@ fn a_delegation_of_one_file_is_refused_and_starts_no_task() {
 /// joins the two files.
 #[test]
 fn a_delegation_of_files_that_use_each_other_is_refused_naming_the_use() {
-    let scenario = Scenario::start(append_marker);
+    let scenario = Scenario::delegating(append_marker);
 
     let run = ask(&scenario, "TARGETS: src/lib.rs src/util.rs");
 
@@ -81,7 +81,7 @@ fn a_delegation_of_files_that_use_each_other_is_refused_naming_the_use() {
 /// R2), so they are one group whatever the code graph found.
 #[test]
 fn a_new_binary_and_its_manifest_are_refused_as_one_group() {
-    let scenario = Scenario::start(append_marker);
+    let scenario = Scenario::delegating(append_marker);
 
     let run = ask(&scenario, "TARGETS: Cargo.toml src/bin/qol.rs");
 
@@ -101,7 +101,7 @@ fn a_new_binary_and_its_manifest_are_refused_as_one_group() {
 
 #[test]
 fn independent_groups_are_delegated_and_merge() {
-    let scenario = Scenario::start(append_marker);
+    let scenario = Scenario::delegating(append_marker);
 
     let run = ask(&scenario, TWO_GROUPS);
 

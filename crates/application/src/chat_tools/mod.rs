@@ -1,5 +1,6 @@
 //! Application-owned composition of interactive chat tools.
 
+pub(crate) mod agent;
 pub(crate) mod coding_task;
 pub mod image;
 pub(crate) mod paths;
@@ -154,6 +155,53 @@ pub(crate) struct TurnWorkspace {
     writable: bool,
     /// The executor behind this turn's `bash`, when the turn has one.
     shell: Option<Arc<WorkspaceExecutor>>,
+    /// What a change agent's tools are made of, on this turn's overlay.
+    parts: PartTools,
+}
+
+/// Builds a `bash` that may change only the given files.
+type ScopedShell = Arc<dyn Fn(Vec<PathBuf>) -> Arc<dyn Tool> + Send + Sync>;
+
+/// What a change agent's tools are made of: the root turn's own repository
+/// (its overlay, with the turn's write checks) and, when the turn has
+/// `bash`, a `bash` on the same overlay (ADR-0024 Decision 4).
+///
+/// WHY the turn's: an agent's writes are the turn's staged writes, so the
+/// turn's commit, `/undo`, and a stop that keeps its work cover them.
+#[derive(Clone)]
+pub(crate) struct PartTools {
+    repository: Arc<dyn Repository>,
+    audit: Option<DecisionRecorder>,
+    shell: Option<ScopedShell>,
+}
+
+impl PartTools {
+    /// The tools of an agent that may create or change only `files`: the
+    /// reading tools, `write_file` and `edit_file` held to `files`, and a
+    /// `bash` whose changes are kept only inside them.
+    pub(crate) fn for_files(&self, files: &[String]) -> Vec<Arc<dyn Tool>> {
+        let files: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
+        let mut tools = koteli_agents::code_repository_tools_recorded(
+            self.repository.clone(),
+            true,
+            files.clone(),
+            self.audit.clone(),
+        );
+        if let Some(shell) = &self.shell {
+            tools.push(shell(files));
+        }
+        tools
+    }
+
+    /// `path`'s bytes as the turn sees them now, staged writes included, or
+    /// `None` when it does not exist.
+    pub(crate) async fn content(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        match self.repository.read_file(Path::new(path)).await {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(koteli_shared::error::RepoError::FileNotFound(_)) => Ok(None),
+            Err(error) => Err(error.to_string()),
+        }
+    }
 }
 
 impl TurnWorkspace {
@@ -165,6 +213,11 @@ impl TurnWorkspace {
     /// The executor this turn's `bash` runs on, or `None` without `bash`.
     pub(crate) fn shell(&self) -> Option<&Arc<WorkspaceExecutor>> {
         self.shell.as_ref()
+    }
+
+    /// What a change agent's tools are made of on this turn's overlay.
+    pub(crate) fn part_tools(&self) -> PartTools {
+        self.parts.clone()
     }
 
     /// Offer `tool` in this turn as well.
@@ -237,6 +290,7 @@ pub const BUILT_IN_TURN_TOOLS: &[&str] = &[
     "run_coding_task",
     "run_checks",
     "remember",
+    "agent",
 ];
 
 /// The operator's command tools for a turn, offered only when the turn has
@@ -411,6 +465,7 @@ pub(crate) fn turn_workspace(
         }),
         None => workspace.clone(),
     };
+    let part_repository = tool_repository.clone();
     let planned = planned_turn_tools(permissions, shell_mode);
     let has = |tool: TurnTool| planned.contains(&tool);
     let writable_paths = if has(TurnTool::WriteFile) {
@@ -426,10 +481,12 @@ pub(crate) fn turn_workspace(
         writable_paths,
         audit.clone(),
     );
+    let part_audit = audit.clone();
     if has(TurnTool::WebSearch) {
         tools.extend(web_tools(true, web_cache_dir));
     }
     let mut shell = None;
+    let mut scoped_shell: Option<ScopedShell> = None;
     let records: ShellRecords = (audit, checks.clone());
     if permissions.bash {
         match shell_mode {
@@ -452,9 +509,20 @@ pub(crate) fn turn_workspace(
                     &records,
                 ));
                 tools.push(Arc::new(bash_with_audit(
-                    WorkspaceBash::new(workspace.clone(), policy.clone(), runner),
+                    WorkspaceBash::new(workspace.clone(), policy.clone(), runner.clone()),
                     &records,
                 )));
+                let (workspace, policy, records) =
+                    (workspace.clone(), policy.clone(), records.clone());
+                scoped_shell = Some(Arc::new(move |files: Vec<PathBuf>| {
+                    Arc::new(
+                        bash_with_audit(
+                            WorkspaceBash::new(workspace.clone(), policy.clone(), runner.clone()),
+                            &records,
+                        )
+                        .with_write_scope(files),
+                    ) as Arc<dyn Tool>
+                }));
             }
             AgentShellMode::TransactionalHost => match &interactive {
                 Some(turn) => {
@@ -470,6 +538,7 @@ pub(crate) fn turn_workspace(
                         ),
                         &records,
                     )));
+                    scoped_shell = Some(host_scoped_shell(&workspace, &policy, &records));
                 }
                 None => {
                     shell = Some(with_audit(
@@ -480,6 +549,7 @@ pub(crate) fn turn_workspace(
                         WorkspaceBash::untrusted_host(workspace.clone(), policy.clone()),
                         &records,
                     )));
+                    scoped_shell = Some(host_scoped_shell(&workspace, &policy, &records));
                 }
             },
         }
@@ -496,12 +566,45 @@ pub(crate) fn turn_workspace(
             })
             .collect();
     }
+    // WHY confirmed as the turn's are: an agent's commands run with the
+    // same authority (ADR-0024 Decision 4).
+    let scoped_shell = match (scoped_shell, confirm_each_command) {
+        (Some(inner), true) => Some(Arc::new(move |files: Vec<PathBuf>| {
+            Arc::new(ConfirmEachCall(inner(files))) as Arc<dyn Tool>
+        }) as ScopedShell),
+        (scoped, _) => scoped,
+    };
     Ok(TurnWorkspace {
         tools,
         overlay: workspace,
         policy,
         writable: permissions.write,
         shell: shell.map(Arc::new),
+        parts: PartTools {
+            repository: part_repository,
+            audit: part_audit,
+            shell: scoped_shell,
+        },
+    })
+}
+
+/// A host `bash` builder whose changes are kept only inside the files it is
+/// given. WHY never interactive: an agent's command has no terminal a user
+/// types into; its prompts would wait unanswered.
+fn host_scoped_shell(
+    workspace: &Arc<WorkspaceRepository>,
+    policy: &Arc<AgentIgnorePolicy>,
+    records: &ShellRecords,
+) -> ScopedShell {
+    let (workspace, policy, records) = (workspace.clone(), policy.clone(), records.clone());
+    Arc::new(move |files: Vec<PathBuf>| {
+        Arc::new(
+            bash_with_audit(
+                WorkspaceBash::untrusted_host(workspace.clone(), policy.clone()),
+                &records,
+            )
+            .with_write_scope(files),
+        ) as Arc<dyn Tool>
     })
 }
 
@@ -718,9 +821,10 @@ impl TurnTransaction for ReloadingTransaction {
 /// neither choice changes a definition, and probing a sandbox or creating a
 /// store only to read definitions would be waste. A daemon adds more tools
 /// to its turns, so they are counted too: the code-graph tools and
-/// `describe_image` under `read`, and `run_coding_task` for a grant that
-/// allows delegation. `create_image` is not counted: only the daemon knows
-/// whether its `[image]` endpoint is set.
+/// `describe_image` under `read`, and `agent` and `run_checks` for a grant
+/// that writes and runs commands. `create_image` and `run_coding_task` are
+/// not counted: only the daemon knows whether its `[image]` endpoint is set
+/// and whether `[subagents] run_coding_task` offers the delegation.
 pub fn tool_definitions(
     root_dir: &str,
     permissions: ToolPermissions,
@@ -746,7 +850,7 @@ pub fn tool_definitions(
                 .flatten(),
         )
         .chain(permissions.read.then(image::definition))
-        .chain(coding_task::delegation_granted(permissions).then(coding_task::definition))
+        .chain(coding_task::delegation_granted(permissions).then(agent::definition))
         .chain(coding_task::delegation_granted(permissions).then(run_checks::definition))
         .chain(permissions.write.then(remember::definition))
         .collect())
@@ -1062,7 +1166,7 @@ mod tests {
     }
 
     #[test]
-    fn definitions_count_run_coding_task_only_where_delegation_is_granted() {
+    fn definitions_count_the_agent_tool_only_where_writes_and_commands_are_granted() {
         let root = tempfile::tempdir().unwrap();
         let root_text = root.path().to_string_lossy();
         let grant = |write, bash| ToolPermissions {
@@ -1075,13 +1179,22 @@ mod tests {
             tool_definitions(&root_text, grant(write, bash))
                 .unwrap()
                 .into_iter()
-                .filter(|def| def.name == coding_task::CODING_TASK_TOOL)
+                .filter(|def| def.name == agent::AGENT_TOOL)
                 .count()
         };
+        let coding_task_defs = tool_definitions(&root_text, grant(true, true))
+            .unwrap()
+            .into_iter()
+            .filter(|def| def.name == coding_task::CODING_TASK_TOOL)
+            .count();
 
         assert_eq!(delegation_defs(true, true), 1);
-        // Delegation validates by building and testing, so write alone is
-        // not enough, and neither is execute alone.
+        assert_eq!(
+            coding_task_defs, 0,
+            "run_coding_task is offered only under [subagents] run_coding_task (ADR-0024 Decision 6)"
+        );
+        // A change agent writes and runs commands, so write alone is not
+        // enough, and neither is execute alone.
         assert_eq!(delegation_defs(true, false), 0);
         assert_eq!(delegation_defs(false, true), 0);
         assert_eq!(delegation_defs(false, false), 0);
@@ -1091,7 +1204,7 @@ mod tests {
                 grant(true, true),
                 AgentShellMode::TransactionalHost
             ))
-            .contains(&coding_task::CODING_TASK_TOOL.to_owned()),
+            .contains(&agent::AGENT_TOOL.to_owned()),
             "composition alone never runs it; only a daemon turn adds it"
         );
     }
@@ -1148,6 +1261,7 @@ mod tests {
         composable.push(coding_task::CODING_TASK_TOOL.to_owned());
         composable.push(run_checks::RUN_CHECKS_TOOL.to_owned());
         composable.push(remember::REMEMBER_TOOL.to_owned());
+        composable.push(agent::AGENT_TOOL.to_owned());
         composable.sort();
         let mut listed: Vec<String> = BUILT_IN_TURN_TOOLS
             .iter()

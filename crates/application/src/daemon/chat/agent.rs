@@ -290,11 +290,15 @@ pub(super) async fn run_turn(
     // Publish the channel before the turn starts: a delegation tool built for
     // this turn reads the sink the moment its call runs.
     progress.set(event_tx.clone()).await;
+    if agent.config.allow_destructive {
+        progress.allow_session();
+    }
 
     let forward = {
         let session = session.clone();
         let pending = pending.clone();
         let recorder = recorder.clone();
+        let progress = progress.clone();
         async move {
             // WHY once, at the first tool call: from then on the turn may
             // have had side effects, so a cancel or a daemon stop must not
@@ -341,6 +345,22 @@ pub(super) async fn run_turn(
                             .await;
                         continue;
                     }
+                    // WHY: the human allowed the session's destructive calls
+                    // in an answer to one of this turn's change agents,
+                    // which the turn's own loop never saw (ADR-0024
+                    // Decision 4).
+                    if name != GATE_CONFIRMATION
+                        && name != ASK_HUMAN_TOOL
+                        && progress.session_allowed()
+                    {
+                        session
+                            .announce_decision(session_allowed_decision(name))
+                            .await;
+                        if response.send(ConfirmationAction::AllowSession).is_err() {
+                            warn!(turn = %session.id, tool = %name, "the turn stopped before its session allow answered");
+                        }
+                        continue;
+                    }
                     let key = (session.id.clone(), id.clone());
                     // WHY not the gate's question: the merge gate records
                     // its own decision, with the task it is about. Nor a
@@ -349,7 +369,13 @@ pub(super) async fn run_turn(
                     let response = if name == GATE_CONFIRMATION || name == ASK_HUMAN_TOOL {
                         response
                     } else {
-                        park_recorded(session.clone(), name.clone(), response, recorder.clone())
+                        park_recorded(
+                            session.clone(),
+                            name.clone(),
+                            response,
+                            recorder.clone(),
+                            progress.clone(),
+                        )
                     };
                     pending.lock().await.insert(key.clone(), response);
                     expire_confirmation(
@@ -528,6 +554,18 @@ fn expire_confirmation(
 }
 
 /// The record of a confirmation automation answered: allowed by policy.
+/// The decision an allow the session's human gave earlier in the turn made
+/// for `tool`, which nobody was asked about again.
+fn session_allowed_decision(tool: &str) -> SecurityDecision {
+    SecurityDecision::new(
+        DecisionOutcome::Allowed,
+        DecisionPoint::Confirmation,
+        DecidedBy::Policy,
+        tool,
+        DecisionAction::AllowSession,
+    )
+}
+
 fn automated_decision(tool: &str) -> SecurityDecision {
     SecurityDecision::new(
         DecisionOutcome::Allowed,
@@ -576,6 +614,7 @@ fn park_recorded(
     tool: String,
     response: oneshot::Sender<ConfirmationAction>,
     recorder: Option<TurnRecorder>,
+    progress: ProgressSink,
 ) -> oneshot::Sender<ConfirmationAction> {
     let (parked, answered) = oneshot::channel();
     tokio::spawn(async move {
@@ -586,10 +625,13 @@ fn park_recorded(
         // WHY kept before the turn sees the answer: the session's next turn,
         // in any client, must find the allow the human just gave. A turn
         // with no record (no session to keep it in) keeps it for itself only.
-        if matches!(answer, Some(ConfirmationAction::AllowSession))
-            && let Some(recorder) = &recorder
-        {
-            recorder.allow_destructive().await;
+        if matches!(answer, Some(ConfirmationAction::AllowSession)) {
+            // WHY before the answer goes on: a change agent asking next
+            // must find the allow (ADR-0024 Decision 4).
+            progress.allow_session();
+            if let Some(recorder) = &recorder {
+                recorder.allow_destructive().await;
+            }
         }
         if let Some(answer) = answer {
             let _ = response.send(answer);
