@@ -1337,6 +1337,32 @@ impl Tool for HangingTool {
     }
 }
 
+/// A tool that never returns, telling `waiting` once it is called, whose
+/// stopped call left staged work, as an `agent` call whose agents wrote
+/// does (ADR-0024 Decision 4).
+struct HangingWorkTool(Arc<tokio::sync::Notify>);
+
+#[async_trait]
+impl Tool for HangingWorkTool {
+    fn def(&self) -> ToolDef {
+        ToolDef {
+            name: "work".into(),
+            description: "writes, then never returns".into(),
+            input_schema: json!({"type":"object"}),
+            is_destructive: false,
+        }
+    }
+
+    async fn call(&self, _args: Value) -> ToolResult {
+        self.0.notify_one();
+        std::future::pending().await
+    }
+
+    async fn stopped_result(&self, _call: &ToolCall) -> Option<ToolResult> {
+        Some(ToolResult::Text("agent 1 changed a.md".into()))
+    }
+}
+
 struct StoppedTurn {
     agent: ConversationalAgent,
     failure: ChatFailure,
@@ -1353,6 +1379,7 @@ async fn stop_a_turn(script: Vec<&'static str>) -> StoppedTurn {
     let tools: Vec<Arc<dyn Tool>> = vec![
         Arc::new(CountingTool(executions.clone())),
         Arc::new(HangingTool(waiting.clone())),
+        Arc::new(HangingWorkTool(waiting.clone())),
     ];
     let backend = Arc::new(StallingBackend {
         script,
@@ -1426,6 +1453,37 @@ async fn a_turn_stopped_mid_batch_keeps_only_its_completed_calls() {
         "the call with no result is trimmed: {messages:?}"
     );
     assert_eq!(messages[1].tool_calls[0].name, "count");
+}
+
+/// I-091 S5: a turn stopped in a call that finished work inside it, as an
+/// `agent` call whose agents wrote, commits that work and keeps the call
+/// with the result its tool gives.
+#[tokio::test]
+async fn a_turn_stopped_in_a_call_that_left_work_commits_it_and_keeps_the_call() {
+    let stopped = stop_a_turn(vec!["work"]).await;
+
+    assert!(stopped.failure.to_string().contains(KEPT_NOTE));
+    assert_eq!(stopped.transaction.commits.load(Ordering::SeqCst), 1);
+    assert_eq!(stopped.transaction.rollbacks.load(Ordering::SeqCst), 0);
+    let messages = &stopped.agent.conversation.messages;
+    let roles: Vec<ChatRole> = messages.iter().map(|m| m.role).collect();
+    assert_eq!(roles, [ChatRole::User, ChatRole::Assistant, ChatRole::Tool]);
+    assert!(
+        messages[2].content.contains("agent 1 changed a.md"),
+        "{messages:?}"
+    );
+    let failed = stopped.agent.failed_turn().expect("a checkpoint");
+    assert_eq!((failed.turn_start, failed.checkpoint_len), (0, 3));
+}
+
+/// A turn stopped in a call that left nothing still rolls back.
+#[tokio::test]
+async fn a_turn_stopped_in_a_call_that_left_nothing_rolls_back() {
+    let stopped = stop_a_turn(vec!["hang"]).await;
+
+    assert_eq!(stopped.transaction.commits.load(Ordering::SeqCst), 0);
+    assert_eq!(stopped.transaction.rollbacks.load(Ordering::SeqCst), 1);
+    assert!(stopped.agent.conversation.messages.is_empty());
 }
 
 #[tokio::test]

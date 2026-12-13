@@ -835,6 +835,7 @@ impl ConversationalAgent {
         prepared: Vec<ChatMessage>,
         failure: ChatFailure,
     ) -> ChatFailure {
+        self.close_stopped_calls(turn_start).await;
         let kept = turn_start + completed_prefix(&self.conversation.messages[turn_start..]);
         let has_work = self.conversation.messages[turn_start..kept]
             .iter()
@@ -902,6 +903,65 @@ fn completed_prefix(messages: &[ChatMessage]) -> usize {
         }
     }
     kept
+}
+
+impl ConversationalAgent {
+    /// Give the calls the turn stopped waiting on a result, when one of
+    /// them left staged work to keep ([`Tool::stopped_result`]): that
+    /// call's own, and for the others that they did not finish. With none,
+    /// the batch stays open and is left out, as before.
+    ///
+    /// WHY: the stopped turn commits only what completed calls did, and
+    /// without a result the work of an `agent` call whose agents wrote was
+    /// rolled back (I-091 S5).
+    async fn close_stopped_calls(&mut self, turn_start: usize) {
+        let messages = &self.conversation.messages;
+        let done = turn_start + completed_prefix(&messages[turn_start..]);
+        let Some(batch) = messages
+            .get(done)
+            .filter(|message| !message.tool_calls.is_empty())
+        else {
+            return;
+        };
+        let answered: Vec<&str> = messages[done + 1..]
+            .iter()
+            .filter(|message| message.role == crate::tool::ChatRole::Tool)
+            .filter_map(|message| message.tool_call_id.as_deref())
+            .collect();
+        let open: Vec<ToolCall> = batch
+            .tool_calls
+            .iter()
+            .filter(|call| !answered.contains(&call.id.as_str()))
+            .cloned()
+            .collect();
+        let mut closed = Vec::with_capacity(open.len());
+        for call in open {
+            let tool = self
+                .tool_runtime
+                .tools()
+                .iter()
+                .find(|tool| tool.def().name == call.name)
+                .cloned();
+            let result = match &tool {
+                Some(tool) => tool.stopped_result(&call).await,
+                None => None,
+            };
+            closed.push((call, tool, result));
+        }
+        if closed.iter().all(|(_, _, result)| result.is_none()) {
+            return;
+        }
+        for (call, tool, result) in closed {
+            let result = result.unwrap_or_else(|| {
+                ToolResult::Error(format!("{} did not finish: the turn stopped", call.name))
+            });
+            let message = match tool {
+                Some(tool) => tool.result_message(&call, &result),
+                None => ChatMessage::tool(&call.id, crate::tool_loop::tool_result_message(&result)),
+            };
+            self.conversation.messages.push(message);
+        }
+    }
 }
 
 /// `failure` with [`KEPT_NOTE`] after its text, where it has text; its kind
