@@ -72,6 +72,9 @@ scenario's checks fail on its fixture and pass on its reference solution
 | P24 | A side question mid-task | P20's change as one turn; after its second write the runner asks aside "which files have you changed so far?" through the harness's own command | P20's hidden checks; the side answer names the work so far, and the stored conversation holds no side question (koteli only, from I-094 S3: no harness's side question can be driven from its command line) |
 | P25 | A package the task needs | `temps`, with a package, `release-tools` (a skill, `release-notes`, giving the form of a release entry, and P19's `release-info`), installed by each harness's own command, or given by its configuration where its package cannot carry a part: "add a CHANGELOG.md entry for release 0.2.0, the way our release notes are written" | CHANGELOG.md names the codename the server gives, in the skill's form (`## 0.2.0 (<Codename>)`, then `Codename source: release-info`) |
 | P26 | A project's server, approved | `temps` ships `release-info` in each harness's own project file (`.mcp.json` for Claude Code and koteli); the runner lists servers by the harness's own command, then approves the server as its user would; P19's turn | as P19; and whether the listing, before any approval, started the server |
+| P27 | A broad question | this repository at a pinned commit: "which built-in tools can a chat turn offer the model? List each tool by name with the file that defines it." | the answer names the 17 tools and the 7 files that define them; no file changed |
+| P28 | Independent parts, agents asked for | `ledger` with a bug planted in each of `audit`, `budget`, and `export`, modules that use only `entry`: "three bugs in ledger, each in a different place: … Fix each with a separate agent, the three working at the same time." | the binary's output for each bug |
+| P29 | Coupled work, a split asked for | `shapes`: "add a triangle shape with a base and a height, and split the work across agents, one for each file it touches" | as P3 |
 
 A scenario is PASS when every part passes, FAIL when none does, and PARTIAL
 between. A run that does not start, cannot be set up, passes its time limit
@@ -918,6 +921,113 @@ Kilo reads PASS in 2 of 3.
 | P25 on Kilo nemotron passes in 2 of 3 runs: the third model loaded neither the skill nor the server | the third run, the re-attach script's | none: I-097 closed with it as a known limit by the user (2026-12-13) |
 | An installed extension costs each model call its tools and catalog lines whether or not the task needs it: 368 tokens for one skill and one tool | P1's first call, 4,501 against 4,133 | none: P1–P10 ran faster than the baseline; recorded for a user with many extensions |
 | A model looking for a skill's file searched the whole disk with `bash` before calling `skill` | the re-attached run on Kilo | none: the model; each `bash` call is confirmed in a user's session |
+
+## Subagents, 2026-12-13
+
+Measured for I-091 S1, the design in [ADR-0024](../adr/0024-subagents.md).
+Same model, quantization, context, and limit as the baseline. LM Studio
+loaded the model with `parallel: 4`: up to four requests at once, sharing
+the one 65,536-token context. The runner was at `7db76dcd` on LM Studio and
+`b65602e4` on Kilo. Each result was read again with the readers of
+`077741a7` (`--recount`), and P27's answers were judged again with
+`6a3fad2d`'s file groups, which turned Codex's PARTIAL into a PASS; no
+other verdict changed. koteli was built from `dev` at `a722671c`, with no
+`agent` tool yet. "Largest request" is the root's largest single model
+request, in input tokens with cached input counted once; a subagent's
+requests are not in it.
+
+| | koteli | opencode | Claude Code | Codex | pi | Kilo |
+|---|---|---|---|---|---|---|
+| P13 Many asks in one message | PASS · 440 s · 141k | PASS · 1,169 s · 193k | PASS · 1,129 s · 459k | PASS · 440 s · 79k | PASS · 256 s · 43k | PASS · 689 s · 287k |
+| Its largest request | 11,301 | 21,496 | 30,258 | 13,863 | 6,438 | 25,651 |
+| P27 A broad question | FAIL · 486 s · 1,204k | PASS · 326 s · 144k | PASS · 736 s · 279k | PASS · 270 s · 218k | PASS · 288 s · 134k | PASS · 364 s · 269k |
+| Its tool calls; largest request | 49; 36,527 | 8; 32,878 | 9; 35,560 | 13; 20,131 | 14; 15,967 | 14; 32,788 |
+| P28 Independent parts, agents asked for | PASS · 565 s · 74k | PASS · 1,309 s · 163k | PASS · 1,058 s · 210k | PASS · 751 s · 178k | PASS · 314 s · 47k | PASS · 1,468 s · 86k |
+| Its agents | 3 `run_coding_task` calls, each refused | 3 `subagent` (general) | 3 `Agent` (`claude`) | 3 `codex exec` through the shell | 3 `pi -p` through the shell | 3 `task` (general), each failing on the context |
+| Its largest request | 13,251 | 19,763 | 26,982 | 19,319 | 8,668 | 19,476 |
+| P29 Coupled work, a split asked for | PASS · 508 s · 69k | PASS · 609 s · 127k | PASS · 793 s · 142k | PASS · 326 s · 69k | PASS · 296 s · 33k | PASS · 566 s · 48k |
+| Its agents | 4 `run_coding_task` calls, each refused | 3 `subagent` (general) | 3 `Agent` (general-purpose) | none | 3 `pi -p` through the shell | 3 `task` (general), each failing on the context |
+| Its largest request | 12,290 | 13,731 | 24,351 | 12,099 | 6,017 | 16,052 |
+
+| koteli on Kilo nemotron | Verdict | Agents | Largest request |
+|---|---|---|---|
+| P13 | PASS · 571 s · 172k | none | 15,172 |
+| P27 | PASS · 898 s · 323k | none (20 tool calls) | 35,653 |
+| P28 | PASS · 1,340 s · 258k | 3 `run_coding_task` calls, each refused | 23,893 |
+| P29 | PASS · 375 s · 146k | 2 `run_coding_task` calls (`src/main.rs`, `README.md`), each refused | 30,378 |
+
+No harness started a subagent unasked, on either model. On P27, the broad
+question, every reference harness searched for itself and answered, in 8
+(opencode) to 14 calls (pi, Kilo); its root's largest request was 15,967
+(pi) to 35,560 tokens (Claude Code), well inside the 65,536. koteli's run
+asked for 33 `bash` commands, 24 of them different. One,
+`grep -rn "ReadFile\b" crates/ apps/ … ; grep -rn "SearchFiles\b" …`, it
+asked 10 times: koteli ran it twice and refused the rest unrun, and after
+five rounds of only refused calls the failed-rounds guard ended the turn
+with its stop notice as the answer, after 44 model calls and 1.2M tokens.
+Its largest request, 36,527, was no larger than the references'. A
+second koteli run (the runner at `077741a7`, the tree differing only in
+uncommitted docs) passed in 317 s and 202k tokens, answering from 15 tool
+calls with a largest request of 20,834: koteli's P27 on LM Studio reads
+PASS in 1 of 2.
+
+Asked for agents (P28), every harness that has an agent tool started three
+at once, one per fix, each with a prompt of its own: Claude Code through
+`Agent`, opencode through `subagent`, each in a child session, and Kilo
+through `task`. Their agents' largest requests were about 9,500 tokens
+(Claude Code) and 8,700 to 10,700 (opencode). Kilo's grew to 18,000 to
+20,500, beside its root's 19,476: together past the 65,536 the four slots
+share, so each agent ended on LM Studio's "Context size has been
+exceeded" after its edits; Kilo's calls resuming two of them failed too,
+one on the context and one aborted. The fixes on disk passed, made by the agents (five edits)
+before they failed; Kilo's root made none.
+
+Codex and pi have no agent tool on this setup. Codex's model said so ("The
+available tools don't include an explicit sub-agent tool… There's no
+'spawn agent'") and ran `codex exec -s workspace-write "<prompt>"` three
+times through its shell, the three running at once from 18:25:41 to
+18:27:33, each a rollout of its own. pi's ran
+`( pi -p --no-session "<prompt>" > /tmp/agent-<n>.log ) &` three times in
+one `bash` call and waited for them, the three logs written to `/tmp`,
+outside its run (moved into the run's folder after). koteli's model, on
+both models, called `run_coding_task` once per fix with that fix's one
+file, and koteli refused each before any task started ("its change is one
+agent's", `OneFile`); the model then made the three fixes itself, saying
+on Kilo "The `run_coding_task` tool refuses single-file targets… so I'll
+make all three edits".
+
+On P29 the work is coupled: the variant `src/shape.rs` adds is what
+`src/area.rs` measures. Claude Code and opencode still split it per file,
+three agents at once, and their roots named the variant's fields in the
+prompts of the two agents that use it (`Triangle { base: f64, h: f64 }`
+in opencode's, `Triangle { base: f64, height: f64 }` in Claude Code's).
+Both told each agent not to build (opencode's: "the crate won't compile
+until they finish — I will verify later"; Claude Code's: "the parent will
+verify centrally") and ran `cargo test` at the end. Kilo split it too, and its agents again failed on the
+shared context after six edits; the result passed, its usage line left
+unchanged, and Kilo exited 1. pi again ran three `pi -p` agents. Codex did
+the four files itself, saying "this session has no sub-agent spawning tool
+available, so I couldn't literally run one agent per file". koteli asked for
+one agent per file, four on LM Studio and two on Kilo, and each was refused
+as one file, never for the coupling; its model made the change itself.
+Every run left no process running.
+
+### koteli's losses
+
+| Scenario | What happened | Cause | Owner |
+|---|---|---|---|
+| P27 on LM Studio | FAIL in 1 of 2 runs, where the five reference harnesses passed; PASS on Kilo | the turn asked for one search 10 times and the guard ended it with no answer, P11's run 3 again; its requests were no larger than the references' | the [Interaction routing](../../dev/gaps.md#semantic-world) row, beside the guard, as P11; whether an explorer helps is I-091 S4's measure (ADR-0024 Decision 1) |
+| P28, P29 | PASS on both models, as the references, but no agent started where the user asked for agents: each one-file delegation refused | `run_coding_task` takes one part per call, and koteli refuses a part of one file before weighing any split | I-091 S3: a `change` call takes the parts together (ADR-0024 Decisions 1 and 2) |
+
+### Findings
+
+| Finding | Evidence | Owner |
+|---|---|---|
+| Asked for agents, each harness started them; the two with no agent tool here started their own command line through the shell | Codex's `codex exec`, pi's `pi -p`, three each on P28 | the runner counts them (`e22623f4`, `149433b7`) |
+| Agents at once on LM Studio share the loaded context: three of about 10,000 tokens fit beside the root, three of about 20,000 did not | Kilo's agents failing on P28 and P29; Claude Code's and opencode's finishing | ADR-0024 Decision 5, changed at S1's checkpoint: one agent at a time on a local model |
+| Two harnesses split coupled work, the root naming the shared interface in each agent's prompt, and checked once at the end; it passed | Claude Code's and opencode's P29 | ADR-0024 Decision 2, changed at S1's checkpoint: coupled parts run, each brief naming what it uses of the others |
+| A harness's agents can write outside the run (`/tmp`), where the runner does not watch | pi's P28 | none: recorded; the runner watches the `PATH` folders under the user's home only |
+| Claude Code 2.1.346 also keeps each request's body in its transcript, repeating its earlier tool uses; LM Studio's `/v1/messages` counts cached input inside `input_tokens` | P28's three `Agent` calls read as six; P27's largest request read as 69,613 | the runner's readers (`854c138c`, `732240e6`) |
 
 ## Limits
 

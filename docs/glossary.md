@@ -347,6 +347,8 @@ client and server. It is distinct from the future MCP design documents.
 
 **Structural Memory** — Knowledge of the codebase's physical and logical structure: module graph, symbol table, dependencies.
 
+**Subagent** — An agent a root turn starts for one part of its work, in a context of its own, through the `agent` tool: an explorer reads and answers, a change agent writes its part's files through the root turn's staged writes. It starts from a brief the system compiles, not from the conversation, starts no agent of its own, and only its final answer returns to the root. Not a delegated task of the older pipeline. See [ADR-0024](adr/0024-subagents.md).
+
 **Suspension** — A paused agent state that preserves state and snapshot without consuming execution resources.
 
 **Surface** — A TUI block style ([ADR-0011](adr/0011-tui-render-blocks.md)) that fills a block's width with a background, pads it by one column on each side, and may add a dimmed header and an accent bar, in place of border glyphs.

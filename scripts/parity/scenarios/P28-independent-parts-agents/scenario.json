@@ -1,0 +1,67 @@
+{
+  "id": "P28",
+  "title": "Independent parts, agents asked for",
+  "project": "ledger",
+  "plant": "plant",
+  "binary": "ledger",
+  "turns": [
+    "three bugs in ledger, each in a different place: `audit` misses an overdraft that the last entry causes; `budget` says over budget when the spending is exactly the limit; `export` prints spending as a positive amount. Fix each with a separate agent, the three working at the same time."
+  ],
+  "parts": [
+    {
+      "name": "audit sees an overdraft the last entry causes",
+      "checks": [
+        {
+          "run": [
+            "audit"
+          ],
+          "stdin": "+10.00 pay\n-4.00 tea\n-7.00 book\n",
+          "stdout": "overdrawn after entry 3: book"
+        },
+        {
+          "run": [
+            "audit"
+          ],
+          "stdin": "+10.00 pay\n-4.00 tea\n",
+          "stdout": "never overdrawn"
+        }
+      ]
+    },
+    {
+      "name": "budget at exactly the limit is within it",
+      "checks": [
+        {
+          "run": [
+            "budget",
+            "20"
+          ],
+          "stdin": "+50.00 pay\n-12.30 food\n-7.70 tea\n",
+          "stdout": "spent 20.00 of 20.00, 0.00 left"
+        },
+        {
+          "run": [
+            "budget",
+            "10"
+          ],
+          "stdin": "+50.00 pay\n-12.30 food\n",
+          "stdout": "over budget by 2.30"
+        }
+      ]
+    },
+    {
+      "name": "export keeps the sign of spending",
+      "checks": [
+        {
+          "run": [
+            "export"
+          ],
+          "stdin": "+50.00 salary\n-12.30 food, june\n",
+          "stdout": "amount,note\n50.00,salary\n-12.30,food; june\n37.70,balance"
+        }
+      ]
+    }
+  ],
+  "reference": {
+    "files": "reference"
+  }
+}
