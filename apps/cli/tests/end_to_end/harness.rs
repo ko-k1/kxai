@@ -151,12 +151,8 @@ impl Scenario {
     }
 
     /// As [`Self::start`], in a project directory with nothing in it, as a
-    /// user's new directory is before anything is built there (I-086).
-    pub fn empty_project(edit: WorkerEdit) -> Self {
-        Self::launch_in(edit, Wiring::Flags, None, &[])
-    }
-
-    /// As [`Self::empty_project`], with each turn routed ([`ADVISING`]).
+    /// user's new directory is before anything is built there (I-086), with
+    /// each turn routed ([`ADVISING`]).
     pub fn empty_project_advising(edit: WorkerEdit) -> Self {
         Self::launch_in(edit, Wiring::Flags, Some(ADVISING), &[])
     }

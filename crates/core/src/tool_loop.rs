@@ -1221,14 +1221,6 @@ mod tests {
         assert!(conversation.request_context.automatic_continuation);
     }
 
-    fn failing_call(id: &str) -> ToolCall {
-        ToolCall {
-            id: id.into(),
-            name: "no_such_tool".into(),
-            args: json!({}),
-        }
-    }
-
     /// A `search` tool that counts the calls it ran.
     struct CountingTool(Arc<std::sync::atomic::AtomicUsize>);
 
