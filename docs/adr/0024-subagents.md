@@ -15,7 +15,9 @@ off the default turn
 ([change agents](../agents/conversational-agent.md#change-agents)), and S2
 explorers (its `explore` kind) with every agent's steps folded under its
 call (Decision 7, [explorers](../agents/conversational-agent.md#explorers));
-S4 measures them on real models** as of 2026-12-13. D48–D52 of the
+S4 measured them on real models
+([subagents live](../quality/parity-baseline.md#subagents-live-2026-12-13))**
+as of 2026-12-13. D48–D52 of the
 [agentic core reset](../../.agents/plans/2026-12-06-agentic-core-reset.md#decisions-for-the-user)
 were decided by the user on 2026-12-13 and changed at S1's checkpoint the
 same day ("go ahead with the three changes"): change agents built first,
@@ -160,7 +162,9 @@ failed on it.
 ## Consequences
 
 - A new tool on the model's path, and a request a little larger for each
-  turn that has it; S4's P1–P10 measures the cost.
+  turn that has it: S4 measured 54 tokens on P1's first request, the
+  `agent` tool with both kinds less `run_coding_task`, and P1–P10 no
+  slower than the baseline.
 - On a local model agents run one after another by default, so a split
   there is no faster than the parts made in turn; what it keeps is each
   part's reading out of the root's request. A user whose loaded context
@@ -202,8 +206,16 @@ S1 (I-091, T-414): `run.py --self-test` judges P27–P29's fixtures FAIL and
 references PASS; each adapter's subagent count and largest request is tested
 on its harness's record, each test seen failing on a mutation; the live
 results are in the [parity baseline](../quality/parity-baseline.md#subagents-2026-12-13).
-S2 and S3 add linked tests on the fixture model; S4 measures P27–P29 on both
-models.
+S2 and S3 add linked tests on the fixture model. S4 (T-417) ran P27–P29
+twice and P1–P10 and P12 once on LM Studio and Kilo, and a client killed
+while an agent ran re-attached on each
+([subagents live](../quality/parity-baseline.md#subagents-live-2026-12-13)):
+every P27–P29 run passed; asked for agents, the root handed the parts to
+change agents in all eight P28 and P29 runs (in one, after refused calls,
+it made two of P29's four files itself), one after another on LM Studio
+and at once on Kilo; P27 went to an explorer in 1 of 4 runs, whose
+reading had no bound but its turn limit; Kilo's model sent `parts` as a
+string of JSON in 6 of 10 calls, each refused.
 
 ## Related documents
 

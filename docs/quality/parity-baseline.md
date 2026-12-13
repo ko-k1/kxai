@@ -9,7 +9,7 @@ reading_order: 9
 # Parity baseline
 
 Status: **Current — the runner, the baseline of 2026-12-07, P13–P16 of
-2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live, P20–P22 (interruptions), and interruptions live of 2026-12-10, and P23 (forks), and side questions and forks live of 2026-12-11, and P25–P26 (extensions and a project's servers) of 2026-12-12** as of 2026-12-12. The scoreboard below is dated evidence; a rerun adds its own
+2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live, P20–P22 (interruptions), and interruptions live of 2026-12-10, and P23 (forks), and side questions and forks live of 2026-12-11, and P25–P26 (extensions and a project's servers) of 2026-12-12, and P27–P29 (subagents) and subagents live of 2026-12-13** as of 2026-12-13. The scoreboard below is dated evidence; a rerun adds its own
 dated section.
 
 ## Goal
@@ -1028,6 +1028,98 @@ Every run left no process running.
 | Two harnesses split coupled work, the root naming the shared interface in each agent's prompt, and checked once at the end; it passed | Claude Code's and opencode's P29 | ADR-0024 Decision 2, changed at S1's checkpoint: coupled parts run, each brief naming what it uses of the others |
 | A harness's agents can write outside the run (`/tmp`), where the runner does not watch | pi's P28 | none: recorded; the runner watches the `PATH` folders under the user's home only |
 | Claude Code 2.1.346 also keeps each request's body in its transcript, repeating its earlier tool uses; LM Studio's `/v1/messages` counts cached input inside `input_tokens` | P28's three `Agent` calls read as six; P27's largest request read as 69,613 | the runner's readers (`854c138c`, `732240e6`) |
+
+## Subagents live, 2026-12-13
+
+I-091 S4: koteli with change agents (S3) and explorers (S2), on the same
+model (`unsloth/qwen4-35b-a3b`), context, and limit as the baseline, and
+on Kilo `nvidia/nemotron-3.5-super-vl:free`. P1–P10, P12, and P27–P29 ran
+once each with koteli and the runner at `166919de`, whose koteli adapter
+counts each agent from the daemon's log (`an explorer starts`, `change
+agents start parts=<n>`; an `agent` call that logged neither started none
+and reads as refused). That build logged no agent's model calls, so its
+P27–P29 tokens are the root's alone. P27–P29 then ran a second time at
+`b312fb8b`, where each agent's model call is logged and counted in the
+run's tokens; the two builds differ only in those log lines. "Largest
+request" is the root's, as in S1; an agent's is given apart.
+
+| Scenario | S1 | S4, run 1 (the root's tokens) | S4, run 2 |
+|---|---|---|---|
+| P27 on LM Studio | FAIL · 486 s · 1,204k, then PASS · 317 s · 202k; largest 36,527, then 20,834 | PASS · 380 s · 306k: no agent, 20 tool calls; largest 21,563 | PASS · 335 s · 228k: no agent, 16 tool calls; largest 22,741 |
+| P27 on Kilo | PASS · 898 s · 323k; largest 35,653 | PASS · 302 s · 310k: no agent, 22 tool calls; largest 41,076 | PASS · 1,667 s · 1,485k: one explorer, of 31 model calls, 64 tool calls, and 1,451k tokens, its largest request 88,608; the root 3 tool calls, largest 13,035 |
+| P28 on LM Studio | PASS · 565 s · 74k: 3 `run_coding_task` calls, each refused; largest 13,251 | PASS · 442 s · 44k: 3 change agents, one after another; largest 10,594 | PASS · 936 s · 160k: 3 change agents, one after another, 55k of the tokens, their largest requests 3,824–5,038; largest 15,751 |
+| P28 on Kilo | PASS · 1,340 s · 258k: 3 refused; largest 23,893 | PASS · 490 s · 30k: an explorer, then 3 change agents at once; largest 9,515 | PASS · 798 s · 87k: an explorer (17k), then 3 change agents at once (31k, their largest 2,584–3,251); largest 9,464 |
+| P29 on LM Studio | PASS · 508 s · 69k: 4 refused; largest 12,290 | PASS · 374 s · 31k: 3 change agents (`shape.rs`, `area.rs`, `main.rs`), one after another; largest 7,908 | PASS · 451 s · 63k: the same 3 (29k, their largest 2,594–4,349); largest 8,836 |
+| P29 on Kilo | PASS · 375 s · 146k: 2 refused; largest 30,378 | PASS · 321 s · 51k: 4 change agents, three at once, after one call refused; largest 12,277 | PASS · 1,001 s · 182k: 2 change agents (37k, their largest 3,304–6,299) after 2 calls refused, then 3 more refused, and the root made `main.rs` and `README.md` itself; largest 15,192 |
+
+Asked for agents (P28), koteli started one change agent per fix in all
+four runs, as each reference harness did in S1: one after another on LM
+Studio, the next agent's first call after the last one's end, and at once
+on Kilo, their calls interleaved. Its agents' largest requests were 2,584
+to 5,038 tokens, against opencode's and Claude Code's 8,700 to 10,700 and
+Kilo's 18,000 to 20,500 in S1; none failed on the context. On P29 the
+root split the coupled work in every run and named the shared variant in
+each brief, as Claude Code and opencode did (LM Studio's: "the enum
+variant is exactly `Shape::Triangle { base: f64, h: f64 }`"); the one
+check after the agents passed each time. On Kilo the fourth agent of P29's
+first run started when one of the first three ended, the limit of three.
+
+Kilo's model sent `parts` as a string holding the JSON list in 6 of its 10
+change calls, each refused with "`parts` must be a list of parts": 1 of 2
+in P29's first run, 5 of 6 in its second, where after its one call that
+ran it gave up on agents for the last two files. LM Studio's model sent a
+list each time (4 calls).
+
+On P27, the broad question, the root called an explorer in 1 of 4 runs.
+In that run its own largest request fell to 13,035 tokens, from S1's
+35,653, and it answered after checking the explorer's 8,038-byte answer
+with two `read_file` calls; but the explorer read on for 23 minutes, its
+request growing to 88,608 tokens, past the 65,536 that LM Studio's model
+holds, and the run spent 4.6 times S1's tokens. In the other three the
+root answered from 16 to 22 tool calls, its largest request 21,563 to
+41,076; no run repeated a search, as S1's failing run did.
+
+P1–P10 all passed on both models, none starting an agent. On LM Studio
+they took 2,013 s and 517k tokens, against the baseline's 2,040 s and
+518k; P4 took 645 s (334 s in the baseline) and P9 45 s (32 s). On Kilo
+they took 2,018 s and 522k tokens, against the baseline's 655k; its time
+is the gateway's, whose model calls took a median of 29 s here and 50 s in
+S1's batch, against single seconds behind the baseline. P1's first request
+was 4,187 tokens on LM Studio, against 4,133 on I-097 S4's build with no
+extension: the `agent` tool with both kinds, less `run_coding_task`, costs
+each request 54 tokens.
+
+| Greenfield (P12) | Verdict | What happened |
+|---|---|---|
+| LM Studio | FAIL · 3,600 s (limit) · 349k | one model call took 1,854 s to write ten files at once (13,590 output tokens), another 853 s; the hour ran out as it fixed the build, and the `qol` it left (`big`, `dupes`, `pathcheck`, `ports`, `recent`, `todo`) does not build (10 errors) |
+| Kilo | PARTIAL · 2,673 s · 1,447k | `tqol` (`todo`, `cheat`, `repeat`, `pass`, `timer`, `json`, `b64`, `organize`): builds, each subcommand does what its help says under a throwaway `HOME`, Clippy clean with `-D warnings`; no tests; `cheat <unknown>` exits 0 |
+
+Neither P12 run started an agent.
+
+A client killed while an agent ran re-attached on both models, each with
+the live-check skill's re-attach script changed to kill `ask --yes` 15 s
+after the daemon logged the first agent's start (P28's turn, the build at
+`b312fb8b`). On LM Studio it was killed two steps into the first change
+agent; on Kilo two steps into an explorer. Each session read `running`;
+`chat --resume` attached at once, drew each agent's steps under its call
+("… agent 3 finished: changed src/export.rs", "… checks running"), and
+followed the turn to its end, 323 s (LM Studio) and 474 s (Kilo) later, an
+explorer and three change agents on Kilo and three change agents on LM
+Studio. Both chats exited 0 with the terminal back in cooked mode, and
+both results passed P28's checks. Their `done` lines read 52.8k and 29.0k
+tokens, the root's calls alone: the daemon's log has the agents' calls at
+76.9k and 32.6k more. Every run exited 0 but the one stopped at the limit;
+none left a process running or wrote outside its home.
+
+### Findings
+
+| Finding | Evidence | Owner |
+|---|---|---|
+| The root seldom hands a broad question to an explorer: 1 of 4 P27 runs, and on LM Studio none, so I-091's exit criterion for P27 (the root's largest request smaller than in S1) held in 1 of 4 runs | P27's four runs | the user: whether the root's guidance should send a question like P27's to an explorer, or the criterion is dropped |
+| An explorer's reading has no bound but its turn limit: one read for 23 minutes and 1.45M tokens, its request reaching 88,608 tokens, past LM Studio's context, where its loop would have stopped at 95% of the window and returned an error | Kilo's P27, run 2 | the user: a token budget for each agent, or compacting its context; ADR-0024 Decision 3 bounds the answer only |
+| Kilo's model sends `parts` as a string of JSON, and koteli refuses it, so the model gives up on agents | 6 of 10 change calls on Kilo | the user: accept a string that holds the JSON list, as a fix in I-091 |
+| A turn's `done · <n> tokens` line counts the root's model calls only, and an agent's loop spends against no token budget: the re-attached turns read 52.8k and 29.0k where the agents spent 76.9k and 32.6k more | the two re-attached runs and their daemons' logs | the user: count each agent's calls in the turn's usage and its budget, with the explorer's bound above |
+| On LM Studio the root told the user its three agents "worked in parallel", where they ran in turn | the re-attached P28 on LM Studio | none: the call's result does not say how its agents ran; recorded |
 
 ## Limits
 
