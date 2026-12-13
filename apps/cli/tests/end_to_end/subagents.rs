@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use super::{ASK_DEADLINE, ASK_TIMEOUT_SECS, MARKER, READ_DEADLINE, append_marker, ask, turn};
 use crate::fixture_model::{
     AGENTS_PREFIX, EXPLORER_ON_TOKENS, EXPLORER_WRITE, PARTS_PROMPT, PARTS_STRING_PROMPT,
-    SeenRequest,
+    STALL_PART, SeenRequest,
 };
 use crate::harness::{DELEGATING, Run, Scenario, UTIL_RS};
 
@@ -183,11 +183,11 @@ fn an_explorer_reading_on_is_told_at_its_budget_to_answer_from_what_it_found() {
         scenario.daemon_log()
     );
     let answer = agents_answer(&run);
-    // WHY 3 steps: at 100,000 tokens a request, its third request reaches
-    // the 300,000-token budget; that round's calls still run.
+    // WHY 2 steps: at 100,000 tokens a request, its third request reaches
+    // the 300,000-token budget, and that response's call is not run.
     assert!(
         answer.contains(
-            "explored: read src/util.rs in 3 steps; refused: error: search_files was not run: \
+            "explored: read src/util.rs in 2 steps; refused: error: search_files was not run: \
              explorer reached its token budget"
         ),
         "{answer}"
@@ -199,7 +199,7 @@ fn an_explorer_reading_on_is_told_at_its_budget_to_answer_from_what_it_found() {
     );
     assert_eq!(
         explorer_requests(&scenario).len(),
-        5,
+        4,
         "{:?}",
         scenario.model.seen()
     );
@@ -235,8 +235,8 @@ fn a_turns_tokens_hold_its_agents_model_calls() {
         .lines()
         .find(|line| line.contains("done ·"))
         .unwrap_or_else(|| panic!("no done line\n{run}"));
-    // The explorer's five requests and the root's two, 15 tokens each.
-    let tokens = 5 * EXPLORER_ON_TOKENS + 2 * 15;
+    // The explorer's four requests and the root's two, 15 tokens each.
+    let tokens = 4 * EXPLORER_ON_TOKENS + 2 * 15;
     assert!(
         done.contains(&format!("{} tokens", koteli_protocol::tokens_label(tokens))),
         "{tokens} tokens: {done}"
@@ -338,6 +338,78 @@ fn a_stopped_turn_stops_its_explorer() {
         explorer_requests(&scenario).len(),
         at_stop,
         "the explorer went on after its turn stopped: {:?}",
+        scenario.model.seen()
+    );
+}
+
+/// ADR-0024 Decision 4, for change agents: a stopped turn stops them, and
+/// keeps what they wrote, one agent done and one still running.
+#[test]
+fn a_stopped_turn_stops_its_change_agents_and_keeps_what_they_wrote() {
+    let scenario = Scenario::start(append_marker);
+
+    let run = scenario.cli(
+        &[
+            "ask",
+            "--yes",
+            "--timeout",
+            "3",
+            &format!("{PARTS_PROMPT} notes/a.md | notes/b.md {STALL_PART}"),
+        ],
+        ASK_DEADLINE,
+    );
+
+    assert_eq!(
+        run.code,
+        Some(3),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert!(run.stderr.contains("keeping what it changed"), "{run}");
+    let stalled = |scenario: &Scenario| {
+        scenario
+            .model
+            .requests()
+            .into_iter()
+            .filter(|request| request.line == "agent stalls after its write")
+            .count()
+    };
+    assert_eq!(stalled(&scenario), 1, "{:?}", scenario.model.seen());
+    assert_eq!(
+        read(&scenario, "notes/a.md").as_deref(),
+        Some(MARKER),
+        "the agent done\n{run}\nmodel saw: {:?}\ndaemon log:\n{}",
+        scenario.model.seen(),
+        scenario.daemon_log()
+    );
+    assert_eq!(
+        read(&scenario, "notes/b.md").as_deref(),
+        Some(MARKER),
+        "the agent stopped after its write"
+    );
+    let session = scenario.cli(&["--output", "json", "session", "list"], READ_DEADLINE);
+    assert!(
+        session.stdout.contains("\"last_outcome\":\"cancelled\""),
+        "{session}"
+    );
+    let stored = scenario.only_session_messages();
+    assert!(
+        stored
+            .iter()
+            .any(|m| m.role == koteli_protocol::ChatRole::Tool
+                && m.content.contains("what they wrote is kept")
+                && m.content
+                    .contains("agent 1 (notes/a.md): changed notes/a.md")
+                && m.content
+                    .contains("agent 2 (notes/b.md): changed notes/b.md")),
+        "the agent call is kept with what its agents wrote: {stored:?}"
+    );
+    let at_stop = scenario.model.requests().len();
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(
+        scenario.model.requests().len(),
+        at_stop,
+        "an agent went on after its turn stopped: {:?}",
         scenario.model.seen()
     );
 }

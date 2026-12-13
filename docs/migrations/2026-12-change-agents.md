@@ -35,7 +35,8 @@ stays, off a default turn, behind one setting.
 
 Unchanged: `run_checks`, the task pipeline, `koteli-cli task`, and every
 task a turn delegated before; on a daemon whose `[agent_shell].mode` is
-`"disabled"` a turn has no `bash` and so no `agent`.
+`"disabled"` a turn has no `bash`, so its `agent` tool offers only the
+`explore` kind, never `change`.
 
 ## What you need to do
 

@@ -83,6 +83,18 @@ pub trait Tool: Send + Sync {
         ChatMessage::tool(&call.id, crate::tool_loop::tool_result_message(result))
     }
 
+    /// What `call`, which its turn stopped before it returned, leaves the
+    /// turn to keep: `Some` result when work it finished inside the call is
+    /// staged and must stay; `None` by default, for a call whose effect
+    /// lands only when it returns.
+    ///
+    /// WHY: a stopped turn keeps only the calls that returned, and an
+    /// `agent` call's agents finish their writes long before it returns
+    /// (ADR-0024 Decision 4, I-091 S5).
+    async fn stopped_result(&self, _call: &ToolCall) -> Option<ToolResult> {
+        None
+    }
+
     /// Run `call`. The tool loop calls this; a tool that reports progress
     /// per call overrides it to learn the call's id.
     async fn invoke(&self, call: &ToolCall) -> ToolResult {

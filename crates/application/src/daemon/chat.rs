@@ -1415,6 +1415,7 @@ impl ChatService {
                 spend: tool_spend.clone(),
                 usage: self.usage.clone(),
                 model: resolved.model.clone(),
+                running: subagents::RunningChanges::default(),
             }) as Arc<dyn koteli_core::tool::Tool>
         });
         let workspace = checks_tool

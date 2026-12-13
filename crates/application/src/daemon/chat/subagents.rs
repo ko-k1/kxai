@@ -136,6 +136,35 @@ pub(super) struct AgentTool {
     /// usage, under the turn's model.
     pub(super) usage: ChatUsageTotals,
     pub(super) model: String,
+    /// The change calls running, for a stop to tell what their agents
+    /// wrote.
+    pub(super) running: RunningChanges,
+}
+
+/// A part's files, and each file's bytes as its call started (`None`:
+/// missing).
+type PartBefore = (Vec<String>, Vec<Option<Vec<u8>>>);
+
+/// Each running change call's parts as the call started, by the call's id.
+#[derive(Default)]
+pub(super) struct RunningChanges(
+    std::sync::Mutex<std::collections::HashMap<String, Vec<PartBefore>>>,
+);
+
+impl RunningChanges {
+    fn start(&self, call_id: &str, parts: Vec<PartBefore>) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(call_id.to_owned(), parts);
+    }
+
+    fn end(&self, call_id: &str) -> Option<Vec<PartBefore>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(call_id)
+    }
 }
 
 /// What a turn's change agents are made of.
@@ -191,6 +220,40 @@ impl Tool for AgentTool {
             args,
         };
         self.invoke(&call).await
+    }
+
+    /// WHY: a stopped turn keeps only the calls that returned, and this
+    /// call's agents finish their writes long before it does (ADR-0024
+    /// Decision 4); `None` when none of them changed a file, so the stop
+    /// rolls back as before.
+    async fn stopped_result(&self, call: &ToolCall) -> Option<ToolResult> {
+        let change = self.change.as_ref()?;
+        let parts = self.running.end(&call.id)?;
+        let mut lines = Vec::new();
+        for (index, (files, before)) in parts.iter().enumerate() {
+            let after = change.contents(files).await;
+            let changed: Vec<&str> = files
+                .iter()
+                .zip(before.iter().zip(&after))
+                .filter(|(_, (before, after))| before != after)
+                .map(|(file, _)| file.as_str())
+                .collect();
+            if !changed.is_empty() {
+                lines.push(format!(
+                    "agent {} ({}): changed {}",
+                    index + 1,
+                    files.join(", "),
+                    changed.join(", ")
+                ));
+            }
+        }
+        if lines.is_empty() {
+            return None;
+        }
+        Some(ToolResult::Text(format!(
+            "The turn stopped before its change agents finished; what they wrote is kept.\n\n{}",
+            lines.join("\n")
+        )))
     }
 
     async fn invoke(&self, call: &ToolCall) -> ToolResult {
@@ -286,6 +349,11 @@ impl AgentTool {
         };
         let call_lines = Lines::new(progress.clone());
         let joins = change.joins(&args.parts).await;
+        let mut before = Vec::with_capacity(args.parts.len());
+        for part in &args.parts {
+            before.push((part.files.clone(), change.contents(&part.files).await));
+        }
+        self.running.start(&call.id, before);
         let total = args.parts.len();
         info!(parts = total, "change agents start");
         let runs = args.parts.iter().enumerate().map(|(index, part)| {
@@ -333,6 +401,7 @@ impl AgentTool {
             }
             None => None,
         };
+        self.running.end(&call.id);
         ToolResult::Text(report(&args.parts, &finished, checks.as_ref()))
     }
 
@@ -666,7 +735,7 @@ struct AgentObserver {
     max_turns: u32,
     /// What the agent must stop at, once it must.
     wrap_up: Option<WrapUp>,
-    /// Whether it was told to answer now; its tool calls are not run after.
+    /// Whether it was told to answer now.
     told: bool,
 }
 
@@ -776,7 +845,12 @@ impl ToolLoopObserver for AgentObserver {
     /// authority (ADR-0024 Decision 4). An explorer has only reading
     /// tools; were one destructive, it is refused, never asked.
     async fn before_tool_call(&mut self, call: &ToolCall, def: &ToolDef) -> ToolDecision {
-        if let (true, Some(reason)) = (self.told, self.wrap_up) {
+        // WHY from the response that reached the limit, before the agent is
+        // told: the loop checks the context after it takes the agent's
+        // messages, so the word to answer goes in the next request, and
+        // the reads of this round could take that request past the window
+        // (I-091 S5).
+        if let Some(reason) = self.wrap_up {
             return ToolDecision::Skip(ToolResult::Error(format!(
                 "{} was not run: {} reached {}; answer now",
                 call.name,
@@ -890,6 +964,96 @@ mod tests {
             ToolDecision::Skip(ToolResult::Error(error)) => Err(error),
             _ => Err("decided otherwise".into()),
         }
+    }
+
+    /// A model that reads one more file each request until it is told to
+    /// answer, then answers.
+    struct ReadsUntilTold;
+
+    #[async_trait]
+    impl ChatBackend for ReadsUntilTold {
+        async fn chat(
+            &self,
+            messages: &[ChatMessage],
+            _system_prompt: Option<&str>,
+            _tools: &[ToolDef],
+        ) -> Result<ChatResponse, ChatFailure> {
+            let told = messages
+                .iter()
+                .any(|message| message.content.starts_with("Stop: you have reached"));
+            let read = messages
+                .iter()
+                .filter(|message| message.role == koteli_core::tool::ChatRole::Tool)
+                .count();
+            Ok(ChatResponse {
+                content: if told {
+                    "found it".into()
+                } else {
+                    String::new()
+                },
+                reasoning: String::new(),
+                reasoning_signature: None,
+                provider_state: None,
+                tool_calls: if told {
+                    Vec::new()
+                } else {
+                    vec![ToolCall {
+                        id: format!("call_{read}"),
+                        name: "read_file".into(),
+                        args: json!({"path": format!("src/{read}.rs")}),
+                    }]
+                },
+                token_usage: 1,
+                telemetry: None,
+            })
+        }
+    }
+
+    /// A `read_file` whose every file is about 2,000 tokens long.
+    struct LongFiles;
+
+    #[async_trait]
+    impl Tool for LongFiles {
+        fn def(&self) -> ToolDef {
+            read().1
+        }
+
+        async fn call(&self, _args: Value) -> ToolResult {
+            ToolResult::Text("x".repeat(8_000))
+        }
+    }
+
+    /// Live, a request past the warning was sent with no word to answer,
+    /// and the round's reads it asked for ran: on a 65,536-token model the
+    /// next request would have passed the window and failed the explorer.
+    #[tokio::test]
+    async fn an_explorer_near_its_context_window_answers_before_it_overflows() {
+        let tool = AgentTool {
+            backend: Arc::new(ReadsUntilTold),
+            explore: Some(vec![Arc::new(LongFiles) as Arc<dyn Tool>]),
+            change: None,
+            at_once: Arc::new(Semaphore::new(1)),
+            progress: ProgressSink::default(),
+            max_turns: 50,
+            context_window: Some(10_000),
+            spend: Arc::new(ToolSpend::default()),
+            usage: ChatUsageTotals::default(),
+            model: "stub-model".into(),
+            running: RunningChanges::default(),
+        };
+
+        let result = tool
+            .call(json!({"kind": "explore", "prompt": "find the count"}))
+            .await;
+
+        let ToolResult::Text(answer) = result else {
+            panic!("the explorer failed: {result:?}");
+        };
+        assert!(answer.starts_with("found it"), "{answer}");
+        assert!(
+            answer.ends_with("(The explorer stopped at its context window.)"),
+            "{answer}"
+        );
     }
 
     #[tokio::test]

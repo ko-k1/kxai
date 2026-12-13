@@ -269,7 +269,7 @@ fn tool_argument(name: &str, args: &Value) -> String {
         "learn_search" => text("query").map(str::to_owned),
         // An explorer's prompt, or each change part's files.
         "agent" => text("prompt").map(str::to_owned).or_else(|| {
-            let parts = args.get("parts")?.as_array()?;
+            let parts = koteli_application::chat_tools::change_parts(args)?;
             let files: Vec<String> = parts
                 .iter()
                 .map(|part| {
@@ -1101,6 +1101,18 @@ mod tests {
                 "{\"url\":\"https://example.com\"}",
             ),
             ("list_tasks", json!({}), ""),
+            (
+                "agent",
+                json!({"kind": "change", "parts": [{"prompt": "p", "files": ["a.rs"]}, {"prompt": "q", "files": ["b.rs", "c.rs"]}]}),
+                "a.rs | b.rs, c.rs",
+            ),
+            // As a live model sent `parts`: a string holding the list, its
+            // backticks escaped as JSON does not allow (I-091 S4).
+            (
+                "agent",
+                json!({"kind": "change", "parts": "[{\"prompt\":\"q \\`x\\`\",\"files\":[\"a.rs\"]},{\"prompt\":\"p\",\"files\":[\"b.rs\"]}]"}),
+                "a.rs | b.rs",
+            ),
         ];
         for (name, args, expected) in cases {
             assert_eq!(tool_argument(name, &args), expected, "{name}");

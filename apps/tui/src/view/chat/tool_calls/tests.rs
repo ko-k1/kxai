@@ -291,6 +291,16 @@ fn known_tools_use_semantic_headings_and_spans() {
             "tool Recalled parser",
         ),
         (r#"[learn_consolidate] {}"#, "tool Consolidated"),
+        (
+            r#"[agent] {"kind":"change","parts":[{"prompt":"p","files":["a.rs"]},{"prompt":"q","files":["b.rs"]}]}"#,
+            "tool Changed with agents a.rs | b.rs",
+        ),
+        // As a live model sent `parts`: a string holding the list, its
+        // backticks escaped as JSON does not allow (I-091 S4).
+        (
+            r#"[agent] {"kind":"change","parts":"[{\"prompt\":\"q \\`x\\`\",\"files\":[\"a.rs\"]},{\"prompt\":\"p\",\"files\":[\"b.rs\"]}]"}"#,
+            "tool Changed with agents a.rs | b.rs",
+        ),
     ];
 
     for (call, expected) in cases {

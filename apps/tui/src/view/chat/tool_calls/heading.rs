@@ -251,8 +251,7 @@ pub(super) fn semantic_tool_heading(
                 ]
             }),
             _ => args
-                .and_then(|args| args.get("parts"))
-                .and_then(|parts| parts.as_array())
+                .and_then(koteli_application::chat_tools::change_parts)
                 .map(|parts| {
                     let files: Vec<String> = parts
                         .iter()
