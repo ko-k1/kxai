@@ -720,6 +720,7 @@ impl ToolLoopObserver for AgentObserver {
             agent = %self.name(),
             input_tokens = usage.and_then(|usage| usage.input_tokens),
             output_tokens = usage.and_then(|usage| usage.output_tokens),
+            reasoning_tokens = usage.and_then(|usage| usage.reasoning_tokens),
             "agent model call done"
         );
         // WHY the turn's: live, a turn's usage held the root's calls alone
