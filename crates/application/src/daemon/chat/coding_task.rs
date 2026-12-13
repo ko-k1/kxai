@@ -166,6 +166,12 @@ pub(super) struct ProgressSink {
     /// WHY: delegations of one turn may run together, and a client shows one
     /// question at a time; a second would replace the first unanswered.
     asking: Arc<tokio::sync::Mutex<()>>,
+    /// Set once the session's human allowed every destructive call: before
+    /// the turn, or by answering any of its confirmations so.
+    ///
+    /// WHY here: the turn and its change agents ask through this sink, and
+    /// an allow given to one holds for all (ADR-0024 Decision 4).
+    allowed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl ProgressSink {
@@ -219,6 +225,17 @@ impl ProgressSink {
     /// WHY a clone: `clear` takes the lock, so it is not held while waiting.
     async fn sender(&self) -> Option<mpsc::Sender<ChatEvent>> {
         self.sender.lock().await.clone()
+    }
+
+    /// Note that the session's human allowed every destructive call.
+    pub(super) fn allow_session(&self) {
+        self.allowed
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether the session's human allowed every destructive call.
+    pub(super) fn session_allowed(&self) -> bool {
+        self.allowed.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Forget the turn's event channel.

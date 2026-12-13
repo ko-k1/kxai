@@ -30,7 +30,7 @@ fn row<'a>(text: &'a str, field: &str) -> &'a str {
 
 #[test]
 fn a_merged_task_says_applied_to_the_working_tree_and_its_claims_recorded() {
-    let scenario = Scenario::start(append_marker);
+    let scenario = Scenario::delegating(append_marker);
 
     let id = merged_task(&scenario);
 
@@ -57,7 +57,7 @@ fn a_merged_task_says_applied_to_the_working_tree_and_its_claims_recorded() {
 
 #[test]
 fn a_delegations_ask_stream_shows_each_step_not_only_the_first() {
-    let scenario = Scenario::start(append_marker);
+    let scenario = Scenario::delegating(append_marker);
 
     let run = ask(&scenario, TWO_GROUPS);
 
@@ -79,7 +79,7 @@ fn a_delegations_ask_stream_shows_each_step_not_only_the_first() {
 
 #[test]
 fn task_cost_names_one_tasks_cost_and_refuses_an_unknown_id() {
-    let scenario = Scenario::start(append_marker);
+    let scenario = Scenario::delegating(append_marker);
     let id = merged_task(&scenario);
 
     let cost = scenario.cli(&["task", "cost", &id], READ_DEADLINE);

@@ -32,6 +32,19 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **Change agents (I-091 S3)**: a chat turn that may write and run commands has a new `agent`
+  tool. Its `change` kind hands two or more parts of a change to one agent each, on the turn's
+  model; each starts from a brief of its part's prompt and files, what they share with the other
+  parts' files, and their code map. Each agent writes only its part's files: a write past them is
+  refused, and a command that changed another file keeps none of its changes. Its writes go into
+  the turn's own changes, so a stop keeps them and one `/undo` takes them back. Each destructive
+  call is asked as the turn's are, naming the agent (`agent 1 (src/util.rs) asks to run
+  write_file.`), and an allow for the session holds for the turn and its agents. One agent runs at
+  a time on `lm-studio` or `ollama`, unless the new `[subagents] local_at_once` raises it, and at
+  most 3 run at once elsewhere. When all are done the project's checks run once, and the result
+  holds each agent's answer, the files it changed, and the check. Fewer than two parts, or two
+  parts naming one file, is refused before any agent starts
+  ([ADR-0024](docs/adr/0024-subagents.md)).
 - **Extensions (I-097 S3)**: `koteli-cli extension add <path or git URL>` installs a Claude
   Code plugin folder in `~/.koteli/extensions/`, after listing its skills, each server's command
   line, and the parts koteli does not load, and only once you type `y` (`--yes` answers for you);
@@ -1713,6 +1726,11 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **`run_coding_task` is off the default turn (I-091 S3)**: chat turns are offered `agent` instead,
+  and `run_coding_task` only under `[subagents] run_coding_task = true` in `koteli.toml`. The auto
+  prompt names `agent`; a denied `agent` call fails `koteli-cli ask` (exit 5) as a denied write does;
+  clients count `agent`, not `run_coding_task`, in a turn's tool definitions
+  ([migration](docs/migrations/2026-12-change-agents.md)).
 - **A stopping daemon keeps its running turns' work, and the CLI reconnects (I-092 S3)**: a daemon
   stopped with Ctrl+C or `SIGTERM` closed its connections with turns still running, losing every file
   they had written; it now stops each turn first, within 10 s, keeping its work as an interrupted

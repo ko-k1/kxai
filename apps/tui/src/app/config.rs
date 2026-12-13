@@ -583,12 +583,14 @@ mod tests {
             assert!(!names(&read_only).contains(&write_tool));
         }
         assert!(names(&read_only).contains(&"read_file"));
-        // The daemon offers delegation to turns that may write and execute
-        // (validation builds and tests), so the estimate counts it exactly
-        // there; the client-side tool stays gone.
-        assert!(names(&with_shell).contains(&"run_coding_task"));
-        assert!(!names(&without_shell).contains(&"run_coding_task"));
-        assert!(!names(&read_only).contains(&"run_coding_task"));
+        // The daemon offers change agents to turns that may write and
+        // execute, so the estimate counts the tool exactly there;
+        // `run_coding_task` waits for a daemon setting the client cannot
+        // see, and the client-side tool stays gone.
+        assert!(names(&with_shell).contains(&"agent"));
+        assert!(!names(&without_shell).contains(&"agent"));
+        assert!(!names(&read_only).contains(&"agent"));
+        assert!(!names(&with_shell).contains(&"run_coding_task"));
         assert!(!names(&with_shell).contains(&"run_agent_task"));
         // Reading the code graph is reading, so even a read-only turn has it.
         for graph_tool in [

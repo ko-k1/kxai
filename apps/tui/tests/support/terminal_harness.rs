@@ -62,7 +62,7 @@ impl TestProject {
         std::fs::create_dir_all(&config_dir).expect("create isolated daemon config");
         std::fs::write(
             config_dir.join("koteli.toml"),
-            "auto_compact = false\nauto_compact_threshold = 80\n",
+            "auto_compact = false\nauto_compact_threshold = 80\n[subagents]\nrun_coding_task = true\n",
         )
         .expect("write deterministic compaction defaults");
         // WHY 8000: automatic compaction must be able to help. A daemon turn's

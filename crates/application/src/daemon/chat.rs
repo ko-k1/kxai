@@ -15,6 +15,7 @@ mod session_api;
 mod session_store;
 mod side_question;
 mod skill;
+mod subagents;
 mod unattended;
 mod usage;
 mod world_why;
@@ -22,6 +23,7 @@ mod world_why;
 pub use coding_task::{ChatApprovals, CodingTaskPipeline};
 pub use session::ChatSessionError;
 pub use session_store::SessionError;
+pub use subagents::SubagentSettings;
 pub use unattended::{AutomateMerge, SessionSettings, Unattended};
 pub use usage::{ChatUsage, DURATION_BUCKETS_MS, DurationHistogram};
 
@@ -162,16 +164,17 @@ const AUTO_PERMISSIONS: ToolPermissions = ToolPermissions {
 
 /// The prompt an auto turn runs with when no profile supplies one.
 ///
-/// WHY it agrees with `run_coding_task`'s description: the model was told
+/// WHY it agrees with the `agent` tool's description: the model was told
 /// both to hand every change off and to make small edits itself, and could
 /// obey only one (I-087, F3).
 const AUTO_PROMPT: &str = "You are koteli, a coding assistant. Answer questions by reading the \
 project. Make changes yourself with the file tools, and run commands when you need them: a \
-small change, or one whose files depend on each other, is yours to make. Delegate with \
-run_coding_task only a change whose parts can be made independently of each other, and give it \
-everything it needs, since it sees nothing of this conversation. To check, build, or test the \
-project, call run_checks or run the command, and answer with what it found. From the \
-conversation, decide which earlier messages belong to the new request.";
+small change, or a change of one part, is yours to make. Hand a change to agents with the agent \
+tool only when the user asks for agents or the change has parts that can be made at the same \
+time, each part with its own files, and give each part's prompt everything its agent needs, \
+since it sees nothing of this conversation. To check, build, or test the project, call \
+run_checks or run the command, and answer with what it found. From the conversation, decide \
+which earlier messages belong to the new request.";
 
 /// Decide what one agent turn may touch.
 ///
@@ -326,6 +329,9 @@ pub struct ChatService {
     project_checks: Option<Arc<dyn koteli_core::validation::ProjectCheck>>,
     /// The project's code graph, shared by every turn's code-graph tools.
     code_graph: CodeGraphService,
+    /// How the `agent` tool's agents run, and whether `run_coding_task` is
+    /// offered (`[subagents]`).
+    subagents: SubagentSettings,
     /// What takes each committed turn back, for `chat_agent.undo`.
     undo: UndoStore,
     /// Input queues for live interactive `bash` calls, keyed by
@@ -419,6 +425,7 @@ impl ChatService {
             pending_confirmations: Arc::new(Mutex::new(HashMap::new())),
             coding_tasks,
             code_graph,
+            subagents: SubagentSettings::default(),
             undo: UndoStore::default(),
             interactive_inputs: Arc::new(InteractiveInputs::new()),
             events,
@@ -453,6 +460,13 @@ impl ChatService {
     /// is [`AUTO_AGENT`](koteli_protocol::AUTO_AGENT).
     pub fn with_default_agent(mut self, agent: impl Into<String>) -> Self {
         self.default_agent = agent.into();
+        self
+    }
+
+    /// Run the `agent` tool's agents, and offer `run_coding_task`, as
+    /// `settings` say.
+    pub fn with_subagents(mut self, settings: SubagentSettings) -> Self {
+        self.subagents = settings;
         self
     }
 
@@ -1292,33 +1306,40 @@ impl ChatService {
             .fold(workspace, TurnWorkspace::with_tool);
         let delegated = coding_task::DelegatedWork::default();
         let progress = coding_task::ProgressSink::default();
-        let delegation = self.coding_tasks.as_ref().and_then(|pipeline| {
-            pipeline.tool_for_turn(coding_task::DelegatingTurn {
-                root: root.clone(),
-                permissions,
-                // WHY the role and not the request: `auto` names no profile
-                // a task could run on.
-                profile: role.clone(),
-                // WHY the turn's model: a model picked on a running daemon
-                // must answer the delegated work too, not only the chat
-                // (I-082 F21).
-                model: model.clone(),
-                // WHY only without a named model: the turn answered on the
-                // picked profile's model then, and so must its tasks
-                // (I-083 R1); a named model already won over the profile.
-                model_profile: model
-                    .is_none()
-                    .then(|| params.model_profile.clone())
-                    .flatten(),
-                // WHY: a local model is slower and free per token, so its
-                // tasks get the longer limits (I-083 F31).
-                local_model: resolved.local,
-                overlay: workspace.overlay().clone(),
-                delegated: delegated.clone(),
-                progress: progress.clone(),
-                session: params.conversation_id.clone(),
-            })
-        });
+        // WHY behind a key (ADR-0024 Decision 6): change agents replace it
+        // in a default turn, and a user who relies on it keeps it.
+        let offers_coding_task = self.subagents.run_coding_task;
+        let delegation = self
+            .coding_tasks
+            .as_ref()
+            .filter(|_| offers_coding_task)
+            .and_then(|pipeline| {
+                pipeline.tool_for_turn(coding_task::DelegatingTurn {
+                    root: root.clone(),
+                    permissions,
+                    // WHY the role and not the request: `auto` names no profile
+                    // a task could run on.
+                    profile: role.clone(),
+                    // WHY the turn's model: a model picked on a running daemon
+                    // must answer the delegated work too, not only the chat
+                    // (I-082 F21).
+                    model: model.clone(),
+                    // WHY only without a named model: the turn answered on the
+                    // picked profile's model then, and so must its tasks
+                    // (I-083 R1); a named model already won over the profile.
+                    model_profile: model
+                        .is_none()
+                        .then(|| params.model_profile.clone())
+                        .flatten(),
+                    // WHY: a local model is slower and free per token, so its
+                    // tasks get the longer limits (I-083 F31).
+                    local_model: resolved.local,
+                    overlay: workspace.overlay().clone(),
+                    delegated: delegated.clone(),
+                    progress: progress.clone(),
+                    session: params.conversation_id.clone(),
+                })
+            });
         // WHY with the delegation tool's authority: a check runs the
         // project's build scripts and tests, as a delegated change's
         // validation does (I-085 D2).
@@ -1332,8 +1353,42 @@ impl ChatService {
             ),
             _ => None,
         };
+        // WHY where the turn's own workspace writes and runs commands: a
+        // change agent works with the turn's tools, held to its part's files
+        // (ADR-0024 Decision 5).
+        let agent_tool = (workspace_permissions.write && workspace.shell().is_some()).then(|| {
+            Arc::new(subagents::ChangeAgents {
+                backend: subagents::guided_backend(
+                    resolved.backend.clone(),
+                    instructions::project_instructions(&self.workspace.project_root)
+                        .into_iter()
+                        .chain(self.taught_memory().guidance())
+                        .collect(),
+                ),
+                parts: workspace.part_tools(),
+                checks: checks_tool.clone(),
+                coupling: self.behaviors.clone(),
+                coupling_prefix: self.workspace.task_repository_root.as_ref().and_then(
+                    |repository| crate::chat_tools::paths::root_prefix(repository, &root).ok(),
+                ),
+                code_graph: self.code_graph.clone(),
+                graph_prefix: crate::chat_tools::paths::root_prefix(self.code_graph.root(), &root)
+                    .ok(),
+                // WHY one at a time on a local model: it answers one request
+                // at a time, and agents waiting on it would only time out
+                // (ADR-0024 Decision 5).
+                at_once: if resolved.local {
+                    self.subagents.local_at_once
+                } else {
+                    subagents::REMOTE_AT_ONCE
+                },
+                progress: progress.clone(),
+                max_turns: koteli_core::chat::ChatConfig::default().max_turns,
+            }) as Arc<dyn koteli_core::tool::Tool>
+        });
         let workspace = checks_tool
             .into_iter()
+            .chain(agent_tool)
             .fold(workspace, TurnWorkspace::with_tool);
         // WHY: generated before the tools are sealed, so the turn's undo
         // record carries the id the client will name it by.

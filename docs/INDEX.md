@@ -52,7 +52,7 @@ System structure, crate layout, configuration, chat compaction
 | Page | Status | As of | Priority | Order | Tags |
 |---|---|---|---|---|---|
 | [Architecture](architecture/architecture.md) | Current | 2026-11-24 | required | 2 | core, system-structure, daemon, client |
-| [Configuration](architecture/configuration.md) | Current | 2026-12-07 | required | 7 | config, environment, cli, setup |
+| [Configuration](architecture/configuration.md) | Current | 2026-12-13 | required | 7 | config, environment, cli, setup |
 | [Project structure](architecture/project-structure.md) | Current | 2026-11-12 | required | 3 | project, structure, crates, layout, dependencies |
 | [Chat Compaction Architecture](architecture/smart-compaction.md) | Current | 2026-11-24 | required | 3 | compaction, chat, tokens, persistence |
 
@@ -80,7 +80,7 @@ Agent model, memory hierarchy, interaction surfaces
 | Page | Status | As of | Priority | Order | Tags |
 |---|---|---|---|---|---|
 | [Agent Model](agents/agent-model.md) | Partial | 2026-11-29 | required | 1 | agent, lifecycle, hierarchy, capabilities, actor-model, concurrency |
-| [Conversational Agent](agents/conversational-agent.md) | Current | 2026-12-11 | required | 4 | architecture, agent, conversational, tool-use, interactive |
+| [Conversational Agent](agents/conversational-agent.md) | Current | 2026-12-13 | required | 4 | architecture, agent, conversational, tool-use, interactive |
 | [Interaction Model](agents/interaction-model.md) | Current | 2026-12-07 | required | 8 | cli, tui, api, daemon, protocol |
 | [Memory Model](agents/memory-model.md) | Future | 2026-09-24 | required | 5 | memory, context, hierarchy, cache, compression |
 | [Worker Agent](agents/worker-agent.md) | Current | 2026-11-17 | required | 5 | agent, worker, coordinator, code-task, tool-loop |
@@ -174,7 +174,7 @@ Architecture Decision Records (immutable once accepted)
 | [ADR-0021: Extensions, MCP First](adr/0021-extensions-mcp-first.md) | Partial | 2026-12-13 | recommended | 21 | adr, decision, extensions, plugins, mcp, tools, trust |
 | [ADR-0022: Side Questions and Forks](adr/0022-side-questions-and-forks.md) | Current | 2026-12-11 | recommended | 22 | adr, decision, sessions, side-question, fork, commands, protocol |
 | [ADR-0023: Extensions and a Project's Servers](adr/0023-extensions-and-project-servers.md) | Current | 2026-12-13 | recommended | 23 | adr, decision, extensions, plugins, mcp, skills, trust, configuration |
-| [ADR-0024: Subagents](adr/0024-subagents.md) | Future | 2026-12-13 | recommended | 24 | adr, decision, agents, subagents, delegation, orchestration, context |
+| [ADR-0024: Subagents](adr/0024-subagents.md) | Partial | 2026-12-13 | recommended | 24 | adr, decision, agents, subagents, delegation, orchestration, context |
 
 ### migrations/
 
@@ -186,6 +186,7 @@ Breaking-change migration contracts (consolidated guides only; remove once super
 | [Auto mode by default migration](migrations/2026-11-auto-mode-default.md) | Current | 2026-11-29 | required | 13 | migration, compatibility, config, agents, routing, behavior |
 | [State outside the repository migration](migrations/2026-11-state-outside-repository.md) | Current | 2026-11-12 | required | 11 | migration, compatibility, repository, store, cache, persisted-state |
 | [Turns outlive the TUI migration](migrations/2026-11-turns-outlive-the-tui.md) | Current | 2026-11-20 | required | 12 | migration, compatibility, tui, daemon, conversations, behavior |
+| [The change agents migration](migrations/2026-12-change-agents.md) | Current | 2026-12-13 | required | 17 | migration, compatibility, config, agents, subagents, delegation, behavior |
 | [Removed CLI commands migration](migrations/2026-12-cli-commands.md) | Current | 2026-12-05 | required | 15 | migration, compatibility, cli |
 | [Models leave koteli.toml migration](migrations/2026-12-models-leave-koteli-toml.md) | Current | 2026-12-01 | required | 14 | migration, compatibility, config, providers, models |
 | [No mock by default migration](migrations/2026-12-no-mock-by-default.md) | Current | 2026-12-07 | required | 17 | migration, compatibility, config, providers, cli |

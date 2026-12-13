@@ -41,7 +41,7 @@ fn delegate(scenario: &Scenario) -> String {
 
 #[test]
 fn a_merged_task_is_the_recorded_cause_of_its_file() {
-    let scenario = Scenario::start(append_marker);
+    let scenario = Scenario::delegating(append_marker);
 
     let id = delegate(&scenario);
 
@@ -123,7 +123,7 @@ fn a_chat_turns_own_write_is_recorded_as_the_chats() {
 
 #[test]
 fn an_edit_outside_koteli_is_observed_before_the_next_task_reads_it() {
-    let scenario = Scenario::start(append_marker);
+    let scenario = Scenario::delegating(append_marker);
     let first = delegate(&scenario);
     let path = scenario.project().join("src/util.rs");
     let merged = std::fs::read_to_string(&path).unwrap();
@@ -194,7 +194,7 @@ fn an_edit_outside_koteli_is_observed_before_the_next_task_reads_it() {
 
 #[test]
 fn a_rejected_change_leaves_the_world_unchanged() {
-    let scenario = Scenario::start(break_helper);
+    let scenario = Scenario::delegating(break_helper);
 
     let run = ask(&scenario, TWO_GROUPS);
 

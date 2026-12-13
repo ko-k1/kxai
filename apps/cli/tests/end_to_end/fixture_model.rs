@@ -12,8 +12,11 @@
 //!   already carries a tool result answers `done`;
 //! - a chat turn offered `run_checks` whose message starts `verify` calls
 //!   it with no arguments;
-//! - a chat turn offered `run_coding_task` delegates the paths after
-//!   `TARGETS:` in the user's message, and otherwise answers
+//! - a chat turn is one offered `agent` or `run_coding_task`; offered
+//!   `run_coding_task`, it delegates the paths after `TARGETS:` in the
+//!   user's message; offered `agent`, a message starting [`PARTS_PROMPT`]
+//!   hands its parts to change agents, and its answer to the call's result
+//!   is [`AGENTS_PREFIX`] and that result on one line; otherwise it answers
 //!   [`ANSWER_PREFIX`] followed by that message; a message starting
 //!   `WRITE: <path>` instead makes the chat turn itself write that path
 //!   with [`CHAT_WRITE`], through its own `write_file` tool, and a message
@@ -24,11 +27,14 @@
 //!   result, so a test reads from the reply whether it ran;
 //! - a worker offered `write_file` writes each target its context shows,
 //!   rewritten by the scenario's [`WorkerEdit`]; shown only a directory
-//!   scope, it writes [`SCOPE_FILE`] in it from nothing.
+//!   scope, it writes [`SCOPE_FILE`] in it from nothing. A change agent (its
+//!   system prompt opens [`CHANGE_AGENT_OPENING`]) writes its part's files
+//!   the same way, after [`AGENT_PAUSE`] on its first request, so a test
+//!   reads from [`FixtureModel::agents_at_once`] how many ran together.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
@@ -39,6 +45,27 @@ pub const FIXTURE_MODELS: [&str; 2] = ["stub", "stub-large"];
 
 /// What a chat turn without `TARGETS:` answers, before the user's message.
 pub const ANSWER_PREFIX: &str = "fixture answer to: ";
+
+/// `PARTS: <files> | <files> …`: a chat turn offered `agent` hands one part
+/// per `|`-separated group of files to change agents (I-091 S3), each
+/// part's prompt naming its files.
+pub const PARTS_PROMPT: &str = "PARTS:";
+
+/// In a part's files, `+<path>` is no file of the part: its prompt says
+/// [`ALSO_WRITE`] `<path>`, and its change agent tries to write that path
+/// too, as an agent reaching past its part does.
+pub const ALSO_WRITE: &str = "ALSO_WRITE:";
+
+/// What a chat turn answers after an `agent` call, before the call's
+/// result on one line.
+pub const AGENTS_PREFIX: &str = "agents answered: ";
+
+/// How a change agent's system prompt opens.
+pub const CHANGE_AGENT_OPENING: &str = "You are a change agent";
+
+/// How long a change agent's first request waits before it is answered:
+/// time for the agents the daemon runs together to overlap.
+const AGENT_PAUSE: std::time::Duration = std::time::Duration::from_millis(1500);
 
 /// What a chat turn answers after `run_checks`, before the check's
 /// `Result:` line.
@@ -194,8 +221,17 @@ pub struct FixtureModel {
     users: Arc<Mutex<Vec<Vec<String>>>>,
     guidance: GuidanceLog,
     requests: Arc<Mutex<Vec<SeenRequest>>>,
+    agents: Arc<AgentCount>,
     stop: Arc<AtomicBool>,
     accept: Option<JoinHandle<()>>,
+}
+
+/// Change agents whose first request is being answered, and the most that
+/// ever were at once.
+#[derive(Default)]
+struct AgentCount {
+    now: AtomicUsize,
+    most: AtomicUsize,
 }
 
 /// What the fixture records of each request, shared with its handlers.
@@ -208,6 +244,7 @@ struct Logs {
     users: Arc<Mutex<Vec<Vec<String>>>>,
     guidance: GuidanceLog,
     requests: Arc<Mutex<Vec<SeenRequest>>>,
+    agents: Arc<AgentCount>,
 }
 
 impl FixtureModel {
@@ -223,6 +260,7 @@ impl FixtureModel {
             users: Arc::new(Mutex::new(Vec::new())),
             guidance: Arc::new(Mutex::new(Vec::new())),
             requests: Arc::new(Mutex::new(Vec::new())),
+            agents: Arc::new(AgentCount::default()),
         };
         let stop = Arc::new(AtomicBool::new(false));
         let accept = {
@@ -250,9 +288,15 @@ impl FixtureModel {
             users: logs.users,
             guidance: logs.guidance,
             requests: logs.requests,
+            agents: logs.agents,
             stop,
             accept: Some(accept),
         }
+    }
+
+    /// The most change agents whose first requests were answered at once.
+    pub fn agents_at_once(&self) -> usize {
+        self.agents.most.load(Ordering::SeqCst)
     }
 
     /// The base URL to give `kotelid --llm-base-url`.
@@ -441,8 +485,36 @@ fn serve(stream: TcpStream, edit: WorkerEdit, logs: &Logs) {
             std::thread::sleep(QUIET_PAUSE);
             write_answer(stream, &request, &text(QUIET_DONE.into()))
         }
+        None if is_first_agent_request(&request) => {
+            let now = logs.agents.now.fetch_add(1, Ordering::SeqCst) + 1;
+            logs.agents.most.fetch_max(now, Ordering::SeqCst);
+            std::thread::sleep(AGENT_PAUSE);
+            logs.agents.now.fetch_sub(1, Ordering::SeqCst);
+            write_answer(stream, &request, &answer)
+        }
         None => write_answer(stream, &request, &answer),
     };
+}
+
+/// Whether `request` is a change agent's, by its system prompt.
+fn is_change_agent(request: &Value) -> bool {
+    request["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|m| {
+            m["role"].as_str() == Some("system") && text_of(m).starts_with(CHANGE_AGENT_OPENING)
+        })
+}
+
+/// Whether `request` is a change agent's first: it carries no tool result.
+fn is_first_agent_request(request: &Value) -> bool {
+    is_change_agent(request)
+        && !request["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|m| m["role"].as_str() == Some("tool"))
 }
 
 /// Whether `request` is a side question asking [`SIDE_SLOW_PROMPT`].
@@ -756,6 +828,18 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
         let line = format!("chat answers {answer:?}");
         return (text(answer), line);
     }
+    let agents_report = messages
+        .iter()
+        .filter(|m| role(m, "tool"))
+        .map(|m| unwrapped(&text_of(m)))
+        .find(|body| body.contains(" change agents finished."));
+    if let Some(body) = agents_report {
+        let answer = format!(
+            "{AGENTS_PREFIX}{}",
+            body.lines().collect::<Vec<_>>().join(" / ")
+        );
+        return (text(answer), "chat answers the agents' result".into());
+    }
     let commanded = messages
         .iter()
         .any(|m| role(m, "user") && text_of(m).trim().starts_with(CHAT_COMMAND_PROMPT));
@@ -852,7 +936,32 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
             "chat runs checks".into(),
         );
     }
-    if tools.contains(&"run_coding_task") {
+    if tools.contains(&"agent")
+        && let Some(listed) = asked.trim().strip_prefix(PARTS_PROMPT)
+    {
+        let parts: Vec<Value> = listed
+            .split('|')
+            .map(|group| {
+                let (files, also): (Vec<&str>, Vec<&str>) = group
+                    .split_whitespace()
+                    .partition(|file| !file.starts_with('+'));
+                let mut prompt = format!("Append the marker to {}.", files.join(", "));
+                for path in also {
+                    prompt.push_str(&format!(" {ALSO_WRITE} {}", &path[1..]));
+                }
+                json!({"prompt": prompt, "files": files})
+            })
+            .collect();
+        let line = format!("chat hands {} parts to agents", parts.len());
+        return (
+            Answer {
+                content: String::new(),
+                calls: vec![("agent", json!({"kind": "change", "parts": parts}))],
+            },
+            line,
+        );
+    }
+    if tools.contains(&"run_coding_task") || tools.contains(&"agent") {
         let prompt = messages
             .iter()
             .rev()
@@ -893,7 +1002,10 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
                 format!("chat writes {CHAT_FIX_PATH:?}"),
             );
         }
-        let Some((_, listed)) = prompt.split_once("TARGETS:") else {
+        let delegated = prompt
+            .split_once("TARGETS:")
+            .filter(|_| tools.contains(&"run_coding_task"));
+        let Some((_, listed)) = delegated else {
             let answer = format!("{ANSWER_PREFIX}{}", prompt.trim());
             let line = format!("chat answers {answer:?}");
             return (text(answer), line);
@@ -934,6 +1046,28 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
                 "write_file",
                 json!({"path": path, "content": edit(path, content)}),
             ));
+        }
+        // WHY: an agent asked to reach past its part tries the write, so a
+        // test sees the daemon refuse it.
+        if is_change_agent(request) {
+            for message in messages {
+                let body = unwrapped(&text_of(message));
+                for path in body.split(ALSO_WRITE).skip(1) {
+                    let path = path.split_whitespace().next().unwrap_or_default();
+                    written.push(path.to_owned());
+                    calls.push((
+                        "write_file",
+                        json!({"path": path, "content": edit(path, "")}),
+                    ));
+                }
+            }
+            return (
+                Answer {
+                    content: String::new(),
+                    calls,
+                },
+                format!("agent writes {written:?}"),
+            );
         }
         // WHY only with no file shown: a scope beside file targets is
         // covered by them, and a scenario's files stay its only writes.

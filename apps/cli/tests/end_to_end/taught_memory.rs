@@ -199,7 +199,7 @@ fn an_unknown_scope_is_refused_and_writes_nothing() {
 
 #[test]
 fn a_delegated_worker_is_given_the_memory() {
-    let scenario = Scenario::start(append_marker);
+    let scenario = Scenario::delegating(append_marker);
     std::fs::write(
         user_memory(&scenario),
         "- keep functions short (session s-1, 2026-12-01)\n",

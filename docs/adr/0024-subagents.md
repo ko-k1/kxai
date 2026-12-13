@@ -9,9 +9,11 @@ reading_order: 24
 
 # ADR-0024: Subagents
 
-Status: **Future — accepted decision; nothing built: I-091 S3 builds
-change agents (the `agent` tool's `change` kind) with `run_coding_task` off
-the default turn, then S2 explorers (its `explore` kind)** as of
+Status: **Partial — accepted decision; I-091 S3 built change agents (the
+`agent` tool's `change` kind, Decisions 1–6 for it) with `run_coding_task`
+off the default turn
+([change agents](../agents/conversational-agent.md#change-agents)); S2
+builds explorers (its `explore` kind) and Decision 7's folded steps** as of
 2026-12-13. D48–D52 of the
 [agentic core reset](../../.agents/plans/2026-12-06-agentic-core-reset.md#decisions-for-the-user)
 were decided by the user on 2026-12-13 and changed at S1's checkpoint the

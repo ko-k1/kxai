@@ -702,6 +702,31 @@ pub fn delegation_refusal(targets: &[String], coupling: &Coupling) -> Option<Del
     })
 }
 
+/// Every join between `targets` that `coupling` and their paths show, each
+/// once, by the same rules [`delegation_refusal`] groups targets by.
+///
+/// WHY public: a change agent's brief names what its part's files share
+/// with the other parts' (ADR-0024 Decision 2), which is every join, not
+/// only those that merged two groups.
+pub fn target_joins(targets: &[String], coupling: &Coupling) -> Vec<TargetJoin> {
+    let names: Vec<String> = targets
+        .iter()
+        .map(|target| separators(target))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut seen = BTreeSet::new();
+    joins(&names, coupling)
+        .into_iter()
+        .filter(|(from, to, _)| from != to && seen.insert((*from, *to)))
+        .map(|(from, to, kind)| TargetJoin {
+            from: names[from].clone(),
+            to: names[to].clone(),
+            kind,
+        })
+        .collect()
+}
+
 /// `reasons`, plus the ordered steps when ordering added any.
 fn ordered_reasons(
     mut reasons: Vec<PolicyReason>,

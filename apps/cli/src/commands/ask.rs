@@ -256,13 +256,13 @@ fn tool_error_line<'a>(call_id: &str, error: &'a str) -> &'a str {
     }
 }
 
-/// The tools a turn changes the project with: delegating it, or writing a
-/// file itself.
+/// The tools a turn changes the project with: handing it to change agents,
+/// delegating it, or writing a file itself.
 ///
 /// WHY not `bash`: a refused command may have been a check the turn did
 /// without, and the shell's risk check asks for many commands that change
 /// nothing.
-const CHANGE_TOOLS: [&str; 3] = ["run_coding_task", "write_file", "edit_file"];
+const CHANGE_TOOLS: [&str; 4] = ["agent", "run_coding_task", "write_file", "edit_file"];
 
 /// The command's result: the turn's failure first, then a change it was
 /// not allowed to make, then its tasks'.
