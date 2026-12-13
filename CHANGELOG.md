@@ -32,6 +32,7 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **Explorers (I-091 S2)**: every chat turn that may read has the `agent` tool's `explore` kind: the model hands a broad read to an explorer, which starts from the model's prompt alone, reads with `read_file`, `search_files`, `grep_code`, and the code-graph tools, and returns its answer as the call's result, so what it read stays out of the turn's context. It is never confirmed, explore calls of one response run together, and every agent of a turn shares `[subagents] local_at_once`'s limit on a local model (three elsewhere). Each agent's steps, an explorer's or a change agent's, now show under its `agent` call: folded into the call's row in the TUI once it ends, and without a task label in `koteli-cli chat` and `ask`.
 - **Change agents (I-091 S3)**: a chat turn that may write and run commands has a new `agent`
   tool. Its `change` kind hands two or more parts of a change to one agent each, on the turn's
   model; each starts from a brief of its part's prompt and files, what they share with the other
@@ -2433,6 +2434,7 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **The TUI kept a delegated call's heading only until its first progress line**: a `run_coding_task` or `agent` call drew as its raw tool name and JSON once its steps arrived, and a long run of steps cut its arguments to their first line; the call now keeps its heading, with its steps under it.
 - **Closing a side question stops it**: a `/btw` answer whose asker closed the request kept its
   model call running to the end of the answer, spending tokens and holding a local model's slot
   ahead of the running turn's next call; the daemon now stops the call once the answer can no

@@ -12,9 +12,10 @@ reading_order: 24
 Status: **Partial — accepted decision; I-091 S3 built change agents (the
 `agent` tool's `change` kind, Decisions 1–6 for it) with `run_coding_task`
 off the default turn
-([change agents](../agents/conversational-agent.md#change-agents)); S2
-builds explorers (its `explore` kind) and Decision 7's folded steps** as of
-2026-12-13. D48–D52 of the
+([change agents](../agents/conversational-agent.md#change-agents)), and S2
+explorers (its `explore` kind) with every agent's steps folded under its
+call (Decision 7, [explorers](../agents/conversational-agent.md#explorers));
+S4 measures them on real models** as of 2026-12-13. D48–D52 of the
 [agentic core reset](../../.agents/plans/2026-12-06-agentic-core-reset.md#decisions-for-the-user)
 were decided by the user on 2026-12-13 and changed at S1's checkpoint the
 same day ("go ahead with the three changes"): change agents built first,
