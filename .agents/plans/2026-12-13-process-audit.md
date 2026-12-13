@@ -1,7 +1,7 @@
 # Process audit (I-098)
 
-Status: in progress — 2026-12-13: S1 done (T-420); the user decides each
-finding at S1's checkpoint.
+Status: in progress — 2026-12-13: S1 done (T-420); at its checkpoint the
+user took every recommendation. Next: S2.
 
 ## Goal
 
@@ -83,6 +83,15 @@ The user decides each finding: keep it, take it off the default path (a key
 keeps it for a user who sets it), or redesign it. The recommendations above
 are the proposal. Deleting anything is asked separately.
 
+Held 2026-12-13, the user: "all as recommended". Each finding goes as its
+Recommendation column says: A1 and A2 off the default path, A3 removed, A4's
+seven tools out of the default set, A5's stop dropped and its refusal kept;
+B1–B3 redesigned through an ADR (S3) the user reads before S4 builds it, B2
+with them, and C2 decided by that design; C1 not written on the default
+path; D1 built only under `[subagents] run_coding_task = true`; D2 made at a
+peer's first pairing; C3, C4, D3, and D4 kept. The slices below stand as
+proposed.
+
 ## Slices after the checkpoint (proposed)
 
 Built as the checkpoint decides; a finding kept drops out of its slice.
@@ -101,3 +110,5 @@ Built as the checkpoint decides; a finding kept drops out of its slice.
 - 2026-12-13 — the user asked for the audit ("go ahead with the audit of
   unexplained processes") once I-091 closed; S1 (T-420) done: the findings
   above. Next: the user decides each finding.
+- 2026-12-13 — S1's checkpoint: the user, "all as recommended". Next: S2,
+  the model's path (A1–A5), in its own task.

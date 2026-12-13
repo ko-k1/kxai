@@ -16,7 +16,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-098
-- **Status**: approved for S1 (2026-12-13, the user: "go ahead with the audit of unexplained processes"); S2–S7 proposed, decided at S1's checkpoint
+- **Status**: approved (2026-12-13, the user: "go ahead with the audit of unexplained processes" for S1, then at its checkpoint "all as recommended" for S2–S7)
 - **Outcome**: **Every process koteli runs is explained or gone**: each process a default turn, its commits, and the daemon run without being asked is measured, set beside the reference harnesses, and kept, taken off the default path, or redesigned as the user decides, so a default turn sends the model only what it needs and runs commands where the project's git and build output are. The [audit](../.agents/plans/2026-12-13-process-audit.md) holds the findings.
 - **Why now**: [override](../docs/quality/agent-development-flow.md#overrides) 4: the user asked for it (2026-12-13), the audit the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#program) left for after I-091, of "the other unexplained processes" of the user's direction of 2026-12-06. No Design row is actionable (the session task list's build is deferred by the user) and no row is Not Yet Documented.
 - **Source gaps**: [Interaction routing, Semantic World](gaps.md#semantic-world), [Context Compiler](gaps.md#semantic-world), [Per-worker write overlay](gaps.md#repository), [Warm validation](gaps.md#durable-execution-runtime), [Semantic Analysis](gaps.md#semantic-analysis), [Signed capability grants](gaps.md#security-model). Owning pages: the [conversational agent](../docs/agents/conversational-agent.md), [interaction routing](../docs/semantic/interaction-routing.md), and a new ADR for writes on disk (S3).
@@ -25,9 +25,9 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **First Vertical Slice**: S1.
 - **Dependencies**: the user's decision on each finding at S1's checkpoint; the ask-first items each decision brings (config keys and their defaults, a migration guide for a default changed, the ADR and a persisted-format change in S3–S4); LM Studio `qwen4-35b-a3b` and the Kilo gateway for S3 and S6; the harnesses as installed.
 - **Verification**: the observed run and counts behind each finding (S1); linked tests on the fixture model, each seen failing first, and the gate (S2, S4, S5); P30 on six harnesses (S3); live runs judged by outcome, with the greenfield prompt and a re-attach (S6); review-change over the whole implementation (S7).
-- **Feedback checkpoint**: after S1, the user decides each finding (A1–D4): keep, off the default path, or redesign; the queue below changes to match.
+- **Feedback checkpoint**: after S1, the user decides each finding (A1–D4): keep, off the default path, or redesign. Held 2026-12-13 ("all as recommended"): A1 and A2 off the default path, A3 removed, A4's seven tools out of the default set, A5's stop dropped and its refusal kept; B1–B3 redesigned through an ADR (S3) before any build, B2 with them, C2 decided by that design; C1 not written on the default path; D1 built only under `[subagents] run_coding_task = true`; D2 made at a peer's first pairing; C3, C4, D3, and D4 kept. Removing any system stays asked separately.
 - **Exit criteria**: S1–S7 done as decided: each finding carries the user's decision and each decided change is built and linked; on both models koteli passes P1–P10 no worse than the baseline and P30; each verified review finding fixed or deferred by the user; or each blocker named and deferred by the user.
-- **Deferred**: what the checkpoint keeps or defers, recorded in the audit.
+- **Deferred**: removing what leaves the default path (the router, the compiled context, the old pipeline), asked separately.
 
 ## Queue
 
