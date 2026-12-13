@@ -1,7 +1,8 @@
 # Process audit (I-098)
 
 Status: in progress — 2026-12-13: S1 done (T-420); at its checkpoint the
-user took every recommendation. S2 done (T-421). Next: S3.
+user took every recommendation. S2 done (T-421). S3 done (T-422): ADR-0025
+proposed. Next: the user decides ADR-0025, then S4.
 
 ## Goal
 
@@ -121,3 +122,10 @@ Built as the checkpoint decides; a finding kept drops out of its slice.
   automatic continuations), an agent's 50. P1's first request: 15,885 bytes
   and 18 tools before, 10,168 and 11 after. Next: S3, the design of
   commands and writes in the project.
+- 2026-12-13 — S3 (T-422) done: P30 added (the runner's `prebuild` and
+  `uncommitted`; project `orders`) and run on six harnesses on LM Studio:
+  the five reference harnesses PASS, koteli PARTIAL on `git status` ("not a
+  git repository"). ADR-0025 proposes B1–B3 and C2: commands and writes in
+  the project, `/undo` from git snapshots kept outside it (opencode's and
+  Kilo's shape), a stop and a crash keeping what is on disk. Next: the
+  user decides ADR-0025's six Decisions; S4 builds what they accept.
