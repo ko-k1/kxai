@@ -29,6 +29,10 @@ KOTELI_TOOL_CALL = re.compile(r"chat tool call done\b.*?\btool=([A-Za-z_]+)")
 KOTELI_WRITE = re.compile(r"chat tool call done\b.*?\btool=(?:write_file|edit_file)\b.*?\bok=true")
 # A delegation the guard refused, before any task started (I-087 S3).
 KOTELI_REFUSED_DELEGATION = re.compile(r"a delegation was refused\b")
+# Each agent an `agent` call started, as the daemon logs it (I-091 S2, S3):
+# an explorer one per call, change agents one per part.
+KOTELI_EXPLORER = re.compile(r"an explorer starts\b")
+KOTELI_CHANGE_AGENTS = re.compile(r"change agents start\b.*?\bparts=(\d+)")
 MODEL_CALL_TOKENS = re.compile(r"chat model turn done\b.*?\binput_tokens=(\d+)\s+output_tokens=(\d+)")
 
 
@@ -563,6 +567,18 @@ class Koteli(Harness):
             if started > 0:
                 kinds["run_coding_task"] = started
             kinds["run_coding_task (refused)"] = refused
+        # WHY by the start lines: one `change` call starts an agent per
+        # part, as a reference's three `Agent` calls are three agents; a
+        # call that logged no start was refused before any agent ran.
+        agent_calls = kinds.pop("agent", 0)
+        explorers = len(KOTELI_EXPLORER.findall(log))
+        changes = [int(parts) for parts in KOTELI_CHANGE_AGENTS.findall(log)]
+        if explorers:
+            kinds["agent explore"] = explorers
+        if changes:
+            kinds["agent change"] = sum(changes)
+        if agent_calls - explorers - len(changes) > 0:
+            kinds["agent (refused)"] = agent_calls - explorers - len(changes)
         return kinds
 
     def largest_request(self, ctx: RunContext) -> int | None:

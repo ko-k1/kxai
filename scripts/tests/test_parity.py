@@ -647,15 +647,37 @@ class SubagentsTest(unittest.TestCase):
             "\x1b[2mINFO\x1b[0m koteli_core::chat: chat tool call done tool=run_coding_task ok=true elapsed_ms=90\n"
             "INFO koteli_application::daemon::chat::coding_task: a delegation was refused: its change is one agent's targets=[\"src/a.rs\"]\n"
             "INFO koteli_core::chat: chat tool call done tool=run_coding_task ok=false elapsed_ms=2\n"
-            "INFO koteli_core::chat: chat tool call done tool=agent ok=true elapsed_ms=40\n"
             "INFO koteli_core::chat: chat model turn done turn=1 elapsed_ms=9 tool_calls=0 input_tokens=6419 output_tokens=72\n"
         )
         self.assertEqual(
             koteli.subagents(self.ctx),
-            {"agent": 1, "run_coding_task": 1, "run_coding_task (refused)": 1},
+            {"run_coding_task": 1, "run_coding_task (refused)": 1},
             "a refused delegation started nothing",
         )
         self.assertEqual(koteli.largest_request(self.ctx), 6419)
+
+    def test_koteli_counts_each_agent_an_agent_call_started(self) -> None:
+        # WHY by the start lines (I-091 S4): the log names the tool, and one
+        # `change` call starts an agent per part, as the references' three
+        # `Agent` calls are three agents.
+        koteli = harnesses.Koteli(self.base / "bin")
+        (self.base / "kotelid.log").write_text(
+            "INFO koteli_core::chat: chat tool call done tool=agent ok=true elapsed_ms=40\n"
+            "INFO koteli_application::daemon::chat::subagents: an explorer starts\n"
+            "INFO koteli_application::daemon::chat::subagents: agent tool call agent=explorer tool=read_file\n"
+            "\x1b[2mINFO\x1b[0m koteli_application::daemon::chat::subagents: an explorer starts\n"
+            "INFO koteli_core::chat: chat tool call done tool=agent ok=true elapsed_ms=41\n"
+            "INFO koteli_application::daemon::chat::subagents: change agents start parts=3\n"
+            "INFO koteli_application::daemon::chat::subagents: agent tool call agent=\"agent 2\" tool=write_file\n"
+            "INFO koteli_core::chat: chat tool call done tool=agent ok=true elapsed_ms=42\n"
+            "INFO koteli_core::chat: chat tool call done tool=agent ok=false elapsed_ms=1\n"
+        )
+        self.assertEqual(
+            koteli.subagents(self.ctx),
+            {"agent explore": 2, "agent change": 3, "agent (refused)": 1},
+            "two explorers, three change agents, and a call that started none",
+        )
+        self.assertEqual(koteli.tool_calls(self.ctx), {"agent": 4}, "the root's calls only")
 
     def test_claude_code_counts_agent_calls_by_type_and_leaves_out_subagent_transcripts(self) -> None:
         claude = harnesses.ClaudeCode()

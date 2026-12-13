@@ -602,10 +602,16 @@ struct AgentObserver {
 #[async_trait]
 impl ToolLoopObserver for AgentObserver {
     async fn on_tool_call(&mut self, call: &ToolCall) {
-        let text = match &self.agent {
-            Agent::Explorer => step(call),
-            Agent::Change { number, .. } => format!("agent {number}: {}", step(call)),
+        let (agent, text) = match &self.agent {
+            Agent::Explorer => ("explorer".to_owned(), step(call)),
+            Agent::Change { number, .. } => (
+                format!("agent {number}"),
+                format!("agent {number}: {}", step(call)),
+            ),
         };
+        // WHY logged: the root's calls are, and a run's record then tells
+        // what each agent did (I-091 S4 counts them).
+        info!(agent = %agent, tool = %call.name, "agent tool call");
         self.lines.line(text).await;
     }
 
