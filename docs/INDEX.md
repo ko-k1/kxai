@@ -131,10 +131,10 @@ The Future Semantic World design (ADR-0010); every page labelled Future or Parti
 | [Causal Graph](semantic/causal-graph.md) | Partial | 2026-11-29 | recommended | 13 | semantic-world, causality, provenance, history |
 | [Cognitive State](semantic/cognitive-state.md) | Partial | 2026-11-29 | recommended | 6 | semantic-world, cognition, belief, hypothesis |
 | [Cognitive Transaction](semantic/cognitive-transaction.md) | Partial | 2026-11-27 | recommended | 11 | semantic-world, transaction, optimistic-concurrency |
-| [Context Compiler](semantic/context-compiler.md) | Partial | 2026-11-28 | recommended | 7 | semantic-world, context, compilation, projection, llm |
+| [Context Compiler](semantic/context-compiler.md) | Partial | 2026-12-13 | recommended | 7 | semantic-world, context, compilation, projection, llm |
 | [Entity Model](semantic/entity-model.md) | Partial | 2026-11-26 | recommended | 4 | semantic-world, entity, identity, relations |
 | [Evidence Graph](semantic/evidence-graph.md) | Partial | 2026-11-29 | recommended | 12 | semantic-world, evidence, verification, epistemics |
-| [Interaction Routing](semantic/interaction-routing.md) | Partial | 2026-12-06 | recommended | 8 | semantic-world, interaction, routing, scope, interruption |
+| [Interaction Routing](semantic/interaction-routing.md) | Partial | 2026-12-13 | recommended | 8 | semantic-world, interaction, routing, scope, interruption |
 | [Semantic architecture overview](semantic/overview.md) | Partial | 2026-11-11 | recommended | 1 | semantic-world, architecture, cognition, proposal |
 | [Semantic Agent](semantic/semantic-agent.md) | Future | 2026-09-24 | recommended | 14 | semantic-world, agents, handoff, capabilities |
 | [Semantic Block](semantic/semantic-block.md) | Partial | 2026-11-26 | recommended | 3 | semantic-world, semantic-block, provenance, lifecycle |
@@ -186,6 +186,7 @@ Breaking-change migration contracts (consolidated guides only; remove once super
 | [Auto mode by default migration](migrations/2026-11-auto-mode-default.md) | Current | 2026-11-29 | required | 13 | migration, compatibility, config, agents, routing, behavior |
 | [State outside the repository migration](migrations/2026-11-state-outside-repository.md) | Current | 2026-11-12 | required | 11 | migration, compatibility, repository, store, cache, persisted-state |
 | [Turns outlive the TUI migration](migrations/2026-11-turns-outlive-the-tui.md) | Current | 2026-11-20 | required | 12 | migration, compatibility, tui, daemon, conversations, behavior |
+| [A plain default turn migration](migrations/2026-12-a-plain-default-turn.md) | Current | 2026-12-13 | required | 18 | migration, compatibility, config, agents, routing, tools, behavior |
 | [The change agents migration](migrations/2026-12-change-agents.md) | Current | 2026-12-13 | required | 17 | migration, compatibility, config, agents, subagents, delegation, behavior |
 | [Removed CLI commands migration](migrations/2026-12-cli-commands.md) | Current | 2026-12-05 | required | 15 | migration, compatibility, cli |
 | [Models leave koteli.toml migration](migrations/2026-12-models-leave-koteli-toml.md) | Current | 2026-12-01 | required | 14 | migration, compatibility, config, providers, models |

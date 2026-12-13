@@ -236,8 +236,11 @@ records nothing. `world why` shows each under its task (`interrupted_by
 attempt 1: a human asked: "…"`, `… paused by a human`), and `task status`
 lists them on the attempt (`steered: ask "…"`), its JSON as `steers`. The
 chat agent gets a read-only `world_why {target, depth?}` tool in turns that
-may read, when the project has a world; it answers with the same tree, which
-reaches the model as untrusted data. Not kept: which chat session sent a
+may read, when the project has a world and the daemon sets `[subagents]
+run_coding_task = true` (since I-098 S2, A4: the tree is what delegated
+tasks record, and on default turns its 15 calls in 168 parity runs were
+answered with an error or the chat turn that last wrote the file); it
+answers with the same tree, which reaches the model as untrusted data. Not kept: which chat session sent a
 steer (the runtime sees only the steer).
 
 Seen live with the stub (T-329): a task on `src/lib.rs` held by the stub was

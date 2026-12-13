@@ -1727,6 +1727,19 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **A default turn sends its model only what it needs (I-098 S2)**: `[router] mode` defaults to
+  `off`, so a turn's model gets no `Routing:` note, the conversation no route notice, and no turn is
+  marked ephemeral (`mode = "advise"` keeps them); the compiled context of the files a message names
+  and `world_why` come only with `[subagents] run_coding_task = true`; `find_symbol`,
+  `find_references`, `call_graph`, `module_graph`, `data_analyze`, and `describe_image` are offered
+  only when a new `[tools] extra` list names them (explorers keep the code-graph tools). On the
+  parity project, P1's first request went from 15,885 bytes and 18 tools to 10,168 bytes and 11
+  ([migration](docs/migrations/2026-12-a-plain-default-turn.md)).
+- **A turn whose calls keep failing runs to its turn limit (I-098 S2)**: five rounds in a row whose
+  calls all failed no longer end a turn or an agent with the last error as its answer; it answers at
+  its turn limit with its writes kept, and a third identical call in a row is still refused unrun.
+- **A narrowed check run in `bash` gets only its own output (I-098 S2)**: the note telling the model
+  to run the project's exact check command, so its result would be kept, is gone.
 - **An agent answers within a budget (I-091 S6)**: an explorer or change agent that has spent 300,000 tokens, whose request reaches 80% of the context window, or that is two turns from its limit is told once to answer from what it has; a tool call after that is not run, and the call's result says what it stopped at. Live, an explorer with no such bound read for 23 minutes and 1.45M tokens.
 - **`run_coding_task` is off the default turn (I-091 S3)**: chat turns are offered `agent` instead,
   and `run_coding_task` only under `[subagents] run_coding_task = true` in `koteli.toml`. The auto
