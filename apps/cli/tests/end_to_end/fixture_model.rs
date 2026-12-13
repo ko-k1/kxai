@@ -1055,8 +1055,21 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
             })
             .collect();
         let line = format!("chat hands {} parts to agents", parts.len());
+        // WHY the escaped backticks: every string a model sent live
+        // escaped them, which JSON does not allow (I-091 S6).
         let parts = if as_string {
-            Value::String(Value::Array(parts).to_string())
+            let parts: Vec<Value> = parts
+                .into_iter()
+                .map(|mut part| {
+                    let prompt = format!(
+                        "{} Keep `the rest` as it is.",
+                        part["prompt"].as_str().unwrap_or_default()
+                    );
+                    part["prompt"] = Value::String(prompt);
+                    part
+                })
+                .collect();
+            Value::String(Value::Array(parts).to_string().replace('`', "\\`"))
         } else {
             Value::Array(parts)
         };
