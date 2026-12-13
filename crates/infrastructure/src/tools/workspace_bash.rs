@@ -54,6 +54,9 @@ pub struct WorkspaceExecutor {
     /// Where a run of one of the project's validation commands is kept as a
     /// check of the turn's change (I-081 S3).
     checks: Option<Arc<TurnChecks>>,
+    /// The only files a run may change, when it is limited (a change agent's
+    /// part, ADR-0024 Decision 4); `None` lets it change any file.
+    write_scope: Option<BTreeSet<PathBuf>>,
 }
 
 enum WorkspaceShellRunner {
@@ -118,6 +121,13 @@ impl WorkspaceBash {
         self.executor = self.executor.with_checks(checks);
         self
     }
+
+    /// Let a command change only `files`; see
+    /// [`WorkspaceExecutor::with_write_scope`].
+    pub fn with_write_scope(mut self, files: impl IntoIterator<Item = PathBuf>) -> Self {
+        self.executor = self.executor.with_write_scope(files);
+        self
+    }
 }
 
 impl WorkspaceExecutor {
@@ -133,6 +143,7 @@ impl WorkspaceExecutor {
             runner: WorkspaceShellRunner::Oci(runner),
             recorder: None,
             checks: None,
+            write_scope: None,
         }
     }
 
@@ -147,6 +158,7 @@ impl WorkspaceExecutor {
             runner: WorkspaceShellRunner::UntrustedHost,
             recorder: None,
             checks: None,
+            write_scope: None,
         }
     }
 
@@ -166,6 +178,19 @@ impl WorkspaceExecutor {
     /// commands, with the hashes of the files it ran on (I-081 S3).
     pub fn with_checks(mut self, checks: Arc<TurnChecks>) -> Self {
         self.checks = Some(checks);
+        self
+    }
+
+    /// Let a run change only `files`, workspace-relative: a run that changed
+    /// any other file stages none of its changes, and its warning names the
+    /// files, while its output is kept.
+    ///
+    /// WHY all or none: a command's changes are one effect, and staging only
+    /// the allowed ones could leave a half-made change; WHY checked here,
+    /// against the run's own copy: what another agent stages meanwhile is
+    /// never mistaken for this command's (ADR-0024 Decision 4).
+    pub fn with_write_scope(mut self, files: impl IntoIterator<Item = PathBuf>) -> Self {
+        self.write_scope = Some(files.into_iter().collect());
         self
     }
 
@@ -483,6 +508,7 @@ impl WorkspaceExecutor {
 
         let paths: BTreeSet<_> = baseline.keys().chain(current.keys()).cloned().collect();
         let mut warned_links = BTreeSet::new();
+        let mut changes = Vec::new();
         for path in paths {
             let before = baseline.get(&path);
             let after = current.get(&path);
@@ -509,6 +535,30 @@ impl WorkspaceExecutor {
                 }
                 continue;
             }
+            changes.push(path);
+        }
+        if let Some(scope) = &self.write_scope {
+            let outside: Vec<String> = changes
+                .iter()
+                .filter(|path| !scope.contains(*path))
+                .map(|path| path.to_string_lossy().replace('\\', "/"))
+                .collect();
+            if !outside.is_empty() {
+                let allowed: Vec<String> = scope
+                    .iter()
+                    .map(|path| path.to_string_lossy().replace('\\', "/"))
+                    .collect();
+                warnings.push(format!(
+                    "none of this command's changes were kept: it changed {}, outside the \
+                     files this agent may change ({})",
+                    outside.join(", "),
+                    allowed.join(", ")
+                ));
+                return Ok(warnings);
+            }
+        }
+        for path in changes {
+            let (before, after) = (baseline.get(&path), current.get(&path));
             // WHY: the command changed the copy it was given, so its change is
             // based on those bytes; the commit then refuses it only if the
             // file moved on after the copy was taken.
@@ -1021,6 +1071,53 @@ mod tests {
         );
         assert!(
             !root.path().join("copy.txt").exists(),
+            "the project is untouched"
+        );
+    }
+
+    /// ADR-0024 Decision 4: a change agent's command may change its part's
+    /// files only, and one that reaches past them keeps none of its changes.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_scoped_command_keeps_its_changes_only_inside_its_files() {
+        let (root, workspace, bash) = host_bash();
+        let bash = bash.with_write_scope([PathBuf::from("mine.txt")]);
+
+        let inside = bash
+            .call(json!({ "command": "echo ours > mine.txt; echo ran" }))
+            .await;
+        let ToolResult::Text(inside) = inside else {
+            panic!("a command inside its files runs: {inside:?}");
+        };
+        assert!(!inside.contains("staging warnings"), "{inside}");
+        assert_eq!(
+            workspace.read_file(Path::new("mine.txt")).await.unwrap(),
+            b"ours\n"
+        );
+
+        let outside = bash
+            .call(json!({ "command": "echo again > mine.txt; echo theirs > other.txt; rm seed.txt; echo ran" }))
+            .await;
+        let ToolResult::Text(outside) = outside else {
+            panic!("a command past its files still reports its output: {outside:?}");
+        };
+        assert!(outside.contains("stdout:\nran"), "{outside}");
+        assert!(
+            outside.contains(
+                "none of this command's changes were kept: it changed other.txt, seed.txt, \
+                 outside the files this agent may change (mine.txt)"
+            ),
+            "{outside}"
+        );
+        assert_eq!(
+            workspace.read_file(Path::new("mine.txt")).await.unwrap(),
+            b"ours\n",
+            "the allowed change of a refused command is not kept either"
+        );
+        assert!(!workspace.exists(Path::new("other.txt")).await.unwrap());
+        assert!(workspace.exists(Path::new("seed.txt")).await.unwrap());
+        assert!(
+            root.path().join("seed.txt").exists(),
             "the project is untouched"
         );
     }
