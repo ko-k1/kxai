@@ -120,6 +120,10 @@ enum Wiring {
 /// default turn no longer has since I-091 S3 (ADR-0024 Decision 6).
 pub const DELEGATING: &str = "[subagents]\nrun_coding_task = true\n";
 
+/// `koteli.toml` that tells each turn's model the router's route, which a
+/// default turn no longer gets since I-098 S2 (A1).
+pub const ADVISING: &str = "[router]\nmode = \"advise\"\n";
+
 /// The provider [`Scenario::keyless_login`] logs in to: one with no preset.
 pub const KEYLESS_PROVIDER: &str = "kilo";
 
@@ -150,6 +154,16 @@ impl Scenario {
     /// user's new directory is before anything is built there (I-086).
     pub fn empty_project(edit: WorkerEdit) -> Self {
         Self::launch_in(edit, Wiring::Flags, None, &[])
+    }
+
+    /// As [`Self::empty_project`], with each turn routed ([`ADVISING`]).
+    pub fn empty_project_advising(edit: WorkerEdit) -> Self {
+        Self::launch_in(edit, Wiring::Flags, Some(ADVISING), &[])
+    }
+
+    /// As [`Self::start`], with each turn routed ([`ADVISING`]).
+    pub fn advising(edit: WorkerEdit) -> Self {
+        Self::configured(edit, ADVISING)
     }
 
     /// As [`Self::start`], with `koteli_toml` as the home `koteli.toml`.

@@ -13,12 +13,15 @@ use std::collections::BTreeSet;
 /// reached a worker that saw none of them, and a one-file change became a
 /// task. Every message now reaches the turn's model, which makes the change
 /// itself or delegates it; a `decide` setting is read as `advise`.
+///
+/// WHY `Off` by default (I-098 A1): no reference harness sends the model a
+/// verdict about the user's message; `advise` stays for a user who sets it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RouterMode {
     /// The turn's model is told the route, and the user sees it.
-    #[default]
     Advise,
     /// No route.
+    #[default]
     Off,
 }
 
