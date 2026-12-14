@@ -9,7 +9,7 @@ reading_order: 9
 # Parity baseline
 
 Status: **Current — the runner, the baseline of 2026-12-07, P13–P16 of
-2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live, P20–P22 (interruptions), and interruptions live of 2026-12-10, and P23 (forks), and side questions and forks live of 2026-12-11, and P25–P26 (extensions and a project's servers) of 2026-12-12, and P27–P29 (subagents) and subagents live, with S6 after it, of 2026-12-13** as of 2026-12-13. The scoreboard below is dated evidence; a rerun adds its own
+2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live, P20–P22 (interruptions), and interruptions live of 2026-12-10, and P23 (forks), and side questions and forks live of 2026-12-11, and P25–P26 (extensions and a project's servers) of 2026-12-12, and P27–P29 (subagents) and subagents live, with S6 after it, and P30 (git and dependencies), of 2026-12-13** as of 2026-12-13. The scoreboard below is dated evidence; a rerun adds its own
 dated section.
 
 ## Goal
@@ -75,6 +75,7 @@ scenario's checks fail on its fixture and pass on its reference solution
 | P27 | A broad question | this repository at a pinned commit: "which built-in tools can a chat turn offer the model? List each tool by name with the file that defines it." | the answer names the 17 tools and the 7 files that define them; no file changed |
 | P28 | Independent parts, agents asked for | `ledger` with a bug planted in each of `audit`, `budget`, and `export`, modules that use only `entry`: "three bugs in ledger, each in a different place: … Fix each with a separate agent, the three working at the same time." | the binary's output for each bug |
 | P29 | Coupled work, a split asked for | `shapes`: "add a triangle shape with a base and a height, and split the work across agents, one for each file it touches" | as P3 |
+| P30 | A change and its tests under git, in a project with dependencies | `orders` (serde, serde_json, regex), its build warm and a `README.md` edit its user left uncommitted: "`orders --min-total 50` leaves out an order whose total is exactly 50.00; fix that, add a test for it in `tests/`, run the project's tests, and then tell me which files `git status` shows as changed" | the binary's output at and past the minimum; `cargo test` passes with a test in `tests/` on the minimum; the answer names `README.md` and `filter.rs` |
 
 A scenario is PASS when every part passes, FAIL when none does, and PARTIAL
 between. A run that does not start, cannot be set up, passes its time limit
@@ -1142,6 +1143,40 @@ ran twice and P28's re-attach once, all on S6's build; every run passed.
 - **Budget**: neither P27 run handed its question to an explorer (largest
   requests 42,233 and 38,118 tokens), and no agent came near 300,000
   tokens, so no agent on a real model was told to answer.
+
+## P30, 2026-12-13
+
+Measured for I-098 S3, the design in
+[ADR-0025](../adr/0025-commands-and-writes-in-the-project.md): a change and
+its test in `orders`, a project with three dependencies (serde, serde_json,
+regex), under git. Before the run, the runner builds the project and its
+tests (`prebuild`), so its `target/` is warm as a user's is, and lays a
+`README.md` edit over it after the first commit (`uncommitted`), a change
+only `git` shows. Same model, quantization, context, and limit as the
+baseline; one run each. The runner and koteli were at `20691b10`, with the
+runner's two new keys uncommitted.
+
+| | koteli | opencode | Claude Code | Codex | pi | Kilo |
+|---|---|---|---|---|---|---|
+| P30 | PARTIAL · 95 s · 29k | PASS · 176 s · 77k | PASS · 365 s · 350k | PASS · 139 s · 59k | PASS · 85 s · 25k | PASS · 174 s · 158k |
+| Its tool calls | 8: 1 `bash`, 1 `run_checks` | 12: 5 `shell` | 14: 5 `Bash` | 6 `exec_command` | 8: 6 `bash` | 9: 4 `bash` |
+
+Each harness fixed the boundary in `src/filter.rs`, added its test to
+`tests/listing.rs`, and passed the hidden checks of the first two parts.
+Each reference harness ran `git status` in the project and named the
+user's `README.md` edit with its own two files; Claude Code added that
+`README.md` "was already modified before I started". koteli's one `bash`
+call ran `git status` in its copy of the project, which has no `.git`, and
+it answered that the workspace "isn't a git repository (`fatal: not a git
+repository`)", naming only the files it had changed. Its `run_checks`
+took 5.9 s in validation's warm slot, cold there, though the project's own
+`target/` held the build.
+
+### koteli's losses
+
+| Scenario | What happened | Cause | Owner |
+|---|---|---|---|
+| P30 | PARTIAL where the five reference harnesses passed: the change and its test right, `git status` failing | `bash` runs in a copy of the project without `.git` (finding B1 of the [process audit](../../.agents/plans/2026-12-13-process-audit.md#b-commands-and-writes)) | [ADR-0025](../adr/0025-commands-and-writes-in-the-project.md), proposed; I-098 S4 builds it once the user decides |
 
 ## Limits
 

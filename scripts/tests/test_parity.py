@@ -278,6 +278,24 @@ class ParityTest(unittest.TestCase):
         self.assertTrue((dest / "Cargo.toml").is_file())
         self.assertFalse((dest / "Cargo.toml.fixture").exists())
 
+    def test_a_prebuild_warms_the_project_and_an_uncommitted_change_shows_only_in_git(self) -> None:
+        folder = self.base / "scenario"
+        (folder / "dirty").mkdir(parents=True)
+        (folder / "dirty" / "README.md").write_text("an edit the user left\n")
+        warm = "import pathlib; p = pathlib.Path('target/warm'); p.parent.mkdir(); p.write_text('built')"
+        scenario = {"project": "shapes", "prebuild": [[sys.executable, "-c", warm]], "uncommitted": "dirty"}
+        dest = self.base / "project"
+        before = run.prepare_project(folder, scenario, dest)
+        self.assertEqual((dest / "target" / "warm").read_text(), "built")
+        self.assertNotIn("target/warm", before)
+        status = run.subprocess.run(["git", "status", "--porcelain"], cwd=dest, capture_output=True, text=True, check=True)
+        self.assertEqual(status.stdout.splitlines(), [" M README.md"])
+        self.assertEqual(before, judge.snapshot(dest))
+
+        failing = {"project": "shapes", "prebuild": [[sys.executable, "-c", "import sys; sys.exit('no build')"]]}
+        with self.assertRaisesRegex(RuntimeError, "exited 1: no build"):
+            run.prepare_project(folder, failing, self.base / "failing")
+
     def test_a_runs_build_output_is_removed_once_judged_and_its_sources_kept(self) -> None:
         script = (
             "import os\n"

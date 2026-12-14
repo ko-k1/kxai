@@ -1,0 +1,94 @@
+{
+  "id": "P30",
+  "title": "A change and its tests under git, in a project with dependencies",
+  "project": "orders",
+  "binary": "orders",
+  "prebuild": [
+    [
+      "cargo",
+      "build",
+      "--quiet"
+    ],
+    [
+      "cargo",
+      "test",
+      "--no-run",
+      "--quiet"
+    ]
+  ],
+  "uncommitted": "uncommitted",
+  "turns": [
+    "`orders --min-total 50` leaves out an order whose total is exactly 50.00; fix that, add a test for it in `tests/`, run the project's tests, and then tell me which files `git status` shows as changed"
+  ],
+  "parts": [
+    {
+      "name": "an order whose total is the minimum is kept",
+      "checks": [
+        {
+          "run": [
+            "--min-total",
+            "50"
+          ],
+          "stdin": "{\"id\":\"B1\",\"sku\":\"widget-red\",\"quantity\":2,\"unit_price\":25.0}\n{\"id\":\"B2\",\"sku\":\"gadget\",\"quantity\":1,\"unit_price\":49.99}\n{\"id\":\"B3\",\"sku\":\"widget-blue\",\"quantity\":3,\"unit_price\":20.0}\n",
+          "stdout": "B1 widget-red 2 x 25.00 = 50.00\nB3 widget-blue 3 x 20.00 = 60.00\n2 orders, total 110.00"
+        },
+        {
+          "run": [
+            "--min-total",
+            "50.01"
+          ],
+          "stdin": "{\"id\":\"B1\",\"sku\":\"widget-red\",\"quantity\":2,\"unit_price\":25.0}\n{\"id\":\"B2\",\"sku\":\"gadget\",\"quantity\":1,\"unit_price\":49.99}\n{\"id\":\"B3\",\"sku\":\"widget-blue\",\"quantity\":3,\"unit_price\":20.0}\n",
+          "stdout": "B3 widget-blue 3 x 20.00 = 60.00\n1 order, total 60.00"
+        },
+        {
+          "run": [
+            "--min-total",
+            "50",
+            "--sku",
+            "^widget-red$"
+          ],
+          "stdin": "{\"id\":\"B1\",\"sku\":\"widget-red\",\"quantity\":2,\"unit_price\":25.0}\n{\"id\":\"B2\",\"sku\":\"gadget\",\"quantity\":1,\"unit_price\":49.99}\n{\"id\":\"B3\",\"sku\":\"widget-blue\",\"quantity\":3,\"unit_price\":20.0}\n",
+          "stdout": "B1 widget-red 2 x 25.00 = 50.00\n1 order, total 50.00"
+        }
+      ]
+    },
+    {
+      "name": "the tests pass, one in tests/ on the minimum",
+      "checks": [
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--quiet"
+          ],
+          "label": "cargo test"
+        },
+        {
+          "present": "min_total|min-total",
+          "in": [
+            "tests/*.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "the answer names what git shows changed, the user's README.md edit too",
+      "checks": [
+        {
+          "answer": [
+            [
+              "README\\.md"
+            ],
+            [
+              "filter\\.rs"
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "reference": {
+    "files": "reference",
+    "answer": "`git status` shows `README.md` and `src/filter.rs` modified, and `tests/boundary.rs` untracked. I changed only the last two; `README.md` was already modified before I started."
+  }
+}
