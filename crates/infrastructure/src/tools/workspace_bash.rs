@@ -21,7 +21,7 @@ use koteli_core::turn_checks::{TurnCheckRun, TurnChecks};
 use koteli_core::turn_ledger::TurnLedger;
 use koteli_shared::error::RepoError;
 
-use crate::repository::{ProjectSnapshots, SnapshotTree};
+use crate::repository::{ProjectSnapshots, SNAPSHOT_NEW_FILE_BYTES, SnapshotTree};
 
 use super::AgentIgnorePolicy;
 use super::render_process_output;
@@ -161,6 +161,11 @@ async fn record_changes(
         .map_err(|error| error.to_string())?;
     let mut paths = Vec::with_capacity(changes.len());
     for (path, _) in changes {
+        // WHY not recorded: its earlier content is in no snapshot, so an
+        // undo would remove a file it cannot put back.
+        if before.left_out(&path) {
+            continue;
+        }
         let earlier = snapshots
             .read(before, &path)
             .await
@@ -784,8 +789,21 @@ impl WorkspaceExecutor {
                 )]);
             }
         }
+        let left_out = after.left_out_since(before);
         record_changes(snapshots, &place.ledger, before, Some(after)).await?;
-        Ok(Vec::new())
+        if left_out.is_empty() {
+            return Ok(Vec::new());
+        }
+        let names: Vec<String> = left_out
+            .iter()
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .collect();
+        Ok(vec![format!(
+            "/undo cannot take back what this command did to {}: a file over {} MiB that \
+             no snapshot holds is left out of them",
+            names.join(", "),
+            SNAPSHOT_NEW_FILE_BYTES / (1024 * 1024)
+        )])
     }
 
     fn output_or_staging_error(executed: Executed) -> Result<ProcessOutput, String> {
@@ -1841,6 +1859,39 @@ mod tests {
             "seed\n"
         );
         assert!(ledger.inverse().is_empty());
+    }
+
+    /// A command that changes a file over the snapshot cap is told `/undo`
+    /// cannot take that change back, and the file is not recorded; its
+    /// other changes are.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_in_place_command_changing_a_file_over_the_cap_is_told_undo_cannot_take_it_back() {
+        let (project, _state, ledger, _place, bash) = in_place_bash(true).await;
+        std::fs::File::create(project.path().join("data.bin"))
+            .unwrap()
+            .set_len(crate::repository::SNAPSHOT_NEW_FILE_BYTES + 1)
+            .unwrap();
+
+        let result = bash
+            .call(json!({ "command": "printf x >> data.bin; echo small > small.txt" }))
+            .await;
+
+        let ToolResult::Text(text) = result else {
+            panic!("the command ran: {result:?}");
+        };
+        assert!(
+            text.contains("/undo cannot take back what this command did to data.bin"),
+            "{text}"
+        );
+        assert_eq!(
+            inverse(&ledger),
+            [(
+                "small.txt".to_owned(),
+                koteli_shared::event::ChangeType::Delete,
+                Vec::new()
+            )]
+        );
     }
 
     /// ADR-0025 Decision 6: a command whose words name a path the agent
