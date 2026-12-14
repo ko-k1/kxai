@@ -1745,7 +1745,9 @@ Highlights since 0.1.0:
   each write, so a turn whose daemon was killed keeps its writes and is undone after the restart.
   An agent's command that changed a file outside its part keeps it, named in its result and in
   the `agent` call's, and `/undo` takes it back (I-098 S7: putting it back also reverted a file
-  the user saved while the command ran, with no record). Under
+  the user saved while the command ran, with no record). `/undo` writes the reverted files in
+  the working tree, reading only them; it no longer copies the whole project, build output
+  included, into the content store (I-098 S7). Under
   `[subagents] run_coding_task = true`, turns stage as before
   ([ADR-0025](docs/adr/0025-commands-and-writes-in-the-project.md),
   [migration](docs/migrations/2026-12-commands-and-writes-in-the-project.md)).

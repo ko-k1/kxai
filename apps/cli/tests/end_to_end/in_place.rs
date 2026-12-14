@@ -124,6 +124,34 @@ fn undo_takes_back_a_commands_writes_and_is_refused_after_a_later_edit() {
         });
     assert_eq!(read(&scenario, "notes/made.txt"), None);
     assert_eq!(read(&scenario, "src/util.rs").as_deref(), Some(UTIL_RS));
+    assert_eq!(
+        stored_files(&scenario.home()),
+        Vec::<PathBuf>::new(),
+        "the undo copied the project into a store (I-098 S7)"
+    );
+}
+
+/// Each file under a `store/` of `home`'s runtime directories: the content
+/// store, which a turn in place and its `/undo` never write.
+fn stored_files(home: &Path) -> Vec<PathBuf> {
+    fn walk(path: &Path, files: &mut Vec<PathBuf>) {
+        match std::fs::read_dir(path) {
+            Ok(entries) => entries
+                .flatten()
+                .for_each(|entry| walk(&entry.path(), files)),
+            Err(_) if path.is_file() => files.push(path.to_path_buf()),
+            Err(_) => {}
+        }
+    }
+    let mut files = Vec::new();
+    for project in std::fs::read_dir(home.join(".koteli/runtime"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        walk(&project.path().join("store"), &mut files);
+    }
+    files
 }
 
 /// I-098 S7, the user's choice: in place, an agent's command that changed a

@@ -1030,9 +1030,14 @@ in one commit, each file changed once.
 - Path checks reduce accidental escape but not a hostile same-user process
   racing entries after validation.
 - Process authorization is not an OS sandbox.
-- `kotelid` undoes a commit a crash interrupted at its next start, a
-  turn's or an undo's (an undo commits the reverted files); residue it
-  cannot prove safe is kept and stops startup ([repository model](../core/repository-model.md#multi-file-transaction-behavior)).
+- With `[subagents] run_coding_task = true`, `kotelid` undoes a commit a
+  crash interrupted at its next start, a staged turn's or its undo's;
+  residue it cannot prove safe is kept and stops startup ([repository model](../core/repository-model.md#multi-file-transaction-behavior)).
+  On the default path a turn writes in place and `/undo` writes the
+  reverted files in the working tree, each one's precondition checked
+  before the first write and nothing copied into the content store (I-098
+  S7); a daemon killed in the middle of an undo can leave it half done, the
+  record kept, and the files already restored then refuse a second `/undo`.
 - TUI session/compaction persistence is a separate versioned boundary outside
   repository transactions.
 - Two `change` calls of one response run one after the other. The GUI

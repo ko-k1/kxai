@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use koteli_core::repository::Repository;
 use koteli_core::snapshot_pins::PinningRepository;
-use koteli_infrastructure::repository::FilesystemRepository;
+use koteli_infrastructure::repository::{FilesystemRepository, WorkingTreeRepository};
 use koteli_infrastructure::undo_journal::{FileUndoJournal, UndoEntry};
 use koteli_shared::event::{ChangeProposal, FileChange};
 use koteli_shared::id::{AgentId, ProposalId, TaskId};
@@ -334,6 +334,10 @@ pub(crate) struct UndoBase {
     /// A directory holding the turn's root to stage the commit under, or
     /// `None` for the root itself.
     pub staging_root: Option<PathBuf>,
+    /// Apply in the working tree, with no store and no transaction: a
+    /// daemon whose turns write in place (ADR-0025 Decision 2). `store_dir`
+    /// and `staging_root` then serve nothing.
+    pub working_tree: bool,
 }
 
 /// Commit `inverse` to the files at `root`, all or nothing, through `base`.
@@ -342,19 +346,28 @@ async fn apply(root: &Path, inverse: Vec<FileChange>, base: UndoBase) -> Result<
         pins,
         store_dir,
         staging_root,
+        working_tree,
     } = base;
-    let repository = match store_dir {
-        Some(store_dir) => {
-            FilesystemRepository::try_create_with_store(root.to_path_buf(), store_dir, None)
+    // WHY the working tree for a turn in place (I-098 S7): the store's
+    // commit snapshots the whole project, build output included, into the
+    // store, which turns in place no longer keep; the working tree checks
+    // every file's precondition before its first write all the same.
+    let repository: Arc<dyn Repository> = if working_tree {
+        Arc::new(WorkingTreeRepository::new(root.to_path_buf()))
+    } else {
+        let repository = match store_dir {
+            Some(store_dir) => {
+                FilesystemRepository::try_create_with_store(root.to_path_buf(), store_dir, None)
+            }
+            None => FilesystemRepository::try_create(root.to_path_buf(), None),
         }
-        None => FilesystemRepository::try_create(root.to_path_buf(), None),
-    }
-    .and_then(|repository| match &staging_root {
-        Some(staging_root) => repository.with_staging_root(staging_root),
-        None => Ok(repository),
-    })
-    .map_err(|error| error.to_string())?;
-    let repository: Arc<dyn Repository> = Arc::new(repository);
+        .and_then(|repository| match &staging_root {
+            Some(staging_root) => repository.with_staging_root(staging_root),
+            None => Ok(repository),
+        })
+        .map_err(|error| error.to_string())?;
+        Arc::new(repository)
+    };
     let repository: Arc<dyn Repository> = match pins {
         Some(pins) => Arc::new(PinningRepository::for_chat(
             repository,
@@ -364,8 +377,14 @@ async fn apply(root: &Path, inverse: Vec<FileChange>, base: UndoBase) -> Result<
         )),
         None => repository,
     };
+    // WHY only the undo's files: a commit checks each change against the
+    // file on disk, so reading the rest of the project would buy nothing.
+    let scope: Vec<PathBuf> = inverse
+        .iter()
+        .map(|change| PathBuf::from(&change.path))
+        .collect();
     let snapshot = repository
-        .snapshot(&[])
+        .snapshot(&scope)
         .await
         .map_err(|error| error.to_string())?;
     let id = ProposalId::new();
@@ -744,6 +763,7 @@ mod tests {
                     }),
                     store_dir: Some(state.path().join("store")),
                     staging_root: Some(project.path().to_path_buf()),
+                    working_tree: false,
                 })
             })
             .await
@@ -763,6 +783,97 @@ mod tests {
         assert_eq!(
             *heard.0.lock().unwrap(),
             [("chat-1".to_string(), vec!["sub/notes.md".to_string()])]
+        );
+    }
+
+    /// I-098 S7 (F2): a daemon whose turns write in place takes a turn back
+    /// in the working tree, copying nothing into a store.
+    #[tokio::test]
+    async fn an_undo_in_the_working_tree_stores_nothing() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("a.txt"), b"turn").unwrap();
+        std::fs::create_dir_all(project.path().join("target/debug")).unwrap();
+        let built: Vec<u8> = (0..4 * 1024 * 1024u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(project.path().join("target/debug/built"), &built).unwrap();
+        let store = UndoStore::default();
+        store
+            .record(
+                "c",
+                "t1",
+                project.path(),
+                vec![
+                    modify("a.txt", b"turn", b"before"),
+                    create("gone.txt", b"was here"),
+                ],
+                false,
+            )
+            .await;
+        let state = tempfile::tempdir().unwrap();
+        let outcome = store
+            .undo_with_base("c", "t1", |_| {
+                Ok(UndoBase {
+                    pins: None,
+                    store_dir: Some(state.path().join("store")),
+                    staging_root: Some(project.path().to_path_buf()),
+                    working_tree: true,
+                })
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(outcome.reverted, ["a.txt", "gone.txt"]);
+        assert_eq!(
+            std::fs::read(project.path().join("a.txt")).unwrap(),
+            b"before"
+        );
+        assert_eq!(
+            std::fs::read(project.path().join("gone.txt")).unwrap(),
+            b"was here"
+        );
+        assert!(
+            !state.path().join("store").exists(),
+            "nothing of the project was copied into a store"
+        );
+        assert!(!project.path().join(".koteli").exists());
+    }
+
+    /// The working tree's undo refuses, writing nothing, when a file changed
+    /// after the turn, as the store's does.
+    #[tokio::test]
+    async fn an_undo_in_the_working_tree_over_a_later_edit_writes_nothing() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("a.txt"), b"turn").unwrap();
+        std::fs::write(project.path().join("b.txt"), b"the user's").unwrap();
+        let store = UndoStore::default();
+        store
+            .record(
+                "c",
+                "t1",
+                project.path(),
+                vec![
+                    modify("a.txt", b"turn", b"before"),
+                    modify("b.txt", b"turn", b"before"),
+                ],
+                false,
+            )
+            .await;
+        let refused = store
+            .undo_with_base("c", "t1", |_| {
+                Ok(UndoBase {
+                    working_tree: true,
+                    ..UndoBase::default()
+                })
+            })
+            .await;
+
+        assert!(refused.is_err(), "{refused:?}");
+        assert_eq!(
+            std::fs::read(project.path().join("a.txt")).unwrap(),
+            b"turn"
+        );
+        assert_eq!(
+            std::fs::read(project.path().join("b.txt")).unwrap(),
+            b"the user's"
         );
     }
 }

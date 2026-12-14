@@ -1809,11 +1809,21 @@ impl ChatService {
         {
             return Err(ChatUndoError::TurnInProgress);
         }
-        // WHY the project's store and staging root: as for a turn's own
-        // commit, start-up recovery reads only those.
+        // WHY the working tree unless `run_coding_task` is on: turns then
+        // write in place and keep no store (ADR-0025 Decision 2, I-098 S7);
+        // a staged turn's undo commits through the project's store and
+        // staging root, as its own commit did, since start-up recovery
+        // reads only those.
+        let in_place = !self.subagents.run_coding_task;
         let outcome = self
             .undo
             .undo_with_base(&params.conversation_id, &params.session_id, |root| {
+                if in_place {
+                    return Ok(crate::chat_undo::UndoBase {
+                        working_tree: true,
+                        ..crate::chat_undo::UndoBase::default()
+                    });
+                }
                 Ok(crate::chat_undo::UndoBase {
                     pins: self.turn_pins(root, &params.conversation_id),
                     store_dir: Some(
@@ -1823,6 +1833,7 @@ impl ChatService {
                             .map_err(|error| error.to_string())?,
                     ),
                     staging_root: Some(self.workspace.project_root.clone()),
+                    working_tree: false,
                 })
             })
             .await?;
