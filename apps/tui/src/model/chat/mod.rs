@@ -10,6 +10,7 @@ mod input;
 mod layout;
 mod login_pane;
 mod model_picker;
+mod moments;
 mod notifications;
 mod session;
 mod side_panel;
@@ -41,6 +42,7 @@ pub use self::login_pane::{LoginAction, LoginChoice, LoginPane, LoginStep};
 pub use self::model_picker::{
     ModelChoice, ModelPicker, ModelRowKind, picker_rows, recent_models, restored_choice,
 };
+pub use self::moments::{ChatMoment, Moments, TurnMark};
 pub use self::notifications::ChatNotification;
 pub use self::side_panel::SidePanel;
 pub(crate) use self::turn_launch::{TurnInput, TurnLauncher, TurnRequest, TurnStream};
@@ -215,6 +217,12 @@ pub struct ChatModel {
     /// place, chosen from the agent tabs above the composer; `None` shows
     /// the chat. Never stored: a reopened chat starts on its transcript.
     pub viewed_agent: Option<AgentView>,
+    /// Live changes since the last frame, which the pane shows with short
+    /// motions; never filled from a stored session.
+    pub moments: Moments,
+    /// How the last turn ended, until the tab is seen: its tab shows a mark
+    /// so a turn that ended out of sight is not missed.
+    pub unseen_turn: Option<TurnMark>,
 }
 
 pub(crate) struct AgentTurnResult {
@@ -643,6 +651,8 @@ impl ChatModel {
             undoable_turns: Vec::new(),
             live_observation_stopped: false,
             viewed_agent: None,
+            moments: Moments::default(),
+            unseen_turn: None,
         };
         chat.notify_info("koteli chat - type a message and press Enter");
         chat

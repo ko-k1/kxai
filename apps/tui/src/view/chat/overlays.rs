@@ -20,8 +20,8 @@ use self::pickers::{
 };
 use self::session_picker::render_session_picker;
 pub(super) use self::suggestions::{
-    render_history_search_pane, render_mention_pane, render_slash_pane, should_show_mention_pane,
-    should_show_slash_pane,
+    chosen_tint, render_history_search_pane, render_mention_pane, render_slash_pane,
+    should_show_mention_pane, should_show_slash_pane,
 };
 
 pub(super) fn render_chat_overlays(

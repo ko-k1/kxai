@@ -544,7 +544,7 @@ fn misestimated_answers(count: usize) -> ChatModel {
     chat
 }
 
-fn draw_pane(
+pub(super) fn draw_pane(
     terminal: &mut ratatui::Terminal<ratatui::backend::TestBackend>,
     chat: &mut ChatModel,
     pane_render: &mut ChatPaneRenderState,
@@ -1886,6 +1886,7 @@ fn tab_bar_renders_animated_and_confirmation_statuses() {
                 &workspace,
                 &mut workspace_render,
                 &catalog,
+                TabBarMotion::default(),
             );
         })
         .unwrap();
@@ -1924,7 +1925,9 @@ fn tab_bar_renders_animated_and_confirmation_statuses() {
         assert_eq!(buffer[(x, 0)].symbol(), "?");
         assert_eq!(buffer[(x, 0)].fg, theme().warn);
         assert!(buffer[(x, 0)].modifier.contains(Modifier::BOLD));
-        assert!(buffer[(x, 0)].modifier.contains(Modifier::SLOW_BLINK));
+        // The mark breathes on the frame clock; see
+        // `the_approval_mark_breathes_instead_of_blinking`.
+        assert!(!buffer[(x, 0)].modifier.contains(Modifier::SLOW_BLINK));
     }
 
     workspace
@@ -1940,6 +1943,7 @@ fn tab_bar_renders_animated_and_confirmation_statuses() {
                 &workspace,
                 &mut workspace_render,
                 &catalog,
+                TabBarMotion::default(),
             );
         })
         .unwrap();
@@ -1999,6 +2003,7 @@ fn tab_bar_combines_split_tabs_and_separates_saved_tabs() {
                 &workspace,
                 &mut workspace_render,
                 &catalog,
+                TabBarMotion::default(),
             );
         })
         .unwrap();
@@ -2086,6 +2091,7 @@ fn tab_bar_keeps_group_order_and_gaps_only_between_clusters() {
                 &workspace,
                 &mut workspace_render,
                 &catalog,
+                TabBarMotion::default(),
             );
         })
         .unwrap();
@@ -2174,6 +2180,7 @@ fn tab_bar_cjk_and_emoji_titles_align_hitboxes_and_close_buttons() {
                 &workspace,
                 &mut workspace_render,
                 &catalog,
+                TabBarMotion::default(),
             );
         })
         .unwrap();
@@ -2248,6 +2255,7 @@ fn clipped_unicode_tab_does_not_expose_a_false_close_button() {
                 &workspace,
                 &mut workspace_render,
                 &catalog,
+                TabBarMotion::default(),
             );
         })
         .unwrap();

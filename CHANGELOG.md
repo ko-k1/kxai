@@ -32,6 +32,14 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **The TUI shows a turn's moments with short motions**: a tool call that ends lights its heading
+  green, or red when it failed, as its `✓` or `✗` settles into its colour; the footer closing a
+  turn fades in; and a thought that folds shrinks so the rows below rise instead of jumping. A
+  tab whose turn ended out of sight shows a green or red `●` until it is shown, and a tab waiting
+  for an answer breathes its `?` instead of blinking. A tool prompt fades in with one shimmer over
+  its title, and its chosen answer sits on a soft accent tint that slides between answers instead
+  of a solid accent fill. Only live turns move, and each motion plays once within half a second
+  ([TUI](docs/agents/interaction-model.md#tui-koteli)).
 - **The TUI's Find and Transcript bars show what changed with short motions**: a bar fades in
   as `Ctrl+F`, `Ctrl+O`, or `/` opens it while one shimmer sweeps its name; the match a jump
   lands on is lit and settles; a query that stops matching turns the warning colour and its

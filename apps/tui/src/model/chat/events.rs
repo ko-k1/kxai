@@ -13,9 +13,9 @@ use crate::model::thinking::{ThinkingAnimation, ThinkingPattern};
 use crate::session::StoredTurnLogEntry;
 
 use super::{
-    AgentTurnResult, ChatEntry, ChatEntryKind, ChatModel, PendingResponseFooter, PendingTurnFooter,
-    PreparedChatTurn, ToolActionState, TurnFooterAnchor, TurnInput, TurnLauncher, TurnRequest,
-    TurnStream,
+    AgentTurnResult, ChatEntry, ChatEntryKind, ChatModel, ChatMoment, PendingResponseFooter,
+    PendingTurnFooter, PreparedChatTurn, ToolActionState, TurnFooterAnchor, TurnInput,
+    TurnLauncher, TurnMark, TurnRequest, TurnStream,
 };
 
 pub struct PendingConfirmation {
@@ -303,7 +303,16 @@ impl ChatModel {
         } else {
             self.discarded_turn_log()
         };
+        let mark = match outcome.status {
+            None => TurnMark::Completed,
+            Some(_) => TurnMark::Failed,
+        };
         self.record_turn_footer(outcome, log, !was_remote);
+        self.moments.record(ChatMoment::TurnEnded {
+            footer: self.entries.len().saturating_sub(1),
+            mark,
+        });
+        self.unseen_turn = Some(mark);
         self.scroll_to_end();
     }
 
@@ -836,23 +845,26 @@ impl ChatModel {
     fn on_thought_completed(&mut self, text: String, duration: Duration) {
         if !text.trim().is_empty() {
             let details_expanded = self.details_expanded;
-            if let Some(thought) =
-                self.entries.iter_mut().rev().find(|entry| {
-                    matches!(entry.kind, ChatEntryKind::Thought { duration: None, .. })
-                })
-            {
+            if let Some(index) = self.entries.iter().rposition(|entry| {
+                matches!(entry.kind, ChatEntryKind::Thought { duration: None, .. })
+            }) {
+                let thought = &mut self.entries[index];
                 // A streamed thought starts expanded; if the user
                 // collapsed it while it ran, keep that choice.
                 // Otherwise a finished thought follows `/details`
                 // and collapses by default.
-                let expanded =
-                    matches!(thought.kind, ChatEntryKind::Thought { expanded: true, .. })
-                        && details_expanded;
+                let was_expanded =
+                    matches!(thought.kind, ChatEntryKind::Thought { expanded: true, .. });
+                let expanded = was_expanded && details_expanded;
                 thought.kind = ChatEntryKind::Thought {
                     duration: Some(duration),
                     expanded,
                 };
                 thought.text = text;
+                if was_expanded && !expanded {
+                    self.moments
+                        .record(ChatMoment::ThoughtFolded { entry: index });
+                }
                 return;
             }
             self.entries.push(ChatEntry {
@@ -984,6 +996,7 @@ impl ChatModel {
         prompt.ask_mode = prompt.is_question();
         self.set_waiting(&prompt.id, true);
         self.pending_confirmation = Some(prompt);
+        self.moments.record(ChatMoment::PromptOpened);
     }
 
     fn start_processing(&mut self) {
@@ -1073,7 +1086,7 @@ impl ChatModel {
     }
 
     fn finish_tool_action(&mut self, id: &str, succeeded: bool, output: String) -> bool {
-        let Some(entry) = self.entries.iter_mut().rev().find(|entry| {
+        let Some(index) = self.entries.iter().rposition(|entry| {
             matches!(
                 &entry.action,
                 Some(ToolActionState::Running { id: action_id, .. }) if action_id == id
@@ -1081,6 +1094,7 @@ impl ChatModel {
         }) else {
             return false;
         };
+        let entry = &mut self.entries[index];
         let Some(ToolActionState::Running {
             started_at,
             expanded,
@@ -1102,6 +1116,10 @@ impl ChatModel {
         });
         self.turn_tool_durations_ms
             .insert(id.to_string(), super::duration_to_millis(duration));
+        self.moments.record(ChatMoment::CallSettled {
+            entry: index,
+            succeeded,
+        });
         // A call the user was answering is done: drop the ephemeral input
         // state so the composer returns to the chat draft.
         if self.interactive_call_id.as_deref() == Some(id) {
@@ -1167,7 +1185,7 @@ impl ChatModel {
     }
 
     fn fail_active_tool_actions(&mut self) {
-        for entry in &mut self.entries {
+        for (index, entry) in self.entries.iter_mut().enumerate() {
             let Some(ToolActionState::Running {
                 id,
                 started_at,
@@ -1185,6 +1203,10 @@ impl ChatModel {
                 succeeded: false,
                 output: String::new(),
                 expanded: *expanded || super::tool_expanded_by_default(&entry.text),
+            });
+            self.moments.record(ChatMoment::CallSettled {
+                entry: index,
+                succeeded: false,
             });
         }
     }

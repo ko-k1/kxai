@@ -35,7 +35,7 @@ use crate::model::chat::{ChatEntryKind, ChatModel, ChatRegion, PaneLayout, Regio
 use crate::model::graph::GraphNode;
 use crate::theme::*;
 
-use confirmation::{confirmation_pane_height, render_confirmation_pane};
+use confirmation::{PromptMotion, confirmation_pane_height, render_confirmation_pane};
 use messages::{
     render_notification_pane, render_side_panel, render_sticky_user_line, sticky_hover_bg,
 };
@@ -52,8 +52,8 @@ use entry_cache::{EntryRenderInput, entry_body_layout, streaming_answer_idx};
 pub(crate) use selection::{
     copy_button_at, copy_button_hit, row_text, selection_text, transcript_end_at,
 };
-use tab_bar::{render_collapsed_split_badge, render_tab_bar, tab_bar_tab_ids};
-use transcript::{TranscriptHover, TranscriptMarks, render_transcript};
+use tab_bar::{TabBarMotion, render_collapsed_split_badge, render_tab_bar, tab_bar_tab_ids};
+use transcript::{TranscriptHover, TranscriptMarks, TurnMarks, render_transcript};
 use transcript_layout::{TranscriptLayout, lay_out_transcript};
 
 /// A finished tool call with output collapses to its heading, so the heading toggles it.
@@ -288,7 +288,17 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
             .direction(Direction::Vertical)
             .constraints([Constraint::Length(1), Constraint::Min(1)])
             .split(area);
-        render_tab_bar(f, chunks[0], workspace, workspace_render, &sessions);
+        render_tab_bar(
+            f,
+            chunks[0],
+            workspace,
+            workspace_render,
+            &sessions,
+            TabBarMotion {
+                phase: app.render.thinking_wave_phase,
+                panes: Some(&app.render.chat_panes),
+            },
+        );
         chunks[1]
     } else {
         workspace_render.hovered_tab = None;
@@ -550,6 +560,7 @@ fn draw_chat_pane(
                     thinking_wave_phase,
                     avail,
                     width,
+                    turn_motions: false,
                 },
             )
         }
@@ -562,6 +573,7 @@ fn draw_chat_pane(
                 thinking_wave_phase,
                 avail,
                 width,
+                turn_motions: true,
             },
         ),
     };
@@ -574,7 +586,15 @@ fn draw_chat_pane(
     render_side_panel(f, chat.side_panel.as_ref(), notice_area);
 
     if let Some(confirmation_area) = confirmation_area {
-        render_confirmation_pane(f, chat, confirmation_area);
+        render_confirmation_pane(
+            f,
+            chat,
+            confirmation_area,
+            PromptMotion {
+                intro: pane_render.motion.prompt_intro,
+                slide: pane_render.motion.choice_slide,
+            },
+        );
     }
 
     let bar_motion = BarMotion {
@@ -629,6 +649,9 @@ struct TranscriptArea {
     avail: usize,
     /// The pane's width, which keys the entries' layout.
     width: u16,
+    /// Whether the turn's motions play here: on the chat's own transcript,
+    /// not on an agent's, whose entries they do not index.
+    turn_motions: bool,
 }
 
 /// Lays out and draws the transcript with its sticky prompt header and
@@ -645,6 +668,7 @@ fn draw_transcript(
         thinking_wave_phase,
         avail,
         width,
+        turn_motions,
     } = input;
     let track_lines = transcript_track_area.height as usize;
 
@@ -660,6 +684,7 @@ fn draw_transcript(
         avail,
         width,
         track_lines,
+        turn_motions,
     );
     let in_view = transcript::entries_in(&starts, scroll_pos..scroll_pos + track_lines);
 
@@ -771,6 +796,15 @@ fn draw_transcript(
             cursor: pane_render.transcript_mode.map(|mode| mode.cursor),
             match_pulse: pane_render.motion.match_pulse,
             copy_flash: pane_render.motion.copy_flash,
+            turn: if turn_motions {
+                TurnMarks {
+                    landings: &pane_render.motion.landings,
+                    turn_settle: pane_render.motion.turn_settle,
+                    fold: pane_render.motion.thought_fold.as_ref(),
+                }
+            } else {
+                TurnMarks::default()
+            },
         },
     );
     pane_render.transcript = crate::app::TranscriptGeometry {
@@ -1110,3 +1144,5 @@ fn render_new_session_page(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod turn_motion_tests;

@@ -174,15 +174,22 @@ const CHOSEN_TINT_PERCENT: u32 = 15;
 /// A chosen suggestion: the panel tinted toward the accent, its text in the
 /// text colour.
 pub(super) fn chosen_row_style() -> Style {
-    let tint = match (theme().user_bg, theme().accent) {
+    Style::default()
+        .fg(theme().text)
+        .bg(chosen_tint(theme().user_bg))
+}
+
+/// The background of a chosen row or button on `panel`: the panel tinted
+/// toward the accent, so every list and prompt marks its choice alike.
+pub(in crate::view::chat) fn chosen_tint(panel: Color) -> Color {
+    match (panel, theme().accent) {
         (panel @ Color::Rgb(..), accent @ Color::Rgb(..)) => {
             mix_colors(panel, accent, CHOSEN_TINT_PERCENT)
         }
         // WHY: a palette theme cannot mix; its selection colour is the
         // softest fill it has.
         _ => theme().selected,
-    };
-    Style::default().fg(theme().text).bg(tint)
+    }
 }
 
 /// A suggestion's name: bold accent on the chosen row's tint, else plain

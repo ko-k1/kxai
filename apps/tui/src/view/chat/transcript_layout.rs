@@ -39,8 +39,19 @@ pub(super) fn lay_out_transcript(
     avail: usize,
     width: u16,
     track_lines: usize,
+    turn_motions: bool,
 ) -> TranscriptLayout {
     let entry_count = chat.entries.len();
+    if turn_motions {
+        retain_turn_motions(chat, &mut pane_render.motion);
+    }
+    // A folding thought keeps the body rows it still shows in its height.
+    let fold_rows = pane_render
+        .motion
+        .thought_fold
+        .as_ref()
+        .filter(|_| turn_motions)
+        .map(|fold| (fold.entry, fold.shown_rows()));
     pane_render
         .entry_caches
         .resize_with(entry_count, ChatEntryRenderCache::default);
@@ -90,6 +101,7 @@ pub(super) fn lay_out_transcript(
         heights: Vec::with_capacity(entry_count),
         starts: Vec::new(),
         requested: None,
+        fold_rows,
     };
     pass.measure(chat, pane_render);
 
@@ -162,6 +174,9 @@ struct LayoutPass {
     starts: Vec<usize>,
     /// The scroll asked for; `None` follows the end.
     requested: Option<usize>,
+    /// A folding thought's entry and the body rows it still shows below
+    /// its heading, past its own lines.
+    fold_rows: Option<(usize, usize)>,
 }
 
 impl LayoutPass {
@@ -182,7 +197,14 @@ impl LayoutPass {
             self.deadline,
         );
         self.rendered[idx] = true;
-        self.heights[idx] = cache.lines.len();
+        self.heights[idx] = cache.lines.len() + self.fold_rows_of(idx);
+    }
+
+    /// Rows entry `idx` shows past its own lines while it folds.
+    fn fold_rows_of(&self, idx: usize) -> usize {
+        self.fold_rows
+            .filter(|(entry, _)| *entry == idx)
+            .map_or(0, |(_, rows)| rows)
     }
 
     /// Lay out entry `idx` if its rows are stale, so the rows a reveal
@@ -229,7 +251,7 @@ impl LayoutPass {
                 *heading = render_thought_heading(*duration, *expanded, Some(live));
             }
             self.heights.push(if self.is_fresh(cache, idx) {
-                cache.lines.len()
+                cache.lines.len() + self.fold_rows_of(idx)
             } else {
                 input.lead_rows + estimated_rows(entry, cache, input.key, self.width, self.avail)
             });
@@ -344,6 +366,38 @@ impl LayoutPass {
                 self.requested = Some(transcript::anchored_scroll(&self.starts, anchor));
             }
         }
+    }
+}
+
+/// Drop the turn's motions whose entry no longer is what they mark, such as
+/// after `/clear` or an undo moved the entries under them.
+fn retain_turn_motions(chat: &ChatModel, motion: &mut crate::app::PaneMotion) {
+    use crate::model::chat::ToolActionState;
+    let entries = &chat.entries;
+    motion.landings.retain(|landing| {
+        entries
+            .get(landing.entry)
+            .is_some_and(|entry| matches!(entry.action, Some(ToolActionState::Finished { .. })))
+    });
+    if motion.turn_settle.is_some_and(|(footer, _)| {
+        entries
+            .get(footer)
+            .is_none_or(|entry| entry.kind != ChatEntryKind::ResponseFooter)
+    }) {
+        motion.turn_settle = None;
+    }
+    if motion.thought_fold.as_ref().is_some_and(|fold| {
+        !entries.get(fold.entry).is_some_and(|entry| {
+            matches!(
+                entry.kind,
+                ChatEntryKind::Thought {
+                    duration: Some(_),
+                    expanded: false
+                }
+            )
+        })
+    }) {
+        motion.thought_fold = None;
     }
 }
 

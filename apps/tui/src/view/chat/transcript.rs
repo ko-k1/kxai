@@ -13,7 +13,7 @@ use ratatui::{
 use crate::app::{ChatEntryRenderCache, ScrollAnchor};
 use crate::theme::*;
 
-use super::motion::{fade, tint_cells};
+use super::motion::{fade, fade_in_cells, fade_line, light_mark, tint_cells};
 use super::selection::selected_bytes;
 
 /// Start row of every entry, plus the total row count at the end.
@@ -146,6 +146,21 @@ pub(super) struct TranscriptMarks<'a> {
         (crate::render::Anchor, crate::render::Anchor),
         crate::app::Motion,
     )>,
+    /// The turn's moments: calls that just settled, the footer of a turn
+    /// that just ended, and a thought folding away.
+    pub(super) turn: TurnMarks<'a>,
+}
+
+/// What a turn's moments paint over the transcript while they play.
+#[derive(Clone, Copy, Default)]
+pub(super) struct TurnMarks<'a> {
+    /// Calls that just settled: each heading lit in its outcome's tint.
+    pub(super) landings: &'a [crate::app::motion::Landing],
+    /// The footer of the turn that just ended, fading in.
+    pub(super) turn_settle: Option<(usize, crate::app::Motion)>,
+    /// A thought folding away: its body rows below its heading, which the
+    /// layout counted into its height.
+    pub(super) fold: Option<&'a crate::app::motion::ThoughtFold>,
 }
 
 /// Draw the rows `scroll..` of the transcript from the entries in view.
@@ -171,6 +186,7 @@ pub(super) fn render_transcript(
         cursor,
         match_pulse,
         copy_flash,
+        turn,
     } = marks;
     let cursor_style = Style::default().bg(theme().cursor_line);
     let selection_style = Style::default().bg(theme().selection);
@@ -187,9 +203,10 @@ pub(super) fn render_transcript(
     };
     let current_style = Style::default().bg(current_bg).add_modifier(Modifier::BOLD);
     let copied_tint = mix_colors(theme().diff_add_bg, theme().success, 30);
+    let failed_tint = mix_colors(theme().diff_remove_bg, theme().error, 30);
     // WHY: the default theme leaves the background to the terminal, which
     // has no colour to fade from; the surface is the nearest the theme knows.
-    let under_copied = match theme().background {
+    let under = match theme().background {
         Color::Reset => theme().surface,
         background => background,
     };
@@ -221,6 +238,15 @@ pub(super) fn render_transcript(
         let offset = starts[idx];
         let end = (visible_end - offset).min(lines.len());
         let start = scroll.saturating_sub(offset).min(end);
+        let landing = turn
+            .landings
+            .iter()
+            .rev()
+            .find(|landing| landing.entry == idx);
+        let settling = turn
+            .turn_settle
+            .filter(|(entry, _)| *entry == idx)
+            .map(|(_, motion)| motion);
         for (index, line) in lines.iter().enumerate().take(end).skip(start) {
             f.buffer_mut().set_line(area.x, y, line, area.width);
             // A hovered toggle row brightens its text; its background stays.
@@ -236,6 +262,35 @@ pub(super) fn render_transcript(
                 )
                 .intersection(area);
                 f.buffer_mut().set_style(fill, *style);
+            }
+            // WHY: a call that just settled answers "what just finished?":
+            // its heading lands in its outcome's tint and settles, and its
+            // mark settles from bright to its own colour.
+            if let Some(landing) = landing.filter(|_| index == entries[idx].lead_rows) {
+                let tint = if landing.succeeded {
+                    copied_tint
+                } else {
+                    failed_tint
+                };
+                let progress = landing.motion.eased();
+                tint_cells(
+                    f.buffer_mut(),
+                    (area.x, y),
+                    std::slice::from_ref(&(0..area.width)),
+                    (under, tint),
+                    1.0 - progress,
+                );
+                light_mark(f.buffer_mut(), (area.x, y), area.width, progress);
+            }
+            // The footer of a turn that just ended fades in where it closed.
+            if let Some(settling) = settling {
+                fade_in_cells(
+                    f.buffer_mut(),
+                    (area.x, y),
+                    area.width,
+                    under,
+                    settling.eased(),
+                );
             }
             // The cursor row spans the pane, under the selection and matches.
             if cursor
@@ -312,11 +367,24 @@ pub(super) fn render_transcript(
                     f.buffer_mut(),
                     (area.x, y),
                     &columns,
-                    (under_copied, copied_tint),
+                    (under, copied_tint),
                     1.0 - flash.eased(),
                 );
             }
             y += 1;
+        }
+        // A folding thought's body: the rows it showed, fewer each frame,
+        // fading toward the background, so what follows rises into place.
+        if let Some(fold) = turn.fold.filter(|fold| fold.entry == idx) {
+            let first = lines.len();
+            let rows_end = (visible_end - offset).min(first + fold.shown_rows());
+            let rows_start = scroll.saturating_sub(offset).max(first);
+            let left = 1.0 - fold.motion.eased();
+            for row in rows_start..rows_end {
+                let line = fade_line(fold.rows[row - first].clone(), under, left);
+                f.buffer_mut().set_line(area.x, y, &line, area.width);
+                y += 1;
+            }
         }
     }
 }

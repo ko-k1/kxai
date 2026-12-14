@@ -6,10 +6,21 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Paragraph},
 };
 
+use crate::app::Motion;
 use crate::model::chat::{ChatModel, PendingConfirmation};
 use crate::theme::*;
 
+use super::motion::{bar_name, fade, faded_in};
+use super::overlays::chosen_tint;
 use super::wrap_line_raw;
+
+/// What moves on an approval prompt: its intro as it opens, and the chosen
+/// answer's tint sliding from the button it left.
+#[derive(Clone, Copy, Default)]
+pub(super) struct PromptMotion {
+    pub(super) intro: Option<Motion>,
+    pub(super) slide: Option<(usize, Motion)>,
+}
 
 pub(super) fn confirmation_pane_height(chat: &ChatModel, area: Rect, input_height: u16) -> u16 {
     let Some(pc) = chat.pending_confirmation.as_ref() else {
@@ -34,7 +45,12 @@ fn is_delegation(pc: &PendingConfirmation) -> bool {
     matches!(pc.name.as_str(), "run_coding_task" | "run_agent_task")
 }
 
-pub(super) fn render_confirmation_pane(f: &mut Frame, chat: &ChatModel, area: Rect) {
+pub(super) fn render_confirmation_pane(
+    f: &mut Frame,
+    chat: &ChatModel,
+    area: Rect,
+    motion: PromptMotion,
+) {
     let Some(pc) = chat.pending_confirmation.as_ref() else {
         return;
     };
@@ -48,22 +64,47 @@ pub(super) fn render_confirmation_pane(f: &mut Frame, chat: &ChatModel, area: Re
     } else {
         " Destructive command required "
     };
+    // WHY: a prompt that needs the user should be seen arriving: its frame
+    // and text fade in over the first third of its intro while one shimmer
+    // sweeps its title, as the composer's bars open.
+    let under = panel_under();
+    let border = match motion.intro {
+        Some(intro) => fade(under, theme().warn, intro.eased_until(INTRO_FADE_SHARE)),
+        None => theme().warn,
+    };
+    let title_style = Style::default()
+        .fg(theme().warn)
+        .add_modifier(Modifier::BOLD);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(theme().warn))
-        .title(title)
-        .title_style(
-            Style::default()
-                .fg(theme().warn)
-                .add_modifier(Modifier::BOLD),
-        );
+        .border_style(Style::default().fg(border))
+        .title(bar_name(title, title_style, motion.intro));
 
     let content_width = area.width.saturating_sub(2).max(1) as usize;
     let content_height = area.height.saturating_sub(2) as usize;
-    let lines = confirmation_lines(pc, content_width, content_height);
+    let lines = confirmation_lines_moving(pc, content_width, content_height, motion.slide)
+        .into_iter()
+        .map(|line| faded_in(line, under, motion.intro))
+        .collect::<Vec<_>>();
 
     f.render_widget(Paragraph::new(Text::from(lines)).block(block), area);
+}
+
+/// Share of a prompt's intro its frame and text take to fade in.
+const INTRO_FADE_SHARE: f64 = 1.0 / 3.0;
+
+/// The colour under the prompt, which its intro fades in from and its
+/// chosen button is tinted from.
+///
+/// WHY the surface: the default theme leaves the background to the
+/// terminal, which has no colour to blend; the surface is the nearest the
+/// theme knows.
+fn panel_under() -> ratatui::style::Color {
+    match theme().background {
+        ratatui::style::Color::Reset => theme().surface,
+        background => background,
+    }
 }
 
 /// `line` cut to at most `max_width` terminal cells.
@@ -165,7 +206,15 @@ fn confirmation_tool_line(pc: &PendingConfirmation, max_width: usize) -> Line<'s
     )
 }
 
-fn confirmation_button_line(pc: &PendingConfirmation, max_width: usize) -> Line<'static> {
+/// The answers on one row: the chosen one in bold accent on a soft tint of
+/// the prompt (never a solid accent fill, which glared), the others in the
+/// text colour. While `slide` plays, the tint leaves the button it names as
+/// it reaches the chosen one.
+fn confirmation_button_line(
+    pc: &PendingConfirmation,
+    max_width: usize,
+    slide: Option<(usize, Motion)>,
+) -> Line<'static> {
     let buttons = [
         " Allow once ",
         " This session ",
@@ -173,19 +222,41 @@ fn confirmation_button_line(pc: &PendingConfirmation, max_width: usize) -> Line<
         " Ask agent ",
         " Deny ",
     ];
+    let under = panel_under();
+    let tint = chosen_tint(under);
+    let blends = matches!(
+        (under, tint),
+        (
+            ratatui::style::Color::Rgb(..),
+            ratatui::style::Color::Rgb(..)
+        )
+    );
 
     let mut button_line = Vec::new();
     for (i, label) in buttons.iter().enumerate() {
         let is_sel = i == pc.selection;
+        // How much of the tint this button holds: all of it on the chosen
+        // one, unless the slide is still carrying it over.
+        let share = match slide.filter(|_| blends) {
+            Some((_, slide)) if is_sel => slide.eased(),
+            Some((from, slide)) if i == from => 1.0 - slide.eased(),
+            _ => f64::from(u8::from(is_sel)),
+        };
+        let bg = if share >= 1.0 {
+            tint
+        } else if share > 0.0 {
+            fade(under, tint, share)
+        } else {
+            theme().background
+        };
         let style = if is_sel {
             Style::default()
-                .fg(theme().background)
-                .bg(theme().accent)
+                .fg(theme().accent)
                 .add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(theme().accent).bg(theme().background)
+            Style::default().fg(theme().text)
         };
-        button_line.push(Span::styled(label.to_string(), style));
+        button_line.push(Span::styled(label.to_string(), style.bg(bg)));
         if i + 1 < buttons.len() {
             button_line.push(Span::raw("  "));
         }
@@ -198,6 +269,16 @@ fn confirmation_lines(
     pc: &PendingConfirmation,
     max_width: usize,
     max_lines: usize,
+) -> Vec<Line<'static>> {
+    confirmation_lines_moving(pc, max_width, max_lines, None)
+}
+
+/// The prompt's rows, its buttons as far as `slide` has moved the choice.
+fn confirmation_lines_moving(
+    pc: &PendingConfirmation,
+    max_width: usize,
+    max_lines: usize,
+    slide: Option<(usize, Motion)>,
 ) -> Vec<Line<'static>> {
     if max_lines == 0 {
         return Vec::new();
@@ -267,10 +348,10 @@ fn confirmation_lines(
     }
 
     let controls = if max_lines == 1 {
-        vec![confirmation_button_line(pc, max_width)]
+        vec![confirmation_button_line(pc, max_width, slide)]
     } else {
         vec![
-            confirmation_button_line(pc, max_width),
+            confirmation_button_line(pc, max_width, slide),
             confirmation_help_line(pc, max_width),
         ]
     };
@@ -417,7 +498,7 @@ mod tests {
         chat.pending_confirmation = Some(pc);
         let mut terminal = Terminal::new(TestBackend::new(80, 9)).unwrap();
         let frame = terminal
-            .draw(|f| render_confirmation_pane(f, &chat, f.area()))
+            .draw(|f| render_confirmation_pane(f, &chat, f.area(), PromptMotion::default()))
             .unwrap();
         (0..9)
             .map(|y| {
