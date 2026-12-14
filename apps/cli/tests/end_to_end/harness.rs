@@ -866,7 +866,7 @@ fn daemon_model_args(wiring: Wiring, model: &FixtureModel) -> Vec<String> {
 fn spawn_daemon(root: &Path, model_args: &[String]) -> Child {
     let home = root.join("home");
     let log = std::fs::File::create(root.join("daemon.log")).expect("daemon log");
-    let (port, http_port) = (free_port(), free_port());
+    let (port, http_port) = free_ports();
     let mut command = Command::new(kotelid());
     command
         .args([
@@ -884,11 +884,17 @@ fn spawn_daemon(root: &Path, model_args: &[String]) -> Child {
     command.spawn().expect("start kotelid")
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a free loopback port")
-        .port()
+/// Two different free loopback ports.
+///
+/// WHY both held until both are known: a port released and asked for again
+/// can come back, and `kotelid` refuses to start on equal ports ("port and
+/// http_port must be different" failed a gate run, 2026-12-13).
+fn free_ports() -> (u16, u16) {
+    let bind = || std::net::TcpListener::bind("127.0.0.1:0").expect("a free loopback port");
+    let (first, second) = (bind(), bind());
+    let port =
+        |listener: &std::net::TcpListener| listener.local_addr().expect("its address").port();
+    (port(&first), port(&second))
 }
 
 /// Give a process its own home, keeping the toolchain it validates with.
