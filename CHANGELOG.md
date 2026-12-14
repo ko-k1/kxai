@@ -32,6 +32,15 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **The TUI's Find and Transcript bars show what changed with short motions**: a bar fades in
+  as `Ctrl+F`, `Ctrl+O`, or `/` opens it while one shimmer sweeps its name; the match a jump
+  lands on is lit and settles; a query that stops matching turns the warning colour and its
+  count flashes; a search still reading a long session shimmers its count; and `y` in
+  transcript mode flashes the copied text green as it fades. Each plays once after a key, ends
+  within half a second, and draws fast frames only while it plays; an unfocused terminal or a
+  theme of named colours shows its end. The bars' keys now stand in the text colour beside
+  muted actions, and an empty Find bar says `type to find` with its keys
+  ([composer](docs/agents/interaction-model.md)).
 - **Explorers (I-091 S2)**: every chat turn that may read has the `agent` tool's `explore` kind: the model hands a broad read to an explorer, which starts from the model's prompt alone, reads with `read_file`, `search_files`, `grep_code`, and the code-graph tools, and returns its answer as the call's result, so what it read stays out of the turn's context. It is never confirmed, explore calls of one response run together, and every agent of a turn shares `[subagents] local_at_once`'s limit on a local model (three elsewhere). Each agent's steps, an explorer's or a change agent's, now show under its `agent` call: folded into the call's row in the TUI once it ends, and without a task label in `koteli-cli chat` and `ask`.
 - **Change agents (I-091 S3)**: a chat turn that may write and run commands has a new `agent`
   tool. Its `change` kind hands two or more parts of a change to one agent each, on the turn's

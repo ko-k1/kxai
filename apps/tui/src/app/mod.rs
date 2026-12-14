@@ -6,6 +6,7 @@ mod chat_runtime;
 mod config;
 mod connection;
 mod git_head;
+pub(crate) mod motion;
 mod project_context;
 mod shell;
 mod sidebar;
@@ -17,6 +18,7 @@ pub(crate) use self::config::{
 };
 #[cfg(test)]
 pub(crate) use self::config::{MousePreferences, RenderPreferences, UiPreferences};
+pub(crate) use self::motion::{Motion, PaneMotion};
 
 use std::path::PathBuf;
 

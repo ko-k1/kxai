@@ -7,12 +7,13 @@ use std::ops::Range;
 use ratatui::{
     Frame,
     layout::Rect,
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
 };
 
 use crate::app::{ChatEntryRenderCache, ScrollAnchor};
 use crate::theme::*;
 
+use super::motion::{fade, tint_cells};
 use super::selection::selected_bytes;
 
 /// Start row of every entry, plus the total row count at the end.
@@ -132,12 +133,19 @@ pub(super) struct TranscriptHover {
 }
 
 /// What paints over the transcript text: the transcript mode's cursor row,
-/// the selection, and search matches.
+/// the selection, search matches, and the motions over them.
 #[derive(Clone, Copy)]
 pub(super) struct TranscriptMarks<'a> {
     pub(super) selection: Option<(crate::render::Anchor, crate::render::Anchor)>,
     pub(super) search: Option<&'a crate::app::TranscriptSearch>,
     pub(super) cursor: Option<crate::app::TranscriptRow>,
+    /// The current match just moved: it lands bright and settles.
+    pub(super) match_pulse: Option<crate::app::Motion>,
+    /// The text `y` just copied, flashing as it fades.
+    pub(super) copy_flash: Option<(
+        (crate::render::Anchor, crate::render::Anchor),
+        crate::app::Motion,
+    )>,
 }
 
 /// Draw the rows `scroll..` of the transcript from the entries in view.
@@ -161,13 +169,30 @@ pub(super) fn render_transcript(
         selection,
         search,
         cursor,
+        match_pulse,
+        copy_flash,
     } = marks;
     let cursor_style = Style::default().bg(theme().cursor_line);
     let selection_style = Style::default().bg(theme().selection);
     let match_style = Style::default().bg(theme().search_match);
-    let current_style = Style::default()
-        .bg(theme().search_current)
-        .add_modifier(Modifier::BOLD);
+    // WHY: a jump scrolls the match in; lit at first, it shows the eye where
+    // it landed before it settles to the current match's tint.
+    let current_bg = match match_pulse {
+        Some(pulse) => fade(
+            mix_colors(theme().search_current, theme().warn, 70),
+            theme().search_current,
+            pulse.eased(),
+        ),
+        None => theme().search_current,
+    };
+    let current_style = Style::default().bg(current_bg).add_modifier(Modifier::BOLD);
+    let copied_tint = mix_colors(theme().diff_add_bg, theme().success, 30);
+    // WHY: the default theme leaves the background to the terminal, which
+    // has no colour to fade from; the surface is the nearest the theme knows.
+    let under_copied = match theme().background {
+        Color::Reset => theme().surface,
+        background => background,
+    };
     let current = search.and_then(|search| search.current);
 
     f.buffer_mut().set_style(area, Style::default());
@@ -271,6 +296,25 @@ pub(super) fn render_transcript(
                     };
                     crate::render::paint(f.buffer_mut(), area.x, y, &columns, style);
                 }
+            }
+            // The copied text shows in the success tint and fades out.
+            if let Some(((from, to), flash)) = copy_flash
+                && let Some(range) = selected_bytes(idx, &entries[idx], from, to)
+                && let Some(meta) = entries[idx].meta.get(index)
+            {
+                let columns = crate::render::columns(
+                    &meta.segments,
+                    &entries[idx].projection,
+                    &range,
+                    crate::render::active_profile(),
+                );
+                tint_cells(
+                    f.buffer_mut(),
+                    (area.x, y),
+                    &columns,
+                    (under_copied, copied_tint),
+                    1.0 - flash.eased(),
+                );
             }
             y += 1;
         }

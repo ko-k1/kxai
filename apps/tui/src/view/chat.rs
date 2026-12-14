@@ -2,6 +2,7 @@ mod agent_tabs;
 mod confirmation;
 mod entry_cache;
 mod messages;
+mod motion;
 mod new_session;
 mod overlays;
 mod search;
@@ -39,9 +40,9 @@ use messages::{
     render_notification_pane, render_side_panel, render_sticky_user_line, sticky_hover_bg,
 };
 use overlays::{
-    render_chat_overlays, render_history_search_pane, render_input_with_focus, render_mention_pane,
-    render_search_bar, render_slash_pane, render_transcript_mode_bar, should_show_mention_pane,
-    should_show_slash_pane,
+    BarMotion, render_chat_overlays, render_history_search_pane, render_input_with_focus,
+    render_mention_pane, render_search_bar, render_slash_pane, render_transcript_mode_bar,
+    should_show_mention_pane, should_show_slash_pane,
 };
 use separators::{SeparatorLook, render_junction, render_labelled_line, render_line};
 use shell_surface::{TerminalState, render_terminal_pane};
@@ -576,8 +577,13 @@ fn draw_chat_pane(
         render_confirmation_pane(f, chat, confirmation_area);
     }
 
+    let bar_motion = BarMotion {
+        intro: pane_render.motion.bar_intro,
+        no_match: pane_render.motion.no_match,
+        phase: thinking_wave_phase,
+    };
     if let Some(search) = pane_render.search.as_ref().filter(|search| !search.parked) {
-        render_search_bar(f, search, input_area, composer_focused);
+        render_search_bar(f, search, input_area, composer_focused, bar_motion);
     } else if let Some(mode) = pane_render.transcript_mode {
         render_transcript_mode_bar(
             f,
@@ -585,6 +591,7 @@ fn draw_chat_pane(
             pane_render.search.as_ref(),
             input_area,
             composer_focused,
+            bar_motion,
         );
     } else {
         render_input_with_focus(f, chat, thinking_wave_phase, input_area, composer_focused);
@@ -762,6 +769,8 @@ fn draw_transcript(
                 .map(|selection| selection.range()),
             search: pane_render.search.as_ref(),
             cursor: pane_render.transcript_mode.map(|mode| mode.cursor),
+            match_pulse: pane_render.motion.match_pulse,
+            copy_flash: pane_render.motion.copy_flash,
         },
     );
     pane_render.transcript = crate::app::TranscriptGeometry {

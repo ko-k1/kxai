@@ -4,7 +4,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::app::{App, TranscriptSearch};
+use crate::app::{App, Motion, TranscriptSearch, motion};
 
 /// Handle `key` for the focused pane's search. `None` lets the key through:
 /// no bar is open, or the key keeps its usual meaning (`PageUp`,
@@ -65,15 +65,17 @@ pub(super) fn on_key(app: &mut App, key: &KeyEvent) -> Option<bool> {
     Some(false)
 }
 
-/// Open `tab`'s search bar, or bring back a parked one with its query.
+/// Open `tab`'s search bar, or bring back a parked one with its query. A
+/// bar that was not showing plays its intro.
 pub(super) fn open(app: &mut App, tab: crate::model::chat::ChatTabId) {
-    app.render
-        .chat_panes
-        .entry(tab)
-        .or_default()
-        .search
+    let pane = app.render.chat_panes.entry(tab).or_default();
+    let showing = pane.search.as_ref().is_some_and(|search| !search.parked);
+    pane.search
         .get_or_insert_with(TranscriptSearch::default)
         .parked = false;
+    if !showing {
+        pane.motion.bar_intro = Some(Motion::new(motion::BAR_INTRO));
+    }
 }
 
 /// Make the next (or previous) match current, wrapping at both ends.
@@ -263,10 +265,13 @@ mod tests {
 
     #[test]
     fn visible_matches_are_highlighted_and_the_current_one_differs() {
-        let (mut app, _) = app_with("search-highlight", three_needles());
+        let (mut app, tab) = app_with("search-highlight", three_needles());
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         open(&mut app);
         type_text(&mut app, "needle");
+        draw(&mut terminal, &mut app);
+        // The settled highlight, once the match's landing pulse ends.
+        settle(&mut app, tab);
         let buffer = draw(&mut terminal, &mut app);
 
         // The bar (bottom rows) shows the query too; only transcript rows count.
@@ -305,6 +310,9 @@ mod tests {
 
         open(&mut app);
         type_text(&mut app, "zebra");
+        draw(&mut terminal, &mut app);
+        // The settled highlight, once the match's landing pulse ends.
+        settle(&mut app, tab);
         let buffer = draw(&mut terminal, &mut app);
         let text = screen(&buffer);
         assert!(text.contains("fn zebra()"), "{text}");
@@ -366,13 +374,16 @@ mod tests {
 
     #[test]
     fn a_wide_grapheme_match_highlights_both_of_its_cells() {
-        let (mut app, _) = app_with(
+        let (mut app, tab) = app_with(
             "search-wide",
             vec![entry(ChatEntryKind::AssistantToken, "前置き 日本語 after")],
         );
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         open(&mut app);
         type_text(&mut app, "日本");
+        draw(&mut terminal, &mut app);
+        // The settled highlight, once the match's landing pulse ends.
+        settle(&mut app, tab);
         let buffer = draw(&mut terminal, &mut app);
         let (x, y) = (0..19)
             .flat_map(|y| (0..80).map(move |x| (x, y)))
@@ -437,5 +448,105 @@ mod tests {
         key(&mut app, KeyCode::PageUp, KeyModifiers::NONE);
         assert!(chat_mut(&mut app, tab).scroll < before);
         assert!(search(&app, tab).is_some());
+    }
+
+    fn motion(app: &App, tab: ChatTabId) -> crate::app::PaneMotion {
+        app.render.chat_panes[&tab].motion.clone()
+    }
+
+    /// Run every motion of `tab`'s pane to its end.
+    fn settle(app: &mut App, tab: ChatTabId) {
+        app.render.chat_panes.get_mut(&tab).unwrap().motion.finish();
+    }
+
+    #[test]
+    fn opening_the_bar_plays_its_intro_and_pressing_ctrl_f_again_does_not() {
+        let (mut app, tab) = app_with("search-intro", three_needles());
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        draw(&mut terminal, &mut app);
+        assert!(app.render.chat_panes[&tab].motion.bar_intro.is_none());
+
+        open(&mut app);
+        assert!(
+            motion(&app, tab).bar_intro.is_some(),
+            "Ctrl+F opened the bar"
+        );
+        settle(&mut app, tab);
+        open(&mut app);
+        assert!(
+            motion(&app, tab).bar_intro.is_none(),
+            "it was already showing"
+        );
+    }
+
+    #[test]
+    fn a_jump_pulses_the_match_it_lands_on_and_a_still_match_does_not() {
+        let (mut app, tab) = app_with("search-pulse", three_needles());
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        draw(&mut terminal, &mut app);
+        open(&mut app);
+        type_text(&mut app, "needle");
+        settle(&mut app, tab);
+        draw(&mut terminal, &mut app);
+        assert!(
+            motion(&app, tab).match_pulse.is_some(),
+            "typing found a match"
+        );
+
+        settle(&mut app, tab);
+        draw(&mut terminal, &mut app);
+        assert!(motion(&app, tab).match_pulse.is_none(), "nothing moved");
+
+        key(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        draw(&mut terminal, &mut app);
+        assert!(motion(&app, tab).match_pulse.is_some(), "Enter jumped");
+    }
+
+    #[test]
+    fn the_match_a_jump_lands_on_is_lit_and_settles_to_the_current_tint() {
+        let (mut app, tab) = app_with("search-pulse-paint", three_needles());
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        open(&mut app);
+        type_text(&mut app, "needle");
+        let landing = draw(&mut terminal, &mut app);
+        let first = |buffer: &Buffer| {
+            let cell = cells_of(buffer, "needle")
+                .into_iter()
+                .find(|&(_, y)| y < 19)
+                .expect("a match in the transcript");
+            buffer[cell].bg
+        };
+        let lit = first(&landing);
+        assert_ne!(lit, theme().search_current, "lit as it lands");
+        assert_ne!(lit, theme().search_match);
+
+        settle(&mut app, tab);
+        assert_eq!(
+            first(&draw(&mut terminal, &mut app)),
+            theme().search_current
+        );
+    }
+
+    #[test]
+    fn a_query_flashes_once_as_it_stops_matching_not_on_every_key_after() {
+        let (mut app, tab) = app_with("search-no-match", three_needles());
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        draw(&mut terminal, &mut app);
+        open(&mut app);
+        type_text(&mut app, "needle");
+        draw(&mut terminal, &mut app);
+        assert!(motion(&app, tab).no_match.is_none(), "it matches");
+
+        type_text(&mut app, "x");
+        draw(&mut terminal, &mut app);
+        assert!(motion(&app, tab).no_match.is_some(), "it stopped matching");
+
+        settle(&mut app, tab);
+        type_text(&mut app, "y");
+        draw(&mut terminal, &mut app);
+        assert!(
+            motion(&app, tab).no_match.is_none(),
+            "it still finds nothing"
+        );
     }
 }

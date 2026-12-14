@@ -417,17 +417,19 @@ fn the_transcript_mode_bar_draws_on_the_composer_panel() {
         let area = Rect::new(0, 21, width, 3);
         let mode = crate::app::TranscriptMode::default();
         let (buffer, _) = draw_bar(width, |frame| {
-            render_transcript_mode_bar(frame, mode, None, area, true);
+            render_transcript_mode_bar(frame, mode, None, area, true, BarMotion::default());
         });
         assert_composer_panel(&buffer, area, "Transcript");
         let hints = row_text(&buffer, 22);
         assert!(hints.starts_with("  j/k move · v select"), "{hints}");
-        assert_eq!(buffer[(2, 22)].fg, theme().muted);
+        // A key reads at a glance in the text colour; its action is muted.
+        assert_eq!(buffer[(2, 22)].fg, theme().text, "the key j/k");
+        assert_eq!(buffer[(6, 22)].fg, theme().muted, "its action, move");
         // WHY: as with the agent's name, the name carries the focus.
         assert_eq!(buffer[(2, 23)].fg, theme().accent, "at {width}");
         assert!(buffer[(2, 23)].modifier.contains(Modifier::BOLD));
         let (buffer, _) = draw_bar(width, |frame| {
-            render_transcript_mode_bar(frame, mode, None, area, false);
+            render_transcript_mode_bar(frame, mode, None, area, false, BarMotion::default());
         });
         assert_eq!(buffer[(2, 23)].fg, theme().muted, "an unfocused bar");
 
@@ -450,7 +452,14 @@ fn the_transcript_mode_bar_draws_on_the_composer_panel() {
             ..Default::default()
         };
         let (buffer, _) = draw_bar(width, |frame| {
-            render_transcript_mode_bar(frame, selecting, Some(&search), area, true);
+            render_transcript_mode_bar(
+                frame,
+                selecting,
+                Some(&search),
+                area,
+                true,
+                BarMotion::default(),
+            );
         });
         assert_composer_panel(&buffer, area, "Transcript");
         let row = row_text(&buffer, 22);
@@ -478,7 +487,7 @@ fn the_find_bar_draws_on_the_composer_panel() {
             ..Default::default()
         };
         let (buffer, cursor) = draw_bar(width, |frame| {
-            render_search_bar(frame, &search, area, true);
+            render_search_bar(frame, &search, area, true, BarMotion::default());
         });
         assert_composer_panel(&buffer, area, "Find");
         let row = row_text(&buffer, 22);
@@ -489,7 +498,7 @@ fn the_find_bar_draws_on_the_composer_panel() {
         assert!(buffer[(2, 23)].modifier.contains(Modifier::BOLD));
 
         let (buffer, _) = draw_bar(width, |frame| {
-            render_search_bar(frame, &search, area, false);
+            render_search_bar(frame, &search, area, false, BarMotion::default());
         });
         assert_eq!(buffer[(2, 23)].fg, theme().muted, "an unfocused bar");
 
@@ -501,13 +510,184 @@ fn the_find_bar_draws_on_the_composer_panel() {
             ..Default::default()
         };
         let (buffer, cursor) = draw_bar(width, |frame| {
-            render_search_bar(frame, &long, area, true);
+            render_search_bar(frame, &long, area, true, BarMotion::default());
         });
         assert_composer_panel(&buffer, area, "Find");
         assert_eq!(cursor.y, 22);
         assert!(cursor.x < width - 1, "{} at {width}", cursor.x);
         assert!(row_text(&buffer, 22).ends_with("no matches "));
     }
+}
+
+/// A motion of `length` that has run `ran` past the frame it started in.
+fn ran(length: std::time::Duration, ran: std::time::Duration) -> crate::app::Motion {
+    let mut motion = crate::app::Motion::new(length);
+    motion.advance(std::time::Duration::ZERO);
+    motion.advance(ran);
+    motion
+}
+
+fn search_for(query: &str, found: usize, complete: bool) -> crate::app::TranscriptSearch {
+    crate::app::TranscriptSearch {
+        query: query.into(),
+        cursor: query.len(),
+        matches: vec![
+            crate::app::SearchMatch {
+                entry: 0,
+                range: 0..1,
+            };
+            found
+        ],
+        current: (found > 0).then_some(0),
+        complete,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_narrow_bar_drops_whole_hints_for_an_ellipsis() {
+    let area = Rect::new(0, 21, 40, 3);
+    let (buffer, _) = draw_bar(40, |frame| {
+        let mode = crate::app::TranscriptMode::default();
+        render_transcript_mode_bar(frame, mode, None, area, true, BarMotion::default());
+    });
+    let row = row_text(&buffer, 22);
+    assert_eq!(
+        row.trim_end(),
+        "  j/k move · v select · y copy …",
+        "{row:?}"
+    );
+}
+
+#[test]
+fn an_empty_find_bar_says_what_it_does_until_a_character_is_typed() {
+    for width in [80, 140] {
+        let area = Rect::new(0, 21, width, 3);
+        let empty = crate::app::TranscriptSearch::default();
+        let (buffer, cursor) = draw_bar(width, |frame| {
+            render_search_bar(frame, &empty, area, true, BarMotion::default());
+        });
+        assert_composer_panel(&buffer, area, "Find");
+        let row = row_text(&buffer, 22);
+        assert_eq!(
+            row.trim_end(),
+            "  type to find · ↵ next · ⇧↵ previous · esc close",
+            "at {width}"
+        );
+        assert_eq!(buffer[(2, 22)].fg, theme().muted, "the hint is not a query");
+        assert_eq!(buffer[(17, 22)].fg, theme().text, "the key ↵");
+        assert_eq!(
+            (cursor.x, cursor.y),
+            (2, 22),
+            "the cursor where typing starts"
+        );
+
+        let typed = search_for("a", 1, true);
+        let (buffer, _) = draw_bar(width, |frame| {
+            render_search_bar(frame, &typed, area, true, BarMotion::default());
+        });
+        assert!(!row_text(&buffer, 22).contains("type to find"));
+    }
+}
+
+#[test]
+fn an_opening_bar_fades_its_line_in_and_sweeps_its_name_once() {
+    use crate::app::motion::BAR_INTRO;
+    use std::time::Duration;
+    let area = Rect::new(0, 21, 80, 3);
+    let mode = crate::app::TranscriptMode::default();
+    let draw = |intro: Option<crate::app::Motion>| {
+        draw_bar(80, |frame| {
+            let motion = BarMotion {
+                intro,
+                ..BarMotion::default()
+            };
+            render_transcript_mode_bar(frame, mode, None, area, true, motion);
+        })
+        .0
+    };
+    let name =
+        |buffer: &ratatui::buffer::Buffer| (2..12).map(|x| buffer[(x, 23)].fg).collect::<Vec<_>>();
+
+    let start = draw(Some(ran(BAR_INTRO, Duration::ZERO)));
+    assert_composer_panel(&start, area, "Transcript");
+    assert_eq!(start[(2, 22)].fg, theme().user_bg, "the keys start hidden");
+    assert!(
+        name(&start).iter().all(|fg| *fg == theme().accent),
+        "the band waits off the left"
+    );
+
+    let middle = draw(Some(ran(BAR_INTRO, Duration::from_millis(160))));
+    assert_eq!(middle[(2, 22)].fg, theme().text, "faded in within a third");
+    assert!(
+        name(&middle).iter().any(|fg| *fg != theme().accent),
+        "the band is on the name"
+    );
+
+    let end = draw(None);
+    assert_eq!(end[(2, 22)].fg, theme().text);
+    assert!(name(&end).iter().all(|fg| *fg == theme().accent));
+}
+
+#[test]
+fn a_query_that_finds_nothing_turns_the_warning_colour_and_its_count_flashes() {
+    use crate::app::motion::NO_MATCH_FLASH;
+    use std::time::Duration;
+    let area = Rect::new(0, 21, 80, 3);
+    let draw = |search: &crate::app::TranscriptSearch, no_match| {
+        draw_bar(80, |frame| {
+            let motion = BarMotion {
+                no_match,
+                ..BarMotion::default()
+            };
+            render_search_bar(frame, search, area, true, motion);
+        })
+        .0
+    };
+    // "no matches" ends a column in: its first cell is at 80 - 1 - 10.
+    let count = 69;
+
+    let found = draw(&search_for("zz", 2, true), None);
+    assert_eq!(found[(2, 22)].fg, theme().text, "a query that matches");
+
+    let nothing = search_for("zzz", 0, true);
+    let settled = draw(&nothing, None);
+    assert!(row_text(&settled, 22).ends_with("no matches "));
+    assert_eq!(settled[(2, 22)].fg, theme().warn, "the query");
+    assert_eq!(settled[(count, 22)].fg, theme().warn, "the count");
+    assert_eq!(settled[(count, 22)].bg, theme().user_bg);
+
+    let flashing = draw(&nothing, Some(ran(NO_MATCH_FLASH, Duration::ZERO)));
+    assert_eq!(flashing[(count, 22)].fg, theme().text, "lit at the start");
+    assert_ne!(flashing[(count, 22)].bg, theme().user_bg);
+    assert_eq!(row_text(&flashing, 23).trim_end(), "  Find");
+}
+
+#[test]
+fn a_search_still_reading_entries_shimmers_its_count() {
+    let area = Rect::new(0, 21, 80, 3);
+    let draw = |search: &crate::app::TranscriptSearch, phase: f64| {
+        let buffer = draw_bar(80, |frame| {
+            let motion = BarMotion {
+                phase,
+                ..BarMotion::default()
+            };
+            render_search_bar(frame, search, area, true, motion);
+        })
+        .0;
+        (68..79).map(|x| buffer[(x, 22)].fg).collect::<Vec<_>>()
+    };
+    let reading = search_for("zzz", 0, false);
+    let early = draw(&reading, 1.0);
+    let later = draw(&reading, 3.0);
+    assert_ne!(early, later, "the band moves with the phase");
+
+    let done = search_for("zzz", 3, true);
+    assert_eq!(
+        draw(&done, 1.0),
+        draw(&done, 3.0),
+        "a finished count is still"
+    );
 }
 
 /// WCAG relative luminance of an RGB colour.

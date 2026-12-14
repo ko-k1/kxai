@@ -5,7 +5,9 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::app::{App, ChatPaneRenderState, TranscriptMode, TranscriptRow, TranscriptSelection};
+use crate::app::{
+    App, ChatPaneRenderState, Motion, TranscriptMode, TranscriptRow, TranscriptSelection, motion,
+};
 use crate::model::chat::ChatTabId;
 
 /// Handle `key` for the focused pane's transcript mode. `None` lets the key
@@ -31,6 +33,7 @@ pub(super) fn on_key(app: &mut App, key: &KeyEvent) -> Option<bool> {
             mark: None,
             reveal: true,
         });
+        pane.motion.bar_intro = Some(Motion::new(motion::BAR_INTRO));
         return Some(false);
     }
     if toggle {
@@ -207,6 +210,11 @@ fn copy(app: &mut App, tab: ChatTabId) {
     if pane.selection.is_none() {
         pane.selection = row_selection(pane, mode.cursor, mode.cursor);
     }
+    // WHY: the mode closes at once; the copied text flashing as the composer
+    // comes back shows what went to the clipboard.
+    if let Some(selection) = &pane.selection {
+        pane.motion.copy_flash = Some((selection.range(), Motion::new(motion::COPY_FLASH)));
+    }
     super::selection::copy_selection(app, tab);
     if let Some(pane) = app.render.chat_panes.get_mut(&tab) {
         pane.selection = None;
@@ -327,7 +335,12 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         draw(&mut terminal, &mut app);
 
+        assert!(app.render.chat_panes[&tab].motion.bar_intro.is_none());
         toggle(&mut app);
+        assert!(
+            app.render.chat_panes[&tab].motion.bar_intro.is_some(),
+            "the bar plays its intro"
+        );
         press(&mut app, 'x');
         let text = screen(&draw(&mut terminal, &mut app));
         assert!(text.contains(" Transcript "), "{text}");
@@ -423,6 +436,54 @@ mod tests {
         );
         assert!(mode(&app, tab).is_none());
         assert!(app.render.chat_panes[&tab].selection.is_none());
+    }
+
+    /// Where `needle` (ASCII) first shows in the transcript rows.
+    fn cell_of(buffer: &Buffer, needle: &str) -> (u16, u16) {
+        (0..19)
+            .find_map(|y| {
+                let row = (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>();
+                row.find(needle).map(|x| (x as u16, y))
+            })
+            .unwrap_or_else(|| panic!("{needle:?} on screen:\n{}", screen(buffer)))
+    }
+
+    #[test]
+    fn y_flashes_the_copied_row_as_the_composer_comes_back() {
+        let (mut app, tab) = app_with("transcript-mode-copy-flash", paragraphs());
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        draw(&mut terminal, &mut app);
+        toggle(&mut app);
+        cursor_up_to(&mut terminal, &mut app, "second");
+
+        press(&mut app, 'y');
+        assert!(mode(&app, tab).is_none(), "the mode closed at once");
+        let buffer = draw(&mut terminal, &mut app);
+        let tint = crate::theme::mix_colors(theme().diff_add_bg, theme().success, 30);
+        assert_eq!(
+            buffer[cell_of(&buffer, "second")].bg,
+            tint,
+            "the copied row"
+        );
+        assert_ne!(
+            buffer[cell_of(&buffer, "first")].bg,
+            tint,
+            "a row not copied"
+        );
+        assert!(
+            !screen(&buffer).contains(" Transcript "),
+            "the composer is back"
+        );
+
+        app.render.chat_panes.get_mut(&tab).unwrap().motion.finish();
+        let buffer = draw(&mut terminal, &mut app);
+        assert_ne!(
+            buffer[cell_of(&buffer, "second")].bg,
+            tint,
+            "the flash ended"
+        );
     }
 
     #[test]

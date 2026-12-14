@@ -112,6 +112,10 @@ fn run_loop<C: TerminalControl>(
             schedule.probe_processed(now);
         } else if !focused {
             last_animation_update = now;
+            if crate::update::finish_motions(app) {
+                let coalesced = schedule.request_render();
+                metrics.request(coalesced);
+            }
         }
 
         if crossterm::event::poll(schedule.wait_timeout(Instant::now()))? {

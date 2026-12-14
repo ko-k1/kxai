@@ -12,7 +12,9 @@ use ratatui::{
 use crate::model::chat::ChatModel;
 use crate::theme::*;
 
-use crate::markdown::ellipsize;
+use crate::app::Motion;
+use crate::view::chat::motion::{bar_name, fade, faded_in};
+use crate::view::chat::search::finds_nothing;
 use crate::view::chat::shimmer::thinking_wave_spans;
 use crate::view::chat::wrap_line_raw;
 
@@ -46,19 +48,79 @@ fn render_composer_panel(f: &mut Frame, area: Rect, label: &Line<'_>) -> Rect {
     }
 }
 
+/// What moves on a bar in the composer's place this frame.
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::view::chat) struct BarMotion {
+    /// The bar just opened: its line fades in and its name shimmers once.
+    pub(in crate::view::chat) intro: Option<Motion>,
+    /// The search just stopped finding anything: its count flashes once.
+    pub(in crate::view::chat) no_match: Option<Motion>,
+    /// The busy shimmer's phase, for a search still reading entries.
+    pub(in crate::view::chat) phase: f64,
+}
+
 /// A bar's name, where the composer names its agent: bold, and in the
 /// accent while the bar has focus, as the agent's name is in its colour.
-fn bar_label(name: &'static str, focused: bool) -> Line<'static> {
+fn bar_label(name: &'static str, focused: bool, intro: Option<Motion>) -> Line<'static> {
     let color = if focused {
         theme().accent
     } else {
         theme().muted
     };
-    Line::from(Span::styled(
+    bar_name(
         name,
         Style::default().fg(color).add_modifier(Modifier::BOLD),
-    ))
+        intro,
+    )
 }
+
+/// `hints` as `key action` pairs in at most `room` columns: each key in the
+/// text colour so it reads at a glance, its action and the separators muted.
+/// Pairs that do not fit are left out for a trailing ` …`.
+fn hint_spans(hints: &[(&'static str, &'static str)], room: usize) -> Vec<Span<'static>> {
+    use unicode_width::UnicodeWidthStr;
+
+    const SEPARATOR: &str = " · ";
+    const MORE: &str = " …";
+    let key = Style::default().fg(theme().text);
+    let muted = Style::default().fg(theme().muted);
+    let width = |(k, action): &(&str, &str)| k.width() + 1 + action.width();
+    let total =
+        hints.iter().map(width).sum::<usize>() + SEPARATOR.width() * hints.len().saturating_sub(1);
+    let mut spans = Vec::new();
+    let mut used = 0;
+    for (index, hint) in hints.iter().enumerate() {
+        let separator = if index == 0 { 0 } else { SEPARATOR.width() };
+        let reserve = if total <= room { 0 } else { MORE.width() };
+        if used + separator + width(hint) + reserve > room {
+            if used + MORE.width() <= room {
+                spans.push(Span::styled(MORE, muted));
+            }
+            break;
+        }
+        if index > 0 {
+            spans.push(Span::styled(SEPARATOR, muted));
+        }
+        spans.push(Span::styled(hint.0, key));
+        spans.push(Span::styled(format!(" {}", hint.1), muted));
+        used += separator + width(hint);
+    }
+    spans
+}
+
+/// The keys of the Find bar, shown while its query is empty.
+const FIND_HINTS: [(&str, &str); 3] = [("↵", "next"), ("⇧↵", "previous"), ("esc", "close")];
+
+/// The keys of transcript mode, and of a selection being made in it.
+const TRANSCRIPT_HINTS: [(&str, &str); 6] = [
+    ("j/k", "move"),
+    ("v", "select"),
+    ("y", "copy"),
+    ("/", "find"),
+    ("n/N", "match"),
+    ("esc", "close"),
+];
+const SELECTING_HINTS: [(&str, &str); 3] = [("j/k", "extend"), ("y", "copy"), ("esc", "cancel")];
 
 /// The row a bar in the composer's place writes on: the panel's first text
 /// row, a column short of its right edge.
@@ -275,6 +337,7 @@ pub(in crate::view::chat) fn render_search_bar(
     search: &crate::app::TranscriptSearch,
     area: Rect,
     focused: bool,
+    motion: BarMotion,
 ) {
     use unicode_segmentation::UnicodeSegmentation;
     use unicode_width::UnicodeWidthStr;
@@ -282,21 +345,40 @@ pub(in crate::view::chat) fn render_search_bar(
     if area.is_empty() {
         return;
     }
-    let inner = bar_line_area(render_composer_panel(f, area, &bar_label("Find", focused)));
+    let label = bar_label("Find", focused, motion.intro);
+    let inner = bar_line_area(render_composer_panel(f, area, &label));
     if inner.is_empty() {
+        return;
+    }
+
+    // WHY: an empty bar says what it does and which keys step through it,
+    // until the first character replaces the hint.
+    if search.query.is_empty() {
+        let muted = Style::default().fg(theme().muted);
+        let lead = "type to find";
+        let mut spans = vec![Span::styled(lead, muted)];
+        let room = (inner.width as usize).saturating_sub(lead.width() + 3);
+        let hints = hint_spans(&FIND_HINTS, room);
+        if !hints.is_empty() {
+            spans.push(Span::styled(" · ", muted));
+            spans.extend(hints);
+        }
+        let line = faded_in(Line::from(spans), theme().user_bg, motion.intro);
+        f.buffer_mut()
+            .set_line(inner.x, inner.y, &line, inner.width);
+        if focused {
+            f.set_cursor_position((inner.x, inner.y));
+        }
         return;
     }
 
     // While texts are still being built the total can grow: `…` says so.
     let more = if search.complete { "" } else { "…" };
-    let (count, count_color) = match (search.query.is_empty(), search.current) {
-        (true, _) => (String::new(), theme().muted),
-        (false, Some(current)) => (
-            format!("{}/{}{more}", current + 1, search.matches.len()),
-            theme().muted,
-        ),
-        (false, None) if !search.complete => ("searching…".to_string(), theme().muted),
-        (false, None) => ("no matches".to_string(), theme().warn),
+    let nothing = finds_nothing(search);
+    let count = match search.current {
+        Some(current) => format!("{}/{}{more}", current + 1, search.matches.len()),
+        None if !search.complete => "searching…".to_string(),
+        None => "no matches".to_string(),
     };
     let count_width = count.width() as u16;
     let query_width = inner.width.saturating_sub(count_width + 1).max(1) as usize;
@@ -316,17 +398,52 @@ pub(in crate::view::chat) fn render_search_bar(
         shown.push_str(grapheme);
     }
     let pad = (inner.width as usize).saturating_sub(shown.width() + count_width as usize);
-    let line = Line::from(vec![
-        Span::styled(shown, Style::default().fg(theme().text)),
+    // WHY: a query that finds nothing turns the warning colour as you type,
+    // as a browser's find bar does, so the miss shows where you look.
+    let query_color = if nothing { theme().warn } else { theme().text };
+    let mut spans = vec![
+        Span::styled(shown, Style::default().fg(query_color)),
         Span::raw(" ".repeat(pad)),
-        Span::styled(count, Style::default().fg(count_color)),
-    ]);
+    ];
+    spans.extend(count_spans(&count, search.complete, nothing, motion));
+    let line = faded_in(Line::from(spans), theme().user_bg, motion.intro);
     f.buffer_mut()
         .set_line(inner.x, inner.y, &line, inner.width);
     if focused {
         let column = search.query[start..search.cursor].width() as u16;
         f.set_cursor_position((inner.x + column.min(inner.width - 1), inner.y));
     }
+}
+
+/// The Find bar's count: muted; shimmering while the search still reads
+/// entries; in the warning colour once nothing matches, flashing as that
+/// starts.
+fn count_spans(
+    count: &str,
+    complete: bool,
+    nothing: bool,
+    motion: BarMotion,
+) -> Vec<Span<'static>> {
+    if !complete {
+        return thinking_wave_spans(count, motion.phase, 0, count.chars().count());
+    }
+    if !nothing {
+        return vec![Span::styled(
+            count.to_string(),
+            Style::default().fg(theme().muted),
+        )];
+    }
+    let mut style = Style::default().fg(theme().warn);
+    if let Some(flash) = motion.no_match {
+        let settled = flash.eased();
+        let lit = mix_colors(theme().user_bg, theme().warn, 35);
+        style = style.fg(fade(theme().text, theme().warn, settled)).bg(fade(
+            lit,
+            theme().user_bg,
+            settled,
+        ));
+    }
+    vec![Span::styled(count.to_string(), style)]
 }
 
 /// The transcript mode bar in the composer's place, on its panel: its keys,
@@ -338,17 +455,15 @@ pub(in crate::view::chat) fn render_transcript_mode_bar(
     search: Option<&crate::app::TranscriptSearch>,
     area: Rect,
     focused: bool,
+    motion: BarMotion,
 ) {
     use unicode_width::UnicodeWidthStr;
 
     if area.is_empty() {
         return;
     }
-    let inner = bar_line_area(render_composer_panel(
-        f,
-        area,
-        &bar_label("Transcript", focused),
-    ));
+    let label = bar_label("Transcript", focused, motion.intro);
+    let inner = bar_line_area(render_composer_panel(f, area, &label));
     if inner.is_empty() {
         return;
     }
@@ -364,19 +479,18 @@ pub(in crate::view::chat) fn render_transcript_mode_bar(
         });
     }
     let state = state.join(" · ");
-    let hints = if mode.mark.is_some() {
-        "j/k extend · y copy · esc cancel"
+    let hints: &[_] = if mode.mark.is_some() {
+        &SELECTING_HINTS
     } else {
-        "j/k move · v select · y copy · / find · n/N match · esc close"
+        &TRANSCRIPT_HINTS
     };
     let room = (inner.width as usize).saturating_sub(state.width() + 1);
-    let hints = ellipsize(hints, room);
-    let pad = (inner.width as usize).saturating_sub(hints.width() + state.width());
-    let line = Line::from(vec![
-        Span::styled(hints, Style::default().fg(theme().muted)),
-        Span::raw(" ".repeat(pad)),
-        Span::styled(state, Style::default().fg(theme().text)),
-    ]);
+    let mut spans = hint_spans(hints, room);
+    let hints_width = Line::from(spans.clone()).width();
+    let pad = (inner.width as usize).saturating_sub(hints_width + state.width());
+    spans.push(Span::raw(" ".repeat(pad)));
+    spans.push(Span::styled(state, Style::default().fg(theme().text)));
+    let line = faded_in(Line::from(spans), theme().user_bg, motion.intro);
     f.buffer_mut()
         .set_line(inner.x, inner.y, &line, inner.width);
 }
