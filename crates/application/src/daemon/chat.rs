@@ -2726,19 +2726,21 @@ mod tests {
             std::fs::read(project.path().join("a.txt")).unwrap(),
             b"before"
         );
-        // WHY: the undo's commit is recorded where start-up recovery reads,
-        // and leaves no store in the project.
+        // WHY: a default daemon's turns write in place, so their undo writes
+        // the working tree and keeps no store, in the project or in its
+        // runtime directory (I-098 S7).
         assert!(
             !project.path().join(".koteli").exists(),
             "the undo left a store in the project"
         );
         assert!(
-            chat.workspace
+            !chat
+                .workspace
                 .state
                 .store_dir(project.path())
                 .join("commits.jsonl")
-                .is_file(),
-            "the undo's commit is in the project's runtime store"
+                .exists(),
+            "a default daemon's undo committed through the runtime store"
         );
 
         runtime.shutdown().await.unwrap();
