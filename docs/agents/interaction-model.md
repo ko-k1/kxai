@@ -667,7 +667,10 @@ request sends, so a refusal prints its reason and changes nothing; it says
 The TUI composer is a filled panel in the colour of a sent prompt, with no
 frame or side bar: the agent and model sit on its last row, under the draft,
 the agent's name in its colour while the composer has focus and muted
-otherwise. The slash, `@` mention, and `Ctrl+R` lists open right above it on
+otherwise. The Find bar (`Ctrl+F`) and the Transcript bar (`Ctrl+O`) take its
+place on the same panel: their line where the draft goes, its count or state
+at the right, and `Find` or `Transcript` where the agent's name goes, in the
+accent while the bar has focus. The slash, `@` mention, and `Ctrl+R` lists open right above it on
 the same colour, also without a frame: the chosen row sits on a soft tint of
 the accent with its name in bold accent (a history entry in the accent, its
 match in bold), other names are plain text with muted descriptions, and a thin muted thumb on the right shows the position when the

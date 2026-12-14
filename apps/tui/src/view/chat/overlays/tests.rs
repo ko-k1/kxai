@@ -380,6 +380,136 @@ fn the_composer_is_a_filled_panel_with_its_agent_and_model_below() {
     }
 }
 
+/// A bar in the composer's place at `area` of a `width` x 24 screen: the
+/// frame and the cursor.
+fn draw_bar(
+    width: u16,
+    draw: impl FnOnce(&mut Frame),
+) -> (ratatui::buffer::Buffer, ratatui::layout::Position) {
+    use ratatui::{Terminal, backend::TestBackend};
+    let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
+    let buffer = terminal.draw(draw).unwrap().buffer.clone();
+    let cursor = terminal.get_cursor_position().unwrap();
+    (buffer, cursor)
+}
+
+/// The composer's panel at `area`: filled, unframed, a padding row first,
+/// and `label` where the composer names its agent, at its text column.
+fn assert_composer_panel(buffer: &ratatui::buffer::Buffer, area: Rect, label: &str) {
+    assert_no_box_glyphs(buffer, area);
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            assert_eq!(buffer[(x, y)].bg, theme().user_bg, "({x}, {y})");
+        }
+    }
+    assert!(
+        row_text(buffer, area.top()).trim().is_empty(),
+        "a padding row first: {:?}",
+        row_text(buffer, area.top())
+    );
+    let name = row_text(buffer, area.bottom() - 1);
+    assert_eq!(name.trim_end(), format!("  {label}"), "{name}");
+}
+
+#[test]
+fn the_transcript_mode_bar_draws_on_the_composer_panel() {
+    for width in [80, 140] {
+        let area = Rect::new(0, 21, width, 3);
+        let mode = crate::app::TranscriptMode::default();
+        let (buffer, _) = draw_bar(width, |frame| {
+            render_transcript_mode_bar(frame, mode, None, area, true);
+        });
+        assert_composer_panel(&buffer, area, "Transcript");
+        let hints = row_text(&buffer, 22);
+        assert!(hints.starts_with("  j/k move · v select"), "{hints}");
+        assert_eq!(buffer[(2, 22)].fg, theme().muted);
+        // WHY: as with the agent's name, the name carries the focus.
+        assert_eq!(buffer[(2, 23)].fg, theme().accent, "at {width}");
+        assert!(buffer[(2, 23)].modifier.contains(Modifier::BOLD));
+        let (buffer, _) = draw_bar(width, |frame| {
+            render_transcript_mode_bar(frame, mode, None, area, false);
+        });
+        assert_eq!(buffer[(2, 23)].fg, theme().muted, "an unfocused bar");
+
+        // Its state stands at the right, a column in, as the agent tabs do.
+        let selecting = crate::app::TranscriptMode {
+            mark: Some(crate::app::TranscriptRow::default()),
+            ..mode
+        };
+        let search = crate::app::TranscriptSearch {
+            query: "needle".into(),
+            matches: vec![
+                crate::app::SearchMatch {
+                    entry: 0,
+                    range: 0..6,
+                };
+                5
+            ],
+            current: Some(1),
+            parked: true,
+            ..Default::default()
+        };
+        let (buffer, _) = draw_bar(width, |frame| {
+            render_transcript_mode_bar(frame, selecting, Some(&search), area, true);
+        });
+        assert_composer_panel(&buffer, area, "Transcript");
+        let row = row_text(&buffer, 22);
+        assert!(row.starts_with("  j/k extend"), "{row}");
+        assert!(row.ends_with("selecting · 2/5 "), "{row:?} at {width}");
+    }
+}
+
+#[test]
+fn the_find_bar_draws_on_the_composer_panel() {
+    for width in [80, 140] {
+        let area = Rect::new(0, 21, width, 3);
+        let search = crate::app::TranscriptSearch {
+            query: "needle".into(),
+            cursor: 6,
+            matches: vec![
+                crate::app::SearchMatch {
+                    entry: 0,
+                    range: 0..6,
+                };
+                3
+            ],
+            current: Some(0),
+            complete: true,
+            ..Default::default()
+        };
+        let (buffer, cursor) = draw_bar(width, |frame| {
+            render_search_bar(frame, &search, area, true);
+        });
+        assert_composer_panel(&buffer, area, "Find");
+        let row = row_text(&buffer, 22);
+        assert!(row.starts_with("  needle "), "{row}");
+        assert!(row.ends_with("1/3 "), "{row:?} at {width}");
+        assert_eq!((cursor.x, cursor.y), (8, 22), "after the query at {width}");
+        assert_eq!(buffer[(2, 23)].fg, theme().accent, "at {width}");
+        assert!(buffer[(2, 23)].modifier.contains(Modifier::BOLD));
+
+        let (buffer, _) = draw_bar(width, |frame| {
+            render_search_bar(frame, &search, area, false);
+        });
+        assert_eq!(buffer[(2, 23)].fg, theme().muted, "an unfocused bar");
+
+        // A query wider than the bar keeps its cursor in view.
+        let long = crate::app::TranscriptSearch {
+            query: "x".repeat(width as usize * 2),
+            cursor: width as usize * 2,
+            complete: true,
+            ..Default::default()
+        };
+        let (buffer, cursor) = draw_bar(width, |frame| {
+            render_search_bar(frame, &long, area, true);
+        });
+        assert_composer_panel(&buffer, area, "Find");
+        assert_eq!(cursor.y, 22);
+        assert!(cursor.x < width - 1, "{} at {width}", cursor.x);
+        assert!(row_text(&buffer, 22).ends_with("no matches "));
+    }
+}
+
 /// WCAG relative luminance of an RGB colour.
 fn luminance(color: Color) -> f64 {
     let Color::Rgb(r, g, b) = color else {

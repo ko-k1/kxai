@@ -1,12 +1,12 @@
 //! The composer and the bars drawn in its place: the draft with its
-//! cursor, transcript search, and transcript mode.
+//! cursor, transcript search, and transcript mode, all on one panel.
 
 use ratatui::{
     Frame,
     layout::Rect,
     style::{Modifier, Style},
     text::{Line, Span, Text},
-    widgets::{Block, BorderType, Borders, Paragraph},
+    widgets::{Block, Paragraph},
 };
 
 use crate::model::chat::ChatModel;
@@ -20,6 +20,58 @@ use super::panel_style;
 
 /// Columns of padding before the composer's text.
 pub(in crate::view::chat) const COMPOSER_TEXT_INDENT: u16 = 2;
+
+/// Draw the composer's panel over `area`: the colour of a sent prompt with
+/// no frame, a padding row, and `label` on the last row at the text column.
+/// Returns the rows between them, where the draft or a bar's line goes.
+///
+/// WHY shared: the Find and Transcript bars take the composer's place, so
+/// they draw on its panel and opening one moves nothing on screen.
+fn render_composer_panel(f: &mut Frame, area: Rect, label: &Line<'_>) -> Rect {
+    f.render_widget(Block::default().style(panel_style()), area);
+    let text_x = area
+        .x
+        .saturating_add(COMPOSER_TEXT_INDENT)
+        .min(area.right());
+    let text_width = area.right() - text_x;
+    if area.height >= 2 {
+        f.buffer_mut()
+            .set_line(text_x, area.bottom() - 1, label, text_width);
+    }
+    Rect {
+        x: text_x,
+        y: area.y.saturating_add(1).min(area.bottom()),
+        width: text_width,
+        height: area.height.saturating_sub(2),
+    }
+}
+
+/// A bar's name, where the composer names its agent: bold, and in the
+/// accent while the bar has focus, as the agent's name is in its colour.
+fn bar_label(name: &'static str, focused: bool) -> Line<'static> {
+    let color = if focused {
+        theme().accent
+    } else {
+        theme().muted
+    };
+    Line::from(Span::styled(
+        name,
+        Style::default().fg(color).add_modifier(Modifier::BOLD),
+    ))
+}
+
+/// The row a bar in the composer's place writes on: the panel's first text
+/// row, a column short of its right edge.
+///
+/// WHY the column: what stands at the right ends where the agent tabs end
+/// on the composer, not against the pane's edge.
+fn bar_line_area(text: Rect) -> Rect {
+    Rect {
+        width: text.width.saturating_sub(1),
+        height: text.height.min(1),
+        ..text
+    }
+}
 
 pub(super) fn styled_input_line(chat: &ChatModel) -> Line<'static> {
     let mut spans = Vec::new();
@@ -144,8 +196,6 @@ pub(in crate::view::chat) fn render_input_with_focus(
         return;
     }
     let agent_color = chat.current_agent.color();
-    let panel = panel_style();
-    f.render_widget(Block::default().style(panel), area);
 
     // WHY the old title's place: with no frame, the agent and model move to
     // the panel's last row, under the draft.
@@ -181,26 +231,12 @@ pub(in crate::view::chat) fn render_input_with_focus(
         }
         Line::from(spans)
     };
-    let text_x = area
-        .x
-        .saturating_add(COMPOSER_TEXT_INDENT)
-        .min(area.right());
-    let text_width = area.right() - text_x;
-    if area.height >= 2 {
-        f.buffer_mut()
-            .set_line(text_x, area.bottom() - 1, &label, text_width);
-    }
+    let text_area = render_composer_panel(f, area, &label);
 
     let input_inner = (area.width.saturating_sub(COMPOSER_TEXT_INDENT) as usize).max(1);
     let input_lines = chat_input_lines(chat, thinking_wave_phase, input_inner);
-    let text_area = Rect {
-        x: text_x,
-        y: area.y.saturating_add(1).min(area.bottom()),
-        width: text_width,
-        height: area.height.saturating_sub(2),
-    };
     f.render_widget(
-        Paragraph::new(Text::from(input_lines.clone())).style(panel),
+        Paragraph::new(Text::from(input_lines.clone())).style(panel_style()),
         text_area,
     );
 
@@ -224,14 +260,16 @@ pub(in crate::view::chat) fn render_input_with_focus(
                 .count()
         } + prefix_chars;
         let (cursor_visual_line, cursor_visual_col) = visual_position(&input_lines, visible_cursor);
-        let cursor_col = (text_x + cursor_visual_col as u16).min(area.right().saturating_sub(1));
-        let cursor_row = area.y + 1 + cursor_visual_line as u16;
+        let cursor_col =
+            (text_area.x + cursor_visual_col as u16).min(area.right().saturating_sub(1));
+        let cursor_row = text_area.y + cursor_visual_line as u16;
         f.set_cursor_position((cursor_col, cursor_row));
     }
 }
 
-/// The search bar drawn in place of the composer (ADR-0011 decision 7): the
-/// query with its cursor, and `current/total` or `no matches` at the right.
+/// The search bar drawn in place of the composer (ADR-0011 decision 7), on
+/// its panel: the query with its cursor, `current/total` or `no matches` at
+/// the right, and `Find` under them.
 pub(in crate::view::chat) fn render_search_bar(
     f: &mut Frame,
     search: &crate::app::TranscriptSearch,
@@ -241,22 +279,10 @@ pub(in crate::view::chat) fn render_search_bar(
     use unicode_segmentation::UnicodeSegmentation;
     use unicode_width::UnicodeWidthStr;
 
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(if focused {
-            theme().accent
-        } else {
-            theme().border
-        }))
-        .title(" Find ")
-        .title_style(Style::default().fg(if focused {
-            theme().accent
-        } else {
-            theme().muted
-        }));
-    let inner = block.inner(area);
-    f.render_widget(block, area);
+    if area.is_empty() {
+        return;
+    }
+    let inner = bar_line_area(render_composer_panel(f, area, &bar_label("Find", focused)));
     if inner.is_empty() {
         return;
     }
@@ -303,8 +329,9 @@ pub(in crate::view::chat) fn render_search_bar(
     }
 }
 
-/// The transcript mode bar in the composer's place: its keys, then whether
-/// rows are being selected and where a parked search stands.
+/// The transcript mode bar in the composer's place, on its panel: its keys,
+/// then whether rows are being selected and where a parked search stands,
+/// and `Transcript` under them.
 pub(in crate::view::chat) fn render_transcript_mode_bar(
     f: &mut Frame,
     mode: crate::app::TranscriptMode,
@@ -314,23 +341,14 @@ pub(in crate::view::chat) fn render_transcript_mode_bar(
 ) {
     use unicode_width::UnicodeWidthStr;
 
-    let accent = if focused {
-        theme().accent
-    } else {
-        theme().border
-    };
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(accent))
-        .title(" Transcript ")
-        .title_style(Style::default().fg(if focused {
-            theme().accent
-        } else {
-            theme().muted
-        }));
-    let inner = block.inner(area);
-    f.render_widget(block, area);
+    if area.is_empty() {
+        return;
+    }
+    let inner = bar_line_area(render_composer_panel(
+        f,
+        area,
+        &bar_label("Transcript", focused),
+    ));
     if inner.is_empty() {
         return;
     }
