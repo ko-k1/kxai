@@ -1,8 +1,7 @@
 # Process audit (I-098)
 
-Status: in progress — 2026-12-13: S1 done (T-420); at its checkpoint the
-user took every recommendation. S2 done (T-421). S3 done (T-422): ADR-0025
-accepted by the user. S5 done (T-425). S6 done (T-426). S7 done (T-427). Next: close I-098 on its exit criteria.
+Status: closed 2026-12-14 by the user ("next") on its exit criteria, after
+its review Slice (T-427); S1–S7 done, every finding as the user decided.
 
 ## Goal
 
@@ -171,3 +170,8 @@ Built as the checkpoint decides; a finding kept drops out of its slice.
   nothing into the content store (F2); `/undo` names what it could not take
   back (F3, Decision 3's last limit); a turn's end prunes old snapshot
   objects (F4). Next: close I-098.
+- 2026-12-14 — I-098 closed by the user ("next") on its exit criteria:
+  each finding carries the user's decision and each decided change is
+  built and linked; P1–P10 and P30 pass on both models, Kilo's time against
+  the baseline read as the gateway's; the review's four findings fixed.
+  Removing what left the default path stays asked separately.
