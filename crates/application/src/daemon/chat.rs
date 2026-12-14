@@ -69,6 +69,7 @@ use crate::protocol_conversion::{
     chat_stream_delta_from_core, failed_turn_to_core,
 };
 use koteli_infrastructure::tools::{CommandToolConfig, InteractiveInputs};
+use koteli_infrastructure::validation::InPlaceProjectCheck;
 
 /// Describe an agent turn as the completion request it stands in for.
 ///
@@ -326,9 +327,14 @@ pub struct ChatService {
     pending_confirmations: agent::PendingConfirmations,
     /// Where turns delegate coding work, when this daemon can take it.
     coding_tasks: Option<CodingTaskPipeline>,
-    /// What runs the project's own checks for `run_checks` (I-085 S3);
-    /// `None` where no task repository is on disk.
-    project_checks: Option<Arc<dyn koteli_core::validation::ProjectCheck>>,
+    /// What runs the project's own checks for a staged turn's `run_checks`
+    /// (I-085 S3), and the checks it enables, which a turn in place runs
+    /// where its `bash` runs (ADR-0025 Decision 5); `None` where no task
+    /// repository is on disk.
+    project_checks: Option<(
+        Arc<dyn koteli_core::validation::ProjectCheck>,
+        koteli_infrastructure::validation::ValidationConfig,
+    )>,
     /// The project's code graph, shared by every turn's code-graph tools.
     code_graph: CodeGraphService,
     /// How the `agent` tool's agents run, and whether `run_coding_task` is
@@ -595,13 +601,16 @@ impl ChatService {
         crate::ledger::ledger(&tasks, &changes, id)
     }
 
-    /// Offer `run_checks` wherever `run_coding_task` is offered, running
-    /// the project's checks through `checks` (I-085 S3).
+    /// Offer `run_checks` wherever `run_coding_task` is offered (I-085 S3):
+    /// a staged turn's runs the project's checks through `checks`, a turn
+    /// in place's runs `in_place`'s enabled checks where its `bash` runs
+    /// (ADR-0025 Decision 5).
     pub fn with_project_checks(
         mut self,
         checks: Arc<dyn koteli_core::validation::ProjectCheck>,
+        in_place: koteli_infrastructure::validation::ValidationConfig,
     ) -> Self {
-        self.project_checks = Some(checks);
+        self.project_checks = Some((checks, in_place));
         self
     }
 
@@ -1408,7 +1417,25 @@ impl ChatService {
         // project's build scripts and tests, as a delegated change's
         // validation does (I-085 D2).
         let checks_tool = match (&self.project_checks, &self.workspace.task_repository_root) {
-            (Some(checker), Some(repository)) => run_checks::turn_tool(
+            // WHY the turn's own executor in place: the checks run where its
+            // `bash` runs, in the project with its own build output or in
+            // the container, so a check after the model's own build is warm
+            // (ADR-0025 Decision 5); its paths are the turn root's.
+            (Some((_, config)), Some(_)) if workspace.writes_in_place() => {
+                workspace.shell().and_then(|shell| {
+                    let checker: Arc<dyn koteli_core::validation::ProjectCheck> = Arc::new(
+                        InPlaceProjectCheck::new(config.clone(), shell.clone(), root.clone()),
+                    );
+                    run_checks::turn_tool(
+                        &checker,
+                        permissions,
+                        &root,
+                        &root,
+                        workspace.overlay().clone(),
+                    )
+                })
+            }
+            (Some((checker, _)), Some(repository)) => run_checks::turn_tool(
                 checker,
                 permissions,
                 repository,

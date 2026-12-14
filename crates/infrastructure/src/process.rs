@@ -61,6 +61,12 @@ impl CommandPolicy {
         }
     }
 
+    /// This policy, its runs stopped after `limit` at most.
+    pub fn with_max_timeout(mut self, limit: Duration) -> Self {
+        self.max_timeout = limit;
+        self
+    }
+
     pub fn permits_execute(&self) -> bool {
         self.allow_execute
     }
@@ -227,6 +233,9 @@ pub struct ProcessRunner {
     paths: ProjectPathResolver,
     policy: CommandPolicy,
     shell_policy: Option<ShellPolicy>,
+    /// Whether a program runs as a project check does: credentials kept out
+    /// of its environment and cargo's color off.
+    check_env: bool,
 }
 
 impl ProcessRunner {
@@ -235,6 +244,7 @@ impl ProcessRunner {
             paths,
             policy,
             shell_policy: None,
+            check_env: false,
         }
     }
 
@@ -243,7 +253,14 @@ impl ProcessRunner {
             paths,
             policy: CommandPolicy::denied(),
             shell_policy: Some(shell_policy),
+            check_env: false,
         }
+    }
+
+    /// This runner, its programs run in a project check's environment.
+    pub fn with_check_env(mut self) -> Self {
+        self.check_env = true;
+        self
     }
 
     pub fn policy(&self) -> &CommandPolicy {
@@ -267,6 +284,9 @@ impl ProcessRunner {
 
         let mut command = Command::new(program);
         command.args(args).current_dir(workdir);
+        if self.check_env {
+            crate::validation::check_env(&mut command);
+        }
         let output = run_bounded_output(command, timeout, MAX_PROCESS_STREAM_BYTES).await?;
 
         Ok(output.into_output())
@@ -287,6 +307,9 @@ impl ProcessRunner {
 
         let mut command = Command::new(program);
         command.args(args).current_dir(workdir);
+        if self.check_env {
+            crate::validation::check_env(&mut command);
+        }
         let output =
             run_bounded_output_streaming(command, timeout, MAX_PROCESS_STREAM_BYTES, Some(sink))
                 .await?;

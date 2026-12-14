@@ -409,7 +409,7 @@ pub async fn bootstrap_daemon_runtime(
     info!(node = %node.node_id, rank = node.rank, "node identity");
     let grants = crate::grants::GrantRegistry::default();
     let mut change_check: Option<Arc<dyn ChangeCheck>> = None;
-    let mut project_check: Option<Arc<dyn ProjectCheck>> = None;
+    let mut project_check: Option<(Arc<dyn ProjectCheck>, ValidationConfig)> = None;
     let validation: Arc<dyn ValidationPipeline> = match config.repository_mode {
         super::RepositoryMode::Project => {
             let mut pipeline = CommandValidationPipeline::new(
@@ -496,7 +496,7 @@ pub async fn bootstrap_daemon_runtime(
             }
             // WHY the same pipeline: a chat turn's check takes its turn in
             // the one slot too, and reuses the build (I-085 S3).
-            project_check = Some(pipeline.clone());
+            project_check = Some((pipeline.clone(), pipeline.config().clone()));
             pipeline
         }
         super::RepositoryMode::Memory => Arc::new(BaselineValidationPipeline),
@@ -827,7 +827,7 @@ pub async fn bootstrap_daemon_runtime(
     .with_extra_tools(config.extra_tools.clone())
     .with_turn_context(behaviors.clone());
     let chat = match project_check {
-        Some(checks) => chat.with_project_checks(checks),
+        Some((checks, in_place)) => chat.with_project_checks(checks, in_place),
         None => chat,
     };
     // WHY after the chat service: a gate no turn waits on is announced in

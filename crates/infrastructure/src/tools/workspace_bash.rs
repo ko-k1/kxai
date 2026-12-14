@@ -41,6 +41,10 @@ pub enum Invocation {
     Shell(String),
     /// A bare program name and its arguments, passed as argv with no shell.
     Program { program: String, args: Vec<String> },
+    /// One of the project's checks: as `Program`, and on the host with
+    /// credentials kept out of its environment, as the validation's own
+    /// host checks run (ADR-0025 Decision 5).
+    Check { program: String, args: Vec<String> },
 }
 
 /// Runs a process in a private copy of a turn's workspace and stages the
@@ -478,7 +482,9 @@ impl WorkspaceExecutor {
     ) -> Result<Executed, String> {
         let subject = match &invocation {
             Invocation::Shell(_) => "bash".to_owned(),
-            Invocation::Program { program, .. } => program.clone(),
+            Invocation::Program { program, .. } | Invocation::Check { program, .. } => {
+                program.clone()
+            }
         };
         if let WorkspaceShellRunner::InPlace(place) = &self.runner {
             return self
@@ -487,22 +493,23 @@ impl WorkspaceExecutor {
         }
         // WHY only at the turn's root: validation runs there, and the same
         // command in a subdirectory checks something else.
-        let check = self
-            .checks
-            .as_ref()
-            .filter(|_| workdir.is_none())
-            .and_then(|checks| {
-                let line = match &invocation {
-                    Invocation::Shell(command) => command.trim().to_owned(),
-                    Invocation::Program { program, args } => std::iter::once(program.as_str())
-                        .chain(args.iter().map(String::as_str))
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                };
-                checks
-                    .check_of(&line)
-                    .map(|check| (checks.clone(), check.to_owned(), line))
-            });
+        let check =
+            self.checks
+                .as_ref()
+                .filter(|_| workdir.is_none())
+                .and_then(|checks| {
+                    let line = match &invocation {
+                        Invocation::Shell(command) => command.trim().to_owned(),
+                        Invocation::Program { program, args }
+                        | Invocation::Check { program, args } => std::iter::once(program.as_str())
+                            .chain(args.iter().map(String::as_str))
+                            .collect::<Vec<_>>()
+                            .join(" "),
+                    };
+                    checks
+                        .check_of(&line)
+                        .map(|check| (checks.clone(), check.to_owned(), line))
+                });
         let materialization = tempfile::tempdir().map_err(|error| error.to_string())?;
         let baseline = self.materialize(materialization.path()).await?;
         // WHY the bytes before the run: they are what it checked; what it
@@ -536,7 +543,12 @@ impl WorkspaceExecutor {
                     }
                 }
             }
-            (WorkspaceShellRunner::Oci(runner, _), Invocation::Program { program, args }) => {
+            // WHY a check as any program: the container holds no host
+            // variable to keep out.
+            (
+                WorkspaceShellRunner::Oci(runner, _),
+                Invocation::Program { program, args } | Invocation::Check { program, args },
+            ) => {
                 runner
                     .run_program(materialization.path(), &program, &args, workdir, timeout)
                     .await
@@ -627,6 +639,17 @@ impl WorkspaceExecutor {
                 ProcessRunner::new(paths, CommandPolicy::single_program(&program))
                     .run(&program, &args, workdir, timeout)
                     .await
+            }
+            // WHY the caller's limit: a project's first build may take
+            // longer than a command tool's.
+            Invocation::Check { program, args } => {
+                ProcessRunner::new(
+                    paths,
+                    CommandPolicy::single_program(&program).with_max_timeout(timeout),
+                )
+                .with_check_env()
+                .run(&program, &args, workdir, timeout)
+                .await
             }
         })
     }

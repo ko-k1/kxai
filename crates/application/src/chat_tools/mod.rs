@@ -263,6 +263,12 @@ impl TurnWorkspace {
     }
 
     /// The executor this turn's `bash` runs on, or `None` without `bash`.
+    /// Whether the turn's writes and commands land in the project as they
+    /// are made (ADR-0025 Decision 2).
+    pub(crate) fn writes_in_place(&self) -> bool {
+        self.in_place.is_some()
+    }
+
     pub(crate) fn shell(&self) -> Option<&Arc<WorkspaceExecutor>> {
         self.shell.as_ref()
     }

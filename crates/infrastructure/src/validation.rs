@@ -5,6 +5,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::tools::{Invocation, WorkspaceExecutor};
 use async_trait::async_trait;
 use koteli_core::criteria::{self, Checkable, Outcome, PublicItems};
 use koteli_core::message::WaitClock;
@@ -630,6 +631,11 @@ impl CommandValidationPipeline {
     /// With a container it builds there, as validation does.
     pub fn checks_changes(&self) -> bool {
         self.cargo_available && self.slot.is_some()
+    }
+
+    /// The checks this pipeline runs and their limits.
+    pub fn config(&self) -> &ValidationConfig {
+        &self.config
     }
 
     fn probe_cargo() -> bool {
@@ -1582,26 +1588,9 @@ impl ProjectCheck for CommandValidationPipeline {
         staged: &WorkspaceView,
         directory: Option<&str>,
     ) -> Result<ProjectChecks, SystemError> {
-        let enabled: Vec<(&str, bool, &[&str])> = [
-            (self.config.run_typecheck, "TypeCheck", true, TYPECHECK_ARGS),
-            (self.config.run_lint, "Lint", false, LINT_ARGS),
-            (self.config.run_tests, "Tests", false, TESTS_ARGS),
-        ]
-        .into_iter()
-        .filter(|(enabled, ..)| *enabled)
-        .map(|(_, name, hard, args)| (name, hard, args))
-        .collect();
+        let enabled = project_checks_enabled(&self.config);
         let unrun = |manifest: Option<String>, result: &dyn Fn(&str, bool) -> ValidationResult| {
-            ProjectChecks {
-                manifest,
-                checks: enabled
-                    .iter()
-                    .map(|(name, hard, _)| ProjectCheckRun {
-                        command: None,
-                        result: result(name, *hard),
-                    })
-                    .collect(),
-            }
+            unrun_project_checks(&enabled, manifest, result)
         };
         let materialized = self.materialize(staged).await?;
         let project = match project_to_check(materialized.root(), staged, directory) {
@@ -1662,6 +1651,141 @@ impl ProjectCheck for CommandValidationPipeline {
             *built = true;
         }
         Ok(ProjectChecks { manifest, checks })
+    }
+}
+
+/// The project checks `config` enables: each one's name, whether it is
+/// hard, and its cargo arguments at a project's root.
+fn project_checks_enabled(
+    config: &ValidationConfig,
+) -> Vec<(&'static str, bool, &'static [&'static str])> {
+    [
+        (config.run_typecheck, "TypeCheck", true, TYPECHECK_ARGS),
+        (config.run_lint, "Lint", false, LINT_ARGS),
+        (config.run_tests, "Tests", false, TESTS_ARGS),
+    ]
+    .into_iter()
+    .filter(|(enabled, ..)| *enabled)
+    .map(|(_, name, hard, args)| (name, hard, args))
+    .collect()
+}
+
+/// Each of `enabled` with `result` and no command, for checks that ran none.
+fn unrun_project_checks(
+    enabled: &[(&'static str, bool, &'static [&'static str])],
+    manifest: Option<String>,
+    result: &dyn Fn(&str, bool) -> ValidationResult,
+) -> ProjectChecks {
+    ProjectChecks {
+        manifest,
+        checks: enabled
+            .iter()
+            .map(|(name, hard, _)| ProjectCheckRun {
+                command: None,
+                result: result(name, *hard),
+            })
+            .collect(),
+    }
+}
+
+/// [`ProjectCheck`] where a chat turn's `bash` runs (ADR-0025 Decision 5):
+/// each enabled check through the turn's executor, in the project with its
+/// own build output on the host, or in the container under `oci`.
+///
+/// WHY not the warm slot: a turn in place has no staged writes for a copy
+/// to apply, and the project's own build output is warm after the model's
+/// own `cargo test`; the slot serves only `run_coding_task`'s validation.
+pub struct InPlaceProjectCheck {
+    config: ValidationConfig,
+    executor: Arc<WorkspaceExecutor>,
+    root: PathBuf,
+}
+
+impl InPlaceProjectCheck {
+    /// Run `config`'s enabled checks through `executor`, whose commands run
+    /// in `root`.
+    pub fn new(config: ValidationConfig, executor: Arc<WorkspaceExecutor>, root: PathBuf) -> Self {
+        Self {
+            config,
+            executor,
+            root,
+        }
+    }
+}
+
+#[async_trait]
+impl ProjectCheck for InPlaceProjectCheck {
+    async fn check_project(
+        &self,
+        staged: &WorkspaceView,
+        directory: Option<&str>,
+    ) -> Result<ProjectChecks, SystemError> {
+        let enabled = project_checks_enabled(&self.config);
+        let project = match project_to_check(&self.root, staged, directory) {
+            Ok(project) => project,
+            Err(reason) => {
+                return Ok(unrun_project_checks(&enabled, None, &|name, hard| {
+                    ValidationResult::skipped(name, hard, reason.clone())
+                }));
+            }
+        };
+        // WHY the cold limit: the project's own build output may be cold or
+        // absent, and only a build that ran tells.
+        let timeout = self.config.cold_timeout.max(self.config.timeout);
+        let mut checks = Vec::new();
+        for (name, hard, args) in &enabled {
+            let args: Vec<String> = project.args(args).into_iter().map(str::to_owned).collect();
+            let command = format!("cargo {}", args.join(" "));
+            let started = std::time::Instant::now();
+            let ran = self
+                .executor
+                .execute_with_staging(
+                    Invocation::Check {
+                        program: "cargo".into(),
+                        args,
+                    },
+                    None,
+                    timeout,
+                    None,
+                    None,
+                )
+                .await;
+            let elapsed = started.elapsed();
+            let result = match ran {
+                Ok(executed) if executed.output.exit_code == 0 => {
+                    ValidationResult::passed(*name, *hard).with_run(CheckRun::new(elapsed, false))
+                }
+                Ok(executed) => ValidationResult::failed(
+                    *name,
+                    *hard,
+                    failure_message(
+                        &String::from_utf8_lossy(&executed.output.stderr),
+                        &String::from_utf8_lossy(&executed.output.stdout),
+                        CHANGE_CHECK_LINES,
+                    ),
+                )
+                .with_run(CheckRun::new(elapsed, false)),
+                // WHY from the time it took: the executor reports a run it
+                // stopped as text, and a run stopped at its limit lasted it.
+                Err(_) if elapsed >= timeout => ValidationResult::skipped(
+                    *name,
+                    *hard,
+                    "did not finish within its time limit, so it says nothing about the project",
+                )
+                .with_run(CheckRun::new(elapsed, true)),
+                Err(error) => {
+                    ValidationResult::skipped(*name, *hard, format!("could not run: {error}"))
+                }
+            };
+            checks.push(ProjectCheckRun {
+                command: Some(command),
+                result,
+            });
+        }
+        Ok(ProjectChecks {
+            manifest: Some(project.manifest().to_owned()),
+            checks,
+        })
     }
 }
 
@@ -2003,6 +2127,13 @@ fn failure_message(stderr: &str, stdout: &str, max: usize) -> String {
         return base;
     }
     format!("{}\n{base}", failures.join("\n"))
+}
+
+/// The environment of a project check on the host: no credentials
+/// ([`scrub_secrets`]), and cargo's color off.
+pub(crate) fn check_env(command: &mut Command) {
+    scrub_secrets(command);
+    command.env(PLAIN_CARGO_OUTPUT.0, PLAIN_CARGO_OUTPUT.1);
 }
 
 /// Keep credentials out of checks that run code the agent wrote: a build
@@ -2811,6 +2942,112 @@ mod tests {
             change_type: ChangeType::Modify,
         }])
         .unwrap()
+    }
+
+    /// A host executor in place over a one-crate project at its root.
+    #[cfg(unix)]
+    fn in_place_crate(
+        lib: &str,
+    ) -> (
+        tempfile::TempDir,
+        std::sync::Arc<crate::tools::WorkspaceExecutor>,
+    ) {
+        use std::sync::Arc;
+        let project = tempfile::tempdir().unwrap();
+        fs::write(
+            project.path().join("Cargo.toml"),
+            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+        )
+        .unwrap();
+        fs::create_dir(project.path().join("src")).unwrap();
+        fs::write(project.path().join("src/lib.rs"), lib).unwrap();
+        let policy = Arc::new(crate::tools::AgentIgnorePolicy::load(project.path()).unwrap());
+        let base = Arc::new(crate::repository::WorkingTreeRepository::new(
+            project.path().to_path_buf(),
+        ));
+        let workspace = Arc::new(koteli_core::repository::WorkspaceRepository::new(base));
+        let place = crate::tools::InPlace::new(
+            project.path().to_path_buf(),
+            Arc::new(koteli_core::turn_ledger::TurnLedger::new()),
+            None,
+        );
+        let executor = Arc::new(crate::tools::WorkspaceExecutor::in_place(
+            workspace, policy, place,
+        ));
+        (project, executor)
+    }
+
+    /// ADR-0025 Decision 5: a turn in place's checks run through its own
+    /// executor, in the project with its own build output, and report as
+    /// the pipeline's do.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_project_check_in_place_builds_in_the_project_through_the_turns_executor() {
+        use koteli_core::validation::ProjectCheck;
+        let (project, executor) = in_place_crate("pub fn one() -> u8 { 1 }\n");
+        let checks = super::InPlaceProjectCheck::new(
+            typecheck_only(),
+            executor,
+            project.path().to_path_buf(),
+        );
+        let none = WorkspaceView::try_new(Vec::new()).unwrap();
+
+        let sound = checks.check_project(&none, None).await.unwrap();
+
+        assert_eq!(sound.manifest.as_deref(), Some("Cargo.toml"));
+        assert_eq!(sound.checks.len(), 1, "{sound:?}");
+        assert_eq!(
+            sound.checks[0].command.as_deref(),
+            Some("cargo check --workspace --quiet")
+        );
+        assert_eq!(
+            sound.checks[0].result.status,
+            ValidationStatus::Passed,
+            "{sound:?}"
+        );
+        assert!(
+            project.path().join("target/debug").is_dir(),
+            "built elsewhere"
+        );
+
+        fs::write(
+            project.path().join("src/lib.rs"),
+            "pub fn one() -> u8 { \"one\" }\n",
+        )
+        .unwrap();
+        let broken = checks.check_project(&none, None).await.unwrap();
+
+        let result = &broken.checks[0].result;
+        assert_eq!(result.status, ValidationStatus::Failed, "{broken:?}");
+        assert!(
+            result
+                .message
+                .as_deref()
+                .is_some_and(|message| message.contains("mismatched types")),
+            "{result:?}"
+        );
+    }
+
+    /// A check on the host runs in the validation's environment: cargo's
+    /// color off and credentials kept out ([`super::check_env`]).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_check_on_the_host_runs_in_the_checks_environment() {
+        let (_project, executor) = in_place_crate("");
+        let ran = executor
+            .execute_with_staging(
+                crate::tools::Invocation::Check {
+                    program: "sh".into(),
+                    args: vec!["-c".into(), "printf %s \"$CARGO_TERM_COLOR\"".into()],
+                },
+                None,
+                Duration::from_secs(10),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&ran.output.stdout), "never");
     }
 
     fn typecheck_only() -> ValidationConfig {
