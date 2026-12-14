@@ -1734,8 +1734,22 @@ Highlights since 0.1.0:
   command, kept under `~/.koteli/runtime/` outside the project; the undo record is written after
   each write, so a turn whose daemon was killed keeps its writes and is undone after the restart.
   An agent's command that changed a file outside its part is put back. Under
-  `[subagents] run_coding_task = true` or `[agent_shell] mode = "oci"`, turns stage as before
-  ([ADR-0025](docs/adr/0025-commands-and-writes-in-the-project.md)).
+  `[subagents] run_coding_task = true`, turns stage as before
+  ([ADR-0025](docs/adr/0025-commands-and-writes-in-the-project.md),
+  [migration](docs/migrations/2026-12-commands-and-writes-in-the-project.md)).
+- **`[agent_shell] mode = "host"` names the default shell, and `oci` writes in place (I-098 S4b)**:
+  `"transactional_host"` and `"untrusted_host"` are read as `"host"`, and the daemon and
+  `koteli-cli config validate` warn. Under `mode = "oci"` a command's changes are written to the
+  project when it ends, each file only if the project did not change it meanwhile, and `/undo`
+  takes them back, where they were staged for the turn.
+- **`run_checks` builds where `bash` runs (I-098 S4b)**: in the project with its own `target/`, so a
+  check after the model's own identical build rebuilds nothing, or in the container under `oci`,
+  where it built a copy in validation's warm slot; the slot now serves only `[subagents]
+  run_coding_task = true`. Slots chat turns made are the user's to delete
+  ([migration](docs/migrations/2026-12-commands-and-writes-in-the-project.md)).
+- **A snapshot leaves out a new file over 16 MiB (I-098 S4b)**: one untracked 1 GiB file made a
+  turn's first command snapshot for 19.8 s and store 1,024 MiB; a file that size no snapshot holds is
+  left out, and a command that changes one says `/undo` cannot take that change back.
 - **A default turn sends its model only what it needs (I-098 S2)**: `[router] mode` defaults to
   `off`, so a turn's model gets no `Routing:` note, the conversation no route notice, and no turn is
   marked ephemeral (`mode = "advise"` keeps them); the compiled context of the files a message names
@@ -2411,6 +2425,8 @@ Highlights since 0.1.0:
   `ExperimentalError` stubs are removed.
 
 ### Deprecated
+- **`[agent_shell] mode = "transactional_host"`**: renamed `"host"` (I-098 S4b); the old name, and
+  the older `"untrusted_host"`, are read as `"host"` with a warning until the next release.
 - **`koteli_core::message::HumanWaitClock` and `HumanWait`**: renamed `WaitClock` and `WaitGuard`,
   since the clock now also marks waits for a validation slot; the old names are aliases until a later
   release.
@@ -3088,6 +3104,11 @@ Highlights since 0.1.0:
   does.
 
 ### Security
+- **A command naming a hidden path is asked first (I-098 S4b)**: on the host, a `bash` command one
+  of whose words names a path the agent policy hides, or `.git/` (`cat .env`, `ls target`), opens
+  the confirmation, as does a `[[command_tool]]` whose values name one, even one declared
+  `destructive = false`; `koteli-cli ask` without `--yes` denies it. It is a usability guard: a
+  command can still read a hidden file without naming it, and `mode = "oci"` is the confinement.
 - **Delegated checks can run in a Firecracker microVM (I-058 S3)**: `[validation] sandbox =
   "firecracker"` with a `[firecracker]` kernel and rootfs runs each cargo check in a fresh microVM,
   reading its result from the console; the daemon refuses to start, naming what is missing (the

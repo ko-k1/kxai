@@ -645,7 +645,10 @@ collapsed. Visible matches are highlighted and the current one stands out.
 session's first search reads its entries over a few frames, 8 ms at a time;
 until it is done the count ends in `…`.
 `/undo` takes back the last turn: the daemon restores the files the turn
-changed (`chat_agent.undo`), then the turn leaves the history and the
+changed, by its writes and by its commands (`chat_agent.undo`), but not a
+file the agent policy hides, a file over 16 MiB that no snapshot held, or a
+command's change made without `git` on the `PATH`
+([undo](conversational-agent.md#undo)); then the turn leaves the history and the
 transcript and its prompt returns to an empty composer; repeating it walks
 further back. The daemon keeps what takes a turn back for the last 20 turns
 of a session and 64 MiB in all, on disk as well as in memory (see the

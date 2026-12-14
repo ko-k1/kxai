@@ -8,9 +8,12 @@
 //!
 //! [testing strategy]: ../../../../docs/quality/testing-strategy.md#linked-tests
 
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::SystemTime;
 
-use super::fixture_model::{COMMAND_PREFIX, PARTS_PROMPT, RUN_PROMPT};
+use super::fixture_model::{CHECKED_PREFIX, COMMAND_PREFIX, PARTS_PROMPT, RUN_PROMPT};
 use super::{MARKER, append_marker, ask, settled_session, turn};
 use crate::harness::{Scenario, UTIL_RS};
 
@@ -174,5 +177,168 @@ fn with_run_coding_task_a_command_runs_in_a_copy_as_before() {
         status.stdout.contains(COMMAND_PREFIX) && status.stdout.contains("not a git repository"),
         "{status}\ndaemon log:\n{}",
         scenario.daemon_log()
+    );
+}
+
+/// ADR-0025 Decision 6: on the host, a `build` turn's command that names a
+/// path the agent policy hides is asked first, and without `--yes` it is
+/// denied and reads nothing; a command naming the project's own files runs
+/// unasked.
+#[test]
+fn a_command_naming_a_hidden_path_is_asked_first() {
+    let scenario = Scenario::start(append_marker);
+    std::fs::write(
+        scenario.project().join(".env"),
+        "FIXTURE_ONLY=hidden-value\n",
+    )
+    .unwrap();
+    let unconfirmed = |command: &str| {
+        scenario.cli(
+            &[
+                "ask",
+                "--timeout",
+                super::ASK_TIMEOUT_SECS,
+                "--agent",
+                "build",
+                &format!("{RUN_PROMPT} {command}"),
+            ],
+            super::ASK_DEADLINE,
+        )
+    };
+
+    let own = unconfirmed("cat src/util.rs");
+    assert_eq!(own.code, Some(0), "{own}");
+    assert!(!own.stderr.contains("denied bash"), "{own}");
+    assert!(own.stdout.contains(COMMAND_PREFIX), "{own}");
+
+    let hidden = unconfirmed("cat .env");
+    assert_eq!(hidden.code, Some(0), "{hidden}");
+    assert!(
+        hidden
+            .stderr
+            .contains("denied bash: rerun with --yes to allow it"),
+        "a command naming .env ran unasked\n{hidden}"
+    );
+    assert!(!hidden.stdout.contains("hidden-value"), "{hidden}");
+}
+
+/// ADR-0025 Decision 1: `[agent_shell] mode = "transactional_host"` is
+/// read as `host`, so commands still run in the project, and the daemon
+/// and `config validate` name the new value.
+#[test]
+fn the_old_shell_mode_name_runs_in_the_project_with_a_warning() {
+    let scenario = Scenario::configured(
+        append_marker,
+        "[agent_shell]\nmode = \"transactional_host\"\n",
+    );
+    commit_all(&scenario);
+    let warning = "[agent_shell] mode = \"transactional_host\" is now \"host\"";
+
+    let status = ask(
+        &scenario,
+        &format!("{RUN_PROMPT} git rev-parse --is-inside-work-tree"),
+    );
+    let validate = scenario.cli(&["config", "validate"], super::READ_DEADLINE);
+
+    assert!(
+        status.stdout.contains(COMMAND_PREFIX) && status.stdout.contains("true"),
+        "the command did not run in the project's git repository\n{status}"
+    );
+    assert!(
+        scenario.daemon_log().contains(warning),
+        "the daemon did not warn:\n{}",
+        scenario.daemon_log()
+    );
+    assert_eq!(validate.code, Some(0), "{validate}");
+    assert!(
+        validate
+            .stderr
+            .contains(&format!("warning: koteli.toml's {warning}")),
+        "{validate}"
+    );
+}
+
+/// Each file under `dir` but cargo's locks, which every run takes, with
+/// when it was last written.
+fn modified_times(dir: &Path) -> BTreeMap<PathBuf, SystemTime> {
+    let mut found = BTreeMap::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&next) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if entry.file_name().to_string_lossy().starts_with(".cargo-") {
+                continue;
+            } else if let Ok(modified) = entry.metadata().and_then(|meta| meta.modified()) {
+                found.insert(path, modified);
+            }
+        }
+    }
+    found
+}
+
+/// Whether some directory under `dir` is a warm slot's build output.
+fn holds_a_slot_build(dir: &Path) -> bool {
+    modified_times(dir).keys().any(|path| {
+        path.components()
+            .collect::<Vec<_>>()
+            .windows(3)
+            .any(|names| {
+                names[0].as_os_str() == "validation"
+                    && names[1].as_os_str() == "slot-0"
+                    && names[2].as_os_str() == "target"
+            })
+    })
+}
+
+/// ADR-0025 Decision 5: `run_checks` builds where `bash` runs, in the
+/// project with its own build output, so a check after the model's own
+/// identical build finds it fresh and rebuilds nothing; no warm slot is
+/// built.
+#[test]
+fn run_checks_builds_in_the_project_warm_after_the_models_own_build() {
+    let scenario = Scenario::start(append_marker);
+    let built = ask(
+        &scenario,
+        &format!("{RUN_PROMPT} cargo check --workspace --quiet && echo built"),
+    );
+    assert!(
+        built.stdout.contains(COMMAND_PREFIX) && built.stdout.contains("built"),
+        "{built}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    let output = scenario.project().join("target/debug");
+    let before = modified_times(&output);
+    assert!(
+        !before.is_empty(),
+        "the model's build left no output in the project\n{built}"
+    );
+
+    let checked = ask(&scenario, "verify the workspace builds");
+
+    assert!(
+        checked
+            .stdout
+            .contains(&format!("{CHECKED_PREFIX}Result: every check passed.")),
+        "{checked}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    let after = modified_times(&output);
+    let rebuilt: Vec<_> = before
+        .iter()
+        .filter(|(path, modified)| after.get(*path) != Some(*modified))
+        .map(|(path, _)| path.display().to_string())
+        .collect();
+    assert!(
+        rebuilt.is_empty(),
+        "the check rebuilt what the model's build made: {rebuilt:?}"
+    );
+    assert!(
+        !holds_a_slot_build(&scenario.home()),
+        "run_checks built in a warm slot"
     );
 }

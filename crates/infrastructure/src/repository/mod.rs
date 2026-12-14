@@ -17,7 +17,9 @@ pub use capability::CapabilityEnforcer;
 pub use config::RepositoryStoreConfig;
 pub use filesystem::{FilesystemRepository, RecoveredTransaction, RecoveryOutcome};
 pub use memory::InMemoryRepository;
-pub use snapshots::{ProjectSnapshots, SnapshotChange, SnapshotError, SnapshotTree};
+pub use snapshots::{
+    ProjectSnapshots, SNAPSHOT_NEW_FILE_BYTES, SnapshotChange, SnapshotError, SnapshotTree,
+};
 pub use working_tree::WorkingTreeRepository;
 
 /// Create `path` holding `contents`, flushed to disk before returning.

@@ -17,21 +17,82 @@ pub enum OciRuntime {
     Podman,
 }
 
+/// Where a chat turn's commands run (`[agent_shell] mode`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentShellMode {
+    /// No commands.
     Disabled,
+    /// In a container, on a filtered copy of the project whose changes are
+    /// written back when the command ends.
     Oci,
+    /// On the host, in the project (ADR-0025 Decision 1).
     #[default]
-    #[serde(alias = "untrusted_host")]
-    TransactionalHost,
+    #[serde(alias = "transactional_host", alias = "untrusted_host")]
+    Host,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, Default)]
-#[serde(deny_unknown_fields)]
+/// `[agent_shell]`.
+#[derive(Debug, Clone, Serialize, Default)]
 pub struct AgentShellConfig {
-    #[serde(default)]
     pub mode: AgentShellMode,
+    /// The old name `mode` was written with, read as `host`.
+    #[serde(skip)]
+    pub old_mode_name: Option<&'static str>,
+}
+
+impl AgentShellConfig {
+    /// What to tell the user of the old name `mode` was written with.
+    pub fn warning(&self) -> Option<String> {
+        self.old_mode_name.map(|name| {
+            format!(
+                "koteli.toml's [agent_shell] mode = \"{name}\" is now \"host\": commands run in \
+                 the project; the old name is read until the next release \
+                 (docs/migrations/2026-12-commands-and-writes-in-the-project.md)"
+            )
+        })
+    }
+}
+
+/// `mode` as written, its old names kept apart so a warning can name them.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum AgentShellModeName {
+    Disabled,
+    Oci,
+    Host,
+    TransactionalHost,
+    UntrustedHost,
+}
+
+impl<'de> Deserialize<'de> for AgentShellConfig {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct File {
+            #[serde(default)]
+            mode: Option<AgentShellModeName>,
+        }
+        let file = File::deserialize(deserializer)?;
+        let (mode, old_mode_name) = match file.mode {
+            None => (AgentShellMode::default(), None),
+            Some(AgentShellModeName::Disabled) => (AgentShellMode::Disabled, None),
+            Some(AgentShellModeName::Oci) => (AgentShellMode::Oci, None),
+            Some(AgentShellModeName::Host) => (AgentShellMode::Host, None),
+            // WHY read, not refused (ADR-0025 Decision 1): a configuration
+            // written for the old name must not stop the daemon.
+            Some(AgentShellModeName::TransactionalHost) => {
+                (AgentShellMode::Host, Some("transactional_host"))
+            }
+            Some(AgentShellModeName::UntrustedHost) => {
+                (AgentShellMode::Host, Some("untrusted_host"))
+            }
+        };
+        Ok(Self {
+            mode,
+            old_mode_name,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -463,6 +524,34 @@ impl Drop for ContainerCleanup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn shell(text: &str) -> Result<AgentShellConfig, toml::de::Error> {
+        toml::from_str(text)
+    }
+
+    #[test]
+    fn the_shell_mode_is_host_by_default_and_its_old_names_are_read_as_it_with_a_warning() {
+        for (text, mode) in [
+            ("", AgentShellMode::Host),
+            ("mode = \"host\"", AgentShellMode::Host),
+            ("mode = \"oci\"", AgentShellMode::Oci),
+            ("mode = \"disabled\"", AgentShellMode::Disabled),
+        ] {
+            let config = shell(text).unwrap();
+            assert_eq!((config.mode, config.warning()), (mode, None), "{text}");
+        }
+        for old in ["transactional_host", "untrusted_host"] {
+            let config = shell(&format!("mode = \"{old}\"")).unwrap();
+            assert_eq!(config.mode, AgentShellMode::Host);
+            let warning = config.warning().unwrap();
+            assert!(
+                warning.contains(&format!("mode = \"{old}\" is now \"host\"")),
+                "{warning}"
+            );
+        }
+        assert!(shell("mode = \"hostt\"").is_err());
+        assert!(shell("mode = \"host\"\nextra = 1").is_err());
+    }
 
     #[test]
     fn arguments_apply_the_hard_isolation_contract() {

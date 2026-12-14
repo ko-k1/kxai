@@ -14,19 +14,66 @@
 //! store pointers instead of the bytes to restore, and `core.autocrlf` would
 //! store other bytes than the file holds.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::SystemTime;
 
+use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
-/// One snapshot of the project's files: a git tree id.
+/// The largest file a snapshot takes in when it holds no earlier content of
+/// it: 16 MiB, the largest file validation's copy of a project takes.
+///
+/// WHY a cap (ADR-0025 Consequences): measured on I-098 S4b, one untracked
+/// 1 GiB file made the first snapshot take 19.8 s and store 1,024 MiB,
+/// against 0.007 s and 0.03 MiB without it.
+pub const SNAPSHOT_NEW_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
+/// One snapshot of the project's files: a git tree id, and the files over
+/// [`SNAPSHOT_NEW_FILE_BYTES`] it left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SnapshotTree(String);
+pub struct SnapshotTree {
+    id: String,
+    left_out: BTreeMap<PathBuf, LeftOut>,
+}
+
+/// What a snapshot saw of a file it left out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LeftOut {
+    len: u64,
+    modified: Option<SystemTime>,
+}
 
 impl SnapshotTree {
     /// The tree id, as git names it.
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.id
+    }
+
+    /// Whether this snapshot left `path` out for its size.
+    pub fn left_out(&self, path: &Path) -> bool {
+        self.left_out.contains_key(path)
+    }
+
+    /// The files left out of this snapshot or of `earlier` that differ
+    /// between the two: changes no snapshot holds.
+    pub fn left_out_since(&self, earlier: &SnapshotTree) -> Vec<PathBuf> {
+        let changed = self
+            .left_out
+            .iter()
+            .filter(|(path, seen)| earlier.left_out.get(*path) != Some(*seen))
+            .map(|(path, _)| path.clone());
+        let gone = earlier
+            .left_out
+            .keys()
+            .filter(|path| !self.left_out.contains_key(*path))
+            .cloned();
+        changed
+            .chain(gone)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
     }
 }
 
@@ -117,11 +164,54 @@ impl ProjectSnapshots {
         Ok(())
     }
 
-    /// Record the project's files as they are now.
+    /// Record the project's files as they are now, but each file over
+    /// [`SNAPSHOT_NEW_FILE_BYTES`] the snapshots hold nothing of.
     pub async fn snapshot(&self) -> Result<SnapshotTree, SnapshotError> {
         let _index = self.index.lock().await;
-        self.git("add", &["add", "--all", "."]).await?;
-        let tree = self.git("write-tree", &["write-tree"]).await?;
+        // WHY the untracked files only: a file the snapshots already hold
+        // has earlier content to restore, and git stores only what changed.
+        let untracked = self
+            .git(
+                "ls-files",
+                &["ls-files", "--others", "--exclude-standard", "-z"],
+                None,
+            )
+            .await?;
+        let mut left_out = BTreeMap::new();
+        let mut pathspecs = b".\0".to_vec();
+        for name in untracked
+            .split(|byte| *byte == 0)
+            .filter(|name| !name.is_empty())
+        {
+            let path = path_of(name);
+            let Ok(meta) = std::fs::symlink_metadata(self.work_tree.join(&path)) else {
+                continue;
+            };
+            if meta.is_file() && meta.len() > SNAPSHOT_NEW_FILE_BYTES {
+                pathspecs.extend_from_slice(b":(exclude,literal)");
+                pathspecs.extend_from_slice(name);
+                pathspecs.push(0);
+                left_out.insert(
+                    path,
+                    LeftOut {
+                        len: meta.len(),
+                        modified: meta.modified().ok(),
+                    },
+                );
+            }
+        }
+        self.git(
+            "add",
+            &[
+                "add",
+                "--all",
+                "--pathspec-from-file=-",
+                "--pathspec-file-nul",
+            ],
+            Some(&pathspecs),
+        )
+        .await?;
+        let tree = self.git("write-tree", &["write-tree"], None).await?;
         let tree = String::from_utf8_lossy(&tree).trim().to_owned();
         if tree.is_empty() || !tree.chars().all(|c| c.is_ascii_hexdigit()) {
             return Err(SnapshotError::Git {
@@ -129,7 +219,7 @@ impl ProjectSnapshots {
                 detail: format!("not a tree id: {tree:?}"),
             });
         }
-        Ok(SnapshotTree(tree))
+        Ok(SnapshotTree { id: tree, left_out })
     }
 
     /// Each path that differs between `from` and `to`, project-relative.
@@ -153,6 +243,7 @@ impl ProjectSnapshots {
                     from.as_str(),
                     to.as_str(),
                 ],
+                None,
             )
             .await?;
         let mut fields = out
@@ -193,7 +284,7 @@ impl ProjectSnapshots {
         if !exists.success() {
             return Ok(None);
         }
-        self.git("cat-file", &["cat-file", "blob", &object])
+        self.git("cat-file", &["cat-file", "blob", &object], None)
             .await
             .map(Some)
     }
@@ -229,14 +320,25 @@ impl ProjectSnapshots {
         command
     }
 
-    async fn git(&self, operation: &str, args: &[&str]) -> Result<Vec<u8>, SnapshotError> {
-        let output = self
-            .command(args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
-            .await
+    /// Run git with `args`, `input` on its standard input.
+    async fn git(
+        &self,
+        operation: &str,
+        args: &[&str],
+        input: Option<&[u8]>,
+    ) -> Result<Vec<u8>, SnapshotError> {
+        let mut command = self.command(args);
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        if input.is_some() {
+            command.stdin(Stdio::piped());
+        }
+        let mut child = command
+            .spawn()
             .map_err(|error| SnapshotError::Unavailable(error.to_string()))?;
+        if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+            stdin.write_all(input).await?;
+        }
+        let output = child.wait_with_output().await?;
         if !output.status.success() {
             return Err(SnapshotError::Git {
                 operation: operation.into(),
@@ -244,6 +346,19 @@ impl ProjectSnapshots {
             });
         }
         Ok(output.stdout)
+    }
+}
+
+/// The project-relative path git names with `name`'s bytes.
+fn path_of(name: &[u8]) -> PathBuf {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        PathBuf::from(std::ffi::OsStr::from_bytes(name))
+    }
+    #[cfg(not(unix))]
+    {
+        PathBuf::from(String::from_utf8_lossy(name).into_owned())
     }
 }
 
@@ -263,6 +378,65 @@ mod tests {
                 .await
                 .unwrap();
         (project, state, snapshots)
+    }
+
+    /// Make `path` under `root` a sparse file of `len` bytes.
+    fn sized(root: &Path, path: &str, len: u64) {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(root.join(path))
+            .unwrap()
+            .set_len(len)
+            .unwrap();
+    }
+
+    /// The cap (ADR-0025 Consequences): a file over it that no snapshot
+    /// holds is left out, and a change to it is named; a file the
+    /// snapshots hold is kept whatever it grows to.
+    #[tokio::test]
+    async fn a_new_file_over_the_cap_is_left_out_and_its_change_named() {
+        let (project, _state, snapshots) = opened("").await;
+        let over = SNAPSHOT_NEW_FILE_BYTES + 1;
+        std::fs::write(project.path().join("held.txt"), "held\n").unwrap();
+        sized(project.path(), "data.bin", over);
+
+        let first = snapshots.snapshot().await.unwrap();
+
+        assert!(first.left_out(Path::new("data.bin")));
+        assert_eq!(
+            snapshots.read(&first, Path::new("data.bin")).await.unwrap(),
+            None
+        );
+        assert_eq!(
+            snapshots.read(&first, Path::new("held.txt")).await.unwrap(),
+            Some(b"held\n".to_vec())
+        );
+        let unchanged = snapshots.snapshot().await.unwrap();
+        assert!(unchanged.left_out_since(&first).is_empty());
+
+        sized(project.path(), "data.bin", over + 1);
+        sized(project.path(), "held.txt", over);
+        let grown = snapshots.snapshot().await.unwrap();
+
+        assert_eq!(
+            grown.left_out_since(&unchanged),
+            [PathBuf::from("data.bin")]
+        );
+        assert_eq!(
+            snapshots
+                .read(&grown, Path::new("held.txt"))
+                .await
+                .unwrap()
+                .map(|bytes| bytes.len() as u64),
+            Some(over),
+            "a held file is kept past the cap"
+        );
+
+        std::fs::remove_file(project.path().join("data.bin")).unwrap();
+        let removed = snapshots.snapshot().await.unwrap();
+        assert_eq!(removed.left_out_since(&grown), [PathBuf::from("data.bin")]);
     }
 
     #[tokio::test]

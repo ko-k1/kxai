@@ -263,6 +263,12 @@ impl TurnWorkspace {
     }
 
     /// The executor this turn's `bash` runs on, or `None` without `bash`.
+    /// Whether the turn's writes and commands land in the project as they
+    /// are made (ADR-0025 Decision 2).
+    pub(crate) fn writes_in_place(&self) -> bool {
+        self.in_place.is_some()
+    }
+
     pub(crate) fn shell(&self) -> Option<&Arc<WorkspaceExecutor>> {
         self.shell.as_ref()
     }
@@ -679,16 +685,7 @@ pub(crate) fn turn_workspace(
         match shell_mode {
             AgentShellMode::Disabled => {
                 return Err(ToolSetupError::Sandbox(
-                    "bash permission requires [agent_shell].mode = \"transactional_host\" or \"oci\""
-                        .into(),
-                ));
-            }
-            // WHY refused: an OCI command stages into the overlay, which a
-            // turn in place never commits, so its changes would be lost
-            // silently; `oci` writes in place from I-098 S4b.
-            AgentShellMode::Oci if place.is_some() => {
-                return Err(ToolSetupError::Sandbox(
-                    "an OCI shell does not run in the project yet".into(),
+                    "bash permission requires [agent_shell].mode = \"host\" or \"oci\"".into(),
                 ));
             }
             AgentShellMode::Oci => {
@@ -699,27 +696,45 @@ pub(crate) fn turn_workspace(
                 })?;
                 let runner = OciSandboxRunner::detect(config)
                     .map_err(|error| ToolSetupError::Sandbox(error.to_string()))?;
-                shell = Some(with_audit(
-                    WorkspaceExecutor::oci(workspace.clone(), policy.clone(), runner.clone()),
-                    &records,
-                ));
-                tools.push(Arc::new(bash_with_audit(
-                    WorkspaceBash::new(workspace.clone(), policy.clone(), runner.clone()),
-                    &records,
-                )));
-                let (workspace, policy, records) =
-                    (workspace.clone(), policy.clone(), records.clone());
+                // WHY with the place when the turn writes in place: what a
+                // command changes in its copy is written to the project when
+                // it ends (ADR-0025 Decision 1), since an in-place turn never
+                // commits its overlay.
+                let executor = match &place {
+                    Some(place) => WorkspaceExecutor::oci_in_place(
+                        workspace.clone(),
+                        policy.clone(),
+                        runner.clone(),
+                        place.clone(),
+                    ),
+                    None => {
+                        WorkspaceExecutor::oci(workspace.clone(), policy.clone(), runner.clone())
+                    }
+                };
+                let oci_bash = {
+                    let (workspace, policy, place) =
+                        (workspace.clone(), policy.clone(), place.clone());
+                    move || match &place {
+                        Some(place) => WorkspaceBash::oci_in_place(
+                            workspace.clone(),
+                            policy.clone(),
+                            runner.clone(),
+                            place.clone(),
+                        ),
+                        None => {
+                            WorkspaceBash::new(workspace.clone(), policy.clone(), runner.clone())
+                        }
+                    }
+                };
+                shell = Some(with_audit(executor, &records));
+                tools.push(Arc::new(bash_with_audit(oci_bash(), &records)));
+                let records = records.clone();
                 scoped_shell = Some(Arc::new(move |files: Vec<PathBuf>| {
-                    Arc::new(
-                        bash_with_audit(
-                            WorkspaceBash::new(workspace.clone(), policy.clone(), runner.clone()),
-                            &records,
-                        )
-                        .with_write_scope(files),
-                    ) as Arc<dyn Tool>
+                    Arc::new(bash_with_audit(oci_bash(), &records).with_write_scope(files))
+                        as Arc<dyn Tool>
                 }));
             }
-            AgentShellMode::TransactionalHost if let Some(place) = place.clone() => {
+            AgentShellMode::Host if let Some(place) = place.clone() => {
                 shell = Some(with_audit(
                     WorkspaceExecutor::in_place(workspace.clone(), policy.clone(), place.clone()),
                     &records,
@@ -751,7 +766,7 @@ pub(crate) fn turn_workspace(
                     ) as Arc<dyn Tool>
                 }));
             }
-            AgentShellMode::TransactionalHost => match &interactive {
+            AgentShellMode::Host => match &interactive {
                 Some(turn) => {
                     shell = Some(with_audit(
                         WorkspaceExecutor::untrusted_host(workspace.clone(), policy.clone()),
@@ -1070,7 +1085,7 @@ pub fn tool_definitions(
     let runtime = turn_workspace(
         root_dir,
         permissions,
-        AgentShellMode::TransactionalHost,
+        AgentShellMode::Host,
         None,
         TurnBase {
             in_place: Some(TurnInPlace { snapshots: None }),
@@ -1297,7 +1312,7 @@ mod tests {
                 bash: true,
                 web: true,
             },
-            AgentShellMode::TransactionalHost,
+            AgentShellMode::Host,
         );
 
         for tool in runtime.iter() {
@@ -1322,7 +1337,7 @@ mod tests {
                 bash: false,
                 web: true,
             },
-            AgentShellMode::TransactionalHost,
+            AgentShellMode::Host,
         );
         let names = tool_names(&runtime);
 
@@ -1343,7 +1358,7 @@ mod tests {
                 bash: false,
                 web: false,
             },
-            AgentShellMode::TransactionalHost,
+            AgentShellMode::Host,
         );
 
         assert!(tool_names(&runtime).is_empty());
@@ -1384,7 +1399,7 @@ mod tests {
                 bash: false,
                 web: true,
             },
-            AgentShellMode::TransactionalHost,
+            AgentShellMode::Host,
         );
         let denied = runtime_with(
             &root,
@@ -1394,7 +1409,7 @@ mod tests {
                 bash: false,
                 web: false,
             },
-            AgentShellMode::TransactionalHost,
+            AgentShellMode::Host,
         );
 
         assert!(tool_names(&granted).contains(&"web_search".to_string()));
@@ -1457,7 +1472,7 @@ mod tests {
             !tool_names(&runtime_with(
                 &root,
                 grant(true, true, true),
-                AgentShellMode::TransactionalHost
+                AgentShellMode::Host
             ))
             .contains(&agent::AGENT_TOOL.to_owned()),
             "composition alone never runs it; only a daemon turn adds it"
@@ -1532,7 +1547,7 @@ mod tests {
                 bash: true,
                 web: true,
             },
-            AgentShellMode::TransactionalHost,
+            AgentShellMode::Host,
         );
         // WHY: `[tools] extra` offers it beside the planned set.
         composable.push(ExtraTool::DataAnalyze.name().to_owned());
@@ -1578,7 +1593,7 @@ mod tests {
                     bash,
                     web: false,
                 },
-                AgentShellMode::TransactionalHost,
+                AgentShellMode::Host,
                 None,
                 ChatWorkspaceStore::WorkingTreeOnly.into(),
                 None,
@@ -1613,8 +1628,8 @@ mod tests {
                 bash,
                 web,
             };
-            let runtime = runtime_with(&root, permissions, AgentShellMode::TransactionalHost);
-            let mut expected = planned_names(permissions, AgentShellMode::TransactionalHost);
+            let runtime = runtime_with(&root, permissions, AgentShellMode::Host);
+            let mut expected = planned_names(permissions, AgentShellMode::Host);
             expected.sort();
             let mut actual = tool_names(&runtime);
             actual.sort();
@@ -1636,7 +1651,7 @@ mod tests {
     }
 
     #[test]
-    fn transactional_host_shell_marks_risky_confirmations_with_warning() {
+    fn host_shell_marks_risky_confirmations_with_warning() {
         let root = tempfile::tempdir().unwrap();
         let runtime = per_agent_runtime_with_shell(
             &root.path().to_string_lossy(),
@@ -1646,7 +1661,7 @@ mod tests {
                 bash: true,
                 web: true,
             },
-            AgentShellMode::TransactionalHost,
+            AgentShellMode::Host,
             None,
             ChatWorkspaceStore::Project,
             None,
@@ -1692,7 +1707,7 @@ mod tests {
                     bash: true,
                     web: false,
                 },
-                AgentShellMode::TransactionalHost,
+                AgentShellMode::Host,
                 None,
                 TurnBase {
                     confirm_each_command,
@@ -1881,7 +1896,7 @@ mod tests {
                     bash: true,
                     web: false,
                 },
-                AgentShellMode::TransactionalHost,
+                AgentShellMode::Host,
                 None,
                 TurnBase {
                     store: ChatWorkspaceStore::WorkingTreeOnly,

@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,8 +19,9 @@ use crate::project_path::ProjectPathResolver;
 use koteli_core::repository::content_hash;
 use koteli_core::turn_checks::{TurnCheckRun, TurnChecks};
 use koteli_core::turn_ledger::TurnLedger;
+use koteli_shared::error::RepoError;
 
-use crate::repository::{ProjectSnapshots, SnapshotTree};
+use crate::repository::{ProjectSnapshots, SNAPSHOT_NEW_FILE_BYTES, SnapshotTree};
 
 use super::AgentIgnorePolicy;
 use super::render_process_output;
@@ -40,6 +41,10 @@ pub enum Invocation {
     Shell(String),
     /// A bare program name and its arguments, passed as argv with no shell.
     Program { program: String, args: Vec<String> },
+    /// One of the project's checks: as `Program`, and on the host with
+    /// credentials kept out of its environment, as the validation's own
+    /// host checks run (ADR-0025 Decision 5).
+    Check { program: String, args: Vec<String> },
 }
 
 /// Runs a process in a private copy of a turn's workspace and stages the
@@ -63,7 +68,10 @@ pub struct WorkspaceExecutor {
 }
 
 enum WorkspaceShellRunner {
-    Oci(OciSandboxRunner),
+    /// In a container, on a filtered copy whose changes are staged, or,
+    /// with a place, written to the project when the command ends
+    /// (ADR-0025 Decision 1).
+    Oci(OciSandboxRunner, Option<InPlace>),
     UntrustedHost,
     InPlace(InPlace),
 }
@@ -153,6 +161,11 @@ async fn record_changes(
         .map_err(|error| error.to_string())?;
     let mut paths = Vec::with_capacity(changes.len());
     for (path, _) in changes {
+        // WHY not recorded: its earlier content is in no snapshot, so an
+        // undo would remove a file it cannot put back.
+        if before.left_out(&path) {
+            continue;
+        }
         let earlier = snapshots
             .read(before, &path)
             .await
@@ -200,6 +213,20 @@ impl WorkspaceBash {
     }
 
     /// `bash` in the project itself; see [`InPlace`].
+    /// As [`Self::new`], what a command changes written to the project
+    /// when it ends ([`WorkspaceExecutor::oci_in_place`]).
+    pub fn oci_in_place(
+        workspace: Arc<WorkspaceRepository>,
+        policy: Arc<AgentIgnorePolicy>,
+        runner: OciSandboxRunner,
+        place: InPlace,
+    ) -> Self {
+        Self {
+            executor: WorkspaceExecutor::oci_in_place(workspace, policy, runner, place),
+            interactive: None,
+        }
+    }
+
     pub fn in_place(
         workspace: Arc<WorkspaceRepository>,
         policy: Arc<AgentIgnorePolicy>,
@@ -256,7 +283,25 @@ impl WorkspaceExecutor {
         Self {
             workspace,
             policy,
-            runner: WorkspaceShellRunner::Oci(runner),
+            runner: WorkspaceShellRunner::Oci(runner, None),
+            recorder: None,
+            checks: None,
+            write_scope: None,
+        }
+    }
+
+    /// As [`Self::oci`], what a command changes in its copy written to the
+    /// project when it ends and recorded in `place`'s ledger.
+    pub fn oci_in_place(
+        workspace: Arc<WorkspaceRepository>,
+        policy: Arc<AgentIgnorePolicy>,
+        runner: OciSandboxRunner,
+        place: InPlace,
+    ) -> Self {
+        Self {
+            workspace,
+            policy,
+            runner: WorkspaceShellRunner::Oci(runner, Some(place)),
             recorder: None,
             checks: None,
             write_scope: None,
@@ -298,6 +343,23 @@ impl WorkspaceExecutor {
     /// command tools that run through it record theirs there too.
     pub fn recorder(&self) -> Option<&DecisionRecorder> {
         self.recorder.as_ref()
+    }
+
+    /// Whether one of `words` names a path the agent policy hides, `.git/`
+    /// among them, read from the turn root and from `workdir`; the risk
+    /// check asks before such a command (ADR-0025 Decision 6). Never in a
+    /// container, whose filtered copy holds no hidden path.
+    pub fn names_hidden_path<'a>(
+        &self,
+        words: impl IntoIterator<Item = &'a str>,
+        workdir: Option<&str>,
+    ) -> bool {
+        match self.runner {
+            WorkspaceShellRunner::Oci(..) => false,
+            WorkspaceShellRunner::UntrustedHost | WorkspaceShellRunner::InPlace(_) => {
+                names_hidden_path(&self.policy, words, workdir)
+            }
+        }
     }
 
     /// Record policy refusals with `recorder` as `shell_policy` decisions.
@@ -366,7 +428,16 @@ impl WorkspaceExecutor {
 
     /// Whether processes run in the OCI sandbox rather than on the host.
     pub fn is_sandboxed(&self) -> bool {
-        matches!(self.runner, WorkspaceShellRunner::Oci(_))
+        matches!(self.runner, WorkspaceShellRunner::Oci(..))
+    }
+
+    /// Whether what a run changes is written to the project rather than
+    /// staged for the turn.
+    pub fn writes_in_place(&self) -> bool {
+        matches!(
+            self.runner,
+            WorkspaceShellRunner::InPlace(_) | WorkspaceShellRunner::Oci(_, Some(_))
+        )
     }
 
     /// Run `invocation` in a fresh copy of the workspace and stage what it
@@ -416,7 +487,9 @@ impl WorkspaceExecutor {
     ) -> Result<Executed, String> {
         let subject = match &invocation {
             Invocation::Shell(_) => "bash".to_owned(),
-            Invocation::Program { program, .. } => program.clone(),
+            Invocation::Program { program, .. } | Invocation::Check { program, .. } => {
+                program.clone()
+            }
         };
         if let WorkspaceShellRunner::InPlace(place) = &self.runner {
             return self
@@ -425,22 +498,23 @@ impl WorkspaceExecutor {
         }
         // WHY only at the turn's root: validation runs there, and the same
         // command in a subdirectory checks something else.
-        let check = self
-            .checks
-            .as_ref()
-            .filter(|_| workdir.is_none())
-            .and_then(|checks| {
-                let line = match &invocation {
-                    Invocation::Shell(command) => command.trim().to_owned(),
-                    Invocation::Program { program, args } => std::iter::once(program.as_str())
-                        .chain(args.iter().map(String::as_str))
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                };
-                checks
-                    .check_of(&line)
-                    .map(|check| (checks.clone(), check.to_owned(), line))
-            });
+        let check =
+            self.checks
+                .as_ref()
+                .filter(|_| workdir.is_none())
+                .and_then(|checks| {
+                    let line = match &invocation {
+                        Invocation::Shell(command) => command.trim().to_owned(),
+                        Invocation::Program { program, args }
+                        | Invocation::Check { program, args } => std::iter::once(program.as_str())
+                            .chain(args.iter().map(String::as_str))
+                            .collect::<Vec<_>>()
+                            .join(" "),
+                    };
+                    checks
+                        .check_of(&line)
+                        .map(|check| (checks.clone(), check.to_owned(), line))
+                });
         let materialization = tempfile::tempdir().map_err(|error| error.to_string())?;
         let baseline = self.materialize(materialization.path()).await?;
         // WHY the bytes before the run: they are what it checked; what it
@@ -457,7 +531,7 @@ impl WorkspaceExecutor {
                 .collect()
         });
         let result = match (&self.runner, invocation) {
-            (WorkspaceShellRunner::Oci(runner), Invocation::Shell(command)) => {
+            (WorkspaceShellRunner::Oci(runner, _), Invocation::Shell(command)) => {
                 if input.is_some() {
                     return Err("interactive bash is not available in OCI mode yet".into());
                 }
@@ -474,7 +548,12 @@ impl WorkspaceExecutor {
                     }
                 }
             }
-            (WorkspaceShellRunner::Oci(runner), Invocation::Program { program, args }) => {
+            // WHY a check as any program: the container holds no host
+            // variable to keep out.
+            (
+                WorkspaceShellRunner::Oci(runner, _),
+                Invocation::Program { program, args } | Invocation::Check { program, args },
+            ) => {
                 runner
                     .run_program(materialization.path(), &program, &args, workdir, timeout)
                     .await
@@ -565,6 +644,17 @@ impl WorkspaceExecutor {
                 ProcessRunner::new(paths, CommandPolicy::single_program(&program))
                     .run(&program, &args, workdir, timeout)
                     .await
+            }
+            // WHY the caller's limit: a project's first build may take
+            // longer than a command tool's.
+            Invocation::Check { program, args } => {
+                ProcessRunner::new(
+                    paths,
+                    CommandPolicy::single_program(&program).with_max_timeout(timeout),
+                )
+                .with_check_env()
+                .run(&program, &args, workdir, timeout)
+                .await
             }
         })
     }
@@ -685,7 +775,7 @@ impl WorkspaceExecutor {
                         .read(before, path)
                         .await
                         .map_err(|error| error.to_string())?;
-                    restore(&paths, path, earlier).await?;
+                    write_or_delete(&paths, path, earlier, "putting back").await?;
                 }
                 let allowed: Vec<String> = scope
                     .iter()
@@ -699,8 +789,21 @@ impl WorkspaceExecutor {
                 )]);
             }
         }
+        let left_out = after.left_out_since(before);
         record_changes(snapshots, &place.ledger, before, Some(after)).await?;
-        Ok(Vec::new())
+        if left_out.is_empty() {
+            return Ok(Vec::new());
+        }
+        let names: Vec<String> = left_out
+            .iter()
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .collect();
+        Ok(vec![format!(
+            "/undo cannot take back what this command did to {}: a file over {} MiB that \
+             no snapshot holds is left out of them",
+            names.join(", "),
+            SNAPSHOT_NEW_FILE_BYTES / (1024 * 1024)
+        )])
     }
 
     fn output_or_staging_error(executed: Executed) -> Result<ProcessOutput, String> {
@@ -831,6 +934,11 @@ impl WorkspaceExecutor {
                 return Ok(warnings);
             }
         }
+        if let WorkspaceShellRunner::Oci(_, Some(place)) = &self.runner {
+            return self
+                .write_in_place(place, changes, &baseline, &current, warnings)
+                .await;
+        }
         for path in changes {
             let (before, after) = (baseline.get(&path), current.get(&path));
             // WHY: the command changed the copy it was given, so its change is
@@ -849,14 +957,64 @@ impl WorkspaceExecutor {
         }
         Ok(warnings)
     }
+
+    /// Write what a command changed in its copy to the project, and record
+    /// each write in `place`'s ledger for `/undo`.
+    ///
+    /// WHY each file only if it still holds what the copy was made from: the
+    /// command ran on those bytes, and the user or another of the turn's
+    /// tools may have changed the file while it ran; the later change is
+    /// kept, as a staged turn's commit refuses a file that moved on.
+    async fn write_in_place(
+        &self,
+        place: &InPlace,
+        changes: Vec<PathBuf>,
+        baseline: &BTreeMap<PathBuf, Vec<u8>>,
+        current: &BTreeMap<PathBuf, Vec<u8>>,
+        mut warnings: Vec<String>,
+    ) -> Result<Vec<String>, String> {
+        let paths = ProjectPathResolver::new(&place.root).map_err(|error| error.to_string())?;
+        let changing = place.ledger.hold().await;
+        let mut written = Ok(());
+        for path in changes {
+            let (copied, changed) = (baseline.get(&path), current.get(&path));
+            let now = match self.workspace.read_unrecorded(&path).await {
+                Ok(content) => Some(content),
+                Err(RepoError::FileNotFound(_)) => None,
+                Err(error) => {
+                    written = Err(format!("reading {}: {error}", path.display()));
+                    break;
+                }
+            };
+            if now.as_ref() != copied {
+                warnings.push(format!(
+                    "{} changed in the project while this command ran, so the command's change \
+                     to it was not kept",
+                    path.display()
+                ));
+                continue;
+            }
+            if let Err(error) = write_or_delete(&paths, &path, changed.cloned(), "writing").await {
+                written = Err(error);
+                break;
+            }
+            place.ledger.record(&path, now, changed.cloned());
+        }
+        drop(changing);
+        place.ledger.flush().await;
+        written.map(|()| warnings)
+    }
 }
 
 #[async_trait]
 impl Tool for WorkspaceBash {
     fn def(&self) -> ToolDef {
         let description = match &self.executor.runner {
-            WorkspaceShellRunner::Oci(_) => {
+            WorkspaceShellRunner::Oci(_, None) => {
                 "Execute a shell command in a networkless OCI sandbox at stable /workspace. Normal command results, including nonzero exits, stage filesystem changes for the current turn."
+            }
+            WorkspaceShellRunner::Oci(_, Some(_)) => {
+                "Run a shell command in a networkless OCI sandbox, on a copy of the project at stable /workspace without its hidden files. What the command changes in /workspace is written to the project when it ends, even when it exits nonzero."
             }
             WorkspaceShellRunner::UntrustedHost => {
                 "WARNING: UNTRUSTED HOST COMMAND. This runs with your operating-system permissions and may access or modify files, credentials, processes, or network resources outside the transactional workspace. External side effects cannot be detected or rolled back. Relative workspace changes are staged for the current turn."
@@ -884,11 +1042,16 @@ impl Tool for WorkspaceBash {
 
     fn requires_confirmation(&self, args: &Value) -> bool {
         match &self.executor.runner {
-            WorkspaceShellRunner::Oci(_) => false,
-            WorkspaceShellRunner::UntrustedHost | WorkspaceShellRunner::InPlace(_) => args
-                .get("command")
-                .and_then(Value::as_str)
-                .is_none_or(command_requires_confirmation),
+            WorkspaceShellRunner::Oci(..) => false,
+            WorkspaceShellRunner::UntrustedHost | WorkspaceShellRunner::InPlace(_) => {
+                let workdir = args.get("workdir").and_then(Value::as_str);
+                args.get("command")
+                    .and_then(Value::as_str)
+                    .is_none_or(|command| {
+                        command_requires_confirmation(command)
+                            || self.executor.names_hidden_path([command], workdir)
+                    })
+            }
         }
     }
 
@@ -979,7 +1142,7 @@ impl WorkspaceBash {
             Err(error) => return ToolResult::Error(error),
         };
         let mut text = render_process_output(&executed.output);
-        if matches!(self.executor.runner, WorkspaceShellRunner::InPlace(_)) {
+        if self.executor.writes_in_place() {
             for warning in &executed.staging_warnings {
                 text.push_str("\n\n");
                 text.push_str(warning);
@@ -1067,6 +1230,145 @@ fn segment_requires_confirmation(segment: &str) -> bool {
     }
 }
 
+/// The most directory entries a word's globs are matched against before the
+/// word is taken to name a hidden path.
+const GLOB_ENTRIES: usize = 4096;
+
+/// Whether one of `words`, split as a shell splits them, names a path
+/// `policy` hides, read from the policy's root and from `workdir`
+/// (ADR-0025 Decision 6).
+///
+/// WHY the words, not what the command reads: this is the risk check, a
+/// usability guard that asks before `cat .env`; it cannot know what a
+/// program opens, and a container is the confinement.
+fn names_hidden_path<'a>(
+    policy: &AgentIgnorePolicy,
+    words: impl IntoIterator<Item = &'a str>,
+    workdir: Option<&str>,
+) -> bool {
+    let mut bases = vec![PathBuf::new()];
+    if let Some(workdir) = workdir.map(Path::new)
+        && workdir
+            .components()
+            .all(|component| matches!(component, Component::Normal(_) | Component::CurDir))
+    {
+        bases.push(workdir.components().collect());
+    }
+    words
+        .into_iter()
+        .flat_map(|word| {
+            word.split(|c: char| {
+                c.is_whitespace()
+                    || matches!(
+                        c,
+                        ';' | '|'
+                            | '&'
+                            | '<'
+                            | '>'
+                            | '('
+                            | ')'
+                            | '='
+                            | ','
+                            | '{'
+                            | '}'
+                            | '\''
+                            | '"'
+                    )
+            })
+        })
+        .filter(|piece| !piece.is_empty() && !piece.starts_with('-'))
+        .any(|piece| {
+            bases
+                .iter()
+                .any(|base| piece_names_hidden_path(policy, base, piece))
+        })
+}
+
+/// Whether `piece`, read from `base`, names a path `policy` hides, each of
+/// its globs matched against the directory it is in.
+fn piece_names_hidden_path(policy: &AgentIgnorePolicy, base: &Path, piece: &str) -> bool {
+    let mut paths = vec![base.to_path_buf()];
+    let mut entries = 0;
+    for component in Path::new(piece).components() {
+        let Component::Normal(name) = component else {
+            match component {
+                Component::CurDir => continue,
+                // WHY asked: a parent or rooted path already asks, and the
+                // policy can say nothing of a path outside its root.
+                _ => return true,
+            }
+        };
+        let name = name.to_string_lossy();
+        if !name.contains(['*', '?', '[']) {
+            for path in &mut paths {
+                path.push(name.as_ref());
+            }
+            continue;
+        }
+        let mut matched = Vec::new();
+        for path in &paths {
+            let Ok(listing) = std::fs::read_dir(policy.root().join(path)) else {
+                continue;
+            };
+            for entry in listing.flatten() {
+                entries += 1;
+                if entries > GLOB_ENTRIES {
+                    return true;
+                }
+                let entry = entry.file_name().to_string_lossy().into_owned();
+                if glob_matches(&name, &entry) {
+                    matched.push(path.join(entry));
+                }
+            }
+        }
+        paths = matched;
+    }
+    paths.iter().any(|path| {
+        !path.as_os_str().is_empty() && !policy.allows(path, policy.root().join(path).is_dir())
+    })
+}
+
+/// Whether the shell glob `pattern` (`*`, `?`, `[...]`) matches `name`; as
+/// in `sh`, a leading `.` is matched only by a pattern's own.
+fn glob_matches(pattern: &str, name: &str) -> bool {
+    fn matches(pattern: &[char], name: &[char]) -> bool {
+        match pattern.split_first() {
+            None => name.is_empty(),
+            Some(('*', rest)) => (0..=name.len()).any(|skip| matches(rest, &name[skip..])),
+            Some(('?', rest)) => !name.is_empty() && matches(rest, &name[1..]),
+            Some(('[', rest)) => match (rest.iter().position(|&c| c == ']'), name.first()) {
+                (Some(end), Some(&first)) if end > 0 => {
+                    let (class, negated) = match rest[0] {
+                        '!' | '^' => (&rest[1..end], true),
+                        _ => (&rest[..end], false),
+                    };
+                    let mut hit = false;
+                    let mut index = 0;
+                    while index < class.len() {
+                        if index + 2 < class.len() && class[index + 1] == '-' {
+                            hit |= (class[index]..=class[index + 2]).contains(&first);
+                            index += 3;
+                        } else {
+                            hit |= class[index] == first;
+                            index += 1;
+                        }
+                    }
+                    hit != negated && matches(&rest[end + 1..], &name[1..])
+                }
+                (Some(_), None) => false,
+                _ => name.first() == Some(&'[') && matches(rest, &name[1..]),
+            },
+            Some((&literal, rest)) => name.first() == Some(&literal) && matches(rest, &name[1..]),
+        }
+    }
+    if name.starts_with('.') && !pattern.starts_with('.') {
+        return false;
+    }
+    let pattern: Vec<char> = pattern.chars().collect();
+    let name: Vec<char> = name.chars().collect();
+    matches(&pattern, &name)
+}
+
 /// The first component of `path` under `root` that is a symlink, if any.
 ///
 /// WHY check each prefix: `symlink_metadata` does not follow the final
@@ -1085,21 +1387,23 @@ fn symlink_ancestor(root: &Path, path: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Put `path` back to `content`, or remove it when it held no file.
-async fn restore(
+/// Write `content` to `path` in the project, or remove `path` when it is
+/// `None`; an error names what was being done.
+async fn write_or_delete(
     paths: &ProjectPathResolver,
     path: &Path,
     content: Option<Vec<u8>>,
+    doing: &str,
 ) -> Result<(), String> {
     let target = paths
         .resolve_write(path)
-        .map_err(|error| format!("putting back {}: {error}", path.display()))?;
+        .map_err(|error| format!("{doing} {}: {error}", path.display()))?;
     let result = match content {
         Some(content) => {
             if let Some(parent) = target.parent() {
                 tokio::fs::create_dir_all(parent)
                     .await
-                    .map_err(|error| format!("putting back {}: {error}", path.display()))?;
+                    .map_err(|error| format!("{doing} {}: {error}", path.display()))?;
             }
             tokio::fs::write(&target, content).await
         }
@@ -1108,7 +1412,7 @@ async fn restore(
             other => other,
         },
     };
-    result.map_err(|error| format!("putting back {}: {error}", path.display()))
+    result.map_err(|error| format!("{doing} {}: {error}", path.display()))
 }
 
 fn walk_files(root: &Path) -> Result<Vec<PathBuf>, String> {
@@ -1426,6 +1730,248 @@ mod tests {
             root.path().join("seed.txt").exists(),
             "the project is untouched"
         );
+    }
+
+    /// A stand-in OCI runtime: it runs the container's command on the host in
+    /// the copy mounted at `/workspace`, so a test sees what the executor
+    /// does with the copy's changes.
+    #[cfg(unix)]
+    fn fake_oci_runtime() -> (tempfile::TempDir, OciSandboxRunner) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("runtime");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\nsrc=\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    \
+             type=bind,src=*,dst=/workspace) src=\"${1#type=bind,src=}\"; src=\"${src%,dst=/workspace}\" ;;\n    \
+             local/oci:test) shift; break ;;\n  esac\n  shift\ndone\ncd \"$src\" && exec \"$@\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let runner = OciSandboxRunner::with_executable(script.to_string_lossy(), "local/oci:test");
+        (dir, runner)
+    }
+
+    /// ADR-0025 Decision 1: under `oci`, a command runs on a copy without
+    /// the hidden files, and what it changed there is written to the project
+    /// when it ends and kept in the turn's ledger for `/undo`; a file the
+    /// project changed while it ran keeps the project's change.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_oci_command_in_place_writes_its_changes_to_the_project_for_undo() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("seed.txt"), "seed\n").unwrap();
+        std::fs::write(project.path().join("gone.txt"), "gone\n").unwrap();
+        std::fs::write(project.path().join("theirs.txt"), "theirs\n").unwrap();
+        std::fs::write(project.path().join(".env"), "FIXTURE_ONLY=1\n").unwrap();
+        let (_runtime, runner) = fake_oci_runtime();
+        let policy = Arc::new(AgentIgnorePolicy::load(project.path()).unwrap());
+        let ledger = Arc::new(TurnLedger::new());
+        let place = InPlace::new(project.path().to_path_buf(), ledger.clone(), None);
+        let base = Arc::new(WorkingTreeRepository::new(project.path().to_path_buf()));
+        let workspace = Arc::new(WorkspaceRepository::new(base));
+        let bash = WorkspaceBash::oci_in_place(workspace, policy, runner, place);
+        let user_edit = project.path().join("theirs.txt");
+
+        let result = bash
+            .call(json!({
+                "command": format!(
+                    "echo changed > seed.txt; echo new > made.txt; rm gone.txt; \
+                     echo ours > theirs.txt; echo user > '{}'; cat .env || echo no-env",
+                    user_edit.display()
+                )
+            }))
+            .await;
+
+        let ToolResult::Text(text) = result else {
+            panic!("the command ran: {result:?}");
+        };
+        assert!(text.contains("no-env"), "the copy held .env: {text}");
+        assert!(
+            text.contains("theirs.txt changed in the project while this command ran"),
+            "{text}"
+        );
+        assert!(!text.contains("staging warnings"), "{text}");
+        let read = |path: &str| std::fs::read_to_string(project.path().join(path)).ok();
+        assert_eq!(read("seed.txt").as_deref(), Some("changed\n"));
+        assert_eq!(read("made.txt").as_deref(), Some("new\n"));
+        assert_eq!(read("gone.txt"), None);
+        assert_eq!(read("theirs.txt").as_deref(), Some("user\n"));
+        assert_eq!(read(".env").as_deref(), Some("FIXTURE_ONLY=1\n"));
+        let mut undone: Vec<_> = ledger
+            .inverse()
+            .into_iter()
+            .map(|change| (change.path, change.change_type, change.new_content))
+            .collect();
+        undone.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            undone,
+            [
+                (
+                    "gone.txt".into(),
+                    koteli_shared::event::ChangeType::Create,
+                    b"gone\n".to_vec()
+                ),
+                (
+                    "made.txt".into(),
+                    koteli_shared::event::ChangeType::Delete,
+                    Vec::new()
+                ),
+                (
+                    "seed.txt".into(),
+                    koteli_shared::event::ChangeType::Modify,
+                    b"seed\n".to_vec()
+                ),
+            ]
+        );
+    }
+
+    /// An agent's `oci` command that changed a file outside its part keeps
+    /// nothing, in the project or the ledger (ADR-0024 Decision 4).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_agents_oci_command_in_place_outside_its_files_keeps_nothing() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("seed.txt"), "seed\n").unwrap();
+        let (_runtime, runner) = fake_oci_runtime();
+        let policy = Arc::new(AgentIgnorePolicy::load(project.path()).unwrap());
+        let ledger = Arc::new(TurnLedger::new());
+        let place = InPlace::new(project.path().to_path_buf(), ledger.clone(), None);
+        let base = Arc::new(WorkingTreeRepository::new(project.path().to_path_buf()));
+        let workspace = Arc::new(WorkspaceRepository::new(base));
+        let bash = WorkspaceBash::oci_in_place(workspace, policy, runner, place)
+            .with_write_scope([PathBuf::from("mine.txt")]);
+
+        let result = bash
+            .call(json!({ "command": "echo ours > mine.txt; echo other > seed.txt" }))
+            .await;
+
+        let ToolResult::Text(text) = result else {
+            panic!("the command ran: {result:?}");
+        };
+        assert!(
+            text.contains("none of this command's changes were kept"),
+            "{text}"
+        );
+        assert!(!project.path().join("mine.txt").exists());
+        assert_eq!(
+            std::fs::read_to_string(project.path().join("seed.txt")).unwrap(),
+            "seed\n"
+        );
+        assert!(ledger.inverse().is_empty());
+    }
+
+    /// A command that changes a file over the snapshot cap is told `/undo`
+    /// cannot take that change back, and the file is not recorded; its
+    /// other changes are.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_in_place_command_changing_a_file_over_the_cap_is_told_undo_cannot_take_it_back() {
+        let (project, _state, ledger, _place, bash) = in_place_bash(true).await;
+        std::fs::File::create(project.path().join("data.bin"))
+            .unwrap()
+            .set_len(crate::repository::SNAPSHOT_NEW_FILE_BYTES + 1)
+            .unwrap();
+
+        let result = bash
+            .call(json!({ "command": "printf x >> data.bin; echo small > small.txt" }))
+            .await;
+
+        let ToolResult::Text(text) = result else {
+            panic!("the command ran: {result:?}");
+        };
+        assert!(
+            text.contains("/undo cannot take back what this command did to data.bin"),
+            "{text}"
+        );
+        assert_eq!(
+            inverse(&ledger),
+            [(
+                "small.txt".to_owned(),
+                koteli_shared::event::ChangeType::Delete,
+                Vec::new()
+            )]
+        );
+    }
+
+    /// ADR-0025 Decision 6: a command whose words name a path the agent
+    /// policy hides, `.git/` among them, is asked first; one that names
+    /// only the project's own files is not.
+    #[test]
+    fn a_command_naming_a_hidden_path_is_asked_first() {
+        let root = tempfile::tempdir().unwrap();
+        for directory in ["src", "target/debug", ".git", "crates/a/.git"] {
+            std::fs::create_dir_all(root.path().join(directory)).unwrap();
+        }
+        for file in [
+            ".env",
+            ".env.example",
+            "Cargo.toml",
+            "src/main.rs",
+            "src/.env",
+        ] {
+            std::fs::write(root.path().join(file), "x").unwrap();
+        }
+        let base = Arc::new(WorkingTreeRepository::new(root.path().to_path_buf()));
+        let workspace = Arc::new(WorkspaceRepository::new(base));
+        let policy = Arc::new(AgentIgnorePolicy::load(root.path()).unwrap());
+        let bash = WorkspaceBash::untrusted_host(workspace, policy);
+        let asks = |command: &str, workdir: Option<&str>| {
+            let mut args = json!({ "command": command });
+            if let Some(workdir) = workdir {
+                args["workdir"] = json!(workdir);
+            }
+            bash.requires_confirmation(&args)
+        };
+
+        for command in [
+            "cat src/main.rs",
+            "ls src",
+            "cargo test --workspace",
+            "git status",
+            "cat .env.example",
+            "cat *.toml",
+            "ls ./src/*.rs",
+            "echo target-dir",
+        ] {
+            assert!(!asks(command, None), "{command} asked");
+        }
+        for command in [
+            "cat .env",
+            "grep KEY ./.env",
+            "echo x >.env.local",
+            "cat '.env'",
+            "sort -o=.env",
+            "cat .e*",
+            "cat src/.e?v",
+            "cat src/.[a-f]nv",
+            "ls target",
+            "ls target/debug",
+            "cat .git/config",
+            "cat crates/a/.git/HEAD",
+            "cat key.pem",
+            "cat src/main.rs | tee .envrc",
+        ] {
+            assert!(asks(command, None), "{command} was not asked");
+        }
+        assert!(asks("cat .env", Some("src")));
+        assert!(!asks("cat main.rs", Some("src")));
+    }
+
+    #[test]
+    fn a_glob_matches_as_the_shell_does() {
+        for (pattern, name, matched) in [
+            ("*.rs", "main.rs", true),
+            ("*.rs", "main.rsx", false),
+            ("*", ".env", false),
+            (".*", ".env", true),
+            ("?ain.rs", "main.rs", true),
+            ("[a-m]ain.rs", "main.rs", true),
+            ("[!m]ain.rs", "main.rs", false),
+            ("[ain", "[ain", true),
+        ] {
+            assert_eq!(glob_matches(pattern, name), matched, "{pattern} {name}");
+        }
     }
 
     /// A project with git of its own, `seed.txt`, and build output in

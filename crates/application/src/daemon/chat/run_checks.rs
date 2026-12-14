@@ -1,6 +1,7 @@
 //! `run_checks` for a daemon turn: the project's own checks, run through the
 //! daemon's validation pipeline on the files with the turn's uncommitted
-//! ones (I-085 S3).
+//! ones (I-085 S3), or, for a turn in place, where its `bash` runs
+//! (ADR-0025 Decision 5).
 
 use std::path::Path;
 use std::sync::Arc;
