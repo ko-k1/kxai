@@ -134,6 +134,9 @@ pub struct InPlace {
 const UNTRACKED: &str =
     "git is not on the PATH, so /undo cannot take back what this command changed";
 
+/// What `/undo` names for such a command (I-098 S7).
+const UNTAKEN_WITHOUT_GIT: &str = "what its commands changed, as git is not on the PATH";
+
 impl InPlace {
     /// Runs in `root`, recording changes in `ledger` from `snapshots`.
     pub fn new(
@@ -163,6 +166,9 @@ impl InPlace {
         let _changing = self.ledger.hold().await;
         if let Err(error) = record_changes(snapshots, &self.ledger, &before, None).await {
             tracing::warn!(%error, "cannot record what a stopped command changed; /undo will not take it back");
+            self.ledger.note_untaken(format!(
+                "what the command the turn's stop ended changed ({error})"
+            ));
         }
     }
 
@@ -769,6 +775,9 @@ impl WorkspaceExecutor {
             }
             None => None,
         };
+        // WHY noted: a command may change files no snapshot holds, which
+        // `/undo` then says it cannot take back (I-098 S7).
+        place.ledger.note_command();
         place.set_running(before.clone());
         let result =
             Self::run_on_host(&place.root, invocation, workdir, timeout, sink, input).await;
@@ -776,20 +785,34 @@ impl WorkspaceExecutor {
         // WHY settled whatever the run's result: a command that timed out
         // may have changed files before it was killed.
         let warnings = match (&place.snapshots, &before) {
-            (Some(snapshots), Some(before)) => self
-                .settle_in_place(place, snapshots, before)
-                .await
-                .unwrap_or_else(|error| {
-                    vec![format!(
-                        "/undo cannot take back what this command changed: {error}"
-                    )]
-                }),
-            (Some(_), None) => vec![
-                "/undo cannot take back what this command changed: the project could not be \
-                 snapshotted before it ran"
-                    .into(),
-            ],
-            (None, _) => vec![UNTRACKED.into()],
+            (Some(snapshots), Some(before)) => {
+                match self.settle_in_place(place, snapshots, before).await {
+                    Ok(warnings) => warnings,
+                    Err(error) => {
+                        place
+                            .ledger
+                            .note_untaken(format!("what a command changed ({error})"));
+                        vec![format!(
+                            "/undo cannot take back what this command changed: {error}"
+                        )]
+                    }
+                }
+            }
+            (Some(_), None) => {
+                place.ledger.note_untaken(
+                    "what a command changed, as the project could not be snapshotted before it \
+                     ran",
+                );
+                vec![
+                    "/undo cannot take back what this command changed: the project could not be \
+                     snapshotted before it ran"
+                        .into(),
+                ]
+            }
+            (None, _) => {
+                place.ledger.note_untaken(UNTAKEN_WITHOUT_GIT);
+                vec![UNTRACKED.into()]
+            }
         };
         drop(changing);
         place.ledger.flush().await;
@@ -857,6 +880,11 @@ impl WorkspaceExecutor {
                 .iter()
                 .map(|path| path.to_string_lossy().replace('\\', "/"))
                 .collect();
+            place.ledger.note_untaken(format!(
+                "what a command did to {}, a file over {} MiB that no snapshot holds",
+                names.join(", "),
+                SNAPSHOT_NEW_FILE_BYTES / (1024 * 1024)
+            ));
             warnings.push(format!(
                 "/undo cannot take back what this command did to {}: a file over {} MiB that \
                  no snapshot holds is left out of them",
@@ -1953,6 +1981,13 @@ mod tests {
                 Vec::new()
             )]
         );
+        let undo = ledger.undo();
+        assert_eq!(
+            undo.untaken,
+            ["what a command did to data.bin, a file over 16 MiB that no snapshot holds"],
+            "/undo names it (I-098 S7)"
+        );
+        assert!(undo.ran_command);
     }
 
     /// ADR-0025 Decision 6: a command whose words name a path the agent
@@ -2222,6 +2257,11 @@ mod tests {
         assert!(text.contains(UNTRACKED), "{text}");
         assert!(project.path().join("made.txt").exists());
         assert!(ledger.inverse().is_empty());
+        assert_eq!(
+            ledger.undo().untaken,
+            [UNTAKEN_WITHOUT_GIT],
+            "/undo names it (I-098 S7)"
+        );
 
         let scoped = bash.with_write_scope([PathBuf::from("mine.txt")]);
         let refused = scoped

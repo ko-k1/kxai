@@ -1859,6 +1859,7 @@ impl ChatService {
             reverted: outcome.reverted,
             delegated_kept: outcome.delegated_kept,
             conversation_trimmed_to,
+            not_taken_back: outcome.not_taken_back,
         })
     }
 

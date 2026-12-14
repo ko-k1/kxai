@@ -60,6 +60,11 @@ pub(super) fn undo_line(result: &koteli_protocol::ChatAgentUndoResult) -> String
     if result.delegated_kept {
         line.push_str(" The coding task it delegated keeps its merged change.");
     }
+    // WHY named (ADR-0025 Decision 3, I-098 S7): the user should not take a
+    // change for undone that no snapshot held.
+    for note in &result.not_taken_back {
+        line.push_str(&format!("\nNot taken back: {note}."));
+    }
     line
 }
 
@@ -286,6 +291,25 @@ fn confirmation_action(answer: &str) -> ChatConfirmationAction {
 
 #[cfg(test)]
 mod tests {
+    /// I-098 S7: `/undo` names each change it could not take back.
+    #[test]
+    fn the_undo_line_names_what_it_could_not_take_back() {
+        let result = koteli_protocol::ChatAgentUndoResult {
+            reverted: vec!["src/lib.rs".into()],
+            not_taken_back: vec![
+                "what its commands changed, as git is not on the PATH".into(),
+                "what its commands did to files .gitignore or the agent policy hides, such as .env or target/".into(),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            super::undo_line(&result),
+            "Took back the last turn and restored src/lib.rs.\n\
+             Not taken back: what its commands changed, as git is not on the PATH.\n\
+             Not taken back: what its commands did to files .gitignore or the agent policy hides, such as .env or target/."
+        );
+    }
+
     /// The table of what a typed line answers (ADR-0015, I-045 S5).
     #[test]
     fn a_typed_line_answers_each_kind_of_prompt() {

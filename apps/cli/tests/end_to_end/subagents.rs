@@ -687,7 +687,7 @@ fn one_undo_takes_back_every_agents_writes() {
     let started = Instant::now();
     loop {
         match scenario.undo_turn(conversation, &session) {
-            Ok(()) => break,
+            Ok(_) => break,
             // WHY again: the turn may still be closing when its files land.
             Err(error) if started.elapsed() < READ_DEADLINE => {
                 eprintln!("undo not yet: {error}");

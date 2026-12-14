@@ -204,26 +204,57 @@ impl App {
             return;
         };
         chat.apply_undo(prompt_index);
-        match &undone {
-            None => chat.notify_warn(
-                "Removed the last turn. Its file changes, if any, were not undone: \
-                 this TUI did not run it in this session.",
-            ),
-            Some(result) if result.reverted.is_empty() => {
-                chat.notify_info("Removed the last turn; it left no file changes to undo.")
+        for notice in undo_notices(undone.as_ref()) {
+            match notice {
+                UndoNotice::Info(text) => chat.notify_info(text),
+                UndoNotice::Warn(text) => chat.notify_warn(text),
             }
-            Some(result) => chat.notify_info(format!(
-                "Undid the last turn and restored {}.",
-                result.reverted.join(", ")
-            )),
-        }
-        if undone.as_ref().is_some_and(|result| result.delegated_kept) {
-            chat.notify_warn("The turn's delegated coding task merged its change; that stays.");
         }
         if let Err(error) = persisted {
             chat.notify_error(format!("Saving the session failed: {error}"));
         }
     }
+}
+
+/// One line `/undo` shows once it is done.
+#[derive(Debug, PartialEq, Eq)]
+enum UndoNotice {
+    Info(String),
+    Warn(String),
+}
+
+/// What `/undo` tells the user once the daemon answered, or `None` when
+/// this TUI did not run the turn.
+fn undo_notices(undone: Option<&koteli_protocol::ChatAgentUndoResult>) -> Vec<UndoNotice> {
+    let Some(result) = undone else {
+        return vec![UndoNotice::Warn(
+            "Removed the last turn. Its file changes, if any, were not undone: \
+             this TUI did not run it in this session."
+                .into(),
+        )];
+    };
+    let mut notices = vec![if result.reverted.is_empty() {
+        UndoNotice::Info("Removed the last turn; it left no file changes to undo.".into())
+    } else {
+        UndoNotice::Info(format!(
+            "Undid the last turn and restored {}.",
+            result.reverted.join(", ")
+        ))
+    }];
+    if result.delegated_kept {
+        notices.push(UndoNotice::Warn(
+            "The turn's delegated coding task merged its change; that stays.".into(),
+        ));
+    }
+    // WHY named (ADR-0025 Decision 3, I-098 S7): a change no snapshot held
+    // must not pass for undone.
+    notices.extend(
+        result
+            .not_taken_back
+            .iter()
+            .map(|note| UndoNotice::Warn(format!("Not taken back: {note}."))),
+    );
+    notices
 }
 
 /// Ask the daemon to take back `session_ids`, newest first, stopping at the
@@ -245,6 +276,11 @@ async fn undo_in_daemon(
             Ok(result) => {
                 total.reverted.extend(result.reverted);
                 total.delegated_kept |= result.delegated_kept;
+                for note in result.not_taken_back {
+                    if !total.not_taken_back.contains(&note) {
+                        total.not_taken_back.push(note);
+                    }
+                }
             }
             Err(koteli_client::ClientError::Daemon {
                 code: Some(koteli_protocol::ProtocolErrorCode::MethodNotFound),
@@ -266,4 +302,35 @@ async fn undo_in_daemon(
     total.reverted.sort();
     total.reverted.dedup();
     Ok(Some(total))
+}
+
+#[cfg(test)]
+mod undo_notice_tests {
+    use super::{UndoNotice, undo_notices};
+
+    /// I-098 S7: `/undo` warns of each change it could not take back,
+    /// after its restored files.
+    #[test]
+    fn an_undo_warns_of_what_it_could_not_take_back() {
+        let result = koteli_protocol::ChatAgentUndoResult {
+            reverted: vec!["src/lib.rs".into()],
+            not_taken_back: vec!["what its commands changed, as git is not on the PATH".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            undo_notices(Some(&result)),
+            [
+                UndoNotice::Info("Undid the last turn and restored src/lib.rs.".into()),
+                UndoNotice::Warn(
+                    "Not taken back: what its commands changed, as git is not on the PATH.".into()
+                ),
+            ]
+        );
+        assert_eq!(
+            undo_notices(Some(&koteli_protocol::ChatAgentUndoResult::default())),
+            [UndoNotice::Info(
+                "Removed the last turn; it left no file changes to undo.".into()
+            )]
+        );
+    }
 }

@@ -593,7 +593,14 @@ conversation runs meanwhile its snapshot before. The record is written again aft
 each write and command, so a turn whose daemon was killed can be undone
 after the restart. Without `git` on the `PATH` only the file tools' writes
 are kept: a command's result says `/undo` cannot take back what it changed,
-and an agent's command is refused. Under `[agent_shell] mode = "oci"` a
+and an agent's command is refused. `/undo` names what it could not take
+back (`not_taken_back`, I-098 S7): a command's changes made without `git`, a
+file over the cap a command changed, and, when the turn ran a command, what
+its commands did to files `.gitignore` or the agent policy hides. The TUI
+shows each as a warning and `koteli-cli chat` as a `Not taken back:` line.
+A turn whose only change no snapshot held keeps a record of the notes
+alone, so its `/undo` still names them; a turn that ran a command and
+changed nothing else keeps none. Under `[agent_shell] mode = "oci"` a
 command's changes are known from its copy, so they are recorded as the file
 tools' writes are, with no snapshot (I-098 S4b). A turn under `[subagents]
 run_coding_task = true` stages its writes instead, and its record is built
@@ -607,7 +614,8 @@ back newest first, never while a turn runs in the session. Records are
 bounded (20 per session, 64 MiB in all). `kotelid` also writes each to
 `~/.koteli/runtime/<project-hash>/undo/<sequence>.json` (format version 1:
 the session and turn ids, the project root, whether the turn delegated,
-and each inverse change with its content in base64) and loads them at start,
+each inverse change with its content in base64, and, when there are any,
+the notes of what it cannot take back, a field an older daemon ignores) and loads them at start,
 so they survive a restart; an undone or evicted record's file is deleted,
 and one that does not parse or that a newer koteli wrote is skipped with a
 warning and left in place. Like worker checkpoints, the files hold earlier

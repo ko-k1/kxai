@@ -680,6 +680,7 @@ mod tests {
                 },
                 delegated_kept: params.session_id == "s1",
                 conversation_trimmed_to: None,
+                not_taken_back: Vec::new(),
             })
         }
     }

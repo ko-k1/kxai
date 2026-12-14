@@ -373,15 +373,16 @@ struct UndoSink(Arc<UndoTarget>);
 
 #[async_trait]
 impl LedgerSink for UndoSink {
-    async fn changed(&self, inverse: Vec<koteli_shared::event::FileChange>) {
-        let undo = &self.0;
-        undo.store
-            .record(
-                &undo.conversation_id,
-                &undo.turn_id,
-                &undo.root,
-                inverse,
-                (undo.delegated)(),
+    async fn changed(&self, undo: koteli_core::turn_ledger::LedgerUndo) {
+        let target = &self.0;
+        target
+            .store
+            .record_in_place(
+                &target.conversation_id,
+                &target.turn_id,
+                &target.root,
+                undo,
+                (target.delegated)(),
             )
             .await;
     }

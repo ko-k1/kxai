@@ -1747,8 +1747,11 @@ Highlights since 0.1.0:
   the `agent` call's, and `/undo` takes it back (I-098 S7: putting it back also reverted a file
   the user saved while the command ran, with no record). `/undo` writes the reverted files in
   the working tree, reading only them; it no longer copies the whole project, build output
-  included, into the content store, and each turn's end prunes snapshot objects older than a day
-  that no snapshot holds any more (I-098 S7). Under
+  included, into the content store; each turn's end prunes snapshot objects older than a day that
+  the snapshots' index no longer holds; and `/undo` names what it could not take back: a
+  command's changes made without `git`, a file over the snapshots' cap, and what commands did to
+  files `.gitignore` or the agent policy hides (`not_taken_back` in `chat_agent.undo`'s result,
+  I-098 S7). Under
   `[subagents] run_coding_task = true`, turns stage as before
   ([ADR-0025](docs/adr/0025-commands-and-writes-in-the-project.md),
   [migration](docs/migrations/2026-12-commands-and-writes-in-the-project.md)).

@@ -419,6 +419,12 @@ pub struct ChatAgentUndoResult {
     /// where the turn began, and the client then holds the only trimmed copy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation_trimmed_to: Option<u64>,
+    /// What the undo could not take back, each said once: a command's
+    /// changes made without `git`, a file over the snapshots' cap, or what a
+    /// command did to files `.gitignore` or the agent policy hides (I-098
+    /// S7). Absent from a daemon that names none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_taken_back: Vec<String>,
 }
 
 #[cfg(test)]

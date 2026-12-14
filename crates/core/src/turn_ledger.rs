@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
@@ -17,11 +18,24 @@ use koteli_shared::id::{CommitId, ProposalId, SnapshotId};
 
 use crate::repository::{Repository, content_hash};
 
-/// Told of the turn's inverse each time the turn changed a file, so what
-/// takes it back survives a daemon killed before the turn ends.
+/// Told of what takes the turn back each time the turn changed a file, so it
+/// survives a daemon killed before the turn ends.
 #[async_trait]
 pub trait LedgerSink: Send + Sync {
-    async fn changed(&self, inverse: Vec<FileChange>);
+    async fn changed(&self, undo: LedgerUndo);
+}
+
+/// What takes a turn back as it stands, and what it cannot.
+#[derive(Debug, Clone, Default)]
+pub struct LedgerUndo {
+    /// The changes that take the turn back ([`TurnLedger::inverse`]).
+    pub inverse: Vec<FileChange>,
+    /// What `/undo` cannot take back, each said once, in the order noted
+    /// (ADR-0025 Decision 3's limits, I-098 S7).
+    pub untaken: Vec<String>,
+    /// The turn ran a command in the project, which may have changed files
+    /// no snapshot holds (those `.gitignore` or the agent policy hides).
+    pub ran_command: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -39,6 +53,10 @@ pub struct TurnLedger {
     /// changes, never another's made at the same time in this turn.
     changing: tokio::sync::Mutex<()>,
     sink: OnceLock<Arc<dyn LedgerSink>>,
+    /// What `/undo` cannot take back, each once, in the order noted.
+    untaken: Mutex<Vec<String>>,
+    /// Whether the turn ran a command in the project.
+    ran_command: AtomicBool,
     /// INVARIANT: held while an inverse is taken and handed on, so the sink
     /// is told the inverses in the order they were taken and the last one
     /// it keeps is the newest.
@@ -82,6 +100,37 @@ impl TurnLedger {
             .entry(key)
             .and_modify(|entry| entry.after = after.clone())
             .or_insert(Entry { before, after });
+    }
+
+    /// Note what `/undo` cannot take back; a note already made is not
+    /// repeated.
+    pub fn note_untaken(&self, note: impl Into<String>) {
+        let note = note.into();
+        let mut untaken = self
+            .untaken
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !untaken.contains(&note) {
+            untaken.push(note);
+        }
+    }
+
+    /// Note that the turn ran a command in the project.
+    pub fn note_command(&self) {
+        self.ran_command.store(true, Ordering::Relaxed);
+    }
+
+    /// What takes the turn back as it stands, and what it cannot.
+    pub fn undo(&self) -> LedgerUndo {
+        LedgerUndo {
+            inverse: self.inverse(),
+            untaken: self
+                .untaken
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone(),
+            ran_command: self.ran_command.load(Ordering::Relaxed),
+        }
     }
 
     /// The paths this turn changed, sorted.
@@ -132,11 +181,11 @@ impl TurnLedger {
             .collect()
     }
 
-    /// Hand the sink, if any, the inverse as it stands now.
+    /// Hand the sink, if any, what takes the turn back as it stands now.
     pub async fn flush(&self) {
         if let Some(sink) = self.sink.get() {
             let _flushing = self.flushing.lock().await;
-            sink.changed(self.inverse()).await;
+            sink.changed(self.undo()).await;
         }
     }
 }
@@ -323,9 +372,24 @@ mod tests {
 
     #[async_trait]
     impl LedgerSink for Kept {
-        async fn changed(&self, inverse: Vec<FileChange>) {
-            self.0.lock().unwrap().push(inverse);
+        async fn changed(&self, undo: LedgerUndo) {
+            self.0.lock().unwrap().push(undo.inverse);
         }
+    }
+
+    #[test]
+    fn what_undo_cannot_take_back_is_noted_once_in_order() {
+        let ledger = TurnLedger::new();
+        let none = ledger.undo();
+        assert!(none.untaken.is_empty() && !none.ran_command && none.inverse.is_empty());
+        ledger.note_untaken("second");
+        ledger.note_untaken("first");
+        ledger.note_untaken("second");
+        ledger.note_command();
+        let undo = ledger.undo();
+        assert_eq!(undo.untaken, ["second", "first"]);
+        assert!(undo.ran_command);
+        assert!(undo.inverse.is_empty());
     }
 
     #[tokio::test]

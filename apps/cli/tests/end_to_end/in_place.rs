@@ -114,7 +114,7 @@ fn undo_takes_back_a_commands_writes_and_is_refused_after_a_later_edit() {
     );
 
     std::fs::write(&util, &changed).unwrap();
-    scenario
+    let undone = scenario
         .undo_turn(conversation, &session)
         .unwrap_or_else(|error| {
             panic!(
@@ -122,6 +122,13 @@ fn undo_takes_back_a_commands_writes_and_is_refused_after_a_later_edit() {
                 scenario.daemon_log()
             )
         });
+    assert_eq!(
+        undone.not_taken_back,
+        [
+            "what its commands did to files .gitignore or the agent policy hides, such as .env or target/"
+        ],
+        "the undo names what no snapshot held (I-098 S7)"
+    );
     assert_eq!(read(&scenario, "notes/made.txt"), None);
     assert_eq!(read(&scenario, "src/util.rs").as_deref(), Some(UTIL_RS));
     assert_eq!(
