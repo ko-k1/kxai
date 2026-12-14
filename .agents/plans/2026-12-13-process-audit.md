@@ -2,7 +2,7 @@
 
 Status: in progress — 2026-12-13: S1 done (T-420); at its checkpoint the
 user took every recommendation. S2 done (T-421). S3 done (T-422): ADR-0025
-accepted by the user. S5 done (T-425). S6 done (T-426); S7 (T-427) in progress.
+accepted by the user. S5 done (T-425). S6 done (T-426). S7 done (T-427). Next: close I-098 on its exit criteria.
 
 ## Goal
 
@@ -165,3 +165,9 @@ Built as the checkpoint decides; a finding kept drops out of its slice.
   Studio, PARTIAL and PASS on Kilo; the re-attach followed the turn on both.
   Next: S7, review-change over the Initiative.
 - 2026-12-14 — S7 starts (T-427): review-change over `d7d2a316..0b4b1a7e`.
+- 2026-12-14 — S7 done (T-427): four verified findings, each fixed as the
+  user chose: an agent's command in place no longer puts back a user's
+  save (F1); a default daemon's `/undo` writes the working tree, copying
+  nothing into the content store (F2); `/undo` names what it could not take
+  back (F3, Decision 3's last limit); a turn's end prunes old snapshot
+  objects (F4). Next: close I-098.
