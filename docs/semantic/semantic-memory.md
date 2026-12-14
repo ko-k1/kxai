@@ -9,7 +9,7 @@ reading_order: 16
 
 # Semantic Memory
 
-Status: **Partial — the project memory's store, recording, listing, retrieval into workers, supersession, trimming, and links to the definitions items are about are built (I-054, I-055 S5); the rest of Semantic Memory is Future** as of 2026-11-27.
+Status: **Partial — the project memory's store, recording, listing, retrieval into workers, supersession, trimming, and links to the definitions items are about are built (I-054, I-055 S5); kept only with `[subagents] run_coding_task = true` (I-098 S5); the rest of Semantic Memory is Future** as of 2026-12-14.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -202,6 +202,11 @@ removal (S3) are built
 ([conversational agent](../agents/conversational-agent.md#taught-memory)).
 
 ## What exists today
+
+Only a daemon with `[subagents] run_coding_task = true`, whose tasks it is
+recorded from, keeps the project memory (I-098 S5): a default daemon reads
+and writes no `memory.jsonl`, and `memory list` shows only what the user
+taught ([taught memory](../adr/0019-taught-memory.md)).
 
 An item about a definition reaches a task on the definition it was renamed
 or moved to (I-080 S3, [renamed definitions](semantic-world.md#built-so-far-i-080)).

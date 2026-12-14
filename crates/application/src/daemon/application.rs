@@ -31,8 +31,14 @@ pub struct DaemonStatusSettings {
     pub prices: Arc<koteli_core::usage::PriceTable>,
 }
 
+/// Why a daemon answers no world request (I-098 S5).
+const NO_WORLD: &str = "this daemon keeps no world: a daemon keeps one under its home \
+    only with `[subagents] run_coding_task = true`";
+
 pub struct DaemonApplication {
-    runtime: RuntimeHandle,
+    /// The task runtime, built only under `[subagents] run_coding_task =
+    /// true` (I-098 S5); without it no task runs and none is listed.
+    runtime: Option<RuntimeHandle>,
     tasks: TaskService,
     agents: AgentService,
     chat: ChatService,
@@ -61,8 +67,9 @@ pub struct DaemonApplication {
     mcp: Option<Arc<koteli_infrastructure::mcp::McpServers>>,
     /// The Semantic World (I-055); `None` when state is not kept.
     world: Option<crate::world::WorldService>,
-    /// This daemon's node identity (I-058 S2).
-    node: Option<koteli_infrastructure::node_identity::NodeIdentity>,
+    /// This daemon's node identity (I-058 S2), made when first needed
+    /// (I-098 S5).
+    node: Option<crate::peers::DaemonNode>,
     /// Its peer links (I-059 S2); `None` without a home to keep them in.
     peers: Option<crate::peers::PeerService>,
     /// Requests that carry an idempotency key (I-059 S4a); in memory only
@@ -72,7 +79,7 @@ pub struct DaemonApplication {
 
 impl DaemonApplication {
     pub(crate) fn new(
-        runtime: RuntimeHandle,
+        runtime: Option<RuntimeHandle>,
         events: EventService,
         provider_health: Arc<ProviderHealth>,
         behaviors: Arc<ApplicationBehaviorFactory>,
@@ -82,11 +89,14 @@ impl DaemonApplication {
     ) -> Self {
         // WHY the workspaces' base: it is the project repository, so a
         // merged task's committed files are read where they were committed.
-        let tasks = TaskService::new(runtime.clone())
-            .with_repository(workspaces.base())
-            .with_plans(behaviors.plans())
-            .with_resumes(behaviors.resumes())
-            .with_prices(status.prices.clone());
+        let tasks = match &runtime {
+            Some(runtime) => TaskService::new(runtime.clone()),
+            None => TaskService::with_runtime(Arc::new(super::tasks::NoTaskRuntime)),
+        }
+        .with_repository(workspaces.base())
+        .with_plans(behaviors.plans())
+        .with_resumes(behaviors.resumes())
+        .with_prices(status.prices.clone());
         // WHY here: a conversation's ledger is read from the tasks this
         // service lists (I-069).
         let chat = chat.with_task_ledger(tasks.clone());
@@ -156,12 +166,22 @@ impl DaemonApplication {
     }
 
     /// Report `node` in status and check grant tokens against it.
-    pub(crate) fn with_node(
-        mut self,
-        node: koteli_infrastructure::node_identity::NodeIdentity,
-    ) -> Self {
+    pub(crate) fn with_node(mut self, node: crate::peers::DaemonNode) -> Self {
         self.node = Some(node);
         self
+    }
+
+    /// This daemon's node id, its identity made now when none is: a peer's
+    /// pairing prints it (I-098 S5).
+    pub fn node_for_pairing(&self) -> Result<String, DaemonApplicationError> {
+        let node = self.node.as_ref().ok_or_else(|| {
+            DaemonApplicationError::NotFound("this daemon has no node identity".into())
+        })?;
+        node.made().map(|node| node.node_id).map_err(|error| {
+            DaemonApplicationError::Internal(format!(
+                "this daemon's node identity cannot be made: {error}"
+            ))
+        })
     }
 
     /// Answer peer requests and ask peers through `peers`.
@@ -344,10 +364,14 @@ impl DaemonApplication {
         &self,
         token: &str,
     ) -> Result<koteli_protocol::GrantVerifyResult, DaemonApplicationError> {
-        let node = self.node.as_ref().ok_or_else(|| {
-            DaemonApplicationError::NotFound("this daemon has no node identity".into())
-        })?;
-        Ok(crate::grants::verify_token(token, node))
+        let node = self
+            .node
+            .as_ref()
+            .and_then(crate::peers::DaemonNode::current)
+            .ok_or_else(|| {
+                DaemonApplicationError::NotFound("this daemon has no node identity".into())
+            })?;
+        Ok(crate::grants::verify_token(token, &node))
     }
 
     /// Read the world kept by `world`.
@@ -377,9 +401,7 @@ impl DaemonApplication {
         target: &str,
     ) -> Result<koteli_protocol::WorldEntityResult, DaemonApplicationError> {
         let Some(world) = &self.world else {
-            return Err(DaemonApplicationError::NotFound(
-                "this daemon keeps no world (no state directory)".into(),
-            ));
+            return Err(DaemonApplicationError::NotFound(NO_WORLD.into()));
         };
         world
             .entity(target)
@@ -395,9 +417,7 @@ impl DaemonApplication {
         depth: Option<usize>,
     ) -> Result<koteli_protocol::WorldWhyResult, DaemonApplicationError> {
         let Some(world) = &self.world else {
-            return Err(DaemonApplicationError::NotFound(
-                "this daemon keeps no world (no state directory)".into(),
-            ));
+            return Err(DaemonApplicationError::NotFound(NO_WORLD.into()));
         };
         let facts = self.tasks.facts().await?;
         world
@@ -722,7 +742,12 @@ impl DaemonApplication {
         request: super::TaskRequest,
     ) -> Result<koteli_shared::id::TaskId, DaemonApplicationError> {
         let task = super::build_task(request)?;
-        self.runtime
+        let runtime = self.runtime.as_ref().ok_or_else(|| {
+            DaemonApplicationError::InvalidInput(
+                "this daemon runs no tasks: set [subagents] run_coding_task = true".into(),
+            )
+        })?;
+        runtime
             .submit_task(task)
             .await
             .map_err(|error| map_runtime_error("create test task", error))
@@ -759,21 +784,34 @@ impl DaemonApplication {
     }
 
     pub async fn status(&self) -> Result<DaemonStatusResult, DaemonApplicationError> {
-        let runtime = self
-            .runtime
-            .snapshot()
-            .await
-            .map_err(|error| map_runtime_error("read daemon status", error))?;
-        let total_tasks = runtime.tasks().len();
+        // WHY zeros without a runtime: no task runs on a default daemon.
+        let (total_tasks, running_tasks, queued_tasks) = match &self.runtime {
+            Some(runtime) => {
+                let snapshot = runtime
+                    .snapshot()
+                    .await
+                    .map_err(|error| map_runtime_error("read daemon status", error))?;
+                (
+                    snapshot.tasks().len(),
+                    snapshot.running_count(),
+                    snapshot.queued_count(),
+                )
+            }
+            None => (0, 0, 0),
+        };
         let total_events = self.events.next_cursor().await;
         let (llm_provider, llm_model, provider_status) = self.model_status().await;
+        let node = self
+            .node
+            .as_ref()
+            .and_then(crate::peers::DaemonNode::current);
         Ok(DaemonStatusResult {
-            node_id: self.node.as_ref().map(|node| node.node_id.clone()),
-            node_rank: self.node.as_ref().map(|node| node.rank),
-            node_public_key: self.node.as_ref().map(|node| node.public_key_hex()),
+            node_id: node.as_ref().map(|node| node.node_id.clone()),
+            node_rank: node.as_ref().map(|node| node.rank),
+            node_public_key: node.as_ref().map(|node| node.public_key_hex()),
             total_tasks,
-            running_tasks: runtime.running_count(),
-            queued_tasks: runtime.queued_count(),
+            running_tasks,
+            queued_tasks,
             total_events: usize::try_from(total_events).unwrap_or(usize::MAX),
             uptime_secs: self.started_at.elapsed().as_secs(),
             subscriber_count: self.events.active_subscriber_count(),
@@ -852,10 +890,12 @@ impl DaemonApplication {
     }
 
     pub async fn shutdown(&self) -> Result<(), DaemonApplicationError> {
-        self.runtime
-            .shutdown()
-            .await
-            .map_err(|error| map_runtime_error("shut down runtime", error))?;
+        if let Some(runtime) = &self.runtime {
+            runtime
+                .shutdown()
+                .await
+                .map_err(|error| map_runtime_error("shut down runtime", error))?;
+        }
         // WHY after the runtime: its stop settles the agents it cancels, and
         // the graph keeps them settled.
         self.graph.save().await;

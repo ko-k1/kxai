@@ -13,7 +13,7 @@ Status: **Partial — design; a node identity (id and rank), node-signed
 capability grants (I-058 S2), paired peers that run and read each other's
 tasks, and log-driven worker context (I-059 S2–S3) are built ([what exists
 today](#what-exists-today)); no MCP server, client, or node hierarchy** as of
-2026-11-27. Unless a section explicitly says Current, the architecture below
+2026-12-14. Unless a section explicitly says Current, the architecture below
 is a proposal.
 
 > **⚠️ Aspirational design document.** The distributed cluster model with Node hierarchy,
@@ -362,14 +362,18 @@ Each `kotelid` has a node identity (I-058 S2): `~/.koteli/node.json`
 (`format`, `node_id`, `rank` from `[node] rank`, `created_at`) and
 `~/.koteli/node.key` (32 random bytes, mode 0600, never logged or sent);
 a damaged or half identity stops the daemon at start, and deleting both
-gives it a new one, voiding its earlier grants. The capability grants it
+gives it a new one, voiding its earlier grants. Since I-098 S5 a daemon
+makes it only when first needed: at start with `[subagents] run_coding_task
+= true`, whose workers sign grants; otherwise when `pair --peer` issues a
+peer's token or the daemon first signs a peer request. One made earlier is
+loaded at start, and `daemon.status` shows none until then. The capability grants it
 compiles for each worker are signed with that key (`SignedGrant`, keyed
 BLAKE3: one node signs and checks its own;
 [security model](../core/security-model.md#signed-grants)).
 
 Peers (I-059 S2): each node also keeps an Ed25519 key
-(`~/.koteli/node.ed25519`, 0600; created at start, also for an identity from
-before it) and publishes its public half in `node.json` and
+(`~/.koteli/node.ed25519`, 0600; made with the identity, and at start for
+an identity from before it) and publishes its public half in `node.json` and
 `daemon.status`. On node B, `koteli-cli pair --name a --peer` issues an
 I-047 client token labelled `peer-a` and prints the `koteli-cli peer add`
 line (token, B's node id and public key) to run on A, which keeps it in

@@ -2,10 +2,10 @@
 //! asking a paired peer to run one.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use koteli_core::repository::WorkspaceRepository;
-use koteli_infrastructure::node_identity::NodeIdentity;
+use koteli_infrastructure::node_identity::{self, NodeIdentity, NodeIdentityError};
 use koteli_infrastructure::peers::{NonceLog, PeerRefusal, PeerRequest, PeerStore};
 use koteli_protocol::{PeerDelegateParams, PeerTaskBody, PeerTaskResult};
 use tracing::{info, warn};
@@ -13,10 +13,73 @@ use tracing::{info, warn};
 use crate::daemon::CodingTaskPipeline;
 use crate::daemon::DaemonApplicationError;
 
+/// This daemon's node identity, made only when first needed (I-098 S5): at
+/// start under `[subagents] run_coding_task = true`, whose workers sign
+/// grants, else when a peer is first paired or this daemon first signs a
+/// peer request.
+#[derive(Clone)]
+pub struct DaemonNode {
+    /// Where it is kept; `None` for a runtime that keeps nothing between
+    /// runs, whose identity lasts as long as it does.
+    home: Option<PathBuf>,
+    rank: u32,
+    identity: Arc<Mutex<Option<NodeIdentity>>>,
+}
+
+impl DaemonNode {
+    /// The identity kept in `home`, loaded now when one was made there.
+    ///
+    /// WHY loaded at start: a damaged identity must stop the daemon before
+    /// it signs anything, not void its grants one by one (I-058 S2).
+    pub fn load(home: Option<PathBuf>, rank: u32) -> Result<Self, NodeIdentityError> {
+        let identity = match &home {
+            Some(home) => node_identity::load(home, rank)?,
+            None => None,
+        };
+        Ok(Self {
+            home,
+            rank,
+            identity: Arc::new(Mutex::new(identity)),
+        })
+    }
+
+    /// The identity, when one is made.
+    pub fn current(&self) -> Option<NodeIdentity> {
+        self.identity
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The identity, made now when none is.
+    pub fn made(&self) -> Result<NodeIdentity, NodeIdentityError> {
+        let mut identity = self.identity.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(identity) = identity.as_ref() {
+            return Ok(identity.clone());
+        }
+        let made = match &self.home {
+            Some(home) => node_identity::load_or_create(home, self.rank)?,
+            None => NodeIdentity::ephemeral(self.rank)?,
+        };
+        info!(node = %made.node_id, rank = made.rank, "node identity made");
+        *identity = Some(made.clone());
+        Ok(made)
+    }
+
+    /// As [`Self::made`], its error a daemon's.
+    fn signing(&self) -> Result<NodeIdentity, DaemonApplicationError> {
+        self.made().map_err(|error| {
+            DaemonApplicationError::Internal(format!(
+                "this daemon's node identity cannot be made: {error}"
+            ))
+        })
+    }
+}
+
 /// This node's side of its peer links.
 #[derive(Clone)]
 pub struct PeerService {
-    node: NodeIdentity,
+    node: DaemonNode,
     store: PeerStore,
     nonces: Arc<NonceLog>,
     pipeline: Option<CodingTaskPipeline>,
@@ -28,7 +91,7 @@ pub const PEER_LABEL_PREFIX: &str = "peer-";
 
 impl PeerService {
     pub fn new(
-        node: NodeIdentity,
+        node: DaemonNode,
         koteli_home: PathBuf,
         pipeline: Option<CodingTaskPipeline>,
         base: Arc<dyn koteli_core::repository::Repository>,
@@ -60,6 +123,15 @@ impl PeerService {
         let request: PeerRequest = serde_json::from_value(request).map_err(|error| {
             DaemonApplicationError::InvalidInput(format!("not a peer request: {error}"))
         })?;
+        // WHY refused without one: a peer's token is issued by pairing,
+        // which makes the identity its requests are addressed to.
+        let node = self.node.current().ok_or_else(|| {
+            DaemonApplicationError::PermissionDenied(
+                "peer request refused: this daemon has no node identity; pair it with \
+                 `koteli-cli pair --peer`"
+                    .into(),
+            )
+        })?;
         let now = chrono::Utc::now();
         // WHY the binding read first and written only once it verified: a
         // forged request must not bind its key to the token.
@@ -72,7 +144,7 @@ impl PeerService {
             .find(|peer| peer.token_label == label)
             .map(|peer| peer.public_key);
         request
-            .verify(&self.node.node_id, bound.as_deref(), now, &self.nonces)
+            .verify(&node.node_id, bound.as_deref(), now, &self.nonces)
             .map_err(denied)?;
         if bound.is_none() {
             self.store
@@ -104,7 +176,9 @@ impl PeerService {
         })?;
         let pipeline = self.pipeline.as_ref().ok_or_else(|| {
             DaemonApplicationError::NotFound(
-                "this daemon delegates no coding tasks (memory mode)".into(),
+                "this daemon runs no coding tasks: they run with `[subagents] \
+                 run_coding_task = true`, over a project on disk"
+                    .into(),
             )
         })?;
         info!(peer = %request.from_node, targets = ?body.targets, "running a task for a peer");
@@ -125,7 +199,7 @@ impl PeerService {
             task_id: first_task_id(&report),
             succeeded,
             report,
-            node: self.node.node_id.clone(),
+            node: self.node.signing()?.node_id,
         })
     }
 
@@ -138,7 +212,8 @@ impl PeerService {
         body: serde_json::Value,
     ) -> Result<serde_json::Value, DaemonApplicationError> {
         let (peer, mut client) = self.connect(name).await?;
-        let request = PeerRequest::sign(&self.node, &peer.node_id, body, chrono::Utc::now());
+        let node = self.node.signing()?;
+        let request = PeerRequest::sign(&node, &peer.node_id, body, chrono::Utc::now());
         let request = serde_json::to_value(&request)
             .map_err(|error| DaemonApplicationError::Internal(error.to_string()))?;
         client
@@ -217,8 +292,8 @@ impl PeerService {
             let (peer, mut client) = self.connect(&params.peer).await?;
             // WHY signed again on a resend: the first nonce was seen; the
             // key, not the signature, makes the resend run once.
-            let request =
-                PeerRequest::sign(&self.node, &peer.node_id, body.clone(), chrono::Utc::now());
+            let node = self.node.signing()?;
+            let request = PeerRequest::sign(&node, &peer.node_id, body.clone(), chrono::Utc::now());
             let request = serde_json::to_value(&request)
                 .map_err(|error| DaemonApplicationError::Internal(error.to_string()))?;
             info!(peer = %peer.name, %key, resent, "asking a peer to run a task");

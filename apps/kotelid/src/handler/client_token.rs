@@ -2,13 +2,15 @@
 
 use std::time::Duration;
 
+use koteli_application::daemon::DaemonApplication;
+use koteli_application::peers::PEER_LABEL_PREFIX;
 use koteli_protocol::{
     ClientTokenIssueParams, ClientTokenListResult, ClientTokenRevokeParams,
     ClientTokenRevokeResult, ProtocolErrorCode, RequestEnvelope, ResponseEnvelope, RpcMethod,
 };
 
 use super::Credential;
-use super::response::{parse_params_or_reply, serialized_response};
+use super::response::{parse_params_or_reply, serialized_response, service_error_response};
 use crate::client_tokens::{ClientTokenError, ClientTokens, now_unix_ms};
 
 /// Answer a `client_token.*` request from a connection holding `credential`.
@@ -22,6 +24,7 @@ pub(super) fn respond(
     credential: &Credential,
     clients: &ClientTokens,
     remote_listener: Option<&koteli_protocol::RemoteListenerInfo>,
+    application: &DaemonApplication,
 ) -> ResponseEnvelope {
     if *credential != Credential::Daemon {
         return ResponseEnvelope::coded_err(
@@ -37,6 +40,13 @@ pub(super) fn respond(
                 Ok(params) => params,
                 Err(reply) => return *reply,
             };
+            // WHY made here: a peer's pairing prints this daemon's node, and
+            // a default daemon makes none before it (I-098 S5).
+            if params.label.starts_with(PEER_LABEL_PREFIX)
+                && let Err(error) = application.node_for_pairing()
+            {
+                return service_error_response(request.id, error);
+            }
             clients
                 .issue(
                     &params.label,

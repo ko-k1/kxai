@@ -108,7 +108,11 @@ to the stored remote that `--daemon <name>` names
   `code-graph.json`
   ([stored index](semantic-indexing.md#stored-index)), `agent-graph.json`
   ([the daemon's graph](node-graph.md#the-daemons-graph)), and `usage.jsonl`
-  ([configuration](../architecture/configuration.md#kotelitoml)). These files
+  ([configuration](../architecture/configuration.md#kotelitoml)). `tasks/`,
+  `checkpoints/`, `memory.jsonl`, the world's files, the execution snapshots,
+  `validation/`, and `usage.jsonl` are written only by a daemon with
+  `[subagents] run_coding_task = true`, and read by no other (I-098 S5,
+  [configuration](../architecture/configuration.md#kotelitoml)). These files
   hold conversation text and earlier contents of project files; do not share
   them.
 - `~/.koteli/auth/<tcp-port>.token` is the running daemon's per-start token,
@@ -120,8 +124,10 @@ to the stored remote that `--daemon <name>` names
   readable by the user only. `~/.koteli/kotelid.log` is the log of a daemon
   started with `--daemonize`.
 - `~/.koteli/node.json`, `~/.koteli/node.key`, and `~/.koteli/node.ed25519`
-  are the daemon's node identity and its MAC and signing keys (0600), created
-  at first start; `~/.koteli/peers.json` (0600) holds paired peers, and
+  are the daemon's node identity and its MAC and signing keys (0600), made
+  when first needed: at start with `[subagents] run_coding_task = true`,
+  else when `koteli-cli pair --peer` issues a peer's token or the daemon
+  first signs a peer request (I-098 S5); `~/.koteli/peers.json` (0600) holds paired peers, and
   `runtime/<project>/idempotency.jsonl` (0600) the kept answers to keyed
   requests
   ([node identity](../mcp/architecture.md#what-exists-today)).

@@ -344,6 +344,7 @@ async fn serve_request(
                 credential,
                 authenticator.clients(),
                 authenticator.remote_listener(),
+                state,
             )
         }
         // WHY here: whether the caller is a peer is its client token's label,
@@ -1332,7 +1333,7 @@ mod tests {
 
     #[tokio::test]
     async fn subscription_ack_precedes_cursor_bearing_events() {
-        let (_project_root, runtime, application) = test_support::daemon().await;
+        let (_project_root, runtime, application) = test_support::coding_daemon().await;
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let (shutdown_tx, shutdown_rx) = watch::channel(false);

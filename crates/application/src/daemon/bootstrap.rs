@@ -75,10 +75,7 @@ impl DaemonRuntime {
     }
 
     pub async fn shutdown(mut self) -> Result<(), DaemonRuntimeShutdownError> {
-        let mut runtime_task = self
-            .runtime_task
-            .take()
-            .expect("daemon runtime task missing");
+        let runtime_task = self.runtime_task.take();
         if let Some(follower) = self.resume_follower.take() {
             follower.abort();
             // WHY ignored: aborting is the only way it ends early, so the
@@ -91,13 +88,23 @@ impl DaemonRuntime {
             graph.save().await;
         }
         if let Err(error) = self.application.shutdown().await {
-            runtime_task.abort();
-            let _ = runtime_task.await;
+            if let Some(runtime_task) = runtime_task {
+                runtime_task.abort();
+                let _ = runtime_task.await;
+            }
             if let Some(journal) = &self.event_journal {
                 journal.close();
             }
             return Err(DaemonRuntimeShutdownError::Request(error.to_string()));
         }
+        // WHY done here without one: a default daemon builds no task runtime
+        // (I-098 S5).
+        let Some(mut runtime_task) = runtime_task else {
+            if let Some(journal) = &self.event_journal {
+                journal.close();
+            }
+            return Ok(());
+        };
 
         let stopped = tokio::time::timeout(Duration::from_secs(5), &mut runtime_task).await;
         if let Some(journal) = &self.event_journal {
@@ -273,19 +280,11 @@ pub async fn bootstrap_daemon_runtime(
         .transpose()?;
     let (event_bus, event_journal) = event_bus(config)?;
     let event_bus = Arc::new(event_bus);
-    let mut scheduler = Scheduler::new(config.workers)
-        .with_domain_limits(config.domain_limits.clone())
-        .with_named_domains(config.named_domains.clone());
-    // WHY only over a project on disk: locks are found in the target files;
-    // in memory mode every target stays locked whole (I-056 S2).
-    if let (super::RepositoryMode::Project, Some(root)) =
-        (config.repository_mode, &config.repo_path)
-    {
-        scheduler = scheduler.with_definition_locks(Arc::new(
-            crate::locks::ProjectDefinitionLocks::new(root.clone()),
-        ));
-    }
-    let scheduler = Arc::new(RwLock::new(scheduler));
+    // WHY one flag: the old pipeline (the task runtime, its validation and
+    // review, checkpoints, the plan log's records, the project memory) and
+    // the world it keeps are built only when chat turns can delegate to it
+    // (I-098 S5, findings C1 and D1).
+    let coding = config.subagents.run_coding_task;
 
     let configured_model = config
         .llm_model
@@ -399,28 +398,43 @@ pub async fn bootstrap_daemon_runtime(
     let pins = PinRegistry::new();
     let repository: Arc<dyn Repository> =
         Arc::new(PinningRepository::new(repository, pins.clone()));
-    // WHY at start: a damaged identity must stop the daemon before it signs
-    // anything, not void its grants one by one (I-058 S2).
-    let node = match &config.execution_home {
-        Some(home) => koteli_infrastructure::node_identity::load_or_create(home, config.node_rank),
-        None => koteli_infrastructure::node_identity::NodeIdentity::ephemeral(config.node_rank),
+    let node = crate::peers::DaemonNode::load(config.execution_home.clone(), config.node_rank)
+        .map_err(|error| DaemonBootstrapError::Node(error.to_string()))?;
+    // WHY made at start only for coding tasks: their workers sign grants
+    // (I-058 S2); a default daemon makes one at a peer's first pairing
+    // (I-098 S5, finding D2).
+    let worker_node = if coding {
+        Some(
+            node.made()
+                .map_err(|error| DaemonBootstrapError::Node(error.to_string()))?,
+        )
+    } else {
+        None
+    };
+    if let Some(identity) = node.current() {
+        info!(node = %identity.node_id, rank = identity.rank, "node identity");
     }
-    .map_err(|error| DaemonBootstrapError::Node(error.to_string()))?;
-    info!(node = %node.node_id, rank = node.rank, "node identity");
     let grants = crate::grants::GrantRegistry::default();
     let mut change_check: Option<Arc<dyn ChangeCheck>> = None;
-    let mut project_check: Option<(Arc<dyn ProjectCheck>, ValidationConfig)> = None;
-    let validation: Arc<dyn ValidationPipeline> = match config.repository_mode {
+    let mut project_check: Option<(Option<Arc<dyn ProjectCheck>>, ValidationConfig)> = None;
+    let validation_config = ValidationConfig {
+        cold_timeout: config.validation.cold_timeout,
+        ..ValidationConfig::default()
+    };
+    let validation: Option<Arc<dyn ValidationPipeline>> = match config.repository_mode {
+        // WHY only the checks' configuration: a turn in place runs them
+        // where its `bash` runs (ADR-0025 Decision 5), with no pipeline.
+        super::RepositoryMode::Project if !coding => {
+            project_check = Some((None, validation_config));
+            None
+        }
         super::RepositoryMode::Project => {
             let mut pipeline = CommandValidationPipeline::new(
                 config
                     .repo_path
                     .clone()
                     .expect("project repository mode resolves a repository path"),
-                ValidationConfig {
-                    cold_timeout: config.validation.cold_timeout,
-                    ..ValidationConfig::default()
-                },
+                validation_config,
             );
             // WHY only with `execution_home`: the slot holds a full build
             // (gigabytes for a large workspace); only the real daemon puts
@@ -496,22 +510,26 @@ pub async fn bootstrap_daemon_runtime(
             }
             // WHY the same pipeline: a chat turn's check takes its turn in
             // the one slot too, and reuses the build (I-085 S3).
-            project_check = Some((pipeline.clone(), pipeline.config().clone()));
-            pipeline
+            project_check = Some((Some(pipeline.clone()), pipeline.config().clone()));
+            Some(pipeline as Arc<dyn ValidationPipeline>)
         }
-        super::RepositoryMode::Memory => Arc::new(BaselineValidationPipeline),
+        super::RepositoryMode::Memory => {
+            coding.then(|| Arc::new(BaselineValidationPipeline) as Arc<dyn ValidationPipeline>)
+        }
     };
     // WHY wrapped here: a high-risk change gets its independent review after
     // these checks; the reviewer's models come from the behavior factory,
     // installed below once it exists.
-    let mut reviewing = ReviewingPipeline::new(validation, repository.clone());
-    // WHY the task repository, as for workers: the change under review was
-    // made there under its conventions; in memory mode no directory holds it.
-    if let Some(task_root) = &config.repo_path {
-        reviewing = reviewing.with_project_instructions(task_root.clone());
-    }
-    let reviewing = Arc::new(reviewing);
-    let validation: Arc<dyn ValidationPipeline> = reviewing.clone();
+    let reviewing = validation.map(|validation| {
+        let mut reviewing = ReviewingPipeline::new(validation, repository.clone());
+        // WHY the task repository, as for workers: the change under review
+        // was made there under its conventions; in memory mode no directory
+        // holds it.
+        if let Some(task_root) = &config.repo_path {
+            reviewing = reviewing.with_project_instructions(task_root.clone());
+        }
+        Arc::new(reviewing)
+    });
     // One registry: the pipeline registers each delegation's human, and the
     // workflow's completion gate asks them.
     let unattended = Unattended::new(config.conversations);
@@ -574,9 +592,8 @@ pub async fn bootstrap_daemon_runtime(
         .collect();
     // WHY only with `execution_home`: checkpoints hold whole conversations;
     // only the real daemon writes them under the user's home.
-    let checkpoints = config
-        .execution_home
-        .as_ref()
+    let kept_home = config.execution_home.as_ref().filter(|_| coding);
+    let checkpoints = kept_home
         .map(|home| Arc::new(FileCheckpointStore::for_project(home, &config.project_root)));
     let resumes = checkpoints.clone().map_or_else(Resumes::default, |store| {
         Resumes::new(store as Arc<dyn CheckpointStore>, repository.clone())
@@ -584,7 +601,7 @@ pub async fn bootstrap_daemon_runtime(
     // WHY before the factory: compiled worker context states the world's
     // version (I-060 S2). WHY on the pin registry: every commit, task or chat turn, passes it,
     // so the world version counts them all (I-055).
-    let world = config.execution_home.as_ref().map(|home| {
+    let world = kept_home.map(|home| {
         let store = Arc::new(
             koteli_infrastructure::world_store::FileWorldStore::for_project(
                 home,
@@ -608,15 +625,14 @@ pub async fn bootstrap_daemon_runtime(
     }
     // WHY before the factory: workers read the project memory the runtime's
     // task record store writes (I-054), one store for both.
-    let memory: Option<Arc<dyn koteli_core::memory::MemoryStore>> =
-        config.execution_home.as_ref().map(|home| {
-            Arc::new(
-                koteli_infrastructure::memory_store::FileMemoryStore::for_project(
-                    home,
-                    &config.project_root,
-                ),
-            ) as Arc<dyn koteli_core::memory::MemoryStore>
-        });
+    let memory: Option<Arc<dyn koteli_core::memory::MemoryStore>> = kept_home.map(|home| {
+        Arc::new(
+            koteli_infrastructure::memory_store::FileMemoryStore::for_project(
+                home,
+                &config.project_root,
+            ),
+        ) as Arc<dyn koteli_core::memory::MemoryStore>
+    });
     // WHY one catalog: `model.list` and a turn that names `provider/model`
     // must agree on which providers are usable and how each is called;
     // built before the factory so a delegated task runs on its turn's model.
@@ -643,120 +659,141 @@ pub async fn bootstrap_daemon_runtime(
             staging: staging.clone(),
             asker: Arc::new(approvals.clone()),
             memory: memory.clone(),
-            node: (node.clone(), grants.clone()),
+            node: worker_node.map(|node| (node, grants.clone())),
             world: world.clone(),
             models: model_catalog.clone(),
         },
     );
-    // WHY after the factory: the completion gate reads each task's score
-    // from the plan log the factory keeps, and a rejected change is
-    // measured into it for the retry's score.
-    info!(
-        level = config.consistency.as_str(),
-        "moved files are committed at this consistency level"
-    );
-    let mut workflow_driver = TransactionalWorkflowDriver::new(repository.clone(), validation)
-        .with_consistency(config.consistency, profile_consistency)
-        .with_gate(Arc::new(approvals.clone()))
-        .with_staging(staging)
-        .with_scores(Arc::new(behaviors.plans()))
-        .with_rejections(Arc::new(behaviors.plans()));
-    // WHY: a moved file whose touched definitions also changed is retried,
-    // not merged (I-055 S4); without a world it merges as before.
-    if let Some(world) = &world {
-        workflow_driver = workflow_driver
-            .with_entity_conflicts(Arc::new(world.clone()))
-            .with_world_clock(Arc::new(world.clone()))
-            .with_entity_lookup(Arc::new(world.clone()));
-    }
-    let workflow: Arc<dyn WorkflowDriver> = Arc::new(workflow_driver);
-    reviewing.install(behaviors.clone(), behaviors.reviews(), behaviors.disputes());
-    let workspaces = WorkspaceService::new(repository).with_audit(event_bus.clone());
-
-    let mut runtime = Runtime::new(event_bus.clone(), scheduler, workflow, behaviors.clone())
-        .with_spawn_limits(config.spawn_limits)
-        .with_pin_registry(&pins);
-    if let Some(world) = &world {
-        runtime = runtime
-            .with_world_clock(Arc::new(world.clone()))
-            .with_assumption_world(Arc::new(world.clone()));
-    }
+    let workspaces = WorkspaceService::new(repository.clone()).with_audit(event_bus.clone());
+    let events = EventService::new(event_bus.clone());
     let mut resume_candidates = Vec::new();
-    if let Some(home) = &config.execution_home {
-        let store = FileExecutionStore::for_project(home, &config.project_root);
-        resume_candidates = clear_leftover_snapshots(&store).await;
-        let tasks = FileTaskRecordStore::for_project(home, &config.project_root);
-        let previous = previous_tasks(&tasks, FINISHED_TASKS_KEPT).await;
-        restore_plans(&behaviors.plans(), &previous);
-        if let Some(checkpoints) = &checkpoints {
-            clear_stale_checkpoints(checkpoints.as_ref(), &previous).await;
-            runtime = runtime.with_checkpoint_store(checkpoints.clone());
+    let mut runtime_task = None;
+    let mut runtime_handle = None;
+    let mut coding_tasks = None;
+    // WHY only with the review pipeline: it is built only for coding tasks
+    // (I-098 S5); without them no scheduler or task runtime is built.
+    if let Some(reviewing) = reviewing {
+        let validation: Arc<dyn ValidationPipeline> = reviewing.clone();
+        // WHY after the factory: the completion gate reads each task's score
+        // from the plan log the factory keeps, and a rejected change is
+        // measured into it for the retry's score.
+        info!(
+            level = config.consistency.as_str(),
+            "moved files are committed at this consistency level"
+        );
+        let mut workflow_driver = TransactionalWorkflowDriver::new(repository.clone(), validation)
+            .with_consistency(config.consistency, profile_consistency)
+            .with_gate(Arc::new(approvals.clone()))
+            .with_staging(staging)
+            .with_scores(Arc::new(behaviors.plans()))
+            .with_rejections(Arc::new(behaviors.plans()));
+        // WHY: a moved file whose touched definitions also changed is
+        // retried, not merged (I-055 S4); without a world it merges as before.
+        if let Some(world) = &world {
+            workflow_driver = workflow_driver
+                .with_entity_conflicts(Arc::new(world.clone()))
+                .with_world_clock(Arc::new(world.clone()))
+                .with_entity_lookup(Arc::new(world.clone()));
         }
-        runtime = runtime
-            .with_execution_store(Arc::new(store))
-            .with_task_store(Arc::new(PlanKeepingStore::new(
-                {
-                    // WHY innermost: evidence is recorded before the memory
-                    // whose supersessions add edges to it (I-055 S3).
-                    let tasks: Arc<dyn koteli_core::execution::TaskRecordStore> = match &world {
-                        Some(world) => Arc::new(crate::world::EvidenceKeepingStore::new(
-                            Arc::new(tasks),
-                            world.clone(),
-                        )),
-                        None => Arc::new(tasks),
-                    };
-                    match &memory {
-                        Some(memory) => {
-                            let keeping = crate::memory::MemoryKeepingStore::new(
-                                tasks,
-                                memory.clone(),
-                                workspaces.base(),
-                            );
-                            Arc::new(match &world {
-                                Some(world) => keeping.with_world(world.clone()),
-                                None => keeping,
-                            })
+        let workflow: Arc<dyn WorkflowDriver> = Arc::new(workflow_driver);
+        reviewing.install(behaviors.clone(), behaviors.reviews(), behaviors.disputes());
+        let mut scheduler = Scheduler::new(config.workers)
+            .with_domain_limits(config.domain_limits.clone())
+            .with_named_domains(config.named_domains.clone());
+        // WHY only over a project on disk: locks are found in the target
+        // files; in memory mode every target stays locked whole (I-056 S2).
+        if let (super::RepositoryMode::Project, Some(root)) =
+            (config.repository_mode, &config.repo_path)
+        {
+            scheduler = scheduler.with_definition_locks(Arc::new(
+                crate::locks::ProjectDefinitionLocks::new(root.clone()),
+            ));
+        }
+        let scheduler = Arc::new(RwLock::new(scheduler));
+        let mut runtime = Runtime::new(event_bus.clone(), scheduler, workflow, behaviors.clone())
+            .with_spawn_limits(config.spawn_limits)
+            .with_pin_registry(&pins);
+        if let Some(world) = &world {
+            runtime = runtime
+                .with_world_clock(Arc::new(world.clone()))
+                .with_assumption_world(Arc::new(world.clone()));
+        }
+        if let Some(home) = kept_home {
+            let store = FileExecutionStore::for_project(home, &config.project_root);
+            resume_candidates = clear_leftover_snapshots(&store).await;
+            let tasks = FileTaskRecordStore::for_project(home, &config.project_root);
+            let previous = previous_tasks(&tasks, FINISHED_TASKS_KEPT).await;
+            restore_plans(&behaviors.plans(), &previous);
+            if let Some(checkpoints) = &checkpoints {
+                clear_stale_checkpoints(checkpoints.as_ref(), &previous).await;
+                runtime = runtime.with_checkpoint_store(checkpoints.clone());
+            }
+            runtime = runtime
+                .with_execution_store(Arc::new(store))
+                .with_task_store(Arc::new(PlanKeepingStore::new(
+                    {
+                        // WHY innermost: evidence is recorded before the memory
+                        // whose supersessions add edges to it (I-055 S3).
+                        let tasks: Arc<dyn koteli_core::execution::TaskRecordStore> = match &world {
+                            Some(world) => Arc::new(crate::world::EvidenceKeepingStore::new(
+                                Arc::new(tasks),
+                                world.clone(),
+                            )),
+                            None => Arc::new(tasks),
+                        };
+                        match &memory {
+                            Some(memory) => {
+                                let keeping = crate::memory::MemoryKeepingStore::new(
+                                    tasks,
+                                    memory.clone(),
+                                    workspaces.base(),
+                                );
+                                Arc::new(match &world {
+                                    Some(world) => keeping.with_world(world.clone()),
+                                    None => keeping,
+                                })
+                            }
+                            None => tasks,
                         }
-                        None => tasks,
-                    }
-                },
-                behaviors.plans(),
-            )))
-            .with_usage_log(Arc::new(JsonlUsageLog::for_project(
-                home,
-                &config.project_root,
-            )))
-            .with_previous_tasks(previous);
-    }
-    let runtime_handle = runtime.handle();
-    // WHY: a chat turn's commit has no task outcome to reach the runtime
-    // by; the registry hands it over so running workers hear of it.
-    pins.set_listener(Arc::new(runtime_handle.clone()));
-    behaviors.install_runtime(runtime_handle.clone())?;
-    let runtime_task = tokio::spawn(async move { runtime.run().await });
-    let events = EventService::new(event_bus);
-    // `None` in memory mode, so turns there are not offered delegation.
-    let coding_tasks = config.repo_path.clone().map(|root| {
-        let pipeline = CodingTaskPipeline::new(runtime_handle.clone(), events.clone(), root)
-            .with_approvals(approvals.clone())
-            .with_plans(behaviors.plans())
-            .with_reviews(behaviors.reviews())
-            .with_resumes(behaviors.resumes())
-            .with_tester(config.tester)
-            // WHY the factory: the guard reads the coupling each task's plan
-            // is compiled from (I-087 S3).
-            .with_coupling(behaviors.clone());
-        // WHY only with a home: the usage log the limit reads lives there.
-        match &config.execution_home {
-            Some(home) => pipeline.with_spend_limits(
-                config.spend_limits.clone(),
-                config.prices.clone(),
-                Arc::new(JsonlUsageLog::for_project(home, &config.project_root)),
-                config.named_domains.clone(),
-            ),
-            None => pipeline,
+                    },
+                    behaviors.plans(),
+                )))
+                .with_usage_log(Arc::new(JsonlUsageLog::for_project(
+                    home,
+                    &config.project_root,
+                )))
+                .with_previous_tasks(previous);
         }
-    });
+        let handle = runtime.handle();
+        // WHY: a chat turn's commit has no task outcome to reach the runtime
+        // by; the registry hands it over so running workers hear of it.
+        pins.set_listener(Arc::new(handle.clone()));
+        behaviors.install_runtime(handle.clone())?;
+        runtime_task = Some(tokio::spawn(async move { runtime.run().await }));
+        // `None` in memory mode, so turns there are not offered delegation.
+        coding_tasks = config.repo_path.clone().map(|root| {
+            let pipeline = CodingTaskPipeline::new(handle.clone(), events.clone(), root)
+                .with_approvals(approvals.clone())
+                .with_plans(behaviors.plans())
+                .with_reviews(behaviors.reviews())
+                .with_resumes(behaviors.resumes())
+                .with_tester(config.tester)
+                // WHY the factory: the guard reads the coupling each task's plan
+                // is compiled from (I-087 S3).
+                .with_coupling(behaviors.clone());
+            // WHY only with a home: the usage log the limit reads lives there.
+            match &config.execution_home {
+                Some(home) => pipeline.with_spend_limits(
+                    config.spend_limits.clone(),
+                    config.prices.clone(),
+                    Arc::new(JsonlUsageLog::for_project(home, &config.project_root)),
+                    config.named_domains.clone(),
+                ),
+                None => pipeline,
+            }
+        });
+        runtime_handle = Some(handle);
+    }
     // WHY a clone taken here: the chat service takes the pipeline, and a
     // peer's request runs through the same one (I-059 S2).
     let coding_tasks_for_peers = coding_tasks.clone();
@@ -952,7 +989,7 @@ pub async fn bootstrap_daemon_runtime(
     let resume_follower = application.resume_at_start(&resume_candidates).await;
     Ok(DaemonRuntime {
         application,
-        runtime_task: Some(runtime_task),
+        runtime_task,
         resume_follower,
         code_graphs,
         event_journal,
@@ -1075,11 +1112,12 @@ struct WorkerServices {
     /// The world whose version and evidence compiled worker context states
     /// (I-060 S2, S3).
     world: Option<crate::world::WorldService>,
-    /// This node and where workers' signed grants are kept (I-058 S2).
-    node: (
+    /// This node and where workers' signed grants are kept (I-058 S2);
+    /// `None` where no worker runs (I-098 S5).
+    node: Option<(
         koteli_infrastructure::node_identity::NodeIdentity,
         crate::grants::GrantRegistry,
-    ),
+    )>,
     /// The providers a task's own `model` is called through (I-082 F21).
     models: Arc<super::ModelCatalogService>,
 }
@@ -1117,7 +1155,9 @@ fn create_behavior_factory(
     if let Some(world) = workers.world {
         factory = factory.with_world(world);
     }
-    factory = factory.with_node(workers.node.0, workers.node.1);
+    if let Some((node, grants)) = workers.node {
+        factory = factory.with_node(node, grants);
+    }
     // WHY the task repository, not the project root: workers edit and
     // validate that directory, so its conventions are theirs; in memory
     // mode no directory holds their files.
@@ -1492,39 +1532,45 @@ mod tests {
 
     #[tokio::test]
     async fn default_mock_runtime_bootstraps_and_shuts_down_cleanly() {
-        // WHY: the resolved repository path is `<project root>/.`, and creating
-        // that directory only succeeds when the root already exists. A real
-        // project root keeps the bootstrap off the test process' working
-        // directory and off platform-specific handling of a trailing `.`.
-        let project_root = tempfile::tempdir().unwrap();
-        let config = resolve_daemon_config(
-            DaemonConfigOverrides {
-                llm_provider: Some("mock".into()),
-                llm_api_key: Some("status-must-not-leak-this-secret".into()),
-                ..DaemonConfigOverrides::default()
-            },
-            DaemonFileConfig::default(),
-            project_root.path().to_path_buf(),
-        )
-        .unwrap();
-        let runtime = bootstrap_daemon_runtime(&config).await.unwrap();
-        let application = runtime.application();
-        application
-            .create_test_task(crate::daemon::TaskRequest::new(
-                "status snapshot",
-                ["src/lib.rs"],
-                "test",
-            ))
-            .await
+        // WHY both: a default daemon builds no task runtime, so it runs and
+        // counts no task; with `run_coding_task` it does (I-098 S5).
+        for coding in [false, true] {
+            // WHY: the resolved repository path is `<project root>/.`, and
+            // creating that directory only succeeds when the root already
+            // exists. A real project root keeps the bootstrap off the test
+            // process' working directory and off platform-specific handling
+            // of a trailing `.`.
+            let project_root = tempfile::tempdir().unwrap();
+            let mut config = resolve_daemon_config(
+                DaemonConfigOverrides {
+                    llm_provider: Some("mock".into()),
+                    llm_api_key: Some("status-must-not-leak-this-secret".into()),
+                    ..DaemonConfigOverrides::default()
+                },
+                DaemonFileConfig::default(),
+                project_root.path().to_path_buf(),
+            )
             .unwrap();
+            config.subagents.run_coding_task = coding;
+            let runtime = bootstrap_daemon_runtime(&config).await.unwrap();
+            let application = runtime.application();
+            let created = application
+                .create_test_task(crate::daemon::TaskRequest::new(
+                    "status snapshot",
+                    ["src/lib.rs"],
+                    "test",
+                ))
+                .await;
+            assert_eq!(created.is_ok(), coding, "coding {coding}: {created:?}");
 
-        let status = application.status().await.unwrap();
-        assert_eq!(status.llm_provider.as_deref(), Some("mock"));
-        assert_eq!(status.total_tasks, 1);
-        let serialized = serde_json::to_string(&status).unwrap();
-        assert!(!serialized.contains("status-must-not-leak-this-secret"));
+            let status = application.status().await.unwrap();
+            assert_eq!(status.llm_provider.as_deref(), Some("mock"));
+            assert_eq!(status.total_tasks, usize::from(coding));
+            let serialized = serde_json::to_string(&status).unwrap();
+            assert!(!serialized.contains("status-must-not-leak-this-secret"));
 
-        runtime.shutdown().await.unwrap();
+            runtime.shutdown().await.unwrap();
+        }
     }
 
     #[tokio::test]
@@ -1545,6 +1591,7 @@ mod tests {
             project_root.path().to_path_buf(),
         )
         .unwrap();
+        config.subagents.run_coding_task = true;
         config.execution_home = Some(home.path().to_path_buf());
         // What a daemon that stopped mid-task leaves behind.
         let mut task = crate::daemon::build_task(crate::daemon::TaskRequest::new(
@@ -1646,6 +1693,7 @@ mod tests {
             project_root.path().to_path_buf(),
         )
         .unwrap();
+        config.subagents.run_coding_task = true;
         config.execution_home = Some(home.path().to_path_buf());
         let mut task = crate::daemon::build_task(crate::daemon::TaskRequest::new(
             "split the parser",
@@ -1719,6 +1767,7 @@ mod tests {
             project_root.path().to_path_buf(),
         )
         .unwrap();
+        config.subagents.run_coding_task = true;
         config.execution_home = Some(home.path().to_path_buf());
         let records = FileTaskRecordStore::for_project(home.path(), &config.project_root);
         let checkpoints = FileCheckpointStore::for_project(home.path(), &config.project_root);
@@ -1894,7 +1943,7 @@ mod tests {
         // Whether the change then merges is up to validation, which this test
         // leaves alone: the project is not a Rust workspace.
         let project_root = tempfile::tempdir().unwrap();
-        let config = resolve_daemon_config(
+        let mut config = resolve_daemon_config(
             DaemonConfigOverrides {
                 llm_provider: Some("mock".into()),
                 ..DaemonConfigOverrides::default()
@@ -1903,6 +1952,7 @@ mod tests {
             project_root.path().to_path_buf(),
         )
         .unwrap();
+        config.subagents.run_coding_task = true;
         let runtime = bootstrap_daemon_runtime(&config).await.unwrap();
         let application = runtime.application();
 
@@ -1967,6 +2017,7 @@ mod tests {
             project_root.path().to_path_buf(),
         )
         .unwrap();
+        config.subagents.run_coding_task = true;
         config.execution_home = Some(home.path().to_path_buf());
         // The warm validation slot is not what this test is about.
         config.validation.cache = false;

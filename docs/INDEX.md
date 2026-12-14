@@ -65,7 +65,7 @@ Runtime components: tasks, scheduler, events, repository, security, consistency,
 | [Adaptive Orchestration](core/adaptive-orchestration.md) | Partial | 2026-11-28 | required | 13 | orchestration, execution-mode, policy, permissions, a2a, verification, evidence |
 | [Consistency model](core/consistency-model.md) | Current | 2026-11-20 | required | 5 | consistency, transactions, conflict |
 | [Event system](core/event-system.md) | Current | 2026-11-12 | required | 4 | events, communication, journal, subscriptions, errors |
-| [Execution Runtime](core/execution-runtime.md) | Partial | 2026-11-24 | required | 14 | runtime, lifecycle, persistence, recovery, snapshots |
+| [Execution Runtime](core/execution-runtime.md) | Partial | 2026-12-14 | required | 14 | runtime, lifecycle, persistence, recovery, snapshots |
 | [Repository Model](core/repository-model.md) | Current | 2026-12-07 | required | 6 | repository, snapshot, proposal, transaction, rollback |
 | [Scheduler](core/scheduler.md) | Current | 2026-11-24 | required | 6 | scheduling, orchestration, resource-management, dag |
 | [Security Model](core/security-model.md) | Current | 2026-11-13 | required | 5 | security, capabilities, filesystem, process, prompt-injection |
@@ -120,7 +120,7 @@ MCP tools, resources, sampling, server architecture
 
 | Page | Status | As of | Priority | Order | Tags |
 |---|---|---|---|---|---|
-| [MCP Architecture](mcp/architecture.md) | Partial | 2026-11-27 | required | 5 | mcp, protocol, communication, tools, resources, sampling, agents, distributed |
+| [MCP Architecture](mcp/architecture.md) | Partial | 2026-12-14 | required | 5 | mcp, protocol, communication, tools, resources, sampling, agents, distributed |
 
 ### semantic/
 
@@ -139,8 +139,8 @@ The Future Semantic World design (ADR-0010); every page labelled Future or Parti
 | [Semantic Agent](semantic/semantic-agent.md) | Future | 2026-09-24 | recommended | 14 | semantic-world, agents, handoff, capabilities |
 | [Semantic Block](semantic/semantic-block.md) | Partial | 2026-11-26 | recommended | 3 | semantic-world, semantic-block, provenance, lifecycle |
 | [Semantic Consistency](semantic/semantic-consistency.md) | Future | 2026-09-24 | recommended | 10 | semantic-world, consistency, versioning, conflict |
-| [Semantic Memory](semantic/semantic-memory.md) | Partial | 2026-11-27 | recommended | 16 | semantic-world, memory, retrieval, provenance |
-| [Semantic World](semantic/semantic-world.md) | Partial | 2026-11-29 | recommended | 2 | semantic-world, world-model, entities, state, knowledge |
+| [Semantic Memory](semantic/semantic-memory.md) | Partial | 2026-12-14 | recommended | 16 | semantic-world, memory, retrieval, provenance |
+| [Semantic World](semantic/semantic-world.md) | Partial | 2026-12-14 | recommended | 2 | semantic-world, world-model, entities, state, knowledge |
 | [State Model](semantic/state-model.md) | Future | 2026-09-24 | recommended | 9 | semantic-world, state, layers |
 | [Verification Model](semantic/verification-model.md) | Future | 2026-09-24 | recommended | 15 | semantic-world, verification, evidence |
 | [World State](semantic/world-state.md) | Partial | 2026-11-26 | recommended | 5 | semantic-world, world-state, versioning, authority |

@@ -59,18 +59,32 @@ pub async fn daemon() -> (TempDir, DaemonRuntime, Arc<DaemonApplication>) {
 /// [`daemon`], configured with `overrides`; on the offline `mock` unless
 /// they name a provider, as a daemon has no model of its own (I-088 S1).
 pub async fn daemon_with(
+    overrides: DaemonConfigOverrides,
+) -> (TempDir, DaemonRuntime, Arc<DaemonApplication>) {
+    daemon_running(overrides, false).await
+}
+
+/// [`daemon`] with `[subagents] run_coding_task = true`, the only daemon
+/// that builds a task runtime (I-098 S5).
+pub async fn coding_daemon() -> (TempDir, DaemonRuntime, Arc<DaemonApplication>) {
+    daemon_running(DaemonConfigOverrides::default(), true).await
+}
+
+async fn daemon_running(
     mut overrides: DaemonConfigOverrides,
+    coding: bool,
 ) -> (TempDir, DaemonRuntime, Arc<DaemonApplication>) {
     if overrides.llm_provider.is_none() {
         overrides.llm_provider = Some("mock".into());
     }
     let project_root = tempfile::tempdir().unwrap();
-    let config = resolve_daemon_config(
+    let mut config = resolve_daemon_config(
         overrides,
         DaemonFileConfig::default(),
         project_root.path().to_path_buf(),
     )
     .unwrap();
+    config.subagents.run_coding_task = coding;
     let runtime = bootstrap_daemon_runtime(&config).await.unwrap();
     let application = runtime.application();
     (project_root, runtime, application)

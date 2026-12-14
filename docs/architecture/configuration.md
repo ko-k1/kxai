@@ -257,7 +257,8 @@ auto_compact_threshold = 80
 # How many tasks of one domain run at once (I-057 S2): a domain is the area
 # of a task's first target (a crate's directory, or "root"). 0 is no limit.
 # This daemon's rank in a node hierarchy (I-058 S2); its id and signing key
-# are kept in ~/.koteli/node.json and node.key.
+# are kept in ~/.koteli/node.json and node.key, made at a peer's first
+# pairing, or at start with [subagents] run_coding_task = true (I-098 S5).
 # [node]
 # rank = 0                    # default: the root
 
@@ -315,7 +316,10 @@ auto_compact_threshold = 80
 # local_at_once = 1           # agents at once on lm-studio or ollama (1 to 8)
 # run_coding_task = false     # true: chat turns are offered run_coding_task too,
 #                             # with world_why and the compiled context of the
-#                             # files a message names (I-098 S2)
+#                             # files a message names (I-098 S2); the daemon
+#                             # builds its task runtime, keeps the world and
+#                             # the project memory, and makes its node key at
+#                             # start (I-098 S5)
 
 # Tools a turn is offered beyond the default set (I-098 S2): any of
 # "find_symbol", "find_references", "call_graph", "module_graph",
@@ -469,6 +473,15 @@ run at once when the turn's model runs on this machine
 provider at most 3 run at once. `run_coding_task` (default `false`) offers
 chat turns `run_coding_task` again, beside `agent`, where the turn may write
 and run commands ([run_coding_task off the default turn](../migrations/2026-12-change-agents.md)).
+Only with it does the daemon build the pipeline those tasks run on (I-098
+S5): the task runtime and its scheduler, the validation and review pipelines
+(the warm slot, a Firecracker or OCI `[validation] sandbox`), checkpoints and
+the resume at start, the usage log, the project memory, and the
+[Semantic World](../semantic/semantic-world.md#what-exists-today); and it
+makes the node key at start. Without it `task list` lists no task, the
+`world` commands answer that no world is kept, `memory list` shows only what
+the user taught, a peer's task is refused, and what an earlier daemon kept
+under `~/.koteli/runtime/` is left as it was, unread.
 
 `[telemetry]` sets `otlp_endpoint`, the OTLP/HTTP base URL (`http://` or
 `https://`, for example `http://127.0.0.1:4318`) that `kotelid` exports each

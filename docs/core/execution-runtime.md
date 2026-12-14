@@ -9,7 +9,7 @@ reading_order: 14
 
 # Execution Runtime
 
-Status: **Partial** as of 2026-11-24. The runtime drives each agent's
+Status: **Partial — built only with `[subagents] run_coding_task = true` (I-098 S5)** as of 2026-12-14. The runtime drives each agent's
 lifecycle (`created`, `ready`, `running`, `waiting` on its children, then
 `completed`, `failed`, or `cancelled`), publishes every move, and the daemon
 saves a snapshot per move while the agent runs. A restart reports each
@@ -87,6 +87,10 @@ snapshots in memory. At start the daemon removes the snapshots a previous
 run left, since nothing can resume those agents, and logs how many.
 
 ## Task records and restart
+
+Only a daemon with `[subagents] run_coding_task = true` builds the runtime,
+its stores, and the resume at start (I-098 S5); a default daemon keeps and
+reads no task record, and `task list` lists no task.
 
 With a task store (`Runtime::with_task_store`), the same writer keeps one
 `TaskRecord` per task: saved when the task is created and each time it is

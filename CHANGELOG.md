@@ -1727,6 +1727,16 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **A default daemon builds no task runtime, keeps no world, and makes no node key (I-098 S5)**:
+  without `[subagents] run_coding_task = true` the daemon builds none of the pipeline delegated
+  tasks run on (the task runtime and scheduler, validation and review, checkpoints and the resume
+  at start, the usage log, the project memory) and no Semantic World, so it starts with less and
+  writes nothing of theirs. `task list` lists no task, the `world` commands answer that no world is
+  kept, `memory list` shows only what you taught, and records an earlier daemon kept under
+  `~/.koteli/runtime/` are left as they are, unread; set `run_coding_task = true` to have them
+  again. The node key (`~/.koteli/node.json`, `node.key`, `node.ed25519`) is made when
+  `koteli-cli pair --peer` issues a peer's token or the daemon first signs a peer request, not at
+  start, and `status` shows no node until then; one made earlier is loaded as before.
 - **A turn's commands and writes happen in the project (I-098 S4)**: a default chat turn's
   `bash` runs in the project, so `git` works and a second `cargo` build reuses the first, and every
   write lands as it is made, where they went to a copy and an overlay committed at the turn's end.

@@ -8,6 +8,7 @@
 //!
 //! [testing strategy]: ../../../../docs/quality/testing-strategy.md#linked-tests
 
+mod default_daemon;
 mod delegation_guard;
 mod extensions;
 mod fixture_model;

@@ -2,7 +2,7 @@
 
 Status: in progress — 2026-12-13: S1 done (T-420); at its checkpoint the
 user took every recommendation. S2 done (T-421). S3 done (T-422): ADR-0025
-accepted by the user. S4b done (T-424). Next: S5.
+accepted by the user. S5 done (T-425). Next: S6.
 
 ## Goal
 
@@ -151,3 +151,8 @@ Built as the checkpoint decides; a finding kept drops out of its slice.
 - 2026-12-14 — S4b done (T-424): `host`, `oci` in place, `run_checks` where
   `bash` runs, the hidden-path check, and the snapshot cap (19.8 s and
   1,024 MiB for one 1 GiB file before; 0.15 s and 112 KiB after).
+- 2026-12-14 — S5 starts (T-425): the old pipeline, the world, and the node
+  key only under `run_coding_task = true` or a peer's first pairing.
+- 2026-12-14 — S5 done (T-425): a default daemon builds no task runtime,
+  keeps no world or project memory, and makes its node key at a peer's
+  first pairing; with `run_coding_task = true` as before.
