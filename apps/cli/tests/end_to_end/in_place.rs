@@ -126,10 +126,12 @@ fn undo_takes_back_a_commands_writes_and_is_refused_after_a_later_edit() {
     assert_eq!(read(&scenario, "src/util.rs").as_deref(), Some(UTIL_RS));
 }
 
-/// ADR-0024 Decision 4, in place: an agent's command that changed a file
-/// outside its part keeps none of its changes, and the agent is told so.
+/// I-098 S7, the user's choice: in place, an agent's command that changed a
+/// file outside its part keeps it, as nothing can tell its change from one
+/// the user saved meanwhile; the agent is told, and the root's result names
+/// the file.
 #[test]
-fn an_agents_command_outside_its_files_is_not_kept() {
+fn an_agents_command_outside_its_files_is_kept_and_named() {
     let scenario = Scenario::start(append_marker);
 
     let run = ask(
@@ -146,9 +148,9 @@ fn an_agents_command_outside_its_files_is_not_kept() {
     assert_eq!(read(&scenario, "notes/a.md").as_deref(), Some(MARKER));
     assert_eq!(read(&scenario, "notes/b.md").as_deref(), Some(MARKER));
     assert_eq!(
-        read(&scenario, "notes/outside.md"),
-        None,
-        "the command's write outside the agent's files was put back"
+        read(&scenario, "notes/outside.md").as_deref(),
+        Some("agent\n"),
+        "the command's write outside the agent's files was kept"
     );
     let results: Vec<String> = scenario
         .model
@@ -157,9 +159,18 @@ fn an_agents_command_outside_its_files_is_not_kept() {
         .flat_map(|request| request.tool_results)
         .collect();
     assert!(
-        results.iter().any(|result| result
-            .contains("none of this command's changes were kept: it changed notes/outside.md")),
+        results.iter().any(|result| result.contains(
+            "notes/outside.md changed while this command ran, outside the files this agent may \
+             change (notes/a.md): kept as they are"
+        )),
         "the agent was not told: {results:?}"
+    );
+    assert!(
+        results.iter().any(|result| result.contains(
+            "its commands also changed notes/outside.md, outside its files: kept as they are, \
+             and /undo takes them back"
+        )),
+        "the root was not told: {results:?}"
     );
 }
 

@@ -758,10 +758,15 @@ that can be made at the same time, and to make a small change itself.
   memory go ahead of each of its requests, as the turn's do. It has an
   [explorer's bound](#explorers), and its tokens are the turn's.
 - **Its tools** are the turn's reading tools, `write_file` and `edit_file`
-  held to its part's files, and a `bash` whose changes are kept only inside
-  them: a command that changed any other file keeps none of its changes,
-  and its result names the files; in place, those changes are put back
-  from the snapshot before the command. It has no `agent` tool. Everything
+  held to its part's files, and a `bash`. A command in a copy (`oci`, or a
+  staged turn) that changed any other file keeps none of its changes, and
+  its result names the files. In place, a command keeps what changed:
+  its before and after snapshots cannot tell its change from a file the user
+  or another conversation saved while it ran, and putting those back would
+  revert their work (I-098 S7). Its result names each file outside its part,
+  the `agent` call's result names them again for the turn ("its commands
+  also changed … outside its files"), and `/undo` takes them back with the
+  turn. It has no `agent` tool. Everything
   it writes is the turn's, so a stop and one `/undo` cover it: a turn
   stopped while its agents run
   keeps what they wrote, and the `agent` call stays in the conversation

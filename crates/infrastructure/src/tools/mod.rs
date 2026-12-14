@@ -27,7 +27,7 @@ pub use run_shell::Bash;
 pub use search::{SearchFiles, visit_repository};
 pub use source_files::{SourceFile, SourceListing, source_files};
 pub use web::{WebFetch, WebSearch, project_web_cache_dir};
-pub use workspace_bash::{InPlace, Invocation, WorkspaceBash, WorkspaceExecutor};
+pub use workspace_bash::{InPlace, Invocation, KeptOutside, WorkspaceBash, WorkspaceExecutor};
 pub use write_fs::WriteFile;
 
 use std::path::Path;
