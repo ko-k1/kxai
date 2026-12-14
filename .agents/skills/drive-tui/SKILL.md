@@ -7,7 +7,7 @@ metadata:
 
 # Drive the TUI in a pty
 
-Shows what the `koteli` TUI draws on a real terminal and how its colours move over real frames, on the `mock` provider, with nothing of the user's daemon, home, or clipboard touched. The CLI chat has `drive-cli-chat`; the Windows ConPTY suite is `run-terminal-acceptance`.
+Shows what the `koteli` TUI draws on a real terminal and how its colours move over real frames, on the `mock` provider, with nothing of the user's daemon, home, or clipboard touched. The CLI chat has [drive-cli-chat](../drive-cli-chat/SKILL.md); the Windows ConPTY suite is [run-terminal-acceptance](../run-terminal-acceptance/SKILL.md).
 
 1. Build both binaries and copy them out of the shared target dir: `cargo build -p kotelid -p koteli`, then copy `target/debug/kotelid` and `target/debug/koteli` into the job's tmp.
 2. Copy `assets/pty_tui.py` to the job's tmp and edit its walk (between `try:` and `finally:`): `send(keys, wait)`, `snapshot(label)`, `timeline(label, keys, {name: (row, col, "fg"|"bg")})`, and `timeline_found(label, keys, rgb)`.

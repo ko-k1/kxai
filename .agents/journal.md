@@ -894,3 +894,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-14 | task | I-098 closed on its exit criteria (the user: next); Kilo's slower time against the baseline read as the gateway's; now.md back to None, both plans' status and log updated | used: select-work | helped: - | misled: - | changed: -
 - 2026-12-14 | task | feat(tui): the Find and Transcript bars draw on the composer panel, not in boxes | used: improve-agents, plan-change, rules/clients, rules/git, rules/rust, verify-change | helped: rules/clients | misled: - | changed: -
 - 2026-12-15 | task | feat(tui): the find and transcript bars show what changed with short motions | used: improve-agents, plan-change, rules/clients, rules/docs, rules/git, rules/rust, verify-change | helped: verify-change | misled: - | changed: drive-tui
+- 2026-12-15 | review | approve skill drive-tui | used: - | helped: - | misled: - | changed: drive-tui
