@@ -2,7 +2,7 @@
 
 Status: in progress — 2026-12-13: S1 done (T-420); at its checkpoint the
 user took every recommendation. S2 done (T-421). S3 done (T-422): ADR-0025
-accepted by the user. S5 done (T-425); S6 (T-426) in progress.
+accepted by the user. S5 done (T-425). S6 done (T-426). Next: S7, the review.
 
 ## Goal
 
@@ -158,3 +158,9 @@ Built as the checkpoint decides; a finding kept drops out of its slice.
   first pairing; with `run_coding_task = true` as before.
 - 2026-12-14 — S6 starts (T-426): P1–P10, P12, P30 and a re-attach, live on
   LM Studio and Kilo, against the 2026-12-07 baseline.
+- 2026-12-14 — S6 done (T-426): P1–P10 and P30 passed on both models;
+  LM Studio took half the baseline's time and 59% of its tokens, Kilo half
+  its tokens and 2.6 times its time, the gateway's; P30 named the user's
+  edit from `git status` on both; P12 PARTIAL and FAIL at the limit on LM
+  Studio, PARTIAL and PASS on Kilo; the re-attach followed the turn on both.
+  Next: S7, review-change over the Initiative.

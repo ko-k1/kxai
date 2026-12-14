@@ -1,6 +1,6 @@
 ---
 title: Project Tasks
-last_updated: 2026-12-13
+last_updated: 2026-12-14
 ---
 
 # Project Tasks
@@ -18,12 +18,15 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-426: I-098 S6 — live on LM Studio and Kilo: P1–P10, P30, the greenfield prompt, a re-attach
-- **Status**: 🔵 in_progress | **Priority**: high | **Area**: none in code; `docs/quality/parity-baseline.md` (a new section), the plan's progress log
-- **Desc**: S6 of [I-098](../.agents/plans/2026-12-13-process-audit.md): koteli after S2–S5, live on LM Studio `unsloth/qwen4-35b-a3b` (65,536 tokens) and Kilo `nvidia/nemotron-3.5-super-vl:free`, against the [baseline of 2026-12-07](../docs/quality/parity-baseline.md#baseline-of-2026-12-07) and [P30 of 2026-12-13](../docs/quality/parity-baseline.md#p30-2026-12-13). Acceptance: P1–P10 and P30 run and judged on both models, the greenfield prompt (P12) built and judged by its rubric on both, and a re-attach (`chat --resume` after `ask` was killed mid-turn) followed to the turn's end on both; each cell compared with the baseline's, and each loss recorded.
-- **Plan** (under the Initiative's approval): (1) Build `kotelid` and `koteli-cli` at `origin/dev` and copy them out of the shared target. (2) `scripts/parity/run.py --harness koteli` for P1–P10, P12, P30 on LM Studio, and `--harness koteli-kilo` on Kilo. (3) `assets/reattach.py` on both providers. (4) Judge by the runner's hidden tests and P12's rubric by hand; compare with the baseline; record a section in the parity baseline and each loss there. (5) Unload the model and check cleanup.
+None.
 
 ## Completed
+
+#### T-426: I-098 S6 — live on LM Studio and Kilo: P1–P10, P30, the greenfield prompt, a re-attach
+- **Status**: ✅ done | **Priority**: high | **Area**: none in code; `docs/quality/parity-baseline.md` (a new section), the plan's progress log
+- **Desc**: S6 of [I-098](../.agents/plans/2026-12-13-process-audit.md): koteli after S2–S5, live on LM Studio `unsloth/qwen4-35b-a3b` (65,536 tokens) and Kilo `nvidia/nemotron-3.5-super-vl:free`, against the [baseline of 2026-12-07](../docs/quality/parity-baseline.md#baseline-of-2026-12-07) and [P30 of 2026-12-13](../docs/quality/parity-baseline.md#p30-2026-12-13). Acceptance: P1–P10 and P30 run and judged on both models, the greenfield prompt (P12) built and judged by its rubric on both, and a re-attach (`chat --resume` after `ask` was killed mid-turn) followed to the turn's end on both; each cell compared with the baseline's, and each loss recorded.
+- **Plan** (under the Initiative's approval): (1) Build `kotelid` and `koteli-cli` at `origin/dev` and copy them out of the shared target. (2) `scripts/parity/run.py --harness koteli` for P1–P10, P12, P30 on LM Studio, and `--harness koteli-kilo` on Kilo. (3) `assets/reattach.py` on both providers. (4) Judge by the runner's hidden tests and P12's rubric by hand; compare with the baseline; record a section in the parity baseline and each loss there. (5) Unload the model and check cleanup.
+- **Done** (2026-12-14): koteli and the runner at `f68875ff`, no extension, results in the [parity baseline](../docs/quality/parity-baseline.md#i-098-live-2026-12-14). P1–P10 and P30 passed on both models, no agent started, nothing left running or written outside a run's home, and no run's home (28) held a node key or a file of the old pipeline. LM Studio P1–P10: 1,004 s and 308k tokens against the baseline's 2,040 s and 518k; P1's first request 2,638 tokens against 4,187 (I-091 S4). Kilo P1–P10: 334k tokens against 655k, but 872 s against 339 s, the gateway's (13 of 61 calls over 30 s held 611 s, most writing under 300 tokens). P30 PASS on both (PARTIAL on 2026-12-13): each answer ran `git status --short` and named the user's `README.md` edit; `run_checks` 2.3 s against 5.9 s. P12 by the rubric, by hand, two runs on each: LM Studio PARTIAL (`ff -H`, `ports`), then FAIL at the limit (3,548 s of model calls); Kilo PARTIAL (no tests), then PASS. Re-attach on both: `running` at the kill, followed to the end (30 s, 40 s), exit 0, the terminal in cooked mode; LM Studio's model used the skill and server, Kilo's neither (P25 on Kilo 2 of 4, the known limit). Model unloaded; only the user's daemon left running; no Kilo key on disk under the runs. UNVERIFIED: a second run of each P1–P10 cell; Windows.
 
 #### T-425: I-098 S5 — a default daemon builds no task runtime, keeps no world, and makes no node key (C1, D1, D2)
 - **Status**: ✅ done | **Priority**: high | **Area**: `crates/application` (`daemon/bootstrap.rs`, `daemon/application.rs`, `daemon/tasks.rs`, `daemon/agents.rs`, `daemon/chat.rs`, `peers.rs`), `crates/infrastructure` (`node_identity.rs`), `apps/kotelid` (`handler/client_token.rs`), `apps/cli/tests/end_to_end/` (a new test file), docs (configuration, the Semantic World, peers, security model, CHANGELOG)
