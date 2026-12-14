@@ -176,3 +176,81 @@ fn with_run_coding_task_a_command_runs_in_a_copy_as_before() {
         scenario.daemon_log()
     );
 }
+
+/// ADR-0025 Decision 6: on the host, a `build` turn's command that names a
+/// path the agent policy hides is asked first, and without `--yes` it is
+/// denied and reads nothing; a command naming the project's own files runs
+/// unasked.
+#[test]
+fn a_command_naming_a_hidden_path_is_asked_first() {
+    let scenario = Scenario::start(append_marker);
+    std::fs::write(
+        scenario.project().join(".env"),
+        "FIXTURE_ONLY=hidden-value\n",
+    )
+    .unwrap();
+    let unconfirmed = |command: &str| {
+        scenario.cli(
+            &[
+                "ask",
+                "--timeout",
+                super::ASK_TIMEOUT_SECS,
+                "--agent",
+                "build",
+                &format!("{RUN_PROMPT} {command}"),
+            ],
+            super::ASK_DEADLINE,
+        )
+    };
+
+    let own = unconfirmed("cat src/util.rs");
+    assert_eq!(own.code, Some(0), "{own}");
+    assert!(!own.stderr.contains("denied bash"), "{own}");
+    assert!(own.stdout.contains(COMMAND_PREFIX), "{own}");
+
+    let hidden = unconfirmed("cat .env");
+    assert_eq!(hidden.code, Some(0), "{hidden}");
+    assert!(
+        hidden
+            .stderr
+            .contains("denied bash: rerun with --yes to allow it"),
+        "a command naming .env ran unasked\n{hidden}"
+    );
+    assert!(!hidden.stdout.contains("hidden-value"), "{hidden}");
+}
+
+/// ADR-0025 Decision 1: `[agent_shell] mode = "transactional_host"` is
+/// read as `host`, so commands still run in the project, and the daemon
+/// and `config validate` name the new value.
+#[test]
+fn the_old_shell_mode_name_runs_in_the_project_with_a_warning() {
+    let scenario = Scenario::configured(
+        append_marker,
+        "[agent_shell]\nmode = \"transactional_host\"\n",
+    );
+    commit_all(&scenario);
+    let warning = "[agent_shell] mode = \"transactional_host\" is now \"host\"";
+
+    let status = ask(
+        &scenario,
+        &format!("{RUN_PROMPT} git rev-parse --is-inside-work-tree"),
+    );
+    let validate = scenario.cli(&["config", "validate"], super::READ_DEADLINE);
+
+    assert!(
+        status.stdout.contains(COMMAND_PREFIX) && status.stdout.contains("true"),
+        "the command did not run in the project's git repository\n{status}"
+    );
+    assert!(
+        scenario.daemon_log().contains(warning),
+        "the daemon did not warn:\n{}",
+        scenario.daemon_log()
+    );
+    assert_eq!(validate.code, Some(0), "{validate}");
+    assert!(
+        validate
+            .stderr
+            .contains(&format!("warning: koteli.toml's {warning}")),
+        "{validate}"
+    );
+}

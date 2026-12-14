@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -298,6 +298,23 @@ impl WorkspaceExecutor {
     /// command tools that run through it record theirs there too.
     pub fn recorder(&self) -> Option<&DecisionRecorder> {
         self.recorder.as_ref()
+    }
+
+    /// Whether one of `words` names a path the agent policy hides, `.git/`
+    /// among them, read from the turn root and from `workdir`; the risk
+    /// check asks before such a command (ADR-0025 Decision 6). Never in a
+    /// container, whose filtered copy holds no hidden path.
+    pub fn names_hidden_path<'a>(
+        &self,
+        words: impl IntoIterator<Item = &'a str>,
+        workdir: Option<&str>,
+    ) -> bool {
+        match self.runner {
+            WorkspaceShellRunner::Oci(_) => false,
+            WorkspaceShellRunner::UntrustedHost | WorkspaceShellRunner::InPlace(_) => {
+                names_hidden_path(&self.policy, words, workdir)
+            }
+        }
     }
 
     /// Record policy refusals with `recorder` as `shell_policy` decisions.
@@ -885,10 +902,15 @@ impl Tool for WorkspaceBash {
     fn requires_confirmation(&self, args: &Value) -> bool {
         match &self.executor.runner {
             WorkspaceShellRunner::Oci(_) => false,
-            WorkspaceShellRunner::UntrustedHost | WorkspaceShellRunner::InPlace(_) => args
-                .get("command")
-                .and_then(Value::as_str)
-                .is_none_or(command_requires_confirmation),
+            WorkspaceShellRunner::UntrustedHost | WorkspaceShellRunner::InPlace(_) => {
+                let workdir = args.get("workdir").and_then(Value::as_str);
+                args.get("command")
+                    .and_then(Value::as_str)
+                    .is_none_or(|command| {
+                        command_requires_confirmation(command)
+                            || self.executor.names_hidden_path([command], workdir)
+                    })
+            }
         }
     }
 
@@ -1065,6 +1087,145 @@ fn segment_requires_confirmation(segment: &str) -> bool {
         | "format" | "mkfs" | "dd" | "shutdown" | "reboot" => true,
         _ => true,
     }
+}
+
+/// The most directory entries a word's globs are matched against before the
+/// word is taken to name a hidden path.
+const GLOB_ENTRIES: usize = 4096;
+
+/// Whether one of `words`, split as a shell splits them, names a path
+/// `policy` hides, read from the policy's root and from `workdir`
+/// (ADR-0025 Decision 6).
+///
+/// WHY the words, not what the command reads: this is the risk check, a
+/// usability guard that asks before `cat .env`; it cannot know what a
+/// program opens, and a container is the confinement.
+fn names_hidden_path<'a>(
+    policy: &AgentIgnorePolicy,
+    words: impl IntoIterator<Item = &'a str>,
+    workdir: Option<&str>,
+) -> bool {
+    let mut bases = vec![PathBuf::new()];
+    if let Some(workdir) = workdir.map(Path::new)
+        && workdir
+            .components()
+            .all(|component| matches!(component, Component::Normal(_) | Component::CurDir))
+    {
+        bases.push(workdir.components().collect());
+    }
+    words
+        .into_iter()
+        .flat_map(|word| {
+            word.split(|c: char| {
+                c.is_whitespace()
+                    || matches!(
+                        c,
+                        ';' | '|'
+                            | '&'
+                            | '<'
+                            | '>'
+                            | '('
+                            | ')'
+                            | '='
+                            | ','
+                            | '{'
+                            | '}'
+                            | '\''
+                            | '"'
+                    )
+            })
+        })
+        .filter(|piece| !piece.is_empty() && !piece.starts_with('-'))
+        .any(|piece| {
+            bases
+                .iter()
+                .any(|base| piece_names_hidden_path(policy, base, piece))
+        })
+}
+
+/// Whether `piece`, read from `base`, names a path `policy` hides, each of
+/// its globs matched against the directory it is in.
+fn piece_names_hidden_path(policy: &AgentIgnorePolicy, base: &Path, piece: &str) -> bool {
+    let mut paths = vec![base.to_path_buf()];
+    let mut entries = 0;
+    for component in Path::new(piece).components() {
+        let Component::Normal(name) = component else {
+            match component {
+                Component::CurDir => continue,
+                // WHY asked: a parent or rooted path already asks, and the
+                // policy can say nothing of a path outside its root.
+                _ => return true,
+            }
+        };
+        let name = name.to_string_lossy();
+        if !name.contains(['*', '?', '[']) {
+            for path in &mut paths {
+                path.push(name.as_ref());
+            }
+            continue;
+        }
+        let mut matched = Vec::new();
+        for path in &paths {
+            let Ok(listing) = std::fs::read_dir(policy.root().join(path)) else {
+                continue;
+            };
+            for entry in listing.flatten() {
+                entries += 1;
+                if entries > GLOB_ENTRIES {
+                    return true;
+                }
+                let entry = entry.file_name().to_string_lossy().into_owned();
+                if glob_matches(&name, &entry) {
+                    matched.push(path.join(entry));
+                }
+            }
+        }
+        paths = matched;
+    }
+    paths.iter().any(|path| {
+        !path.as_os_str().is_empty() && !policy.allows(path, policy.root().join(path).is_dir())
+    })
+}
+
+/// Whether the shell glob `pattern` (`*`, `?`, `[...]`) matches `name`; as
+/// in `sh`, a leading `.` is matched only by a pattern's own.
+fn glob_matches(pattern: &str, name: &str) -> bool {
+    fn matches(pattern: &[char], name: &[char]) -> bool {
+        match pattern.split_first() {
+            None => name.is_empty(),
+            Some(('*', rest)) => (0..=name.len()).any(|skip| matches(rest, &name[skip..])),
+            Some(('?', rest)) => !name.is_empty() && matches(rest, &name[1..]),
+            Some(('[', rest)) => match (rest.iter().position(|&c| c == ']'), name.first()) {
+                (Some(end), Some(&first)) if end > 0 => {
+                    let (class, negated) = match rest[0] {
+                        '!' | '^' => (&rest[1..end], true),
+                        _ => (&rest[..end], false),
+                    };
+                    let mut hit = false;
+                    let mut index = 0;
+                    while index < class.len() {
+                        if index + 2 < class.len() && class[index + 1] == '-' {
+                            hit |= (class[index]..=class[index + 2]).contains(&first);
+                            index += 3;
+                        } else {
+                            hit |= class[index] == first;
+                            index += 1;
+                        }
+                    }
+                    hit != negated && matches(&rest[end + 1..], &name[1..])
+                }
+                (Some(_), None) => false,
+                _ => name.first() == Some(&'[') && matches(rest, &name[1..]),
+            },
+            Some((&literal, rest)) => name.first() == Some(&literal) && matches(rest, &name[1..]),
+        }
+    }
+    if name.starts_with('.') && !pattern.starts_with('.') {
+        return false;
+    }
+    let pattern: Vec<char> = pattern.chars().collect();
+    let name: Vec<char> = name.chars().collect();
+    matches(&pattern, &name)
 }
 
 /// The first component of `path` under `root` that is a symlink, if any.
@@ -1426,6 +1587,80 @@ mod tests {
             root.path().join("seed.txt").exists(),
             "the project is untouched"
         );
+    }
+
+    /// ADR-0025 Decision 6: a command whose words name a path the agent
+    /// policy hides, `.git/` among them, is asked first; one that names
+    /// only the project's own files is not.
+    #[test]
+    fn a_command_naming_a_hidden_path_is_asked_first() {
+        let root = tempfile::tempdir().unwrap();
+        for directory in ["src", "target/debug", ".git", "crates/a/.git"] {
+            std::fs::create_dir_all(root.path().join(directory)).unwrap();
+        }
+        for file in [".env", ".env.example", "Cargo.toml", "src/main.rs", "src/.env"] {
+            std::fs::write(root.path().join(file), "x").unwrap();
+        }
+        let base = Arc::new(WorkingTreeRepository::new(root.path().to_path_buf()));
+        let workspace = Arc::new(WorkspaceRepository::new(base));
+        let policy = Arc::new(AgentIgnorePolicy::load(root.path()).unwrap());
+        let bash = WorkspaceBash::untrusted_host(workspace, policy);
+        let asks = |command: &str, workdir: Option<&str>| {
+            let mut args = json!({ "command": command });
+            if let Some(workdir) = workdir {
+                args["workdir"] = json!(workdir);
+            }
+            bash.requires_confirmation(&args)
+        };
+
+        for command in [
+            "cat src/main.rs",
+            "ls src",
+            "cargo test --workspace",
+            "git status",
+            "cat .env.example",
+            "cat *.toml",
+            "ls ./src/*.rs",
+            "echo target-dir",
+        ] {
+            assert!(!asks(command, None), "{command} asked");
+        }
+        for command in [
+            "cat .env",
+            "grep KEY ./.env",
+            "echo x >.env.local",
+            "cat '.env'",
+            "sort -o=.env",
+            "cat .e*",
+            "cat src/.e?v",
+            "cat src/.[a-f]nv",
+            "ls target",
+            "ls target/debug",
+            "cat .git/config",
+            "cat crates/a/.git/HEAD",
+            "cat key.pem",
+            "cat src/main.rs | tee .envrc",
+        ] {
+            assert!(asks(command, None), "{command} was not asked");
+        }
+        assert!(asks("cat .env", Some("src")));
+        assert!(!asks("cat main.rs", Some("src")));
+    }
+
+    #[test]
+    fn a_glob_matches_as_the_shell_does() {
+        for (pattern, name, matched) in [
+            ("*.rs", "main.rs", true),
+            ("*.rs", "main.rsx", false),
+            ("*", ".env", false),
+            (".*", ".env", true),
+            ("?ain.rs", "main.rs", true),
+            ("[a-m]ain.rs", "main.rs", true),
+            ("[!m]ain.rs", "main.rs", false),
+            ("[ain", "[ain", true),
+        ] {
+            assert_eq!(glob_matches(pattern, name), matched, "{pattern} {name}");
+        }
     }
 
     /// A project with git of its own, `seed.txt`, and build output in

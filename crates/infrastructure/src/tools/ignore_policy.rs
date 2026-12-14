@@ -59,6 +59,11 @@ impl AgentIgnorePolicy {
         })
     }
 
+    /// The directory the policy's paths are relative to.
+    pub fn root(&self) -> &Path {
+        &self.project_root
+    }
+
     pub fn reload(&self) -> Result<(), AgentIgnoreError> {
         let matcher = build_matcher(&self.project_root)?;
         *self

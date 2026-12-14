@@ -258,6 +258,17 @@ impl Tool for CommandTool {
         }
     }
 
+    /// WHY values naming a hidden path ask even of a tool declared not
+    /// destructive: the declaration speaks of the program, and the risk
+    /// check asks before `cat .env` whoever wrote it (ADR-0025 Decision 6).
+    fn requires_confirmation(&self, args: &Value) -> bool {
+        self.config.is_destructive()
+            || self.values(args).is_ok_and(|values| {
+                self.executor
+                    .names_hidden_path(values.values().copied(), None)
+            })
+    }
+
     async fn call(&self, args: Value) -> ToolResult {
         let values = match self.values(&args) {
             Ok(values) => values,
@@ -457,6 +468,11 @@ mod tests {
         let (_root, _workspace, quiet) = host_tool(quiet);
         assert!(!quiet.def().is_destructive);
         assert!(!quiet.requires_confirmation(&json!({})));
+        assert!(!quiet.requires_confirmation(&json!({ "a": "README.md" })));
+        assert!(
+            quiet.requires_confirmation(&json!({ "a": ".env" })),
+            "a value naming a hidden path asks (ADR-0025 Decision 6)"
+        );
     }
 
     #[cfg(unix)]
