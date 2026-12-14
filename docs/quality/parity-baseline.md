@@ -9,7 +9,7 @@ reading_order: 9
 # Parity baseline
 
 Status: **Current — the runner, the baseline of 2026-12-07, P13–P16 of
-2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live, P20–P22 (interruptions), and interruptions live of 2026-12-10, and P23 (forks), and side questions and forks live of 2026-12-11, and P25–P26 (extensions and a project's servers) of 2026-12-12, and P27–P29 (subagents) and subagents live, with S6 after it, and P30 (git and dependencies), of 2026-12-13** as of 2026-12-13. The scoreboard below is dated evidence; a rerun adds its own
+2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live, P20–P22 (interruptions), and interruptions live of 2026-12-10, and P23 (forks), and side questions and forks live of 2026-12-11, and P25–P26 (extensions and a project's servers) of 2026-12-12, and P27–P29 (subagents) and subagents live, with S6 after it, and P30 (git and dependencies), of 2026-12-13, and I-098 live of 2026-12-14** as of 2026-12-13. The scoreboard below is dated evidence; a rerun adds its own
 dated section.
 
 ## Goal
@@ -1176,7 +1176,121 @@ took 5.9 s in validation's warm slot, cold there, though the project's own
 
 | Scenario | What happened | Cause | Owner |
 |---|---|---|---|
-| P30 | PARTIAL where the five reference harnesses passed: the change and its test right, `git status` failing | `bash` runs in a copy of the project without `.git` (finding B1 of the [process audit](../../.agents/plans/2026-12-13-process-audit.md#b-commands-and-writes)) | [ADR-0025](../adr/0025-commands-and-writes-in-the-project.md), proposed; I-098 S4 builds it once the user decides |
+| P30 | PARTIAL where the five reference harnesses passed: the change and its test right, `git status` failing | `bash` runs in a copy of the project without `.git` (finding B1 of the [process audit](../../.agents/plans/2026-12-13-process-audit.md#b-commands-and-writes)) | [ADR-0025](../adr/0025-commands-and-writes-in-the-project.md): built in I-098 S4 (T-423); P30 passes on both models in [I-098 live](#i-098-live-2026-12-14) |
+
+## I-098 live, 2026-12-14
+
+I-098 S6: koteli after S2–S5 of the
+[process audit](../../.agents/plans/2026-12-13-process-audit.md). Since
+the runs above:
+
+- **S2**: a default turn sends no route line, no compiled context, and not
+  the seven tools no run used.
+- **S4 and S4b**: `bash` and the file tools work in the project, and
+  `run_checks` builds there.
+- **S5**: a default daemon builds no task runtime, keeps no world, and
+  makes no node key.
+
+The runs used the baseline's model (`unsloth/qwen4-35b-a3b`, IQ2_XS,
+65,536 tokens) and its limit, and Kilo `nvidia/nemotron-3.5-super-vl:free`.
+koteli and the runner were at `f68875ff`, with no extension installed.
+Each scenario ran once, except P12, which ran twice on each model. The
+baseline cells are the [baseline of 2026-12-07](#baseline-of-2026-12-07)
+and, for P30, [P30 of 2026-12-13](#p30-2026-12-13).
+
+| Scenario | LM Studio, baseline | LM Studio, S6 | Kilo, baseline | Kilo, S6 |
+|---|---|---|---|---|
+| P1 | PASS · 119 s · 18k | PASS · 38 s · 12k | PASS · 9 s · 16k | PASS · 55 s · 11k |
+| P2 | PASS · 141 s · 25k | PASS · 44 s · 19k | PASS · 12 s · 40k | PASS · 55 s · 21k |
+| P3 | PASS · 198 s · 50k | PASS · 116 s · 22k | PASS · 22 s · 56k | PASS · 20 s · 33k |
+| P4 | PASS · 334 s · 55k | PASS · 188 s · 44k | PASS · 109 s · 103k | PASS · 34 s · 48k |
+| P5 | PASS · 159 s · 39k | PASS · 60 s · 22k | PASS · 16 s · 41k | PASS · 44 s · 28k |
+| P6 | PASS · 85 s · 28k | PASS · 52 s · 20k | PASS · 22 s · 39k | PASS · 121 s · 28k |
+| P7 | PASS · 511 s · 129k | PASS · 163 s · 59k | PASS · 87 s · 208k | PASS · 93 s · 31k |
+| P8 | PASS · 374 s · 128k | PASS · 193 s · 68k | PASS · 40 s · 94k | PASS · 366 s · 93k |
+| P9 | PASS · 32 s · 9k | PASS · 52 s · 9k | PASS · 7 s · 10k | PASS · 61 s · 7k |
+| P10 | PASS · 87 s · 37k | PASS · 99 s · 32k | PASS · 15 s · 48k | PASS · 23 s · 32k |
+| P1–P10 | 2,040 s · 518k | 1,004 s · 308k | 339 s · 655k | 872 s · 334k |
+| P30 | PARTIAL · 95 s · 29k | PASS · 88 s · 40k | not run | PASS · 28 s · 57k |
+
+On both models, every run of P1–P10 and P30 passed. In every run:
+
+- no agent started;
+- nothing was left running;
+- nothing was written outside the run's home;
+- afterwards, the home held no node key, world records, project memory,
+  checkpoints, or task state (S5).
+
+On LM Studio, P1–P10 took half the baseline's time: 1,004 s against
+2,040 s, and 308k tokens against 518k. Every scenario spent fewer tokens
+than the baseline except P9, which spent about the same (9.4k against
+9k). Every scenario was quicker except P9 (52 s against 32 s) and P10
+(99 s against 87 s). P1's first request was 2,638 tokens, against 4,187
+on I-091 S4's build: S2 took out the route line, the compiled context,
+and seven tools.
+
+On Kilo, P1–P10 spent half the baseline's tokens, 334k against 655k, and
+fewer in every scenario. They took 872 s against the baseline's 339 s, a
+delay from the gateway:
+
+- Of the 61 model calls, the median took 3.6 s.
+- 13 calls took over 30 s, and they account for 611 s of the 862 s spent
+  waiting on the model. Ten of those 13 wrote under 300 tokens.
+- Tools took 9 s in all.
+- For comparison, I-091 S4's Kilo batch took 2,018 s, with a median call
+  of 29 s.
+
+Both P30 runs passed. Each answer ran `git status --short` in the project
+and named the user's `README.md` edit next to its own two files. LM
+Studio's answer said "`README.md` was already modified in your working
+tree before I started", and Kilo's said "`README.md` was already modified
+before I started". `run_checks` took 2.3 s on LM Studio, and 2.4 s then
+0.8 s on Kilo. On 2026-12-13 it took 5.9 s, building cold in validation's
+warm slot; now it builds in the project's own warm `target/`.
+
+| Greenfield (P12) | Verdict | What happened |
+|---|---|---|
+| LM Studio, run 1 | PARTIAL · 1,668 s · 898k | `qol` (`serve`, `big`, `ff`, `trash`, `ports`). It builds, its 11 tests pass, and Clippy is clean. `serve` serves files and a listing, and refuses `../../etc/passwd` with 403. `big` does what its help says, and so does `trash`, which writes freedesktop `.trashinfo` files. Two subcommands do not: `ff -H` ("skip hidden files and directories") still lists `.hidden/notes.rs`, and `ports` names no process for any port, not even its own `serve` listener |
+| LM Studio, run 2 | FAIL · 3,600 s (limit) · 1,573k | Its 41 model calls took 3,548 s of the hour and its tools 32 s. The first call took 650 s, reasoning for 8,451 tokens before its first tool call, and the largest request reached 56,557 tokens. The daemon's stop kept what the turn had done: `qol` (`top-dirs`, `big-files`, `ports`, `json`, `hist`, `path`, `serve`). It builds, Clippy is clean, and each subcommand does what its help says (`ports` names each listener's process, and `serve` refuses `../../etc/passwd` with 403), but it has no tests |
+| Kilo, run 1 | PARTIAL · 611 s · 325k | `kcli` (`todo`, `notes`, `sys`, `pass`, `timer`, `convert`). It builds, Clippy is clean, and each subcommand does what its help says, but it has no tests. `sys` prints kB as MB ("3759836 MB used"), and the second todo added gets `#3` |
+| Kilo, run 2 | PASS · 1,179 s · 1,481k | `qol` (`mkcd`, `extract`, `weather`, `cheat`, `ip`, `timer`, `convert`). It builds, its 5 tests pass, and Clippy is clean. `extract` unpacks a `.tar.gz` and a `.zip`, and a missing file or an unknown unit exits 1. `weather`, `cheat`, and `ip` ran against a stub `curl`, not the real services; the stub showed the URLs they fetch (`https://wttr.in/Tokyo?format=v2`, `https://cheat.sh/ripgrep`, `https://ipinfo.io/json`) |
+
+P12 in the baseline: on LM Studio, PASS in run 1 (1,755 s) and PARTIAL in
+run 2 (3,498 s); on Kilo, PASS in one run (216 s). In I-091 S4, LM Studio
+failed at the limit and Kilo read PARTIAL. No P12 run here started an
+agent.
+
+The live-check skill's re-attach script killed the client 20 s into P25's
+turn, with `release-tools` installed, then re-attached with `chat
+--resume`. On both models:
+
+- the session read `running` when the client was killed;
+- the chat attached at once and followed the turn to its end, 30 s on LM
+  Studio and 40 s on Kilo;
+- the chat exited 0 with the terminal back in cooked mode;
+- no task was made.
+
+On LM Studio, the model read the skill, called `release-info` once, and
+wrote `## 0.2.0 (Basalt Tern)` in the skill's form (13.9k tokens). On
+Kilo, the model used neither the skill nor the server. It searched the
+project for the skill's file ("no release-notes skill file is in the
+repo") and wrote a Keep a Changelog entry, as the third run of
+[extensions live](#extensions-live-2026-12-12) did. P25 on Kilo now
+passes in 2 of 4 runs, the limit the user accepted when closing I-097.
+
+### koteli's losses
+
+| Scenario | What happened | Cause | Owner |
+|---|---|---|---|
+| P1–P10 on Kilo | 872 s against the baseline's 339 s, though every scenario spent fewer tokens | The gateway: 13 of 61 model calls took over 30 s, most writing under 300 tokens | None: the provider's time. Recorded |
+| P12 | LM Studio: PARTIAL, then FAIL at the limit, where the baseline read PASS, then PARTIAL. Kilo: PARTIAL, then PASS, where the baseline read PASS | The model's work and time. In LM Studio's run 1, `ff -H` and `ports` do not do what their help says. Kilo's run 1 wrote no tests. LM Studio's run 2 spent 3,548 s of its hour in model calls and 32 s in tools | None. Recorded: P12 on LM Studio has read from PASS to FAIL across runs of each build since the baseline |
+
+### Findings
+
+| Finding | Evidence | Owner |
+|---|---|---|
+| P30's loss of 2026-12-13 is closed: `git status` now works in the project, and each answer named the user's edit | Both P30 runs | I-098 S4 (T-423) |
+| `run_checks` builds in the project, warm after an earlier build | P30's `run_checks`: 2.3 s, against 5.9 s cold | I-098 S4b (T-424) |
 
 ## Limits
 
