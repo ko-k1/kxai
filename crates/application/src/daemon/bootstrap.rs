@@ -548,8 +548,7 @@ pub async fn bootstrap_daemon_runtime(
         {
             AgentShellMode::Disabled => {
                 return Err(DaemonBootstrapError::AgentSandbox(
-                    "bash-enabled profile requires [agent_shell].mode = \"transactional_host\" or \"oci\""
-                        .into(),
+                    "bash-enabled profile requires [agent_shell].mode = \"host\" or \"oci\"".into(),
                 ));
             }
             AgentShellMode::Oci => {
@@ -561,7 +560,7 @@ pub async fn bootstrap_daemon_runtime(
                 OciSandboxRunner::detect(sandbox)
                     .map_err(|error| DaemonBootstrapError::AgentSandbox(error.to_string()))?;
             }
-            AgentShellMode::TransactionalHost => {}
+            AgentShellMode::Host => {}
         }
     }
     let code_graph = code_graph_of(config, &config.project_root);

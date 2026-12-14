@@ -2,8 +2,9 @@ use std::path::PathBuf;
 
 use clap::Args;
 use koteli_application::daemon::{
-    DaemonConfigError, LayeredDaemonFile, load_daemon_file, load_home_layered_daemon_file,
-    load_layered_daemon_file, load_user_daemon_file, router_mode, session_table,
+    AgentShellConfig, DaemonConfigError, LayeredDaemonFile, load_daemon_file,
+    load_home_layered_daemon_file, load_layered_daemon_file, load_user_daemon_file, router_mode,
+    session_table,
 };
 use koteli_client::discovery;
 use koteli_shared::config_dir;
@@ -110,6 +111,11 @@ fn handle_config_validate(output: OutputFormat) -> CliResult<()> {
     };
     let (_, mut warnings) = session_table(file.sessions, file.conversations);
     warnings.extend(router_mode(file.router).1);
+    warnings.extend(
+        file.agent_shell
+            .as_ref()
+            .and_then(AgentShellConfig::warning),
+    );
     match output {
         OutputFormat::Text => {
             // WHY stderr: stdout stays the one-line verdict a script reads.

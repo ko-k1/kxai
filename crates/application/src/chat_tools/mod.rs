@@ -679,8 +679,7 @@ pub(crate) fn turn_workspace(
         match shell_mode {
             AgentShellMode::Disabled => {
                 return Err(ToolSetupError::Sandbox(
-                    "bash permission requires [agent_shell].mode = \"transactional_host\" or \"oci\""
-                        .into(),
+                    "bash permission requires [agent_shell].mode = \"host\" or \"oci\"".into(),
                 ));
             }
             // WHY refused: an OCI command stages into the overlay, which a
@@ -719,7 +718,7 @@ pub(crate) fn turn_workspace(
                     ) as Arc<dyn Tool>
                 }));
             }
-            AgentShellMode::TransactionalHost if let Some(place) = place.clone() => {
+            AgentShellMode::Host if let Some(place) = place.clone() => {
                 shell = Some(with_audit(
                     WorkspaceExecutor::in_place(workspace.clone(), policy.clone(), place.clone()),
                     &records,
@@ -751,7 +750,7 @@ pub(crate) fn turn_workspace(
                     ) as Arc<dyn Tool>
                 }));
             }
-            AgentShellMode::TransactionalHost => match &interactive {
+            AgentShellMode::Host => match &interactive {
                 Some(turn) => {
                     shell = Some(with_audit(
                         WorkspaceExecutor::untrusted_host(workspace.clone(), policy.clone()),
@@ -1070,7 +1069,7 @@ pub fn tool_definitions(
     let runtime = turn_workspace(
         root_dir,
         permissions,
-        AgentShellMode::TransactionalHost,
+        AgentShellMode::Host,
         None,
         TurnBase {
             in_place: Some(TurnInPlace { snapshots: None }),
@@ -1297,7 +1296,7 @@ mod tests {
                 bash: true,
                 web: true,
             },
-            AgentShellMode::TransactionalHost,
+            AgentShellMode::Host,
         );
 
         for tool in runtime.iter() {
@@ -1322,7 +1321,7 @@ mod tests {
                 bash: false,
                 web: true,
             },
-            AgentShellMode::TransactionalHost,
+            AgentShellMode::Host,
         );
         let names = tool_names(&runtime);
 
@@ -1343,7 +1342,7 @@ mod tests {
                 bash: false,
                 web: false,
             },
-            AgentShellMode::TransactionalHost,
+            AgentShellMode::Host,
         );
 
         assert!(tool_names(&runtime).is_empty());
@@ -1384,7 +1383,7 @@ mod tests {
                 bash: false,
                 web: true,
             },
-            AgentShellMode::TransactionalHost,
+            AgentShellMode::Host,
         );
         let denied = runtime_with(
             &root,
@@ -1394,7 +1393,7 @@ mod tests {
                 bash: false,
                 web: false,
             },
-            AgentShellMode::TransactionalHost,
+            AgentShellMode::Host,
         );
 
         assert!(tool_names(&granted).contains(&"web_search".to_string()));
@@ -1457,7 +1456,7 @@ mod tests {
             !tool_names(&runtime_with(
                 &root,
                 grant(true, true, true),
-                AgentShellMode::TransactionalHost
+                AgentShellMode::Host
             ))
             .contains(&agent::AGENT_TOOL.to_owned()),
             "composition alone never runs it; only a daemon turn adds it"
@@ -1532,7 +1531,7 @@ mod tests {
                 bash: true,
                 web: true,
             },
-            AgentShellMode::TransactionalHost,
+            AgentShellMode::Host,
         );
         // WHY: `[tools] extra` offers it beside the planned set.
         composable.push(ExtraTool::DataAnalyze.name().to_owned());
@@ -1578,7 +1577,7 @@ mod tests {
                     bash,
                     web: false,
                 },
-                AgentShellMode::TransactionalHost,
+                AgentShellMode::Host,
                 None,
                 ChatWorkspaceStore::WorkingTreeOnly.into(),
                 None,
@@ -1613,8 +1612,8 @@ mod tests {
                 bash,
                 web,
             };
-            let runtime = runtime_with(&root, permissions, AgentShellMode::TransactionalHost);
-            let mut expected = planned_names(permissions, AgentShellMode::TransactionalHost);
+            let runtime = runtime_with(&root, permissions, AgentShellMode::Host);
+            let mut expected = planned_names(permissions, AgentShellMode::Host);
             expected.sort();
             let mut actual = tool_names(&runtime);
             actual.sort();
@@ -1636,7 +1635,7 @@ mod tests {
     }
 
     #[test]
-    fn transactional_host_shell_marks_risky_confirmations_with_warning() {
+    fn host_shell_marks_risky_confirmations_with_warning() {
         let root = tempfile::tempdir().unwrap();
         let runtime = per_agent_runtime_with_shell(
             &root.path().to_string_lossy(),
@@ -1646,7 +1645,7 @@ mod tests {
                 bash: true,
                 web: true,
             },
-            AgentShellMode::TransactionalHost,
+            AgentShellMode::Host,
             None,
             ChatWorkspaceStore::Project,
             None,
@@ -1692,7 +1691,7 @@ mod tests {
                     bash: true,
                     web: false,
                 },
-                AgentShellMode::TransactionalHost,
+                AgentShellMode::Host,
                 None,
                 TurnBase {
                     confirm_each_command,
@@ -1881,7 +1880,7 @@ mod tests {
                     bash: true,
                     web: false,
                 },
-                AgentShellMode::TransactionalHost,
+                AgentShellMode::Host,
                 None,
                 TurnBase {
                     store: ChatWorkspaceStore::WorkingTreeOnly,

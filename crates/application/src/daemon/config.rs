@@ -1024,6 +1024,11 @@ pub fn resolve_daemon_config(
     let (table, mut warnings) = session_table(file.sessions, file.conversations);
     let (router, router_warnings) = router_mode(file.router);
     warnings.extend(router_warnings);
+    warnings.extend(
+        file.agent_shell
+            .as_ref()
+            .and_then(AgentShellConfig::warning),
+    );
     for warning in &warnings {
         tracing::warn!("{warning}");
     }

@@ -2149,7 +2149,7 @@ mod tests {
                 ..AUTO_PERMISSIONS
             }
         );
-        for mode in [AgentShellMode::TransactionalHost, AgentShellMode::Oci] {
+        for mode in [AgentShellMode::Host, AgentShellMode::Oci] {
             assert_eq!(
                 auto_workspace_permissions(true, mode, AUTO_PERMISSIONS),
                 AUTO_PERMISSIONS,

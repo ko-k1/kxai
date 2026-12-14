@@ -613,7 +613,7 @@ auto_compact_threshold = 80
 
 # OCI process sandbox. The image must already exist locally; koteli never pulls it.
 # [agent_shell]
-# mode = "transactional_host" # default; disabled or oci are also available
+# mode = "host" # default: commands run in the project; disabled or oci are also available
 #
 # [agent_sandbox]
 # runtime = "auto"
