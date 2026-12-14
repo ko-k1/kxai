@@ -9,9 +9,23 @@ use ratatui::{
     widgets::Paragraph,
 };
 
-use crate::app::{ChatWorkspaceRenderState, HitArea, SessionCatalogView};
-use crate::model::chat::{ChatTabId, ChatWorkspace};
+use std::collections::HashMap;
+
+use crate::app::{ChatPaneRenderState, ChatWorkspaceRenderState, HitArea, SessionCatalogView};
+use crate::model::chat::{ChatTabId, ChatWorkspace, TurnMark};
 use crate::theme::*;
+
+use super::motion::fade;
+
+/// What moves on the tab bar: the approval mark breathing, and the mark of
+/// a turn that ended out of sight landing.
+#[derive(Clone, Copy, Default)]
+pub(super) struct TabBarMotion<'a> {
+    /// The busy shimmer's phase, which the approval mark breathes on.
+    pub(super) phase: f64,
+    /// Each tab's pane, whose motions hold its mark's landing.
+    pub(super) panes: Option<&'a HashMap<ChatTabId, ChatPaneRenderState>>,
+}
 
 use crate::markdown::{ellipsize, str_display_width};
 
@@ -21,6 +35,7 @@ pub(super) fn render_tab_bar(
     workspace: &ChatWorkspace,
     workspace_render: &mut ChatWorkspaceRenderState,
     sessions: &SessionCatalogView,
+    motion: TabBarMotion<'_>,
 ) {
     let mut spans = Vec::new();
     let mut hit_areas = Vec::new();
@@ -46,6 +61,7 @@ pub(super) fn render_tab_bar(
                     index: idx,
                     tab_id,
                     hovered: workspace_render.hovered_tab == Some(tab_id),
+                    motion,
                 },
             );
             idx += 1;
@@ -100,6 +116,7 @@ struct TabBarTabInput<'a> {
     tab_id: ChatTabId,
     /// Whether the pointer rests on this tab, which lifts its background.
     hovered: bool,
+    motion: TabBarMotion<'a>,
 }
 
 fn push_tab_bar_tab(
@@ -116,6 +133,7 @@ fn push_tab_bar_tab(
         index,
         tab_id,
         hovered,
+        motion,
     } = input;
     let Some(tab) = workspace.tab(tab_id) else {
         return;
@@ -129,6 +147,12 @@ fn push_tab_bar_tab(
         })
         .unwrap_or("Untitled");
     let pending_confirmation = tab.chat.pending_confirmation.is_some();
+    // WHY: a turn that ended while its tab was out of sight is easy to miss
+    // among idle tabs; its mark stays until the tab is shown.
+    let unseen = tab
+        .chat
+        .unseen_turn
+        .filter(|_| !workspace.is_tab_visible(tab.id));
     let status = if pending_confirmation {
         Some(" ?".to_string())
     } else if tab.chat.agent_busy {
@@ -136,6 +160,8 @@ fn push_tab_bar_tab(
             .thinking_anim
             .as_ref()
             .map(|anim| format!(" {}", anim.current()))
+    } else if unseen.is_some() {
+        Some(" ●".to_string())
     } else {
         None
     };
@@ -196,15 +222,51 @@ fn push_tab_bar_tab(
     if let Some(status) = status {
         let status_style = if pending_confirmation {
             Style::default()
-                .fg(theme().warn)
+                .fg(approval_mark_color(motion.phase, bg))
                 .bg(bg)
-                .add_modifier(Modifier::BOLD | Modifier::SLOW_BLINK)
+                .add_modifier(Modifier::BOLD)
+        } else if let Some(mark) = unseen.filter(|_| !tab.chat.agent_busy) {
+            let pop = motion
+                .panes
+                .and_then(|panes| panes.get(&tab.id))
+                .and_then(|pane| pane.motion.mark_pop);
+            Style::default()
+                .fg(unseen_mark_color(mark, pop))
+                .bg(bg)
+                .add_modifier(Modifier::BOLD)
         } else {
             style
         };
         spans.push(Span::styled(status, status_style));
     }
     spans.push(Span::styled(label, style));
+}
+
+/// The approval mark's colour: the warning colour breathing toward its
+/// tab's background and back once every shimmer sweep, two seconds.
+///
+/// WHY not `SLOW_BLINK`: many terminals ignore it and others cut the mark
+/// on and off; a breath reads the same everywhere and never disappears. A
+/// palette colour cannot blend and stays steady.
+fn approval_mark_color(phase: f64, bg: ratatui::style::Color) -> ratatui::style::Color {
+    let breath = 0.5 - 0.5 * phase.cos();
+    let faint = match (theme().warn, bg) {
+        (warn @ ratatui::style::Color::Rgb(..), bg @ ratatui::style::Color::Rgb(..)) => {
+            mix_colors(warn, bg, 55)
+        }
+        _ => theme().warn,
+    };
+    fade(theme().warn, faint, breath)
+}
+
+/// The colour of a turn's mark: success for a completed turn, the error
+/// colour for a failed or interrupted one, landing from the text colour.
+fn unseen_mark_color(mark: TurnMark, pop: Option<crate::app::Motion>) -> ratatui::style::Color {
+    let color = match mark {
+        TurnMark::Completed => theme().success,
+        TurnMark::Failed => theme().error,
+    };
+    pop.map_or(color, |pop| fade(theme().text, color, pop.eased()))
 }
 
 pub(super) fn tab_bar_tab_ids(workspace: &ChatWorkspace) -> Vec<ChatTabId> {

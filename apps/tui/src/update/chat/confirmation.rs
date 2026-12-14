@@ -180,6 +180,51 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// Moving the choice slides its tint from the button it left, in the
+    /// frame the key asks for; typing an answer has no buttons to slide.
+    #[test]
+    fn moving_the_choice_starts_its_slide_from_the_button_it_left() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let root = test_root("confirm-slide");
+        let mut app = test_app(&root);
+        let _response_rx = pending_confirmation_for_test(&mut app);
+        let tab = app.chat_workspace().unwrap().focused_tab_id();
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        let slide = |app: &crate::app::App| {
+            app.render
+                .chat_panes
+                .get(&tab)
+                .and_then(|pane| pane.motion.choice_slide)
+                .map(|(from, motion)| (from, motion.is_running()))
+        };
+
+        assert!(!crate::update::chat::on_key(
+            &mut app,
+            &key(KeyCode::Char('l'))
+        ));
+        assert_eq!(slide(&app), Some((0, true)));
+        assert!(!crate::update::chat::on_key(
+            &mut app,
+            &key(KeyCode::Char('l'))
+        ));
+        assert_eq!(slide(&app), Some((1, true)), "from where it just was");
+
+        app.render.chat_panes.get_mut(&tab).unwrap().motion = Default::default();
+        app.chat_model_mut()
+            .unwrap()
+            .pending_confirmation
+            .as_mut()
+            .unwrap()
+            .ask_mode = true;
+        assert!(!crate::update::chat::on_key(
+            &mut app,
+            &key(KeyCode::Char('l'))
+        ));
+        assert_eq!(slide(&app), None, "typing moves no choice");
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     fn press(app: &mut crate::app::App, code: crossterm::event::KeyCode) -> bool {
         use crossterm::event::{KeyEvent, KeyModifiers};
         handle_confirmation_key(

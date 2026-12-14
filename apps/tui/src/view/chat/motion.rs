@@ -35,7 +35,13 @@ pub(super) fn faded_in(
     let Some(intro) = intro else {
         return line;
     };
-    let progress = intro.eased_until(INTRO_FADE_SHARE);
+    fade_line(line, background, intro.eased_until(INTRO_FADE_SHARE))
+}
+
+/// `line` with each foreground `progress` of the way from `background` to
+/// its own colour: 0 hides the text, 1 leaves it as it is.
+pub(super) fn fade_line(line: Line<'static>, background: Color, progress: f64) -> Line<'static> {
+    let style = line.style;
     let spans = line
         .spans
         .into_iter()
@@ -45,7 +51,46 @@ pub(super) fn faded_in(
             Span::styled(span.content, style)
         })
         .collect::<Vec<_>>();
-    Line::from(spans)
+    Line::from(spans).style(style)
+}
+
+/// Fade the text of the `width` cells at (`x`, `y`) in from `background`:
+/// `progress` 0 hides it, 1 leaves it as it is.
+pub(super) fn fade_in_cells(
+    buffer: &mut Buffer,
+    (x, y): (u16, u16),
+    width: u16,
+    background: Color,
+    progress: f64,
+) {
+    let area = Rect::new(x, y, width, 1).intersection(buffer.area);
+    for column in area.left()..area.right() {
+        let cell = &mut buffer[(column, y)];
+        if cell.fg != Color::Reset {
+            cell.fg = fade(background, cell.fg, progress);
+        }
+    }
+}
+
+/// Light the outcome mark (`✓` or `✗`) that leads the `width` cells at
+/// (`x`, `y`): it starts in the text colour and settles to its own by
+/// `progress`. Returns whether a mark was found.
+pub(super) fn light_mark(
+    buffer: &mut Buffer,
+    (x, y): (u16, u16),
+    width: u16,
+    progress: f64,
+) -> bool {
+    let area = Rect::new(x, y, width, 1).intersection(buffer.area);
+    let Some(column) = (area.left()..area.right())
+        .find(|&column| !buffer[(column, y)].symbol().trim().is_empty())
+        .filter(|&column| matches!(buffer[(column, y)].symbol(), "✓" | "✗"))
+    else {
+        return false;
+    };
+    let cell = &mut buffer[(column, y)];
+    cell.fg = fade(theme().text, cell.fg, progress);
+    true
 }
 
 /// A bar's name: its colour, with one shimmer sweep of the text colour over

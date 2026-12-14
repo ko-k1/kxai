@@ -615,6 +615,20 @@ started after `/details` stays expanded while it runs and after it settles.
 The live tail is display-only and never enters the model's context, while the
 finished result remains the tool's complete output. Other tools keep their
 heading-only collapse. Panes narrower than 20 columns drop the indents.
+A turn moves as it runs, live only (a reopened session draws still): a
+tool call that ends lights its heading in its outcome's tint, green, or red
+when it failed or was interrupted, which fades while its `✓` or `✗` settles
+from the text colour into its own; the footer closing a turn fades in; and
+a thought that folds as the answer starts shrinks instead of vanishing, so
+the rows below rise. A tab whose turn ended out of sight shows a `●` (green
+when it completed, red when it failed or was interrupted) that pops in and
+stays until the tab is shown, and a tab whose turn waits for an answer
+shows a `?` that breathes instead of blinking. A tool prompt's border fades
+in as it opens while one shimmer sweeps its title; its chosen answer sits
+on a soft tint of the accent in bold accent, as a list's chosen row does,
+and the tint slides to the answer a key chooses. Like the bars' motions,
+each plays once, ends within half a second, and draws fast frames only
+while it plays.
 Each line maps its text columns to the entry's plain text (its Text
 Projection). Dragging the mouse over the transcript selects that text, not
 screen cells: the selection stays on its text while the transcript scrolls,

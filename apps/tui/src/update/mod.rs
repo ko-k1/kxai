@@ -69,6 +69,7 @@ pub fn poll_visible(app: &mut App, elapsed: Duration, animate: bool) -> bool {
         }
     }
 
+    visible_changed |= stage_moments(app);
     visible_changed |= app.poll_sidebar();
 
     let shell_generation = app.active_shell_output_generation().unwrap_or(0);
@@ -105,6 +106,85 @@ pub fn poll_visible(app: &mut App, elapsed: Duration, animate: bool) -> bool {
         }
     }
     visible_changed
+}
+
+/// Turn each tab's recorded moments into its pane's motions, and clear the
+/// unseen-turn mark of every tab the chat screen shows. Returns whether
+/// anything changed on screen.
+///
+/// WHY on every poll, animating or not: a moment a maintenance tick read
+/// plays from the next fast frame, and an unfocused terminal ends it at
+/// once ([`finish_motions`]).
+fn stage_moments(app: &mut App) -> bool {
+    let on_chat = app.mode == crate::model::Mode::Chat;
+    let Some(workspace) = app.chat.workspace.as_mut() else {
+        return false;
+    };
+    let shown: Vec<_> = workspace
+        .tabs()
+        .iter()
+        .map(|tab| on_chat && workspace.is_tab_visible(tab.id))
+        .collect();
+    let mut changed = false;
+    for (tab, shown) in workspace.tabs_mut().iter_mut().zip(shown) {
+        if shown && tab.chat.unseen_turn.take().is_some() {
+            changed = true;
+        }
+        let moments = tab.chat.moments.take();
+        if moments.is_empty() {
+            continue;
+        }
+        changed = true;
+        // WHY: the entry caches hold an agent's transcript while the pane
+        // shows one, so the chat's thought rows are not there to fold.
+        let on_transcript = tab.chat.viewed_agent.is_none();
+        let pane = app.render.chat_panes.entry(tab.id).or_default();
+        for moment in moments {
+            stage_moment(pane, moment, shown, on_transcript);
+        }
+    }
+    changed
+}
+
+fn stage_moment(
+    pane: &mut crate::app::ChatPaneRenderState,
+    moment: crate::model::chat::ChatMoment,
+    shown: bool,
+    on_transcript: bool,
+) {
+    use crate::app::{Motion, motion};
+    use crate::model::chat::ChatMoment;
+    match moment {
+        ChatMoment::CallSettled { entry, succeeded } => pane.motion.land(entry, succeeded),
+        ChatMoment::TurnEnded { footer, .. } => {
+            pane.motion.turn_settle = Some((footer, Motion::new(motion::TURN_SETTLE)));
+            if !shown {
+                pane.motion.mark_pop = Some(Motion::new(motion::MARK_POP));
+            }
+        }
+        ChatMoment::PromptOpened => {
+            pane.motion.prompt_intro = Some(Motion::new(motion::PROMPT_INTRO));
+            pane.motion.choice_slide = None;
+        }
+        ChatMoment::ThoughtFolded { entry } => {
+            // The cache still holds the rows the last frame showed: the
+            // heading after its lead rows, then the body that folds away.
+            let rows = pane
+                .entry_caches
+                .get(entry)
+                .filter(|cache| on_transcript && cache.key.is_some())
+                .and_then(|cache| cache.lines.get(cache.lead_rows + 1..))
+                .filter(|rows| !rows.is_empty())
+                .map(<[_]>::to_vec);
+            if let Some(rows) = rows {
+                pane.motion.thought_fold = Some(motion::ThoughtFold {
+                    entry,
+                    rows,
+                    motion: Motion::new(motion::THOUGHT_FOLD),
+                });
+            }
+        }
+    }
 }
 
 /// End every pane's motions at once. Returns whether any was playing.
@@ -300,5 +380,129 @@ mod tests {
         let (mut app, _) = app_with_worker();
         app.mode = crate::model::Mode::TaskList;
         assert!(!agent_tab_is_working(&app));
+    }
+
+    /// An app on its chat with a second tab out of sight: (app, shown, hidden).
+    fn app_with_hidden_tab() -> (
+        App,
+        crate::model::chat::ChatTabId,
+        crate::model::chat::ChatTabId,
+    ) {
+        let mut app = App::new_disconnected();
+        app.mode = crate::model::Mode::Chat;
+        let shown = app.chat_workspace().unwrap().focused_tab_id();
+        let other = app
+            .chat_model()
+            .unwrap()
+            .blank_with_current_defaults("other");
+        let hidden = app.chat_workspace_mut().unwrap().add_tab(None, other);
+        assert!(!app.chat_workspace().unwrap().is_tab_visible(hidden));
+        (app, shown, hidden)
+    }
+
+    fn tab_chat(
+        app: &mut App,
+        tab: crate::model::chat::ChatTabId,
+    ) -> &mut crate::model::chat::ChatModel {
+        &mut app.chat_workspace_mut().unwrap().tab_mut(tab).unwrap().chat
+    }
+
+    #[test]
+    fn moments_become_motions_on_their_own_tabs_pane() {
+        use crate::model::chat::{ChatMoment, TurnMark};
+        let (mut app, shown, hidden) = app_with_hidden_tab();
+        for tab in [shown, hidden] {
+            let chat = tab_chat(&mut app, tab);
+            chat.moments.record(ChatMoment::CallSettled {
+                entry: 1,
+                succeeded: false,
+            });
+            chat.moments.record(ChatMoment::TurnEnded {
+                footer: 2,
+                mark: TurnMark::Failed,
+            });
+            chat.unseen_turn = Some(TurnMark::Failed);
+        }
+
+        assert!(poll_visible(&mut app, Duration::ZERO, false));
+
+        for tab in [shown, hidden] {
+            let motion = &app.render.chat_panes[&tab].motion;
+            assert!(motion.landing(1).is_some_and(|landing| !landing.succeeded));
+            assert_eq!(motion.turn_settle.map(|(footer, _)| footer), Some(2));
+            assert!(
+                motion.is_running(),
+                "staged without animating, to play next"
+            );
+        }
+        assert!(
+            app.render.chat_panes[&shown].motion.mark_pop.is_none(),
+            "a shown tab needs no mark"
+        );
+        assert_eq!(tab_chat(&mut app, shown).unseen_turn, None, "seen at once");
+        assert!(app.render.chat_panes[&hidden].motion.mark_pop.is_some());
+        assert_eq!(
+            tab_chat(&mut app, hidden).unseen_turn,
+            Some(TurnMark::Failed),
+            "kept while out of sight"
+        );
+        assert!(
+            tab_chat(&mut app, hidden).moments.take().is_empty(),
+            "taken"
+        );
+
+        app.focus_chat_tab(hidden);
+        assert!(poll_visible(&mut app, Duration::ZERO, false));
+        assert_eq!(tab_chat(&mut app, hidden).unseen_turn, None, "seen now");
+    }
+
+    #[test]
+    fn a_turn_ended_off_the_chat_screen_stays_unseen() {
+        use crate::model::chat::TurnMark;
+        let (mut app, shown, _) = app_with_hidden_tab();
+        app.mode = crate::model::Mode::TaskList;
+        tab_chat(&mut app, shown).unseen_turn = Some(TurnMark::Completed);
+        poll_visible(&mut app, Duration::ZERO, false);
+        assert_eq!(
+            tab_chat(&mut app, shown).unseen_turn,
+            Some(TurnMark::Completed)
+        );
+    }
+
+    #[test]
+    fn a_folding_thought_takes_the_body_rows_the_last_frame_drew() {
+        use crate::model::chat::ChatMoment;
+        use ratatui::text::Line;
+        let (mut app, shown, _) = app_with_hidden_tab();
+        let pane = app.render.chat_panes.entry(shown).or_default();
+        pane.entry_caches.push(crate::app::ChatEntryRenderCache {
+            key: Some(7),
+            lead_rows: 1,
+            lines: vec![
+                Line::from(""),
+                Line::from("▼ Thinking"),
+                Line::from("│  first"),
+                Line::from("│  second"),
+            ],
+            ..Default::default()
+        });
+        pane.entry_caches
+            .push(crate::app::ChatEntryRenderCache::default());
+        let chat = tab_chat(&mut app, shown);
+        chat.moments.record(ChatMoment::ThoughtFolded { entry: 0 });
+        poll_visible(&mut app, Duration::ZERO, false);
+        let fold = app.render.chat_panes[&shown].motion.thought_fold.clone();
+        assert_eq!(
+            fold.map(|fold| (fold.entry, fold.rows)),
+            Some((0, vec![Line::from("│  first"), Line::from("│  second")]))
+        );
+
+        // An entry the pane never drew has no rows to fold.
+        tab_chat(&mut app, shown)
+            .moments
+            .record(ChatMoment::ThoughtFolded { entry: 1 });
+        app.render.chat_panes.get_mut(&shown).unwrap().motion = Default::default();
+        poll_visible(&mut app, Duration::ZERO, false);
+        assert!(app.render.chat_panes[&shown].motion.thought_fold.is_none());
     }
 }

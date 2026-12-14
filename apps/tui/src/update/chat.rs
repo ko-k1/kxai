@@ -68,6 +68,12 @@ pub fn tick(app: &mut App) -> bool {
 
 /// Whether `tab`'s pane drew an agent's transcript in the chat's place in
 /// the last frame: the transcript's keys and mouse then act on the agent's.
+/// An open prompt's chosen button and whether it is typing an answer,
+/// which has no buttons to slide between.
+fn prompt_choice(prompt: &crate::model::chat::PendingConfirmation) -> (usize, bool) {
+    (prompt.selection, prompt.ask_mode)
+}
+
 fn agent_shown(app: &App, tab: crate::model::chat::ChatTabId) -> bool {
     app.render
         .chat_panes
@@ -146,9 +152,10 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         return false;
     }
 
-    let input_width = app
+    let focused_tab = app
         .chat_workspace()
-        .map(|workspace| workspace.focused_tab_id())
+        .map(|workspace| workspace.focused_tab_id());
+    let input_width = focused_tab
         .and_then(|tab_id| app.render.chat_panes.get(&tab_id))
         .map_or(80, |render| render.input_width);
     let chat = app.chat_model_mut().unwrap();
@@ -167,8 +174,25 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         return false;
     }
 
-    if chat.pending_confirmation.is_some() {
-        return handle_confirmation_key(chat, key);
+    if let Some(before) = chat.pending_confirmation.as_ref().map(prompt_choice) {
+        let quit = handle_confirmation_key(chat, key);
+        let after = chat.pending_confirmation.as_ref().map(prompt_choice);
+        // WHY here, not from a moment: the frame this key asks for must
+        // already show the tint leaving the button it was on.
+        if let (Some(tab), (from, false), Some((to, false))) = (focused_tab, before, after)
+            && from != to
+        {
+            app.render
+                .chat_panes
+                .entry(tab)
+                .or_default()
+                .motion
+                .choice_slide = Some((
+                from,
+                crate::app::Motion::new(crate::app::motion::CHOICE_SLIDE),
+            ));
+        }
+        return quit;
     }
 
     if should_open_shell_from_key(app, key) {

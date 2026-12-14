@@ -3047,3 +3047,211 @@ async fn consecutive_completed_turns_keep_each_footer_after_its_own_turn() {
     );
     assert_eq!(chat.pending_turn_footers().len(), 2);
 }
+
+/// A pane animates only what happens live: a thought folding, calls
+/// settling, a prompt opening, and the turn ending, in that order.
+#[test]
+fn live_events_record_the_moments_a_pane_animates() {
+    let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+    let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+    chat.event_rx = rx;
+    chat.agent_busy = true;
+
+    tx.try_send(ChatEvent::ThoughtDelta("checking".into()))
+        .unwrap();
+    chat.poll_events();
+    tx.try_send(ChatEvent::ThoughtCompleted {
+        text: "checking".into(),
+        duration: Duration::from_secs(1),
+    })
+    .unwrap();
+    for (id, name) in [("call-a", "read_file"), ("call-b", "bash")] {
+        tx.try_send(ChatEvent::ToolCallMade {
+            id: id.into(),
+            name: name.into(),
+            args: serde_json::json!({}),
+        })
+        .unwrap();
+    }
+    chat.poll_events();
+    tx.try_send(ChatEvent::ToolSuccess {
+        id: "call-a".into(),
+        output: "read".into(),
+    })
+    .unwrap();
+    tx.try_send(ChatEvent::ToolError {
+        id: "call-b".into(),
+        name: "bash".into(),
+        error: "exit 1".into(),
+    })
+    .unwrap();
+    let (response, _answer) = tokio::sync::oneshot::channel();
+    tx.try_send(ChatEvent::ConfirmRequest {
+        id: "call-c".into(),
+        name: "bash".into(),
+        details: "rm -r build".into(),
+        response,
+    })
+    .unwrap();
+    chat.poll_events();
+    assert_eq!(chat.unseen_turn, None, "not before the turn ends");
+    tx.try_send(ChatEvent::Done).unwrap();
+    chat.poll_events();
+
+    let footer = chat.entries.len() - 1;
+    assert_eq!(chat.entries[footer].kind, ChatEntryKind::ResponseFooter);
+    assert_eq!(
+        chat.moments.take(),
+        vec![
+            ChatMoment::ThoughtFolded { entry: 0 },
+            ChatMoment::CallSettled {
+                entry: 1,
+                succeeded: true
+            },
+            ChatMoment::CallSettled {
+                entry: 2,
+                succeeded: false
+            },
+            ChatMoment::PromptOpened,
+            ChatMoment::TurnEnded {
+                footer,
+                mark: TurnMark::Completed
+            },
+        ]
+    );
+    assert_eq!(chat.unseen_turn, Some(TurnMark::Completed));
+}
+
+#[test]
+fn a_failed_or_interrupted_turn_ends_with_a_failed_mark() {
+    let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+    let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+    chat.event_rx = rx;
+    chat.agent_busy = true;
+    tx.try_send(ChatEvent::Error(koteli_core::chat::ChatFailure::invalid(
+        "boom",
+    )))
+    .unwrap();
+    chat.poll_events();
+    assert!(matches!(
+        chat.moments.take().as_slice(),
+        [ChatMoment::TurnEnded {
+            mark: TurnMark::Failed,
+            ..
+        }]
+    ));
+    assert_eq!(chat.unseen_turn, Some(TurnMark::Failed));
+
+    // An interrupt cuts the running call off as failed, then ends the turn.
+    let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+    chat.event_rx = rx;
+    tx.try_send(ChatEvent::ToolCallMade {
+        id: "call-a".into(),
+        name: "bash".into(),
+        args: serde_json::json!({}),
+    })
+    .unwrap();
+    chat.poll_events();
+    let call = chat.entries.len() - 1;
+    chat.agent_busy = true;
+    chat.interrupt();
+    let moments = chat.moments.take();
+    assert_eq!(
+        moments.first(),
+        Some(&ChatMoment::CallSettled {
+            entry: call,
+            succeeded: false
+        })
+    );
+    assert!(matches!(
+        moments.last(),
+        Some(ChatMoment::TurnEnded {
+            mark: TurnMark::Failed,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn a_thought_kept_open_by_details_records_no_fold() {
+    let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+    let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+    chat.event_rx = rx;
+    assert!(chat.toggle_all_details());
+    tx.try_send(ChatEvent::ThoughtDelta("checking".into()))
+        .unwrap();
+    chat.poll_events();
+    tx.try_send(ChatEvent::ThoughtCompleted {
+        text: "checking".into(),
+        duration: Duration::from_secs(1),
+    })
+    .unwrap();
+    chat.poll_events();
+    assert!(matches!(
+        chat.entries[0].kind,
+        ChatEntryKind::Thought { expanded: true, .. }
+    ));
+    assert!(chat.moments.take().is_empty());
+}
+
+/// A stored session reads back settled calls and ended turns, which must
+/// neither play a motion nor mark the tab.
+#[test]
+fn a_restored_session_records_no_moments() {
+    use crate::session::{StoredMessage, StoredTurnFooter};
+    use koteli_core::tool::ToolCall;
+
+    let stored = |message: ChatMessage| StoredMessage {
+        timestamp: chrono::Utc::now(),
+        message,
+        agent: "Ask".into(),
+        model: "mock".into(),
+        token_usage: 0,
+    };
+    let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+    chat.restore_session(
+        vec![
+            stored(ChatMessage::user("read it")),
+            stored(ChatMessage::assistant_with_tool_calls(
+                String::new(),
+                vec![ToolCall {
+                    id: "call-1".into(),
+                    name: "read_file".into(),
+                    args: serde_json::json!({ "path": "notes.md" }),
+                }],
+            )),
+            stored(ChatMessage::tool("call-1", "three notes")),
+            stored(ChatMessage::assistant("done")),
+        ],
+        0,
+        None,
+        None,
+        vec![StoredTurnFooter {
+            after_message_count: 4,
+            agent: "Ask".into(),
+            model: "mock".into(),
+            elapsed: "2s".into(),
+            status: None,
+            log: Vec::new(),
+            tool_durations_ms: Default::default(),
+        }],
+        0,
+    );
+    assert!(
+        chat.entries.iter().any(|entry| matches!(
+            entry.action,
+            Some(ToolActionState::Finished {
+                succeeded: true,
+                ..
+            })
+        )),
+        "the restored call is settled"
+    );
+    assert!(
+        chat.entries
+            .iter()
+            .any(|entry| entry.kind == ChatEntryKind::ResponseFooter)
+    );
+    assert!(chat.moments.take().is_empty());
+    assert_eq!(chat.unseen_turn, None);
+}
