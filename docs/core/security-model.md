@@ -235,29 +235,43 @@ rootful Docker the container's root, with no capabilities left, could not
 write into it. No host home, environment,
 caches, credentials, Git metadata, or container socket are mounted. Timeout or
 cancellation force-removes the named container. Normal exits, including
-nonzero exits, are diffed back into the overlay.
+nonzero exits, are diffed back: into the project when the command ends, for
+a chat turn without `[subagents] run_coding_task` (I-098 S4b, ADR-0025
+Decision 1), each file only if it still holds what the copy was made from,
+and recorded for `/undo`; into the turn's overlay otherwise.
 
-The default `[agent_shell].mode = "transactional_host"` runs a chat turn's
+The default `[agent_shell].mode = "host"` (read for its old name
+`"transactional_host"`, with a warning) runs a chat turn's
 commands in the project itself (I-098 S4, ADR-0025 Decision 1): they see and
 change its files as they are, the files the agent policy hides included,
 and what they change lands at once, kept for `/undo` from snapshots that
 leave the hidden files out ([undo](../agents/conversational-agent.md#undo)).
 Under `[subagents] run_coding_task = true` they run in a materialized copy
 of the workspace, which leaves the hidden files out, and its relative
-changes are staged. Until the risk check asks before a command that names a
-hidden path (ADR-0025 Decision 6, I-098 S4b), a command it runs unasked,
-such as `cat .env`, reads such a file in an agent profile's turn. Known
+changes are staged. Known
 project inspection/build/test commands run without confirmation. Unknown,
 escaping, absolute-path, and
 high-risk commands open the confirmation pane with a warning: the host process
 may access paths, credentials, processes, or network resources outside that
 workspace, and those external effects cannot be detected or rolled back.
+So does a command one of whose words names a path the agent policy hides,
+or `.git/`, such as `cat .env` or `ls target` (I-098 S4b, ADR-0025
+Decision 6): a word is split at the shell's separators, `=`, `,`, and
+braces, read from the turn root and from the call's `workdir`, and its
+globs matched against the directory they are in; a `[[command_tool]]`
+asks the same of its values, even one declared `destructive = false`.
 The known-command classifier is a usability policy, not an OS security
 boundary: build and test commands can execute repository-supplied scripts with
-the user's permissions. `[agent_shell].mode = "oci"` isolates the `bash`
+the user's permissions, and a command can read a hidden file without naming
+it (`grep -r KEY .`). `[agent_shell].mode = "oci"` isolates the `bash`
 tool only: validation runs cargo, and with it the change's build scripts and
 tests, on the host unless `[validation] sandbox = "oci"` is set too
-([below](#workspace-validation-and-commit-binding)).
+([below](#workspace-validation-and-commit-binding)). A chat turn's
+`run_checks` runs where its `bash` runs (I-098 S4b, ADR-0025 Decision 5):
+in that container under `oci`, else on the host in the project, without
+the variables validation keeps out of a host check (a name with `SECRET`,
+`PASSWORD`, `TOKEN`, `API_KEY`, or `CREDENTIAL`); under `[subagents]
+run_coding_task = true` it runs as validation does.
 
 A chat turn in auto mode (no agent named) gets `bash` since I-087 S1, and
 asks before every command in either mode, even one the risk check above

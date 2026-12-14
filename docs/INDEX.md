@@ -52,7 +52,7 @@ System structure, crate layout, configuration, chat compaction
 | Page | Status | As of | Priority | Order | Tags |
 |---|---|---|---|---|---|
 | [Architecture](architecture/architecture.md) | Current | 2026-11-24 | required | 2 | core, system-structure, daemon, client |
-| [Configuration](architecture/configuration.md) | Current | 2026-12-13 | required | 7 | config, environment, cli, setup |
+| [Configuration](architecture/configuration.md) | Current | 2026-12-14 | required | 7 | config, environment, cli, setup |
 | [Project structure](architecture/project-structure.md) | Current | 2026-11-12 | required | 3 | project, structure, crates, layout, dependencies |
 | [Chat Compaction Architecture](architecture/smart-compaction.md) | Current | 2026-11-24 | required | 3 | compaction, chat, tokens, persistence |
 
@@ -190,6 +190,7 @@ Breaking-change migration contracts (consolidated guides only; remove once super
 | [A plain default turn migration](migrations/2026-12-a-plain-default-turn.md) | Current | 2026-12-13 | required | 18 | migration, compatibility, config, agents, routing, tools, behavior |
 | [The change agents migration](migrations/2026-12-change-agents.md) | Current | 2026-12-13 | required | 17 | migration, compatibility, config, agents, subagents, delegation, behavior |
 | [Removed CLI commands migration](migrations/2026-12-cli-commands.md) | Current | 2026-12-05 | required | 15 | migration, compatibility, cli |
+| [Commands and writes in the project migration](migrations/2026-12-commands-and-writes-in-the-project.md) | Current | 2026-12-14 | required | 19 | migration, compatibility, config, agents, security, behavior |
 | [Models leave koteli.toml migration](migrations/2026-12-models-leave-koteli-toml.md) | Current | 2026-12-01 | required | 14 | migration, compatibility, config, providers, models |
 | [No mock by default migration](migrations/2026-12-no-mock-by-default.md) | Current | 2026-12-07 | required | 17 | migration, compatibility, config, providers, cli |
 | [Session namespace migration](migrations/2026-12-session-namespace.md) | Current | 2026-11-30 | required | 12 | migration, compatibility, protocol, rpc, sessions |

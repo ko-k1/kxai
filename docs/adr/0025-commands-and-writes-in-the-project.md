@@ -8,16 +8,16 @@ reading_order: 25
 
 # ADR-0025: Commands and writes in the project
 
-Status: **Partial — accepted decision; Decisions 1 to 4 built on the
-default path (I-098 S4); Decisions 5 and 6, Decision 1's `host` name, and
-`oci` writing in place to come (S4b)** as of 2026-12-14. It answers findings B1–B3 and C2 of the
+Status: **Partial — accepted decision; Decisions 1 to 6 built on the
+default path (I-098 S4, S4b); `/undo` does not yet name what it could not
+take back (Decision 3's limits)** as of 2026-12-14. It answers findings B1–B3 and C2 of the
 [process audit](../../.agents/plans/2026-12-13-process-audit.md#b-commands-and-writes),
 which the user sent to an ADR at S1's checkpoint ("all as recommended").
 The user accepted its six Decisions as proposed on 2026-12-13 ("yes"),
 with the security-boundary, persisted-format, and configuration changes
 its Consequences list. Built with the user's choices of 2026-12-14 (each
-as recommended): under `[subagents] run_coding_task = true`, and under
-`oci` until S4b, chat turns stage as before; undo records stay format
+as recommended): under `[subagents] run_coding_task = true` chat turns
+stage as before; undo records stay format
 version 1 (each file's earlier content), written again after each write and
 command, and there is no version 2. As built: a command is snapshotted
 before and after itself rather than per batch, one write or command of a
@@ -25,7 +25,17 @@ turn at a time, and the file tools record earlier contents as they write;
 without `git` an agent's command is refused, since nothing could hold it
 to its files; a turn's runs of the project's checks reach only the world,
 so a default turn keeps none (C1, S5); and `/undo` does not yet name what
-it could not take back.
+it could not take back. As built in S4b: an `oci` command's changes are
+written when it ends, each file only if the project did not change it
+meanwhile, and recorded with no snapshot; `run_checks` in place has the
+cold limit per check and validation's host environment, without its
+credential-named variables; the hidden-path check splits a command's words
+at the shell's separators, `=`, `,`, and braces, matches their globs, and
+asks of a `[[command_tool]]`'s values too; and, for the cap the
+Consequences ask, a snapshot leaves out a file over 16 MiB that no
+snapshot holds (one untracked 1 GiB file made the first take 19.8 s and
+store 1,024 MiB), a command that changes one saying `/undo` cannot take
+that change back.
 
 **Date:** 2026-12-13
 

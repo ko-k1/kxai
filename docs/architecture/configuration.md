@@ -9,7 +9,7 @@ reading_order: 7
 
 # Configuration
 
-Status: **Current** as of 2026-12-13.
+Status: **Current** as of 2026-12-14.
 
 ## Resolution and ownership
 
@@ -186,7 +186,11 @@ auto_compact_threshold = 80
 
 # The shell of auto mode and of profiles with bash = true. The image must exist locally.
 # [agent_shell]
-# mode = "transactional_host" # default; disabled or oci are also available
+# mode = "host"               # default: commands run in the project; "oci" runs
+#                             # them in a container on a filtered copy and writes
+#                             # what they change back when each ends; "disabled"
+#                             # offers no bash. "transactional_host", the old name,
+#                             # is read as "host" with a warning
 #
 # [agent_sandbox]
 # runtime = "auto" # auto, docker, or podman
@@ -398,6 +402,19 @@ depth 2, so 2 keeps them and stops implementers from spawning under one.
 implementer's attempt may start with `spawn_subtask`; a coordinator's plan
 steps are not counted. The runtime refuses a child past either limit.
 
+`[agent_shell] mode` says where a chat turn's commands run (ADR-0025
+Decision 1): `"host"`, the default, in the project itself; `"oci"` in the
+`[agent_sandbox]` container, on a copy of the project without the files the
+agent policy hides, what a command changed there written to the project when
+it ends; `"disabled"`, nowhere, with no `bash`. Under `[subagents]
+run_coding_task = true` a command runs in a copy whose changes are staged
+for the turn, in either mode
+([security model](../core/security-model.md#process-execution)).
+`"transactional_host"`, the name of `"host"` until I-098 S4b, and the older
+`"untrusted_host"` are read as `"host"`: the daemon logs a warning and
+`koteli-cli config validate` prints it
+([migration](../migrations/2026-12-commands-and-writes-in-the-project.md)).
+
 `[validation]` controls the warm validation slot. With `cache` (default
 true), `kotelid` validates every delegated change in one persistent checkout
 and build directory per project, under
@@ -414,6 +431,10 @@ after fetching dependencies on the host into the slot, and requires
 `[agent_sandbox]`, `cache = true`, and an image that can run cargo and
 clippy, or the daemon refuses to start
 ([security model](../core/security-model.md#workspace-validation-and-commit-binding)).
+A chat turn's `run_checks` builds in the slot only under `[subagents]
+run_coding_task = true`; otherwise it builds where the turn's `bash` runs,
+in the project with its own build output or in the `oci` container
+(ADR-0025 Decision 5).
 
 `[events]` sets how long the durable event journal keeps events under
 `~/.koteli/runtime/<project-hash>/events/`: segments older than

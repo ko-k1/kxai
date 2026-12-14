@@ -170,11 +170,17 @@ that is itself a package, cargo otherwise selects only that package, and a
 member the root does not depend on was never compiled, linted, or tested
 (reproduced 2026-12-05: a member that did not compile and another member's
 failing test both passed). In a virtual workspace the flag changes nothing.
-A chat turn's `run_checks` runs the same Cargo checks, in the same slot, on
-the project as it is (with the turn's uncommitted files), with no task,
-no baseline runs, and no commit, and reports up to 40 lines of each
-check's output ([chat tools](../agents/conversational-agent.md#built-in-tool-contracts),
-I-085 S3).
+A chat turn's `run_checks` runs the same Cargo checks on the project as it
+is, with no task, no baseline runs, and no commit, and reports up to 40
+lines of each check's output
+([chat tools](../agents/conversational-agent.md#built-in-tool-contracts),
+I-085 S3). It runs them where the turn's `bash` runs (ADR-0025 Decision 5,
+I-098 S4b): in the project with its own build output on the host, so a
+check after the model's own identical build rebuilds nothing, or in the
+container under `[agent_shell] mode = "oci"`; each check has the cold limit
+(`[validation] cold_timeout_secs`), since the project's build output may be
+cold. Under `[subagents] run_coding_task = true` it runs in the slot, on
+the project with the turn's uncommitted files.
 If Cargo is unavailable, required Cargo checks fail and optional checks skip.
 When the materialized root has no `Cargo.toml`, the three Cargo checks (and a
 worker's own `check_change`) build the manifest nearest above the changed
