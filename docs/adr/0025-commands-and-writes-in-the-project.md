@@ -265,7 +265,9 @@ model:
 - `cat .env` is asked first.
 - `mode = "oci"` still runs in its copy.
 
-S6 runs P1–P10 and P30 live on LM Studio and Kilo against the baseline.
+S6 ran P1–P10 and P30 live on LM Studio and Kilo against the baseline
+([I-098 live](../quality/parity-baseline.md#i-098-live-2026-12-14)): P30 passed on
+both, each answer naming the user's edit from `git status`.
 
 ## Related documents
 
