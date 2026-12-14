@@ -293,7 +293,12 @@ impl Tool for CommandTool {
         {
             Ok(executed) => {
                 let mut text = render_process_output(&executed.output);
-                if !executed.staging_warnings.is_empty() {
+                if self.executor.writes_in_place() {
+                    for warning in &executed.staging_warnings {
+                        text.push_str("\n\n");
+                        text.push_str(warning);
+                    }
+                } else if !executed.staging_warnings.is_empty() {
                     text.push_str("\n\nstaging warnings:");
                     for warning in &executed.staging_warnings {
                         text.push_str("\n- ");

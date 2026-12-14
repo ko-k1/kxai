@@ -1227,16 +1227,17 @@ impl ChatService {
                 });
         // WHY in place unless `run_coding_task` is on (ADR-0025, I-098 S4):
         // its pipeline's workers read the turn's writes through pins, which
-        // need the staged commit; an OCI shell stages into its copy until
-        // S4b.
-        let in_place = (!self.subagents.run_coding_task
-            && self.workspace.shell_mode != AgentShellMode::Oci)
-            .then_some(());
-        let in_place = match in_place {
-            Some(()) => Some(crate::chat_tools::TurnInPlace {
+        // need the staged commit.
+        let in_place = match (self.subagents.run_coding_task, self.workspace.shell_mode) {
+            (true, _) => None,
+            // WHY no snapshots: an OCI command's changes are known from its
+            // copy, and the host runs none of the model's commands.
+            (false, AgentShellMode::Oci) => {
+                Some(crate::chat_tools::TurnInPlace { snapshots: None })
+            }
+            (false, _) => Some(crate::chat_tools::TurnInPlace {
                 snapshots: self.snapshots.for_root(&self.workspace.state, &root).await,
             }),
-            None => None,
         };
         // WHY the project root's store and staging directory for every
         // staged turn: the daemon recovers an interrupted commit at start

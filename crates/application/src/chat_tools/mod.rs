@@ -682,14 +682,6 @@ pub(crate) fn turn_workspace(
                     "bash permission requires [agent_shell].mode = \"host\" or \"oci\"".into(),
                 ));
             }
-            // WHY refused: an OCI command stages into the overlay, which a
-            // turn in place never commits, so its changes would be lost
-            // silently; `oci` writes in place from I-098 S4b.
-            AgentShellMode::Oci if place.is_some() => {
-                return Err(ToolSetupError::Sandbox(
-                    "an OCI shell does not run in the project yet".into(),
-                ));
-            }
             AgentShellMode::Oci => {
                 let config = sandbox.ok_or_else(|| {
                     ToolSetupError::Sandbox(
@@ -698,24 +690,42 @@ pub(crate) fn turn_workspace(
                 })?;
                 let runner = OciSandboxRunner::detect(config)
                     .map_err(|error| ToolSetupError::Sandbox(error.to_string()))?;
-                shell = Some(with_audit(
-                    WorkspaceExecutor::oci(workspace.clone(), policy.clone(), runner.clone()),
-                    &records,
-                ));
-                tools.push(Arc::new(bash_with_audit(
-                    WorkspaceBash::new(workspace.clone(), policy.clone(), runner.clone()),
-                    &records,
-                )));
-                let (workspace, policy, records) =
-                    (workspace.clone(), policy.clone(), records.clone());
+                // WHY with the place when the turn writes in place: what a
+                // command changes in its copy is written to the project when
+                // it ends (ADR-0025 Decision 1), since an in-place turn never
+                // commits its overlay.
+                let executor = match &place {
+                    Some(place) => WorkspaceExecutor::oci_in_place(
+                        workspace.clone(),
+                        policy.clone(),
+                        runner.clone(),
+                        place.clone(),
+                    ),
+                    None => {
+                        WorkspaceExecutor::oci(workspace.clone(), policy.clone(), runner.clone())
+                    }
+                };
+                let oci_bash = {
+                    let (workspace, policy, place) =
+                        (workspace.clone(), policy.clone(), place.clone());
+                    move || match &place {
+                        Some(place) => WorkspaceBash::oci_in_place(
+                            workspace.clone(),
+                            policy.clone(),
+                            runner.clone(),
+                            place.clone(),
+                        ),
+                        None => {
+                            WorkspaceBash::new(workspace.clone(), policy.clone(), runner.clone())
+                        }
+                    }
+                };
+                shell = Some(with_audit(executor, &records));
+                tools.push(Arc::new(bash_with_audit(oci_bash(), &records)));
+                let records = records.clone();
                 scoped_shell = Some(Arc::new(move |files: Vec<PathBuf>| {
-                    Arc::new(
-                        bash_with_audit(
-                            WorkspaceBash::new(workspace.clone(), policy.clone(), runner.clone()),
-                            &records,
-                        )
-                        .with_write_scope(files),
-                    ) as Arc<dyn Tool>
+                    Arc::new(bash_with_audit(oci_bash(), &records).with_write_scope(files))
+                        as Arc<dyn Tool>
                 }));
             }
             AgentShellMode::Host if let Some(place) = place.clone() => {
