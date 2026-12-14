@@ -897,3 +897,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-15 | review | approve skill drive-tui | used: - | helped: - | misled: - | changed: drive-tui
 - 2026-12-15 | task | feat(tui): a turn's moments show with short motions (calls land, footer fades in, thoughts fold, tab marks, approval tint slides) | used: drive-tui, improve-agents, plan-change, rules/clients, rules/docs, rules/git, rules/rust, verify-change | helped: drive-tui, rules/clients | misled: drive-tui | changed: P89, P90
 - 2026-12-15 | review | approve change P89, applied by hand | used: - | helped: - | misled: - | changed: P89, drive-tui, live-check-delegation
+- 2026-12-15 | review | approve change P90, applied by hand | used: - | helped: - | misled: - | changed: P90, drive-tui
