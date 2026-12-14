@@ -18,7 +18,10 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-426: I-098 S6 — live on LM Studio and Kilo: P1–P10, P30, the greenfield prompt, a re-attach
+- **Status**: 🔵 in_progress | **Priority**: high | **Area**: none in code; `docs/quality/parity-baseline.md` (a new section), the plan's progress log
+- **Desc**: S6 of [I-098](../.agents/plans/2026-12-13-process-audit.md): koteli after S2–S5, live on LM Studio `unsloth/qwen4-35b-a3b` (65,536 tokens) and Kilo `nvidia/nemotron-3.5-super-vl:free`, against the [baseline of 2026-12-07](../docs/quality/parity-baseline.md#baseline-of-2026-12-07) and [P30 of 2026-12-13](../docs/quality/parity-baseline.md#p30-2026-12-13). Acceptance: P1–P10 and P30 run and judged on both models, the greenfield prompt (P12) built and judged by its rubric on both, and a re-attach (`chat --resume` after `ask` was killed mid-turn) followed to the turn's end on both; each cell compared with the baseline's, and each loss recorded.
+- **Plan** (under the Initiative's approval): (1) Build `kotelid` and `koteli-cli` at `origin/dev` and copy them out of the shared target. (2) `scripts/parity/run.py --harness koteli` for P1–P10, P12, P30 on LM Studio, and `--harness koteli-kilo` on Kilo. (3) `assets/reattach.py` on both providers. (4) Judge by the runner's hidden tests and P12's rubric by hand; compare with the baseline; record a section in the parity baseline and each loss there. (5) Unload the model and check cleanup.
 
 ## Completed
 

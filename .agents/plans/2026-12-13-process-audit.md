@@ -2,7 +2,7 @@
 
 Status: in progress — 2026-12-13: S1 done (T-420); at its checkpoint the
 user took every recommendation. S2 done (T-421). S3 done (T-422): ADR-0025
-accepted by the user. S5 done (T-425). Next: S6.
+accepted by the user. S5 done (T-425); S6 (T-426) in progress.
 
 ## Goal
 
@@ -156,3 +156,5 @@ Built as the checkpoint decides; a finding kept drops out of its slice.
 - 2026-12-14 — S5 done (T-425): a default daemon builds no task runtime,
   keeps no world or project memory, and makes its node key at a peer's
   first pairing; with `run_coding_task = true` as before.
+- 2026-12-14 — S6 starts (T-426): P1–P10, P12, P30 and a re-attach, live on
+  LM Studio and Kilo, against the 2026-12-07 baseline.
