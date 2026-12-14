@@ -1727,6 +1727,12 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **The TUI's Find and Transcript bars sit on the composer's panel, not in boxes**: `Ctrl+F` and
+  `Ctrl+O` swap the composer for a bar drawn like it, in the colour of a sent prompt with no
+  frame: the query or the keys start where the draft does, the count or state stands at the
+  right, and `Find` or `Transcript` sits on the last row where the composer names the agent, in
+  the accent while the bar has focus
+  ([composer](docs/agents/interaction-model.md)).
 - **A default daemon builds no task runtime, keeps no world, and makes no node key (I-098 S5)**:
   without `[subagents] run_coding_task = true` the daemon builds none of the pipeline delegated
   tasks run on (the task runtime and scheduler, validation and review, checkpoints and the resume
