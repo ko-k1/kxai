@@ -328,11 +328,12 @@ pub struct ChatService {
     /// Where turns delegate coding work, when this daemon can take it.
     coding_tasks: Option<CodingTaskPipeline>,
     /// What runs the project's own checks for a staged turn's `run_checks`
-    /// (I-085 S3), and the checks it enables, which a turn in place runs
-    /// where its `bash` runs (ADR-0025 Decision 5); `None` where no task
-    /// repository is on disk.
+    /// (I-085 S3), only where turns can be staged (`run_coding_task`), and
+    /// the checks it enables, which a turn in place runs where its `bash`
+    /// runs (ADR-0025 Decision 5); `None` where no task repository is on
+    /// disk.
     project_checks: Option<(
-        Arc<dyn koteli_core::validation::ProjectCheck>,
+        Option<Arc<dyn koteli_core::validation::ProjectCheck>>,
         koteli_infrastructure::validation::ValidationConfig,
     )>,
     /// The project's code graph, shared by every turn's code-graph tools.
@@ -607,7 +608,7 @@ impl ChatService {
     /// (ADR-0025 Decision 5).
     pub fn with_project_checks(
         mut self,
-        checks: Arc<dyn koteli_core::validation::ProjectCheck>,
+        checks: Option<Arc<dyn koteli_core::validation::ProjectCheck>>,
         in_place: koteli_infrastructure::validation::ValidationConfig,
     ) -> Self {
         self.project_checks = Some((checks, in_place));
@@ -1435,7 +1436,7 @@ impl ChatService {
                     )
                 })
             }
-            (Some((checker, _)), Some(repository)) => run_checks::turn_tool(
+            (Some((Some(checker), _)), Some(repository)) => run_checks::turn_tool(
                 checker,
                 permissions,
                 repository,
@@ -2736,12 +2737,15 @@ mod tests {
     async fn only_a_daemon_committing_to_the_project_offers_delegation() {
         use crate::daemon::RepositoryMode;
 
-        for (mode, delegates) in [
-            (RepositoryMode::Project, true),
-            (RepositoryMode::Memory, false),
+        // WHY `run_coding_task` too: a default daemon builds no task runtime
+        // to delegate to (I-098 S5).
+        for (mode, coding, delegates) in [
+            (RepositoryMode::Project, true, true),
+            (RepositoryMode::Project, false, false),
+            (RepositoryMode::Memory, true, false),
         ] {
             let project = tempfile::tempdir().unwrap();
-            let config = crate::daemon::resolve_daemon_config(
+            let mut config = crate::daemon::resolve_daemon_config(
                 crate::daemon::DaemonConfigOverrides {
                     repository_mode: Some(mode),
                     llm_provider: Some("mock".into()),
@@ -2751,6 +2755,7 @@ mod tests {
                 project.path().to_path_buf(),
             )
             .unwrap();
+            config.subagents.run_coding_task = coding;
             let runtime = crate::daemon::bootstrap_daemon_runtime(&config)
                 .await
                 .unwrap();
@@ -2758,7 +2763,7 @@ mod tests {
             assert_eq!(
                 runtime.application().chat().coding_tasks.is_some(),
                 delegates,
-                "{mode:?}: an in-memory task would commit where no turn can see it"
+                "{mode:?}, coding {coding}: an in-memory task would commit where no turn can see it"
             );
             runtime.shutdown().await.unwrap();
         }
@@ -2845,7 +2850,7 @@ mod tests {
         for mode in [RepositoryMode::Project, RepositoryMode::Memory] {
             let project = tempfile::tempdir().unwrap();
             std::fs::create_dir_all(project.path().join("src")).unwrap();
-            let config = crate::daemon::resolve_daemon_config(
+            let mut config = crate::daemon::resolve_daemon_config(
                 crate::daemon::DaemonConfigOverrides {
                     repository_mode: Some(mode),
                     llm_provider: Some("mock".into()),
@@ -2855,6 +2860,8 @@ mod tests {
                 project.path().to_path_buf(),
             )
             .unwrap();
+            // WHY: only the task runtime hears chat commits (I-098 S5).
+            config.subagents.run_coding_task = true;
             let runtime = crate::daemon::bootstrap_daemon_runtime(&config)
                 .await
                 .unwrap();

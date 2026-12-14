@@ -399,6 +399,13 @@ impl Scenario {
     /// for it to exit on its own, and start it again (I-092 S3).
     #[cfg(unix)]
     pub fn restart_daemon_gracefully(&mut self) {
+        self.restart_daemon_gracefully_with(|_| {});
+    }
+
+    /// As [`Self::restart_daemon_gracefully`], running `between` on the
+    /// scenario's home once the daemon has exited and before it starts again.
+    #[cfg(unix)]
+    pub fn restart_daemon_gracefully_with(&mut self, between: impl FnOnce(&Path)) {
         let sent = Command::new("kill")
             .args(["-TERM", &self.daemon.id().to_string()])
             .status()
@@ -413,6 +420,7 @@ impl Scenario {
             );
             std::thread::sleep(Duration::from_millis(50));
         }
+        between(&self.home());
         self.start_daemon_again();
     }
 

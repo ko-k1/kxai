@@ -15,18 +15,29 @@ use super::tasks::map_runtime_error;
 
 #[derive(Clone)]
 pub struct AgentService {
-    runtime: RuntimeHandle,
+    /// The task runtime its agents run on; `None` without one (I-098 S5),
+    /// when no agent runs.
+    runtime: Option<RuntimeHandle>,
     behaviors: Arc<ApplicationBehaviorFactory>,
 }
 
 impl AgentService {
-    pub fn new(runtime: RuntimeHandle, behaviors: Arc<ApplicationBehaviorFactory>) -> Self {
+    pub fn new(runtime: Option<RuntimeHandle>, behaviors: Arc<ApplicationBehaviorFactory>) -> Self {
         Self { runtime, behaviors }
     }
 
+    /// The task runtime, or `not_running` for `agent_id` without one.
+    fn runtime_of(&self, agent_id: AgentId) -> Result<&RuntimeHandle, DaemonApplicationError> {
+        self.runtime.as_ref().ok_or_else(|| {
+            DaemonApplicationError::NotFound(format!("agent {agent_id} is not running"))
+        })
+    }
+
     pub async fn list_agents(&self) -> Result<Vec<String>, DaemonApplicationError> {
-        let snapshot = self
-            .runtime
+        let Some(runtime) = &self.runtime else {
+            return Ok(Vec::new());
+        };
+        let snapshot = runtime
             .snapshot()
             .await
             .map_err(|error| map_runtime_error("list agents", error))?;
@@ -43,8 +54,8 @@ impl AgentService {
         &self,
         agent_id: AgentId,
     ) -> Result<AgentKilledResult, DaemonApplicationError> {
-        let task_id = self
-            .runtime
+        let runtime = self.runtime_of(agent_id)?;
+        let task_id = runtime
             .snapshot()
             .await
             .map_err(|error| map_runtime_error("query agent", error))?
@@ -55,7 +66,7 @@ impl AgentService {
                 DaemonApplicationError::NotFound(format!("agent {agent_id} not found"))
             })?;
         info!("daemon application killing agent {agent_id} (task {task_id})");
-        self.runtime
+        runtime
             .cancel_task(task_id)
             .await
             .map_err(|error| map_runtime_error("kill agent", error))?;
@@ -74,8 +85,8 @@ impl AgentService {
         steer: AgentSteer,
     ) -> Result<AgentSteeredResult, DaemonApplicationError> {
         validate_steer(&steer)?;
-        let task_id = self
-            .runtime
+        let runtime = self.runtime_of(agent_id)?;
+        let task_id = runtime
             .snapshot()
             .await
             .map_err(|error| map_runtime_error("query agent", error))?
@@ -102,7 +113,7 @@ impl AgentService {
         {
             warn!(agent = %agent_id, task = %task_id, %error, "a control request was not kept; it steers the running worker but not one resumed after a restart");
         }
-        self.runtime
+        runtime
             .send_to_agent(agent_id, Message::Steer(steer))
             .await
             .map_err(|error| match error {

@@ -127,6 +127,19 @@ fn random_key() -> Result<[u8; 32], NodeIdentityError> {
     Ok(key)
 }
 
+/// The identity kept in `koteli_home`, as [`load_or_create`] reads it, or
+/// `None` when none was made there: never makes one (I-098 S5).
+pub fn load(koteli_home: &Path, rank: u32) -> Result<Option<NodeIdentity>, NodeIdentityError> {
+    let made = [NODE_FILE, KEY_FILE]
+        .iter()
+        .any(|name| koteli_home.join(name).exists());
+    if made {
+        load_or_create(koteli_home, rank).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
 /// The identity kept in `koteli_home`, created on first use with `rank`; an
 /// existing identity keeps its own rank but takes `rank` when it differs
 /// (the config's is authoritative).
@@ -284,6 +297,25 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    #[test]
+    fn loading_makes_no_identity_and_reads_one_made_before() {
+        let home = tempfile::tempdir().unwrap();
+        assert!(load(home.path(), 0).unwrap().is_none());
+        assert_eq!(
+            std::fs::read_dir(home.path()).unwrap().count(),
+            0,
+            "loading wrote a file"
+        );
+        let made = load_or_create(home.path(), 0).unwrap();
+        let loaded = load(home.path(), 0).unwrap().expect("the identity made");
+        assert_eq!(loaded.node_id, made.node_id);
+        std::fs::remove_file(home.path().join(KEY_FILE)).unwrap();
+        assert!(
+            load(home.path(), 0).is_err(),
+            "half an identity is refused, not taken for none"
+        );
     }
 
     #[test]

@@ -117,6 +117,25 @@ pub trait RuntimeTaskApi: Send + Sync {
     }
 }
 
+/// The tasks of a daemon that built no task runtime (I-098 S5): none, so
+/// none is found to cancel and none is submitted.
+pub(crate) struct NoTaskRuntime;
+
+#[async_trait]
+impl RuntimeTaskApi for NoTaskRuntime {
+    async fn submit_task(&self, _task: Task) -> Result<TaskId, RuntimeError> {
+        Err(RuntimeError::Unavailable)
+    }
+
+    async fn cancel_task(&self, task_id: TaskId) -> Result<(), RuntimeError> {
+        Err(RuntimeError::TaskNotFound(task_id))
+    }
+
+    async fn tasks(&self) -> Result<Vec<Task>, RuntimeError> {
+        Ok(Vec::new())
+    }
+}
+
 #[async_trait]
 impl RuntimeTaskApi for RuntimeHandle {
     async fn submit_task(&self, task: Task) -> Result<TaskId, RuntimeError> {
