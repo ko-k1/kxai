@@ -2,7 +2,7 @@
 
 Status: in progress — 2026-12-13: S1 done (T-420); at its checkpoint the
 user took every recommendation. S2 done (T-421). S3 done (T-422): ADR-0025
-accepted by the user. S4 done (T-423). Next: S4b.
+accepted by the user. S4 done (T-423); S4b (T-424) in progress.
 
 ## Goal
 
@@ -146,3 +146,5 @@ Built as the checkpoint decides; a finding kept drops out of its slice.
   command outside its files put back. Linked on the fixture model; gate
   passed. Next: S4b (`run_checks` in the project, the hidden-path check,
   the `host` rename with `oci` in place, the migration guide).
+- 2026-12-14 — S4b starts (T-424), with the snapshot cap ADR-0025's
+  Consequences gave S4 and S4 left out.
