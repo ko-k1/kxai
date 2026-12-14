@@ -18,6 +18,9 @@ use crate::process::{
 use crate::project_path::ProjectPathResolver;
 use koteli_core::repository::content_hash;
 use koteli_core::turn_checks::{TurnCheckRun, TurnChecks};
+use koteli_core::turn_ledger::TurnLedger;
+
+use crate::repository::{ProjectSnapshots, SnapshotTree};
 
 use super::AgentIgnorePolicy;
 use super::render_process_output;
@@ -62,6 +65,106 @@ pub struct WorkspaceExecutor {
 enum WorkspaceShellRunner {
     Oci(OciSandboxRunner),
     UntrustedHost,
+    InPlace(InPlace),
+}
+
+/// What a run in the turn's own directory needs (ADR-0025 Decisions 1–3):
+/// the command sees the project as it is, its `.git` and build output
+/// included, and what it changes lands there at once.
+#[derive(Clone)]
+pub struct InPlace {
+    root: PathBuf,
+    ledger: Arc<TurnLedger>,
+    /// The turn root's snapshots, or `None` without `git`: a command's
+    /// changes are then not known, so neither kept for `/undo` nor held to
+    /// an agent's files.
+    snapshots: Option<Arc<ProjectSnapshots>>,
+    /// The snapshot before the command running now, if one is.
+    ///
+    /// WHY kept outside the run: a stopped turn drops its running command,
+    /// and the turn's end records what it changed from here
+    /// ([`Self::settle_interrupted`]). One slot is enough, since the ledger's
+    /// hold lets one command of a turn run at a time.
+    running: Arc<std::sync::Mutex<Option<SnapshotTree>>>,
+}
+
+/// What a command whose changes are not known says (ADR-0025 Decision 3).
+const UNTRACKED: &str =
+    "git is not on the PATH, so /undo cannot take back what this command changed";
+
+impl InPlace {
+    /// Runs in `root`, recording changes in `ledger` from `snapshots`.
+    pub fn new(
+        root: PathBuf,
+        ledger: Arc<TurnLedger>,
+        snapshots: Option<Arc<ProjectSnapshots>>,
+    ) -> Self {
+        Self {
+            root,
+            ledger,
+            snapshots,
+            running: Arc::default(),
+        }
+    }
+
+    /// Record what a command dropped while it ran (a stopped turn) changed,
+    /// as far as the project shows now; nothing when none was running.
+    pub async fn settle_interrupted(&self) {
+        let before = self
+            .running
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        let (Some(before), Some(snapshots)) = (before, &self.snapshots) else {
+            return;
+        };
+        let _changing = self.ledger.hold().await;
+        if let Err(error) = record_changes(snapshots, &self.ledger, &before, None).await {
+            tracing::warn!(%error, "cannot record what a stopped command changed; /undo will not take it back");
+        }
+    }
+
+    fn set_running(&self, tree: Option<SnapshotTree>) {
+        *self
+            .running
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = tree;
+    }
+}
+
+/// Record in `ledger` each file that differs between `before` and the
+/// project now (or `after`, when taken already); the changed paths.
+async fn record_changes(
+    snapshots: &ProjectSnapshots,
+    ledger: &TurnLedger,
+    before: &SnapshotTree,
+    after: Option<SnapshotTree>,
+) -> Result<Vec<PathBuf>, String> {
+    let after = match after {
+        Some(after) => after,
+        None => snapshots
+            .snapshot()
+            .await
+            .map_err(|error| error.to_string())?,
+    };
+    let changes = snapshots
+        .changes(before, &after)
+        .await
+        .map_err(|error| error.to_string())?;
+    let mut paths = Vec::with_capacity(changes.len());
+    for (path, _) in changes {
+        let earlier = snapshots
+            .read(before, &path)
+            .await
+            .map_err(|error| error.to_string())?;
+        let now = snapshots
+            .read(&after, &path)
+            .await
+            .map_err(|error| error.to_string())?;
+        ledger.record(&path, earlier, now);
+        paths.push(path);
+    }
+    Ok(paths)
 }
 
 /// A finished command and any staging problems.
@@ -93,6 +196,19 @@ impl WorkspaceBash {
         Self {
             executor: WorkspaceExecutor::untrusted_host(workspace, policy),
             interactive: None,
+        }
+    }
+
+    /// `bash` in the project itself; see [`InPlace`].
+    pub fn in_place(
+        workspace: Arc<WorkspaceRepository>,
+        policy: Arc<AgentIgnorePolicy>,
+        place: InPlace,
+        interactive: Option<super::InteractiveTurn>,
+    ) -> Self {
+        Self {
+            executor: WorkspaceExecutor::in_place(workspace, policy, place),
+            interactive,
         }
     }
 
@@ -156,6 +272,22 @@ impl WorkspaceExecutor {
             workspace,
             policy,
             runner: WorkspaceShellRunner::UntrustedHost,
+            recorder: None,
+            checks: None,
+            write_scope: None,
+        }
+    }
+
+    /// Run in the project itself; see [`InPlace`]. `workspace` is only read.
+    pub fn in_place(
+        workspace: Arc<WorkspaceRepository>,
+        policy: Arc<AgentIgnorePolicy>,
+        place: InPlace,
+    ) -> Self {
+        Self {
+            workspace,
+            policy,
+            runner: WorkspaceShellRunner::InPlace(place),
             recorder: None,
             checks: None,
             write_scope: None,
@@ -286,6 +418,11 @@ impl WorkspaceExecutor {
             Invocation::Shell(_) => "bash".to_owned(),
             Invocation::Program { program, .. } => program.clone(),
         };
+        if let WorkspaceShellRunner::InPlace(place) = &self.runner {
+            return self
+                .execute_in_place(place, &subject, invocation, workdir, timeout, sink, input)
+                .await;
+        }
         // WHY only at the turn's root: validation runs there, and the same
         // command in a subdirectory checks something else.
         let check = self
@@ -343,43 +480,19 @@ impl WorkspaceExecutor {
                     .await
             }
             (WorkspaceShellRunner::UntrustedHost, invocation) => {
-                let paths = ProjectPathResolver::new(materialization.path())
-                    .map_err(|error| error.to_string())?;
-                match invocation {
-                    Invocation::Shell(command) => {
-                        let runner = ProcessRunner::new_shell(
-                            paths,
-                            ShellPolicy::development_tools().with_sandbox(false),
-                        );
-                        match (sink, input) {
-                            (Some(sink), Some(input)) => {
-                                runner
-                                    .run_shell_interactive_streaming(
-                                        command.clone(),
-                                        workdir,
-                                        timeout,
-                                        sink,
-                                        input,
-                                    )
-                                    .await
-                            }
-                            (Some(sink), None) => {
-                                runner
-                                    .run_shell_streaming(&command, workdir, timeout, sink)
-                                    .await
-                            }
-                            (None, None) => runner.run_shell(&command, workdir, timeout).await,
-                            (None, Some(_)) => {
-                                return Err("interactive input requires streamed output".into());
-                            }
-                        }
-                    }
-                    Invocation::Program { program, args } => {
-                        ProcessRunner::new(paths, CommandPolicy::single_program(&program))
-                            .run(&program, &args, workdir, timeout)
-                            .await
-                    }
-                }
+                Self::run_on_host(
+                    materialization.path(),
+                    invocation,
+                    workdir,
+                    timeout,
+                    sink,
+                    input,
+                )
+                .await?
+            }
+            // INVARIANT: an in-place run returned above, before any copy.
+            (WorkspaceShellRunner::InPlace(_), _) => {
+                return Err("an in-place run reached the copy's runner".into());
             }
         };
         let output = match result {
@@ -406,6 +519,188 @@ impl WorkspaceExecutor {
             output,
             staging_warnings,
         })
+    }
+
+    /// Run `invocation` on the host in `root`. The outer error is a run
+    /// that could not be set up; the inner one the process's own.
+    async fn run_on_host(
+        root: &Path,
+        invocation: Invocation,
+        workdir: Option<&Path>,
+        timeout: Duration,
+        sink: Option<Arc<dyn ToolOutputSink>>,
+        input: Option<std::sync::mpsc::Receiver<String>>,
+    ) -> Result<Result<ProcessOutput, ProcessError>, String> {
+        let paths = ProjectPathResolver::new(root).map_err(|error| error.to_string())?;
+        Ok(match invocation {
+            Invocation::Shell(command) => {
+                let runner = ProcessRunner::new_shell(
+                    paths,
+                    ShellPolicy::development_tools().with_sandbox(false),
+                );
+                match (sink, input) {
+                    (Some(sink), Some(input)) => {
+                        runner
+                            .run_shell_interactive_streaming(
+                                command.clone(),
+                                workdir,
+                                timeout,
+                                sink,
+                                input,
+                            )
+                            .await
+                    }
+                    (Some(sink), None) => {
+                        runner
+                            .run_shell_streaming(&command, workdir, timeout, sink)
+                            .await
+                    }
+                    (None, None) => runner.run_shell(&command, workdir, timeout).await,
+                    (None, Some(_)) => {
+                        return Err("interactive input requires streamed output".into());
+                    }
+                }
+            }
+            Invocation::Program { program, args } => {
+                ProcessRunner::new(paths, CommandPolicy::single_program(&program))
+                    .run(&program, &args, workdir, timeout)
+                    .await
+            }
+        })
+    }
+
+    /// Run in the project itself, a snapshot before and after: what the run
+    /// changed goes to the turn's ledger, or, for an agent's run that
+    /// changed a file outside its part, back to what it was.
+    #[allow(clippy::too_many_arguments)]
+    async fn execute_in_place(
+        &self,
+        place: &InPlace,
+        subject: &str,
+        invocation: Invocation,
+        workdir: Option<&Path>,
+        timeout: Duration,
+        sink: Option<Arc<dyn ToolOutputSink>>,
+        input: Option<std::sync::mpsc::Receiver<String>>,
+    ) -> Result<Executed, String> {
+        // INVARIANT: held until the snapshot after, so the two snapshots
+        // differ only by this run's changes (see `TurnLedger::hold`).
+        let changing = place.ledger.hold().await;
+        let before = match &place.snapshots {
+            Some(snapshots) => match snapshots.snapshot().await {
+                Ok(tree) => Some(tree),
+                // WHY refused: an agent's run is held to its part's files
+                // (ADR-0024 Decision 4), and without a snapshot nothing could
+                // put back what it changed outside them.
+                Err(error) if self.write_scope.is_some() => {
+                    return Err(format!(
+                        "this command did not run: what it changes could not be held to this \
+                         agent's files ({error})"
+                    ));
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "cannot snapshot the project before a command");
+                    None
+                }
+            },
+            None if self.write_scope.is_some() => {
+                return Err(
+                    "this command did not run: holding it to this agent's files needs git on \
+                     the PATH"
+                        .into(),
+                );
+            }
+            None => None,
+        };
+        place.set_running(before.clone());
+        let result =
+            Self::run_on_host(&place.root, invocation, workdir, timeout, sink, input).await;
+        place.set_running(None);
+        // WHY settled whatever the run's result: a command that timed out
+        // may have changed files before it was killed.
+        let warnings = match (&place.snapshots, &before) {
+            (Some(snapshots), Some(before)) => self
+                .settle_in_place(place, snapshots, before)
+                .await
+                .unwrap_or_else(|error| {
+                    vec![format!(
+                        "/undo cannot take back what this command changed: {error}"
+                    )]
+                }),
+            (Some(_), None) => vec![
+                "/undo cannot take back what this command changed: the project could not be \
+                 snapshotted before it ran"
+                    .into(),
+            ],
+            (None, _) => vec![UNTRACKED.into()],
+        };
+        drop(changing);
+        place.ledger.flush().await;
+        let output = match result? {
+            Ok(output) => output,
+            Err(error) => {
+                self.record_refusal(subject, &error).await;
+                let mut message = error.to_string();
+                for warning in &warnings {
+                    message.push('\n');
+                    message.push_str(warning);
+                }
+                return Err(message);
+            }
+        };
+        Ok(Executed {
+            output,
+            staging_warnings: warnings,
+        })
+    }
+
+    async fn settle_in_place(
+        &self,
+        place: &InPlace,
+        snapshots: &ProjectSnapshots,
+        before: &SnapshotTree,
+    ) -> Result<Vec<String>, String> {
+        let after = snapshots
+            .snapshot()
+            .await
+            .map_err(|error| error.to_string())?;
+        if let Some(scope) = &self.write_scope {
+            let changed: Vec<PathBuf> = snapshots
+                .changes(before, &after)
+                .await
+                .map_err(|error| error.to_string())?
+                .into_iter()
+                .map(|(path, _)| path)
+                .collect();
+            let outside: Vec<String> = changed
+                .iter()
+                .filter(|path| !scope.contains(*path))
+                .map(|path| path.to_string_lossy().replace('\\', "/"))
+                .collect();
+            if !outside.is_empty() {
+                let paths =
+                    ProjectPathResolver::new(&place.root).map_err(|error| error.to_string())?;
+                for path in &changed {
+                    let earlier = snapshots
+                        .read(before, path)
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    restore(&paths, path, earlier).await?;
+                }
+                let allowed: Vec<String> = scope
+                    .iter()
+                    .map(|path| path.to_string_lossy().replace('\\', "/"))
+                    .collect();
+                return Ok(vec![format!(
+                    "none of this command's changes were kept: it changed {}, outside the \
+                     files this agent may change ({})",
+                    outside.join(", "),
+                    allowed.join(", ")
+                )]);
+            }
+        }
+        record_changes(snapshots, &place.ledger, before, Some(after)).await?;
+        Ok(Vec::new())
     }
 
     fn output_or_staging_error(executed: Executed) -> Result<ProcessOutput, String> {
@@ -566,6 +861,9 @@ impl Tool for WorkspaceBash {
             WorkspaceShellRunner::UntrustedHost => {
                 "WARNING: UNTRUSTED HOST COMMAND. This runs with your operating-system permissions and may access or modify files, credentials, processes, or network resources outside the transactional workspace. External side effects cannot be detected or rolled back. Relative workspace changes are staged for the current turn."
             }
+            WorkspaceShellRunner::InPlace(_) => {
+                "Run a shell command in the project directory, with the user's operating-system permissions: it sees the project's files as they are, its git repository and build output included, and what it changes there is kept at once. Changes outside the project, to processes, or over the network cannot be taken back."
+            }
         };
         ToolDef {
             name: "bash".into(),
@@ -587,7 +885,7 @@ impl Tool for WorkspaceBash {
     fn requires_confirmation(&self, args: &Value) -> bool {
         match &self.executor.runner {
             WorkspaceShellRunner::Oci(_) => false,
-            WorkspaceShellRunner::UntrustedHost => args
+            WorkspaceShellRunner::UntrustedHost | WorkspaceShellRunner::InPlace(_) => args
                 .get("command")
                 .and_then(Value::as_str)
                 .is_none_or(command_requires_confirmation),
@@ -609,7 +907,10 @@ impl Tool for WorkspaceBash {
         // PTY. The `interactive` flag only controls whether the TUI routes
         // keyboard input to the call; registration is independent so that
         // auto-detected prompts (e.g. [sudo] password) can also be answered.
-        let receiver = if matches!(&self.executor.runner, WorkspaceShellRunner::UntrustedHost) {
+        let receiver = if matches!(
+            &self.executor.runner,
+            WorkspaceShellRunner::UntrustedHost | WorkspaceShellRunner::InPlace(_)
+        ) {
             let Some(turn) = &self.interactive else {
                 // No interactive capability for this turn: run without input
                 // registration.
@@ -678,7 +979,12 @@ impl WorkspaceBash {
             Err(error) => return ToolResult::Error(error),
         };
         let mut text = render_process_output(&executed.output);
-        if !executed.staging_warnings.is_empty() {
+        if matches!(self.executor.runner, WorkspaceShellRunner::InPlace(_)) {
+            for warning in &executed.staging_warnings {
+                text.push_str("\n\n");
+                text.push_str(warning);
+            }
+        } else if !executed.staging_warnings.is_empty() {
             text.push_str("\n\nstaging warnings:");
             for warning in &executed.staging_warnings {
                 text.push_str("\n- ");
@@ -777,6 +1083,32 @@ fn symlink_ancestor(root: &Path, path: &Path) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Put `path` back to `content`, or remove it when it held no file.
+async fn restore(
+    paths: &ProjectPathResolver,
+    path: &Path,
+    content: Option<Vec<u8>>,
+) -> Result<(), String> {
+    let target = paths
+        .resolve_write(path)
+        .map_err(|error| format!("putting back {}: {error}", path.display()))?;
+    let result = match content {
+        Some(content) => {
+            if let Some(parent) = target.parent() {
+                tokio::fs::create_dir_all(parent)
+                    .await
+                    .map_err(|error| format!("putting back {}: {error}", path.display()))?;
+            }
+            tokio::fs::write(&target, content).await
+        }
+        None => match tokio::fs::remove_file(&target).await {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        },
+    };
+    result.map_err(|error| format!("putting back {}: {error}", path.display()))
 }
 
 fn walk_files(root: &Path) -> Result<Vec<PathBuf>, String> {
@@ -1094,6 +1426,186 @@ mod tests {
             root.path().join("seed.txt").exists(),
             "the project is untouched"
         );
+    }
+
+    /// A project with git of its own, `seed.txt`, and build output in
+    /// `target/`, with an in-place `bash` over it; snapshots when `git`.
+    async fn in_place_bash(
+        git: bool,
+    ) -> (
+        tempfile::TempDir,
+        tempfile::TempDir,
+        Arc<TurnLedger>,
+        InPlace,
+        WorkspaceBash,
+    ) {
+        let project = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("seed.txt"), "seed\n").unwrap();
+        std::fs::create_dir(project.path().join("target")).unwrap();
+        std::fs::write(project.path().join("target/built"), "built").unwrap();
+        let status = std::process::Command::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(project.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let policy = Arc::new(AgentIgnorePolicy::load(project.path()).unwrap());
+        let snapshots = if git {
+            let excludes = super::super::policy_text(project.path()).unwrap();
+            Some(Arc::new(
+                ProjectSnapshots::open(project.path(), &state.path().join("snapshots"), &excludes)
+                    .await
+                    .unwrap(),
+            ))
+        } else {
+            None
+        };
+        let ledger = Arc::new(TurnLedger::new());
+        let place = InPlace::new(project.path().to_path_buf(), ledger.clone(), snapshots);
+        let base = Arc::new(WorkingTreeRepository::new(project.path().to_path_buf()));
+        let workspace = Arc::new(WorkspaceRepository::new(base));
+        let bash = WorkspaceBash::in_place(workspace, policy, place.clone(), None);
+        (project, state, ledger, place, bash)
+    }
+
+    fn inverse(ledger: &TurnLedger) -> Vec<(String, koteli_shared::event::ChangeType, Vec<u8>)> {
+        ledger
+            .inverse()
+            .into_iter()
+            .map(|change| (change.path, change.change_type, change.new_content))
+            .collect()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_in_place_command_runs_in_the_project_and_its_changes_reach_the_ledger() {
+        use koteli_shared::event::ChangeType;
+        let (project, _state, ledger, _place, bash) = in_place_bash(true).await;
+
+        let result = bash
+            .call(json!({ "command": "git status --porcelain; ls target; echo new > made.txt; echo changed > seed.txt; echo more > target/built" }))
+            .await;
+        let ToolResult::Text(text) = result else {
+            panic!("the command runs: {result:?}");
+        };
+        assert!(
+            text.contains("?? seed.txt"),
+            "git sees the project's own repository: {text}"
+        );
+        assert!(
+            text.contains("built"),
+            "the command sees the build output: {text}"
+        );
+        assert!(!text.contains("/undo cannot"), "{text}");
+        assert_eq!(
+            std::fs::read_to_string(project.path().join("made.txt")).unwrap(),
+            "new\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(project.path().join("seed.txt")).unwrap(),
+            "changed\n"
+        );
+        assert_eq!(
+            inverse(&ledger),
+            [
+                ("made.txt".to_owned(), ChangeType::Delete, Vec::new()),
+                (
+                    "seed.txt".to_owned(),
+                    ChangeType::Modify,
+                    b"seed\n".to_vec()
+                ),
+            ],
+            "build output is not the turn's change to take back"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_agents_in_place_command_outside_its_files_is_put_back() {
+        let (project, _state, ledger, _place, bash) = in_place_bash(true).await;
+        let bash = bash.with_write_scope([PathBuf::from("mine.txt")]);
+
+        let inside = bash
+            .call(json!({ "command": "echo ours > mine.txt" }))
+            .await;
+        assert!(
+            matches!(&inside, ToolResult::Text(text) if !text.contains("none of")),
+            "{inside:?}"
+        );
+        assert_eq!(ledger.paths(), ["mine.txt"]);
+
+        let outside = bash
+            .call(json!({ "command": "echo again > mine.txt; echo theirs > other.txt; rm seed.txt; echo ran" }))
+            .await;
+        let ToolResult::Text(outside) = outside else {
+            panic!("a command past its files still reports its output: {outside:?}");
+        };
+        assert!(outside.contains("stdout:\nran"), "{outside}");
+        assert!(
+            outside.contains(
+                "none of this command's changes were kept: it changed other.txt, seed.txt, \
+                 outside the files this agent may change (mine.txt)"
+            ),
+            "{outside}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(project.path().join("mine.txt")).unwrap(),
+            "ours\n"
+        );
+        assert!(!project.path().join("other.txt").exists());
+        assert_eq!(
+            std::fs::read_to_string(project.path().join("seed.txt")).unwrap(),
+            "seed\n"
+        );
+        assert_eq!(
+            ledger.paths(),
+            ["mine.txt"],
+            "what was put back is no change of the turn's"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn without_git_an_in_place_command_says_undo_cannot_take_it_back() {
+        let (project, _state, ledger, _place, bash) = in_place_bash(false).await;
+
+        let result = bash.call(json!({ "command": "echo new > made.txt" })).await;
+        let ToolResult::Text(text) = result else {
+            panic!("the command runs: {result:?}");
+        };
+        assert!(text.contains(UNTRACKED), "{text}");
+        assert!(project.path().join("made.txt").exists());
+        assert!(ledger.inverse().is_empty());
+
+        let scoped = bash.with_write_scope([PathBuf::from("mine.txt")]);
+        let refused = scoped
+            .call(json!({ "command": "echo ours > mine.txt" }))
+            .await;
+        assert!(
+            matches!(&refused, ToolResult::Error(error) if error.contains("needs git on the PATH")),
+            "{refused:?}"
+        );
+        assert!(
+            !project.path().join("mine.txt").exists(),
+            "an agent's command did not run"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_command_dropped_while_it_runs_is_recorded_at_the_turns_end() {
+        let (project, _state, ledger, place, bash) = in_place_bash(true).await;
+        let run = bash.call(json!({ "command": "echo new > made.txt; sleep 4" }));
+        let dropped = tokio::time::timeout(Duration::from_secs(2), run).await;
+        assert!(dropped.is_err(), "the command was still running");
+        assert!(project.path().join("made.txt").exists());
+        assert!(ledger.inverse().is_empty(), "nothing recorded while it ran");
+
+        place.settle_interrupted().await;
+        assert_eq!(ledger.paths(), ["made.txt"]);
+        place.settle_interrupted().await;
+        assert_eq!(ledger.paths(), ["made.txt"], "settled once");
     }
 
     #[cfg(unix)]

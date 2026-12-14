@@ -77,9 +77,12 @@ fn a_merged_task_is_the_recorded_cause_of_its_file() {
     );
 }
 
+/// WHY delegating: a chat turn's write reaches the world through its
+/// commit, and only a turn of `run_coding_task`'s path commits; a default
+/// turn writes in place (ADR-0025) and its world records go in I-098 S5.
 #[test]
 fn a_chat_turns_own_write_is_recorded_as_the_chats() {
-    let scenario = Scenario::start(append_marker);
+    let scenario = Scenario::delegating(append_marker);
 
     let run = scenario.cli(
         &[

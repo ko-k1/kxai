@@ -12,7 +12,11 @@ reading_order: 17
 Status: **Current — accepted decision; Decisions 1 to 5 built and seen live
 on a scratch daemon (I-051 S2, S3, S3b); Decisions 6 to 9 built (I-092 S2,
 S3, S3b) and seen live on LM Studio and Kilo nemotron (I-092 S4)** as of
-2026-12-10.
+2026-12-10. Since I-098 S4 a default chat turn writes in place
+([ADR-0025](0025-commands-and-writes-in-the-project.md) Decision 4), so
+Decisions 6 and 7 have no commit step there, and a killed daemon's turn
+keeps its writes, `/undo` after the restart taking them back; under
+`[subagents] run_coding_task = true` turns commit as these Decisions say.
 Amended 2026-12-10 (I-092 S3b, the user's D37): a silent link is noticed
 by heartbeats on the attach stream (Decision 9).
 Amended 2026-12-10 (I-092 S1, the user's D33–D36): a chat turn stopped

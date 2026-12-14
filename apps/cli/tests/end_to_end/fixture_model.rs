@@ -25,7 +25,8 @@
 //!   write [`CHAT_WRITE`] to `src/util.rs`, the file it found to change; one
 //!   starting [`CHAT_COMMAND_PROMPT`] makes a chat turn that has `bash` run
 //!   `ls`, and its answer to the result is [`COMMAND_PREFIX`] and the
-//!   result, so a test reads from the reply whether it ran;
+//!   result, so a test reads from the reply whether it ran; one starting
+//!   [`RUN_PROMPT`] runs the command after it the same way;
 //! - a worker offered `write_file` writes each target its context shows,
 //!   rewritten by the scenario's [`WorkerEdit`]; shown only a directory
 //!   scope, it writes [`SCOPE_FILE`] in it from nothing. A change agent (its
@@ -74,6 +75,11 @@ const AGENT_STALLS: &str = "Its agent stalls after its write.";
 /// [`ALSO_WRITE`] `<path>`, and its change agent tries to write that path
 /// too, as an agent reaching past its part does.
 pub const ALSO_WRITE: &str = "ALSO_WRITE:";
+
+/// In a part's files, `!<path>` is no file of the part: its prompt says
+/// [`ALSO_RUN`] `<path>`, and its change agent runs a command that writes
+/// that path, as an agent's command reaching past its part does (I-098 S4).
+pub const ALSO_RUN: &str = "ALSO_RUN:";
 
 /// What a chat turn answers after an `agent` call, before the call's
 /// result on one line.
@@ -146,6 +152,11 @@ const CHAT_FIX_PATH: &str = "src/util.rs";
 /// A request that makes a chat turn with `bash` run `ls`, a command the
 /// shell's risk check runs unasked (I-087 D1).
 pub const CHAT_COMMAND_PROMPT: &str = "list the project files";
+
+/// `RUN: <command>`: a chat turn that has `bash` runs `<command>`, and its
+/// answer to the result is [`COMMAND_PREFIX`] and the result, as for
+/// [`CHAT_COMMAND_PROMPT`] (I-098 S4).
+pub const RUN_PROMPT: &str = "RUN:";
 
 /// `REPEAT: <path>`: a chat turn writes [`CHAT_WRITE`] to `<path>`, then
 /// reads `<path>` with the same arguments on every later request, as a model
@@ -954,9 +965,12 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
         let answer = format!("{AGENTS_PREFIX}{}", explored.join(" / "));
         return (text(answer), "chat answers the explorers' result".into());
     }
-    let commanded = messages
-        .iter()
-        .any(|m| role(m, "user") && text_of(m).trim().starts_with(CHAT_COMMAND_PROMPT));
+    let commanded = messages.iter().any(|m| {
+        role(m, "user") && {
+            let text = text_of(m);
+            text.trim().starts_with(CHAT_COMMAND_PROMPT) || text.trim().starts_with(RUN_PROMPT)
+        }
+    });
     let command_result = messages
         .iter()
         .rev()
@@ -1064,10 +1078,15 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
                 let (files, also): (Vec<&str>, Vec<&str>) = group
                     .split_whitespace()
                     .filter(|word| *word != STALL_PART)
-                    .partition(|file| !file.starts_with('+'));
+                    .partition(|file| !file.starts_with('+') && !file.starts_with('!'));
                 let mut prompt = format!("Append the marker to {}.", files.join(", "));
                 for path in also {
-                    prompt.push_str(&format!(" {ALSO_WRITE} {}", &path[1..]));
+                    let said = if path.starts_with('!') {
+                        ALSO_RUN
+                    } else {
+                        ALSO_WRITE
+                    };
+                    prompt.push_str(&format!(" {said} {}", &path[1..]));
                 }
                 if stalls {
                     prompt.push_str(&format!(" {AGENT_STALLS}"));
@@ -1139,6 +1158,18 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
                     calls: vec![("write_file", json!({"path": path, "content": CHAT_WRITE}))],
                 },
                 line,
+            );
+        }
+        if let Some(command) = prompt.trim().strip_prefix(RUN_PROMPT)
+            && tools.contains(&"bash")
+        {
+            let command = command.trim();
+            return (
+                Answer {
+                    content: String::new(),
+                    calls: vec![("bash", json!({"command": command}))],
+                },
+                format!("chat runs {command:?}"),
             );
         }
         if prompt.trim().starts_with(CHAT_COMMAND_PROMPT) && tools.contains(&"bash") {
@@ -1220,6 +1251,14 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
                     calls.push((
                         "write_file",
                         json!({"path": path, "content": edit(path, "")}),
+                    ));
+                }
+                for path in body.split(ALSO_RUN).skip(1) {
+                    let path = path.split_whitespace().next().unwrap_or_default();
+                    written.push(format!("$ {path}"));
+                    calls.push((
+                        "bash",
+                        json!({"command": format!("mkdir -p \"$(dirname {path})\" && echo agent > {path}")}),
                     ));
                 }
             }

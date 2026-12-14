@@ -8,6 +8,7 @@ mod capability;
 mod config;
 mod filesystem;
 mod memory;
+mod snapshots;
 pub mod store;
 mod transaction;
 mod working_tree;
@@ -16,6 +17,7 @@ pub use capability::CapabilityEnforcer;
 pub use config::RepositoryStoreConfig;
 pub use filesystem::{FilesystemRepository, RecoveredTransaction, RecoveryOutcome};
 pub use memory::InMemoryRepository;
+pub use snapshots::{ProjectSnapshots, SnapshotChange, SnapshotError, SnapshotTree};
 pub use working_tree::WorkingTreeRepository;
 
 /// Create `path` holding `contents`, flushed to disk before returning.

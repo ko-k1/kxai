@@ -8,7 +8,7 @@ reading_order: 4
 
 # Conversational Agent
 
-Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-12-13.
+Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-12-14.
 
 ## Current implementation
 
@@ -537,12 +537,12 @@ The shell itself follows the daemon's configured `[agent_shell].mode`.
 | `world_why` | `{ target, depth? }` | Daemon turns with a Semantic World, only under `[subagents] run_coding_task = true`; read-only; the chain `koteli-cli world why` prints for a definition (`<path>::<name>`), a path, or a task id ([causal queries](../semantic/causal-graph.md#built-so-far)), as untrusted data |
 | `edit_file` | `{ path, old_text, new_text, replace_all? }` | Replaces exact text in an existing UTF-8 file under the project; `old_text` must occur exactly once unless `replace_all` is set |
 | `write_file` | `{ path, content }` | Bounded content under the project, creating parent directories; overwrites |
-| `bash` | `{ command, timeout_secs?, workdir?, interactive? }` | Shell command in the turn workspace (transactional host or OCI sandbox per daemon config); host mode runs in a real terminal so sudo/passwd/ssh/read -p prompts work; set `interactive: true` to type an answer into the running command; risky commands need confirmation |
+| `bash` | `{ command, timeout_secs?, workdir?, interactive? }` | Shell command in the project at the turn root, on the host: it sees the project's files as they are, its git repository and build output included, and what it changes lands at once, which the turn's [`/undo`](#undo) takes back (I-098 S4); under `[subagents] run_coding_task = true` or `[agent_shell] mode = "oci"`, in a copy of the turn's workspace on the host or in the OCI sandbox, its changes staged into the turn's overlay; an [agent's](#change-agents) command that changed a file outside its part keeps none of its changes; host mode runs in a real terminal so sudo/passwd/ssh/read -p prompts work; set `interactive: true` to type an answer into the running command; risky commands need confirmation |
 | `web_search` | `{ query, max_results? }` | Configured search backend; read-only, no project access |
 | `web_fetch` | `{ url, format?, max_chars?, offset? }` | Public http/https only; private, loopback, and link-local targets refused; page chrome stripped, returned as Markdown or JSON, cached by the daemon outside the project |
-| `create_image` | `{ prompt, path, size? }` | Daemon turns with an `[image]` endpoint only; destructive, so each call is confirmed (each costs money); prompt at most 4,000 characters; `path` must end in `.png` and lies under the turn root; `size` is `WIDTHxHEIGHT` or `auto`; written through the turn's overlay, so `/undo` takes it back; overwrites |
+| `create_image` | `{ prompt, path, size? }` | Daemon turns with an `[image]` endpoint only; destructive, so each call is confirmed (each costs money); prompt at most 4,000 characters; `path` must end in `.png` and lies under the turn root; `size` is `WIDTHxHEIGHT` or `auto`; written as the file tools write, so `/undo` takes it back; overwrites |
 | `mcp__<server>__<tool>` | the server's input schema | Daemon turns with `bash` and a server in `[mcp_servers]`, one of an enabled [extension](#extensions)'s, or one of the project's `.mcp.json` the user approved; the call goes to the server over stdio with its `timeout`; confirmed unless the server's `allow` names the tool, always for an extension's or a project's server; the result's text parts, at most 32 KiB, as untrusted data labelled `mcp:<server>:<tool>`, an `isError` result a tool error ([MCP servers](#mcp-servers)) |
-| `[[command_tool]]` entries | the declared parameters, all strings | Daemon turns with `bash` only; run like `bash` (on the host or in the OCI sandbox, in the turn's materialized workspace, changes staged into the overlay) but as the declared program with argv, never a shell; a value starting with `-` or `@`, naming an absolute or parent path, holding NUL, or over 4,096 characters is refused; confirmed unless the entry sets `destructive = false`; output like `bash` |
+| `[[command_tool]]` entries | the declared parameters, all strings | Daemon turns with `bash` only; run like `bash` (in the project, or where `bash` runs in a copy, there with its changes staged) but as the declared program with argv, never a shell; a value starting with `-` or `@`, naming an absolute or parent path, holding NUL, or over 4,096 characters is refused; confirmed unless the entry sets `destructive = false`; output like `bash` |
 | `agent` | `{ kind, prompt }` or `{ kind, parts: [{ prompt, files }] }` | Daemon turns that may read; `kind` is one the turn offers: `explore` with a prompt of at most 16 KiB, never confirmed, one explorer that reads and answers ([explorers](#explorers)); or, where the workspace writes and has `bash`, `change`, destructive, with 2–8 parts, each a prompt of at most 16 KiB and 1–32 files relative to the turn root, never a directory, git metadata, or a file another part names, one change agent per part ([change agents](#change-agents)) |
 | `run_checks` | `{ directory? }` | Destructive, offered to a turn granted `write` and `bash`; runs validation's enabled Cargo checks (`TypeCheck`, `Lint`, `Tests`, the [current checks](../core/workflow.md#current-checks)' command lines) on the project's files with the turn's uncommitted ones, in validation's warm slot or sandbox, with no task, no worker, and no commit; `directory`, inside the turn root, names the crate to build when the project root has no `Cargo.toml` (a turn rooted below the repository defaults to its own root), and with none found the crates below the root are named; returns each check's outcome, time, command, and up to 40 lines of its output; a failed check is the result, not an error (I-085 S3) |
 | `remember` | `{ scope, text }` | Daemon turns only; destructive, so confirmed as a write; `scope` is `user` (`~/.koteli/MEMORY.md`, every project) or `project` (the project's `MEMORY.md` under its runtime directory), anything else refused; `text` is one line of at most 500 characters; appended as `- <text> (session <id>, <date>)`, an item the file already holds not written twice ([taught memory](#taught-memory)) |
@@ -555,7 +555,7 @@ The question is sent as untrusted data, because the turn's model wrote it,
 and the description returns as an untrusted tool result like any other.
 
 The four code-graph tools read the daemon's index of the
-project's Rust files, which also sees the turn's own staged files; they are
+project's Rust files, which also sees the turn's own writes; they are
 offered when the turn is rooted inside the project, to explorers always
 (ADR-0024 Decision 1) and to the root turn only as `[tools] extra` names
 them. See
@@ -573,9 +573,24 @@ retired tool names — renderer compatibility never makes those tools available.
 
 ## Undo
 
-A daemon turn that commits file changes leaves, in daemon memory, the
-changes that take it back: built from the turn's overlay just before its
-commit, each carrying the hash the turn wrote. `chat_agent.undo` applies
+A daemon turn that changes files leaves, in daemon memory, the changes
+that take it back, each carrying the hash of what the turn left. A default
+turn writes in place (I-098 S4, [ADR-0025](../adr/0025-commands-and-writes-in-the-project.md)),
+and its record holds each file's content before the turn first changed it:
+the file tools record it as they write; a command is snapshotted before and
+after it runs, in a git directory of the daemon's own under
+`~/.koteli/runtime/<root-hash>/snapshots/` (its own index, the turn root as
+its work tree, the project's `.git` never touched), which leaves out what
+`.gitignore` and the agent policy hide, so build output and secrets are not
+undone. One write or command of a turn runs at a time, so a command's
+snapshots hold only its own changes. The record is written again after
+each write and command, so a turn whose daemon was killed can be undone
+after the restart. Without `git` on the `PATH` only the file tools' writes
+are kept: a command's result says `/undo` cannot take back what it changed,
+and an agent's command is refused. A turn under `[subagents]
+run_coding_task = true` or `[agent_shell] mode = "oci"` stages its writes
+instead, and its record is built from its overlay just before its commit.
+`chat_agent.undo` applies
 them as one change proposal on the project store, so a file edited since
 the turn refuses the whole undo before anything is written. Turns are taken
 back newest first, never while a turn runs in the session. Records are
@@ -608,8 +623,8 @@ only its own turns. While a turn runs in the source, its record holds the
 conversation before that turn, which is what the copy gets; the turn goes on
 in the source. The request, if any, is the copy's first turn, sent with
 `session.send`. Both sessions work on the one working tree, as two tabs do:
-each turn's writes commit when it ends, and an undo refuses a file changed
-since.
+each turn's writes land as they are made (a staged turn's when it ends),
+and an undo refuses a file changed since.
 
 The TUI opens the copy in a new focused tab, the source's tab and its turn
 going on behind it. `koteli-cli chat --resume` goes on in the copy and prints
@@ -740,9 +755,10 @@ that can be made at the same time, and to make a small change itself.
 - **Its tools** are the turn's reading tools, `write_file` and `edit_file`
   held to its part's files, and a `bash` whose changes are kept only inside
   them: a command that changed any other file keeps none of its changes,
-  and its result names the files. It has no `agent` tool. Everything it
-  writes goes into the turn's own staged changes, so the turn's commit, a
-  stop, and one `/undo` cover it: a turn stopped while its agents run
+  and its result names the files; in place, those changes are put back
+  from the snapshot before the command. It has no `agent` tool. Everything
+  it writes is the turn's, so a stop and one `/undo` cover it: a turn
+  stopped while its agents run
   keeps what they wrote, and the `agent` call stays in the conversation
   with a result naming each agent's changed files (I-091 S5).
 - **Confirmations**: each destructive call is asked through the turn as
@@ -930,8 +946,9 @@ dropped, as before. When it had completed a tool call, its request and every
 completed tool call, each with its result, stay in the conversation, a call
 still waiting for its result is left out (but an `agent` call whose change
 agents wrote, which stays with a result naming what they changed, its
-batch's other waiting calls saying they did not finish), and the turn's staged writes are
-committed, so the files are on disk and "go on" continues from them; the
+batch's other waiting calls saying they did not finish), and the turn's
+writes are on disk, as each landed when it was made (a staged turn's are
+committed), so "go on" continues from them; the
 failure adds `What this turn changed is kept; say "go on" to continue.`, and
 `/undo` takes the turn back as one, as any committed turn. One that stopped
 before any tool call is rolled back as before: nothing on disk changes, and
@@ -945,11 +962,14 @@ A daemon asked to stop (Ctrl+C, or `SIGTERM` on Unix, which `kill` and
 service managers send) does the same for every running turn before it
 closes its connections, within one 10 s grace (I-092 S3, Decision 7): each
 turn stores what it kept as `interrupted`, and "go on" after the next start
-continues it. Still lost: a write that landed in a call still waiting for
-its result is committed with the others though the conversation does not
-show it; a turn that does not end within 10 s of its interrupt or stop is
-aborted; and a daemon killed (`SIGKILL`) or crashed mid-turn loses the
-turn's staged writes.
+continues it. A daemon killed (`SIGKILL`) or crashed mid-turn keeps what
+its turns wrote, and `/undo` after the restart takes a turn back (I-098 S4,
+ADR-0025 Decision 4); a command running when its turn stopped is recorded
+from the snapshot before it. Still: a write that landed in a call still
+waiting for its result is kept with the others though the conversation does
+not show it; a turn that does not end within 10 s of its interrupt or stop
+is aborted; and a staged turn's writes (`run_coding_task`, `oci`) are lost
+when its daemon is killed or crashes.
 
 ### Provider outages
 

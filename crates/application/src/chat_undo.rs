@@ -79,6 +79,19 @@ impl UndoState {
         evicted
     }
 
+    /// Remove `turn_id`'s record from `conversation_id`; its sequence, when
+    /// it had one.
+    fn remove_turn(&mut self, conversation_id: &str, turn_id: &str) -> Option<u64> {
+        let records = self.conversations.get_mut(conversation_id)?;
+        let at = records.iter().position(|kept| kept.turn_id == turn_id)?;
+        let record = records.remove(at)?;
+        if records.is_empty() {
+            self.conversations.remove(conversation_id);
+        }
+        self.bytes -= record.bytes();
+        Some(record.sequence)
+    }
+
     fn evict_oldest(&mut self) -> Option<u64> {
         let oldest = self
             .conversations
@@ -151,6 +164,10 @@ impl UndoStore {
                     delegated: entry.delegated,
                     sequence: entry.sequence,
                 };
+                // WHY: a daemon killed between keeping a turn's newer record
+                // and removing its older one leaves both; entries come
+                // oldest first, so the newer replaces the older here.
+                evicted.extend(state.remove_turn(&entry.conversation_id, &record.turn_id));
                 evicted.extend(state.insert(&entry.conversation_id, record));
             }
             evicted
@@ -177,8 +194,13 @@ impl UndoStore {
         }
     }
 
-    /// Keep what takes `turn_id` back. A turn that neither changed files nor
-    /// delegated leaves nothing to undo and no record.
+    /// Keep what takes `turn_id` back, in place of what was kept for it
+    /// before. A turn that neither changed files nor delegated leaves
+    /// nothing to undo and no record.
+    ///
+    /// WHY replaced: a turn that writes in place records again after each
+    /// write and command (ADR-0025 Decision 3), each record holding all the
+    /// turn did so far, so a daemon killed mid-turn leaves the latest.
     pub(crate) async fn record(
         &self,
         conversation_id: &str,
@@ -187,10 +209,12 @@ impl UndoStore {
         inverse: Vec<FileChange>,
         delegated: bool,
     ) {
+        let replaced = self.state().remove_turn(conversation_id, turn_id);
         if inverse.is_empty() && !delegated {
+            self.forget(&Vec::from_iter(replaced)).await;
             return;
         }
-        let (record, evicted) = {
+        let kept = {
             let mut state = self.state();
             let sequence = state.next_sequence;
             state.next_sequence += 1;
@@ -204,10 +228,16 @@ impl UndoStore {
             let bytes = record.bytes();
             if bytes > MAX_STORED_BYTES {
                 tracing::debug!(turn_id, bytes, "turn too large to keep for undo");
-                return;
+                None
+            } else {
+                let mut evicted = state.insert(conversation_id, record.clone());
+                evicted.extend(replaced);
+                Some((record, evicted))
             }
-            let evicted = state.insert(conversation_id, record.clone());
-            (record, evicted)
+        };
+        let Some((record, evicted)) = kept else {
+            self.forget(&Vec::from_iter(replaced)).await;
+            return;
         };
         if let Some(journal) = &self.journal {
             let entry = UndoEntry {
@@ -276,21 +306,7 @@ impl UndoStore {
                 .await
                 .map_err(UndoError::Apply)?;
         }
-        let removed = {
-            let mut state = self.state();
-            let mut removed = None;
-            if let Some(records) = state.conversations.get_mut(conversation_id)
-                && let Some(at) = records.iter().position(|kept| kept.turn_id == turn_id)
-            {
-                let record = records.remove(at).expect("position is in range");
-                if records.is_empty() {
-                    state.conversations.remove(conversation_id);
-                }
-                state.bytes -= record.bytes();
-                removed = Some(record.sequence);
-            }
-            removed
-        };
+        let removed = self.state().remove_turn(conversation_id, turn_id);
         if let Some(sequence) = removed {
             self.forget(&[sequence]).await;
         }
@@ -523,6 +539,85 @@ mod tests {
             [0, 1],
             "a new record follows the last one kept; the undone one left no file"
         );
+    }
+
+    #[tokio::test]
+    async fn a_turn_recorded_again_keeps_only_its_latest_record_in_memory_and_on_disk() {
+        let root = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("one"), b"1").unwrap();
+        std::fs::write(root.path().join("two"), b"2").unwrap();
+        let journal = || FileUndoJournal::new(home.path().join("undo"));
+        let store = UndoStore::open(journal()).await;
+        let delete = |path: &str, content: &[u8]| FileChange {
+            path: path.into(),
+            old_hash: Some(koteli_core::repository::content_hash(content)),
+            new_content: Vec::new(),
+            change_type: ChangeType::Delete,
+        };
+        store
+            .record("c", "t1", root.path(), vec![delete("one", b"1")], false)
+            .await;
+        store
+            .record(
+                "c",
+                "t1",
+                root.path(),
+                vec![delete("one", b"1"), delete("two", b"2")],
+                false,
+            )
+            .await;
+        let kept = journal().load().await;
+        assert_eq!(kept.len(), 1, "one record of the turn on disk");
+        assert_eq!(kept[0].inverse.len(), 2, "the latest");
+
+        let outcome = UndoStore::open(journal())
+            .await
+            .undo("c", "t1")
+            .await
+            .unwrap();
+        assert_eq!(outcome.reverted, ["one", "two"]);
+        assert!(!root.path().join("two").exists());
+
+        store
+            .record("c", "t2", root.path(), vec![create("three", b"")], false)
+            .await;
+        store
+            .record("c", "t2", root.path(), Vec::new(), false)
+            .await;
+        assert!(
+            journal()
+                .load()
+                .await
+                .iter()
+                .all(|entry| entry.turn_id != "t2"),
+            "a turn that put back all it changed keeps no record"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_daemon_killed_between_two_records_of_a_turn_reopens_with_the_latest() {
+        let home = tempfile::tempdir().unwrap();
+        let journal = FileUndoJournal::new(home.path().join("undo"));
+        for (sequence, path) in [(0, "older"), (1, "newer")] {
+            journal
+                .save(&UndoEntry {
+                    sequence,
+                    conversation_id: "c".into(),
+                    turn_id: "t1".into(),
+                    root: home.path().to_path_buf(),
+                    delegated: false,
+                    inverse: vec![create(path, b"")],
+                })
+                .await
+                .unwrap();
+        }
+        let store = UndoStore::open(FileUndoJournal::new(home.path().join("undo"))).await;
+        let records = store.state().conversations["c"].clone();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].inverse[0].path, "newer");
+        let on_disk = FileUndoJournal::new(home.path().join("undo")).load().await;
+        assert_eq!(on_disk.len(), 1, "the older copy is removed");
     }
 
     #[tokio::test]
