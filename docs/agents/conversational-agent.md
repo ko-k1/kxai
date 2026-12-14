@@ -586,7 +586,10 @@ undone, and a file over 16 MiB that no snapshot holds yet: one untracked
 1 GiB file made the first snapshot take 19.8 s and store 1,024 MiB (I-098
 S4b), and a command that changes such a file says `/undo` cannot take that
 change back. One write or command of a turn runs at a time, so a command's
-snapshots hold only its own changes. The record is written again after
+snapshots hold only its own changes. Each turn's end prunes the snapshots'
+objects older than a day that their index no longer holds (I-098 S7): the
+records hold what `/undo` needs, and a day leaves a command another
+conversation runs meanwhile its snapshot before. The record is written again after
 each write and command, so a turn whose daemon was killed can be undone
 after the restart. Without `git` on the `PATH` only the file tools' writes
 are kept: a command's result says `/undo` cannot take back what it changed,
@@ -596,8 +599,10 @@ tools' writes are, with no snapshot (I-098 S4b). A turn under `[subagents]
 run_coding_task = true` stages its writes instead, and its record is built
 from its overlay just before its commit.
 `chat_agent.undo` applies
-them as one change proposal on the project store, so a file edited since
-the turn refuses the whole undo before anything is written. Turns are taken
+them as one change proposal, in the working tree for a turn in place
+(nothing copied into the content store, I-098 S7) and on the project store
+for a staged one, so a file edited since the turn refuses the whole undo
+before anything is written. Turns are taken
 back newest first, never while a turn runs in the session. Records are
 bounded (20 per session, 64 MiB in all). `kotelid` also writes each to
 `~/.koteli/runtime/<project-hash>/undo/<sequence>.json` (format version 1:

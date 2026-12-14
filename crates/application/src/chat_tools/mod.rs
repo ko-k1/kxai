@@ -341,9 +341,10 @@ struct InPlaceTransaction {
 }
 
 impl InPlaceTransaction {
-    /// Record a command the turn's end dropped, then keep the undo record.
+    /// Record a command the turn's end dropped and prune the snapshots no
+    /// command needs, then keep the undo record.
     async fn settle(&self) {
-        self.place.settle_interrupted().await;
+        self.place.end_turn().await;
         self.ledger.flush().await;
     }
 }

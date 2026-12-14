@@ -21,7 +21,9 @@ use koteli_core::turn_checks::{TurnCheckRun, TurnChecks};
 use koteli_core::turn_ledger::TurnLedger;
 use koteli_shared::error::RepoError;
 
-use crate::repository::{ProjectSnapshots, SNAPSHOT_NEW_FILE_BYTES, SnapshotTree};
+use crate::repository::{
+    ProjectSnapshots, SNAPSHOT_NEW_FILE_BYTES, SNAPSHOT_PRUNE_AGE, SnapshotTree,
+};
 
 use super::AgentIgnorePolicy;
 use super::render_process_output;
@@ -161,6 +163,18 @@ impl InPlace {
         let _changing = self.ledger.hold().await;
         if let Err(error) = record_changes(snapshots, &self.ledger, &before, None).await {
             tracing::warn!(%error, "cannot record what a stopped command changed; /undo will not take it back");
+        }
+    }
+
+    /// The turn's end: record what a command the turn's stop dropped
+    /// changed, then prune the snapshots no command needs any more
+    /// ([`SNAPSHOT_PRUNE_AGE`]; I-098 S7).
+    pub async fn end_turn(&self) {
+        self.settle_interrupted().await;
+        if let Some(snapshots) = &self.snapshots
+            && let Err(error) = snapshots.prune(SNAPSHOT_PRUNE_AGE).await
+        {
+            tracing::warn!(%error, "cannot prune the project's snapshots");
         }
     }
 
@@ -2237,6 +2251,59 @@ mod tests {
         assert_eq!(ledger.paths(), ["made.txt"]);
         place.settle_interrupted().await;
         assert_eq!(ledger.paths(), ["made.txt"], "settled once");
+    }
+
+    /// I-098 S7 (F4): a turn's end prunes the snapshots older than a day
+    /// that the index no longer holds.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_turns_end_prunes_old_snapshots() {
+        let (project, state, _ledger, place, bash) = in_place_bash(true).await;
+        for content in ["one", "two"] {
+            let ran = bash
+                .call(json!({ "command": format!("echo {content} > seed.txt") }))
+                .await;
+            assert!(matches!(ran, ToolResult::Text(_)), "{ran:?}");
+        }
+        fn objects(path: &Path) -> Vec<PathBuf> {
+            match std::fs::read_dir(path) {
+                Ok(entries) => entries
+                    .flatten()
+                    .flat_map(|entry| objects(&entry.path()))
+                    .collect(),
+                Err(_) if path.is_file() => vec![path.to_path_buf()],
+                Err(_) => Vec::new(),
+            }
+        }
+        let directory = state.path().join("snapshots/objects");
+        let old = std::time::SystemTime::now() - Duration::from_secs(2 * 24 * 60 * 60);
+        let aged = objects(&directory);
+        for object in &aged {
+            std::fs::File::open(object)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+
+        place.end_turn().await;
+
+        let left = objects(&directory);
+        assert!(
+            left.len() < aged.len(),
+            "nothing was pruned: {} objects",
+            left.len()
+        );
+        let again = bash
+            .call(json!({ "command": "echo three > seed.txt" }))
+            .await;
+        assert!(
+            matches!(&again, ToolResult::Text(text) if !text.contains("/undo cannot")),
+            "{again:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(project.path().join("seed.txt")).unwrap(),
+            "three\n"
+        );
     }
 
     #[cfg(unix)]
