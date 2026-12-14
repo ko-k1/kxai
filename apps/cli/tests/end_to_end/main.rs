@@ -13,6 +13,9 @@ mod extensions;
 mod fixture_model;
 mod forks;
 mod harness;
+// WHY unix only: its commands are `sh` command lines.
+#[cfg(unix)]
+mod in_place;
 mod interruptions;
 mod live_model;
 mod loop_guards;

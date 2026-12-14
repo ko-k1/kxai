@@ -237,9 +237,18 @@ caches, credentials, Git metadata, or container socket are mounted. Timeout or
 cancellation force-removes the named container. Normal exits, including
 nonzero exits, are diffed back into the overlay.
 
-The default `[agent_shell].mode = "transactional_host"` runs known project
-inspection/build/test commands without confirmation. Relative changes in the
-materialized workspace are staged. Unknown, escaping, absolute-path, and
+The default `[agent_shell].mode = "transactional_host"` runs a chat turn's
+commands in the project itself (I-098 S4, ADR-0025 Decision 1): they see and
+change its files as they are, the files the agent policy hides included,
+and what they change lands at once, kept for `/undo` from snapshots that
+leave the hidden files out ([undo](../agents/conversational-agent.md#undo)).
+Under `[subagents] run_coding_task = true` they run in a materialized copy
+of the workspace, which leaves the hidden files out, and its relative
+changes are staged. Until the risk check asks before a command that names a
+hidden path (ADR-0025 Decision 6, I-098 S4b), a command it runs unasked,
+such as `cat .env`, reads such a file in an agent profile's turn. Known
+project inspection/build/test commands run without confirmation. Unknown,
+escaping, absolute-path, and
 high-risk commands open the confirmation pane with a warning: the host process
 may access paths, credentials, processes, or network resources outside that
 workspace, and those external effects cannot be detected or rolled back.

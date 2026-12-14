@@ -80,7 +80,7 @@ Agent model, memory hierarchy, interaction surfaces
 | Page | Status | As of | Priority | Order | Tags |
 |---|---|---|---|---|---|
 | [Agent Model](agents/agent-model.md) | Partial | 2026-11-29 | required | 1 | agent, lifecycle, hierarchy, capabilities, actor-model, concurrency |
-| [Conversational Agent](agents/conversational-agent.md) | Current | 2026-12-13 | required | 4 | architecture, agent, conversational, tool-use, interactive |
+| [Conversational Agent](agents/conversational-agent.md) | Current | 2026-12-14 | required | 4 | architecture, agent, conversational, tool-use, interactive |
 | [Interaction Model](agents/interaction-model.md) | Current | 2026-12-07 | required | 8 | cli, tui, api, daemon, protocol |
 | [Memory Model](agents/memory-model.md) | Future | 2026-09-24 | required | 5 | memory, context, hierarchy, cache, compression |
 | [Worker Agent](agents/worker-agent.md) | Current | 2026-11-17 | required | 5 | agent, worker, coordinator, code-task, tool-loop |
@@ -175,7 +175,7 @@ Architecture Decision Records (immutable once accepted)
 | [ADR-0022: Side Questions and Forks](adr/0022-side-questions-and-forks.md) | Current | 2026-12-11 | recommended | 22 | adr, decision, sessions, side-question, fork, commands, protocol |
 | [ADR-0023: Extensions and a Project's Servers](adr/0023-extensions-and-project-servers.md) | Current | 2026-12-13 | recommended | 23 | adr, decision, extensions, plugins, mcp, skills, trust, configuration |
 | [ADR-0024: Subagents](adr/0024-subagents.md) | Current | 2026-12-13 | recommended | 24 | adr, decision, agents, subagents, delegation, orchestration, context |
-| [ADR-0025: Commands and writes in the project](adr/0025-commands-and-writes-in-the-project.md) | Future | 2026-12-13 | recommended | 25 | adr, decision, workspace, shell, undo, writes, security, interruptions |
+| [ADR-0025: Commands and writes in the project](adr/0025-commands-and-writes-in-the-project.md) | Partial | 2026-12-14 | recommended | 25 | adr, decision, workspace, shell, undo, writes, security, interruptions |
 
 ### migrations/
 

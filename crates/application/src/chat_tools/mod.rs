@@ -18,11 +18,14 @@ use koteli_core::repository::{Repository, WorkspaceRepository, WorkspaceTurnTran
 use koteli_core::snapshot_pins::{PinRegistry, PinningRepository};
 use koteli_core::tool::{AgentToolRuntime, Tool, ToolDef, TurnTransaction};
 use koteli_core::turn_checks::TurnChecks;
+use koteli_core::turn_ledger::{LedgerRepository, LedgerSink, TurnLedger};
 use koteli_infrastructure::process::{AgentSandboxConfig, AgentShellMode, OciSandboxRunner};
-use koteli_infrastructure::repository::{FilesystemRepository, WorkingTreeRepository};
+use koteli_infrastructure::repository::{
+    FilesystemRepository, ProjectSnapshots, WorkingTreeRepository,
+};
 use koteli_infrastructure::tools::{
-    AgentIgnorePolicy, AgentIgnoreRepository, CommandTool, CommandToolConfig, WebFetch, WebSearch,
-    WorkspaceBash, WorkspaceExecutor,
+    AgentIgnorePolicy, AgentIgnoreRepository, CommandTool, CommandToolConfig, InPlace, WebFetch,
+    WebSearch, WorkspaceBash, WorkspaceExecutor,
 };
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::task::ToolPermissions;
@@ -102,6 +105,19 @@ pub(crate) struct TurnBase {
     /// Whether the turn is offered `data_analyze`, which only
     /// `[tools] extra` asks for (I-098 A4).
     pub data_analyze: bool,
+    /// Write in place (ADR-0025): the turn's writes and commands change the
+    /// files at its root as they are made, and `/undo` restores them from
+    /// what the turn's ledger kept. `None` stages them in an overlay
+    /// committed when the turn ends, as `run_coding_task`'s pipeline needs;
+    /// `store`, `store_dir`, `staging_root`, and `pins` serve only that.
+    pub in_place: Option<TurnInPlace>,
+}
+
+/// What a turn that writes in place needs beyond its root.
+pub(crate) struct TurnInPlace {
+    /// The root's snapshots, from which a command's changes are known, or
+    /// `None` without `git`: then only the file tools' writes are undone.
+    pub snapshots: Option<Arc<ProjectSnapshots>>,
 }
 
 impl From<ChatWorkspaceStore> for TurnBase {
@@ -115,6 +131,7 @@ impl From<ChatWorkspaceStore> for TurnBase {
             validation_commands: Vec::new(),
             confirm_each_command: false,
             data_analyze: false,
+            in_place: None,
         }
     }
 }
@@ -155,6 +172,11 @@ pub fn per_agent_runtime_with_shell(
 pub(crate) struct TurnWorkspace {
     tools: Vec<Arc<dyn Tool>>,
     overlay: Arc<WorkspaceRepository>,
+    /// What the turn's writes go through: the overlay, or, in place, the
+    /// working tree with the ledger recording each write.
+    writer: Arc<dyn Repository>,
+    /// The ledger and the commands' place of a turn that writes in place.
+    in_place: Option<(Arc<TurnLedger>, InPlace)>,
     policy: Arc<AgentIgnorePolicy>,
     /// Whether this turn can stage writes. A read-only turn takes no snapshot.
     writable: bool,
@@ -227,9 +249,17 @@ impl PartTools {
 }
 
 impl TurnWorkspace {
-    /// The overlay this turn's file and shell tools write into.
+    /// What this turn's tools read the project through: the overlay its
+    /// file and shell tools stage into, or, for a turn that writes in place,
+    /// a view of the working tree that is never written.
     pub(crate) fn overlay(&self) -> &Arc<WorkspaceRepository> {
         &self.overlay
+    }
+
+    /// What a tool that saves a file writes through, so the turn's `/undo`
+    /// takes it back as it takes back the file tools' writes.
+    pub(crate) fn writer(&self) -> Arc<dyn Repository> {
+        self.writer.clone()
     }
 
     /// The executor this turn's `bash` runs on, or `None` without `bash`.
@@ -261,6 +291,21 @@ impl TurnWorkspace {
     }
 
     fn seal(self, undo: Option<UndoTarget>) -> AgentToolRuntime {
+        if let Some((ledger, place)) = self.in_place {
+            let undo = undo.map(Arc::new);
+            if let Some(undo) = &undo {
+                // WHY after each write: what takes the turn back is then on
+                // disk before the turn ends, so a killed daemon's turn can be
+                // undone after the restart (ADR-0025 Decision 3).
+                ledger.set_sink(Arc::new(UndoSink(undo.clone())));
+            }
+            let transaction = Arc::new(InPlaceTransaction {
+                policy: self.policy,
+                ledger,
+                place,
+            });
+            return AgentToolRuntime::new(self.tools, Some(transaction));
+        }
         let workspace_transaction =
             WorkspaceTurnTransaction::new(self.overlay.clone(), TaskId::new(), AgentId::new());
         let workspace_transaction = if self.writable {
@@ -276,6 +321,61 @@ impl TurnWorkspace {
             undo,
         });
         AgentToolRuntime::new(self.tools, Some(transaction))
+    }
+}
+
+/// A turn that writes in place: its writes are on disk as made, so it has
+/// nothing to commit or roll back, only its undo record to keep (ADR-0025
+/// Decisions 2–4).
+struct InPlaceTransaction {
+    policy: Arc<AgentIgnorePolicy>,
+    ledger: Arc<TurnLedger>,
+    place: InPlace,
+}
+
+impl InPlaceTransaction {
+    /// Record a command the turn's end dropped, then keep the undo record.
+    async fn settle(&self) {
+        self.place.settle_interrupted().await;
+        self.ledger.flush().await;
+    }
+}
+
+#[async_trait]
+impl TurnTransaction for InPlaceTransaction {
+    async fn begin(&self) -> Result<(), String> {
+        self.policy.reload().map_err(|error| error.to_string())
+    }
+
+    async fn commit(&self) -> Result<(), String> {
+        self.settle().await;
+        Ok(())
+    }
+
+    /// WHY the same as a commit: a failed or stopped turn's writes stay on
+    /// disk (ADR-0025 Decision 4), so its `/undo` must stay too.
+    async fn rollback(&self) -> Result<(), String> {
+        self.settle().await;
+        Ok(())
+    }
+}
+
+/// Hands each inverse of a turn that writes in place to its undo record.
+struct UndoSink(Arc<UndoTarget>);
+
+#[async_trait]
+impl LedgerSink for UndoSink {
+    async fn changed(&self, inverse: Vec<koteli_shared::event::FileChange>) {
+        let undo = &self.0;
+        undo.store
+            .record(
+                &undo.conversation_id,
+                &undo.turn_id,
+                &undo.root,
+                inverse,
+                (undo.delegated)(),
+            )
+            .await;
     }
 }
 
@@ -470,11 +570,20 @@ pub(crate) fn turn_workspace(
         validation_commands,
         confirm_each_command,
         data_analyze,
+        in_place,
     } = base;
+    let in_place = in_place.map(|in_place| (Arc::new(TurnLedger::new()), in_place));
+    // WHY none in place: pins hold a commit back from running task workers
+    // and hand it to the world (C1), and a turn that writes in place has no
+    // commit; its path runs without `run_coding_task`'s workers.
+    let pins = if in_place.is_some() { None } else { pins };
     // WHY only with pins: they are what hands a commit to the world.
     let checks = (pins.is_some() && !validation_commands.is_empty())
         .then(|| Arc::new(TurnChecks::new(validation_commands)));
     let base: Arc<dyn Repository> = match store {
+        // WHY the working tree in place: each write lands as it is made
+        // (ADR-0025 Decision 2), with no store or staging behind it.
+        _ if in_place.is_some() => Arc::new(WorkingTreeRepository::new(root_dir.into())),
         ChatWorkspaceStore::Project => Arc::new(
             match store_dir {
                 Some(store_dir) => {
@@ -516,6 +625,17 @@ pub(crate) fn turn_workspace(
     );
     let filtered: Arc<dyn Repository> = Arc::new(AgentIgnoreRepository::new(base, policy.clone()));
     let workspace = Arc::new(WorkspaceRepository::new(filtered.clone()));
+    let writer: Arc<dyn Repository> = match &in_place {
+        Some((ledger, _)) => Arc::new(LedgerRepository::new(filtered.clone(), ledger.clone())),
+        None => workspace.clone(),
+    };
+    let place = in_place.as_ref().map(|(ledger, in_place)| {
+        InPlace::new(
+            PathBuf::from(root_dir),
+            ledger.clone(),
+            in_place.snapshots.clone(),
+        )
+    });
     // WHY checked at the write: the turn's model can read the file again and
     // redo its edit; at the turn's end only the whole turn could fail.
     let tool_repository: Arc<dyn Repository> = match conflict_check {
@@ -525,7 +645,7 @@ pub(crate) fn turn_workspace(
             conflicts,
             prefix,
         }),
-        None => workspace.clone(),
+        None => writer.clone(),
     };
     let part_repository = tool_repository.clone();
     let planned = planned_turn_tools(permissions, shell_mode, data_analyze);
@@ -563,6 +683,14 @@ pub(crate) fn turn_workspace(
                         .into(),
                 ));
             }
+            // WHY refused: an OCI command stages into the overlay, which a
+            // turn in place never commits, so its changes would be lost
+            // silently; `oci` writes in place from I-098 S4b.
+            AgentShellMode::Oci if place.is_some() => {
+                return Err(ToolSetupError::Sandbox(
+                    "an OCI shell does not run in the project yet".into(),
+                ));
+            }
             AgentShellMode::Oci => {
                 let config = sandbox.ok_or_else(|| {
                     ToolSetupError::Sandbox(
@@ -585,6 +713,38 @@ pub(crate) fn turn_workspace(
                     Arc::new(
                         bash_with_audit(
                             WorkspaceBash::new(workspace.clone(), policy.clone(), runner.clone()),
+                            &records,
+                        )
+                        .with_write_scope(files),
+                    ) as Arc<dyn Tool>
+                }));
+            }
+            AgentShellMode::TransactionalHost if let Some(place) = place.clone() => {
+                shell = Some(with_audit(
+                    WorkspaceExecutor::in_place(workspace.clone(), policy.clone(), place.clone()),
+                    &records,
+                ));
+                tools.push(Arc::new(bash_with_audit(
+                    WorkspaceBash::in_place(
+                        workspace.clone(),
+                        policy.clone(),
+                        place.clone(),
+                        interactive.clone(),
+                    ),
+                    &records,
+                )));
+                let (workspace, policy, records) =
+                    (workspace.clone(), policy.clone(), records.clone());
+                // WHY never interactive: as `host_scoped_shell`'s.
+                scoped_shell = Some(Arc::new(move |files: Vec<PathBuf>| {
+                    Arc::new(
+                        bash_with_audit(
+                            WorkspaceBash::in_place(
+                                workspace.clone(),
+                                policy.clone(),
+                                place.clone(),
+                                None,
+                            ),
                             &records,
                         )
                         .with_write_scope(files),
@@ -644,6 +804,10 @@ pub(crate) fn turn_workspace(
     Ok(TurnWorkspace {
         tools,
         overlay: workspace,
+        writer,
+        in_place: in_place
+            .zip(place)
+            .map(|((ledger, _), place)| (ledger, place)),
         policy,
         writable: permissions.write,
         shell: shell.map(Arc::new),
@@ -888,9 +1052,9 @@ impl TurnTransaction for ReloadingTransaction {
 /// Definitions of the tools a turn granted `permissions` is offered.
 ///
 /// For a client that estimates its context but never runs the tools — the
-/// daemon runs them. They are built over the working tree with a host shell:
-/// neither choice changes a definition, and probing a sandbox or creating a
-/// store only to read definitions would be waste. A daemon adds more tools
+/// daemon runs them. They are built as a default turn's, in place over the
+/// working tree with a host shell: probing a sandbox, creating a store, or
+/// opening snapshots only to read definitions would be waste. A daemon adds more tools
 /// to its turns, so they are counted too: `agent` under `read`, `run_checks`
 /// for a grant that writes and runs commands, and `remember` under `write`.
 /// What only the daemon's settings offer is not counted: `create_image`
@@ -900,15 +1064,22 @@ pub fn tool_definitions(
     root_dir: &str,
     permissions: ToolPermissions,
 ) -> Result<Vec<ToolDef>, ToolSetupError> {
-    let runtime = per_agent_runtime_with_shell(
+    // WHY in place, with no snapshots: a default turn's tools are what a
+    // client counts (I-098 S4), and opening snapshots only to read
+    // definitions would run `git`.
+    let runtime = turn_workspace(
         root_dir,
         permissions,
         AgentShellMode::TransactionalHost,
         None,
-        ChatWorkspaceStore::WorkingTreeOnly,
+        TurnBase {
+            in_place: Some(TurnInPlace { snapshots: None }),
+            ..ChatWorkspaceStore::WorkingTreeOnly.into()
+        },
         None,
         None,
-    )?;
+    )
+    .map(TurnWorkspace::into_runtime)?;
     Ok(runtime
         .tools()
         .iter()
@@ -1293,6 +1464,32 @@ mod tests {
         );
     }
 
+    /// I-098 S4: a client counts the `bash` a default turn is offered, the
+    /// one that runs in the project.
+    #[test]
+    fn definitions_describe_the_bash_of_a_turn_in_the_project() {
+        let root = tempfile::tempdir().unwrap();
+        let bash = tool_definitions(
+            &root.path().to_string_lossy(),
+            ToolPermissions {
+                read: true,
+                write: true,
+                bash: true,
+                web: false,
+            },
+        )
+        .unwrap()
+        .into_iter()
+        .find(|def| def.name == "bash")
+        .expect("bash is offered");
+        assert!(
+            bash.description
+                .starts_with("Run a shell command in the project directory"),
+            "{}",
+            bash.description
+        );
+    }
+
     /// I-098 A4: the client counts the default set; the tools only
     /// `[tools] extra` offers are the daemon's to add.
     #[test]
@@ -1625,6 +1822,7 @@ mod tests {
                 validation_commands: Vec::new(),
                 confirm_each_command: false,
                 data_analyze: false,
+                in_place: None,
             },
             None,
             None,
@@ -1694,6 +1892,7 @@ mod tests {
                     validation_commands: Vec::new(),
                     confirm_each_command: false,
                     data_analyze: false,
+                    in_place: None,
                 },
                 None,
                 None,

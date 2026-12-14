@@ -97,17 +97,28 @@ impl AgentIgnorePolicy {
 }
 
 fn build_matcher(project_root: &Path) -> Result<Gitignore, AgentIgnoreError> {
-    let resolver =
-        ProjectPathResolver::new(project_root).map_err(|_| AgentIgnoreError::Unavailable)?;
     let mut builder = GitignoreBuilder::new(project_root);
-    // WHY: the documented defaults must hold even before a project runs
-    // `/init`, otherwise `.env`, keys and build output are readable and every
-    // turn snapshots them. A project ignore file can still negate a rule.
-    for line in DEFAULT_AGENTIGNORE.lines() {
+    for line in policy_text(project_root)?.lines() {
         builder
             .add_line(None, line)
             .map_err(|_| AgentIgnoreError::Invalid)?;
     }
+    builder.build().map_err(|_| AgentIgnoreError::Invalid)
+}
+
+/// The agent policy of `project_root` as gitignore lines: the defaults, then
+/// each policy file the project has, in the order the policy applies them.
+///
+/// WHY one text for the policy and for snapshots: a snapshot must leave out
+/// exactly what the agent may not touch (ADR-0025 Decision 3), so both are
+/// built from the same lines.
+pub fn policy_text(project_root: &Path) -> Result<String, AgentIgnoreError> {
+    let resolver =
+        ProjectPathResolver::new(project_root).map_err(|_| AgentIgnoreError::Unavailable)?;
+    // WHY: the documented defaults must hold even before a project runs
+    // `/init`, otherwise `.env`, keys and build output are readable and every
+    // turn snapshots them. A project ignore file can still negate a rule.
+    let mut text = String::from(DEFAULT_AGENTIGNORE);
     for relative in POLICY_PATHS {
         let candidate = project_root.join(relative);
         match std::fs::symlink_metadata(&candidate) {
@@ -123,13 +134,12 @@ fn build_matcher(project_root: &Path) -> Result<Gitignore, AgentIgnoreError> {
             .enforce_file_size(&path, MAX_POLICY_BYTES)
             .map_err(|_| AgentIgnoreError::Unavailable)?;
         let contents = std::fs::read_to_string(path).map_err(|_| AgentIgnoreError::Unavailable)?;
-        for line in contents.lines() {
-            builder
-                .add_line(None, line)
-                .map_err(|_| AgentIgnoreError::Invalid)?;
+        if !text.ends_with('\n') {
+            text.push('\n');
         }
+        text.push_str(&contents);
     }
-    builder.build().map_err(|_| AgentIgnoreError::Invalid)
+    Ok(text)
 }
 
 fn reserved(path: &Path) -> bool {

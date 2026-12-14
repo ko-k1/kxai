@@ -261,11 +261,11 @@ fn is_valid_size(size: &str) -> bool {
 /// (it calls a remote service).
 pub(crate) fn create_turn_tool(
     permissions: ToolPermissions,
-    overlay: Arc<WorkspaceRepository>,
+    writer: Arc<dyn Repository>,
     generation: Option<&ImageGeneration>,
 ) -> Option<Arc<dyn Tool>> {
     let generation = generation.filter(|_| permissions.write && permissions.web)?;
-    Some(Arc::new(CreateImage::new(overlay, generation.0.clone())))
+    Some(Arc::new(CreateImage::new(writer, generation.0.clone())))
 }
 
 #[cfg(test)]

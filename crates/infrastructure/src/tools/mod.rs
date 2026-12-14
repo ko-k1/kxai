@@ -19,7 +19,7 @@ pub use edit_fs::EditFile;
 pub use file_ops::ReadFile;
 pub use grep::GrepCode;
 pub use ignore_policy::{
-    AgentIgnoreError, AgentIgnorePolicy, AgentIgnoreRepository, DEFAULT_AGENTIGNORE,
+    AgentIgnoreError, AgentIgnorePolicy, AgentIgnoreRepository, DEFAULT_AGENTIGNORE, policy_text,
 };
 pub use interactive::{InteractiveInputs, InteractiveTurn};
 pub use run_cmd::RunCommand;
@@ -27,7 +27,7 @@ pub use run_shell::Bash;
 pub use search::{SearchFiles, visit_repository};
 pub use source_files::{SourceFile, SourceListing, source_files};
 pub use web::{WebFetch, WebSearch, project_web_cache_dir};
-pub use workspace_bash::{Invocation, WorkspaceBash, WorkspaceExecutor};
+pub use workspace_bash::{InPlace, Invocation, WorkspaceBash, WorkspaceExecutor};
 pub use write_fs::WriteFile;
 
 use std::path::Path;

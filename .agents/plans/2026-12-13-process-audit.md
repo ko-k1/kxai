@@ -2,7 +2,7 @@
 
 Status: in progress — 2026-12-13: S1 done (T-420); at its checkpoint the
 user took every recommendation. S2 done (T-421). S3 done (T-422): ADR-0025
-accepted by the user. Next: S4, its build.
+accepted by the user. S4 done (T-423). Next: S4b.
 
 ## Goal
 
@@ -132,3 +132,17 @@ Built as the checkpoint decides; a finding kept drops out of its slice.
 - 2026-12-13 — the user accepted ADR-0025's six Decisions as proposed
   ("yes"), with its security-boundary, persisted-format, and configuration
   changes. Next: S4 builds it, in its own task.
+- 2026-12-14 — S4 starts (T-423). The user decided its open choices, each
+  as recommended: with `[subagents] run_coding_task = true` chat turns keep
+  today's staged path; undo records stay format 1, rewritten after each
+  write so a killed daemon's turn can be undone; S4 split into S4
+  (commands and writes in the project, `/undo` from snapshots) and S4b
+  (`run_checks` in the project, the hidden-path check, the `host` rename
+  with `oci` writing in place, the migration guide).
+- 2026-12-14 — S4 done (T-423): a default turn's `bash` runs in the project
+  and its writes land as made; `/undo` from the file tools' earlier contents
+  and git snapshots around each command, its record written after each
+  write; a killed daemon's turn undone after the restart; an agent's
+  command outside its files put back. Linked on the fixture model; gate
+  passed. Next: S4b (`run_checks` in the project, the hidden-path check,
+  the `host` rename with `oci` in place, the migration guide).

@@ -307,12 +307,14 @@ fn a_daemon_stopped_mid_turn_keeps_the_turns_work_and_go_on_continues_it() {
     );
 }
 
-/// ADR-0017 Decision 7's limit: a kill leaves no time to keep anything.
+/// ADR-0025 Decision 4: a kill keeps what is on disk, and what takes the
+/// turn back was kept as it wrote, so `/undo` after the restart takes the
+/// write back (D34's limit, that a kill lost the staged writes, is gone).
 #[test]
-fn a_daemon_killed_mid_turn_loses_the_turns_staged_writes() {
+fn a_daemon_killed_mid_turn_keeps_its_write_and_undo_after_the_restart_takes_it_back() {
     let mut scenario = Scenario::start(append_marker);
     let conversation = "01a25f00-0000-7000-8000-000000000094";
-    scenario.start_turn(turn(
+    let session = scenario.start_turn_session(turn(
         conversation,
         Vec::new(),
         &format!("{STOP_PROMPT} notes/killed.md"),
@@ -321,8 +323,25 @@ fn a_daemon_killed_mid_turn_loses_the_turns_staged_writes() {
 
     scenario.restart_daemon();
 
-    assert_eq!(read(&scenario, "notes/killed.md"), None);
+    assert_eq!(
+        read(&scenario, "notes/killed.md").as_deref(),
+        Some(CHAT_WRITE),
+        "the write landed as it was made"
+    );
     assert_eq!(only_session(&scenario)["last_outcome"], "interrupted");
+    scenario
+        .undo_turn(conversation, &session)
+        .unwrap_or_else(|error| {
+            panic!(
+                "undo refused: {error}\ndaemon log:\n{}",
+                scenario.daemon_log()
+            )
+        });
+    assert_eq!(
+        read(&scenario, "notes/killed.md"),
+        None,
+        "the killed turn's write is taken back"
+    );
 }
 
 /// A TCP forwarder to the daemon whose open links [`LinkCutter::cut`]

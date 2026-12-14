@@ -16,6 +16,7 @@ mod session_store;
 mod side_question;
 mod skill;
 mod subagents;
+mod turn_snapshots;
 mod unattended;
 mod usage;
 mod world_why;
@@ -372,6 +373,8 @@ pub struct ChatService {
     /// The last model a client chose, which an auto-mode turn with no model
     /// of its own runs on; `None` keeps none (tests, no home).
     default_model: Option<super::DefaultModel>,
+    /// The snapshots turns that write in place share, by turn root.
+    snapshots: turn_snapshots::TurnSnapshots,
 }
 
 /// Where a starting turn's conversation comes from.
@@ -446,6 +449,7 @@ impl ChatService {
             task_ledger: None,
             models: None,
             default_model: None,
+            snapshots: turn_snapshots::TurnSnapshots::default(),
         }
     }
 
@@ -1221,14 +1225,32 @@ impl ChatService {
                     inputs: self.interactive_inputs.clone(),
                     conversation_id: params.conversation_id.clone(),
                 });
-        // WHY the project root's store and staging directory for every turn:
-        // the daemon recovers an interrupted commit at start from that one
-        // place, wherever in the project the turn was rooted.
-        let store_dir = self
-            .workspace
-            .state
-            .open_store_dir(&self.workspace.project_root)
-            .map_err(|error| invalid(error.to_string()))?;
+        // WHY in place unless `run_coding_task` is on (ADR-0025, I-098 S4):
+        // its pipeline's workers read the turn's writes through pins, which
+        // need the staged commit; an OCI shell stages into its copy until
+        // S4b.
+        let in_place = (!self.subagents.run_coding_task
+            && self.workspace.shell_mode != AgentShellMode::Oci)
+            .then_some(());
+        let in_place = match in_place {
+            Some(()) => Some(crate::chat_tools::TurnInPlace {
+                snapshots: self.snapshots.for_root(&self.workspace.state, &root).await,
+            }),
+            None => None,
+        };
+        // WHY the project root's store and staging directory for every
+        // staged turn: the daemon recovers an interrupted commit at start
+        // from that one place, wherever in the project the turn was rooted.
+        let store_dir = if in_place.is_some() {
+            None
+        } else {
+            Some(
+                self.workspace
+                    .state
+                    .open_store_dir(&self.workspace.project_root)
+                    .map_err(|error| invalid(error.to_string()))?,
+            )
+        };
         let workspace = turn_workspace(
             &root.to_string_lossy(),
             workspace_permissions,
@@ -1236,9 +1258,13 @@ impl ChatService {
             self.workspace.sandbox.as_ref(),
             TurnBase {
                 store: ChatWorkspaceStore::Project,
-                store_dir: Some(store_dir),
+                store_dir,
                 staging_root: Some(self.workspace.project_root.clone()),
-                pins: self.turn_pins(&root, &params.conversation_id),
+                pins: if in_place.is_some() {
+                    None
+                } else {
+                    self.turn_pins(&root, &params.conversation_id)
+                },
                 // WHY the conversation id: it is the session `audit` and the
                 // turn's own decisions (confirmations) name.
                 audit: Some(
@@ -1253,6 +1279,7 @@ impl ChatService {
                 data_analyze: self
                     .extra_tools
                     .contains(&crate::chat_tools::ExtraTool::DataAnalyze),
+                in_place,
             },
             Some(&web_cache_dir),
             interactive,
@@ -1284,7 +1311,7 @@ impl ChatService {
         .filter(offered);
         let create_tool = image::create_turn_tool(
             workspace_permissions,
-            workspace.overlay().clone(),
+            workspace.writer(),
             self.workspace.image_generation.as_ref(),
         );
         let command_tools = command_turn_tools(workspace.shell(), &self.workspace.command_tools);
@@ -2710,9 +2737,10 @@ mod tests {
     }
 
     /// WHY: the daemon recovers an interrupted commit at start from the
-    /// project root's staging directory and store only.
+    /// project root's staging directory and store only. Turns stage only
+    /// with `run_coding_task` (ADR-0025).
     #[tokio::test]
-    async fn a_turn_rooted_in_a_subdirectory_stages_and_stores_at_the_project_root() {
+    async fn a_staged_turn_rooted_in_a_subdirectory_stages_and_stores_at_the_project_root() {
         let project = tempfile::tempdir().unwrap();
         let sub = project.path().join("sub");
         std::fs::create_dir_all(&sub).unwrap();
@@ -2721,7 +2749,13 @@ mod tests {
                 llm_provider: Some("mock".into()),
                 ..crate::daemon::DaemonConfigOverrides::default()
             },
-            crate::daemon::DaemonFileConfig::default(),
+            crate::daemon::DaemonFileConfig {
+                subagents: Some(crate::daemon::config::SubagentsFileConfig {
+                    run_coding_task: Some(true),
+                    ..Default::default()
+                }),
+                ..crate::daemon::DaemonFileConfig::default()
+            },
             project.path().to_path_buf(),
         )
         .unwrap();

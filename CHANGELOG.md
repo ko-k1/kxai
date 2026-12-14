@@ -1727,6 +1727,15 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **A turn's commands and writes happen in the project (I-098 S4)**: a default chat turn's
+  `bash` runs in the project, so `git` works and a second `cargo` build reuses the first, and every
+  write lands as it is made, where they went to a copy and an overlay committed at the turn's end.
+  `/undo` takes a turn back from what its file tools wrote and from git snapshots around each
+  command, kept under `~/.koteli/runtime/` outside the project; the undo record is written after
+  each write, so a turn whose daemon was killed keeps its writes and is undone after the restart.
+  An agent's command that changed a file outside its part is put back. Under
+  `[subagents] run_coding_task = true` or `[agent_shell] mode = "oci"`, turns stage as before
+  ([ADR-0025](docs/adr/0025-commands-and-writes-in-the-project.md)).
 - **A default turn sends its model only what it needs (I-098 S2)**: `[router] mode` defaults to
   `off`, so a turn's model gets no `Routing:` note, the conversation no route notice, and no turn is
   marked ephemeral (`mode = "advise"` keeps them); the compiled context of the files a message names

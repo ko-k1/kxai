@@ -15,6 +15,9 @@ const STORE_DIR: &str = "store";
 /// The daemon's sessions inside a project's runtime directory (ADR-0015);
 /// `conversations` before 2026-12, which the session store moves here.
 const SESSIONS_DIR: &str = "sessions";
+/// The snapshots of a turn root that writes in place (ADR-0025 Decision 3),
+/// inside that root's runtime directory.
+const SNAPSHOTS_DIR: &str = "snapshots";
 
 /// The directory under which a runtime keeps per-project state.
 ///
@@ -69,6 +72,24 @@ impl StateRoot {
         let directory = self.store_dir(base_path);
         create_private_dir(&directory).map_err(|error| RepoError::Io {
             operation: "creating the store directory".into(),
+            path: directory.clone(),
+            reason: error.to_string(),
+        })?;
+        Ok(directory)
+    }
+
+    /// Where the snapshots of the turn root `root` are kept, created and
+    /// readable by the user alone, as the store is: they hold copies of the
+    /// project's files.
+    ///
+    /// WHY by the turn's root: a snapshot's paths are the root's, as the
+    /// undo record's are; a root that is the project is the project's
+    /// runtime directory.
+    pub fn open_snapshots_dir(&self, root: &Path) -> Result<PathBuf, RepoError> {
+        let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let directory = project_runtime_dir(&self.root, &canonical).join(SNAPSHOTS_DIR);
+        create_private_dir(&directory).map_err(|error| RepoError::Io {
+            operation: "creating the snapshots directory".into(),
             path: directory.clone(),
             reason: error.to_string(),
         })?;
