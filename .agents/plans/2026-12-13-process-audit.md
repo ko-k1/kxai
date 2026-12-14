@@ -2,7 +2,7 @@
 
 Status: in progress — 2026-12-13: S1 done (T-420); at its checkpoint the
 user took every recommendation. S2 done (T-421). S3 done (T-422): ADR-0025
-accepted by the user. S4 (T-423) in progress, S4b after it.
+accepted by the user. S4 done (T-423). Next: S4b.
 
 ## Goal
 
@@ -139,3 +139,10 @@ Built as the checkpoint decides; a finding kept drops out of its slice.
   (commands and writes in the project, `/undo` from snapshots) and S4b
   (`run_checks` in the project, the hidden-path check, the `host` rename
   with `oci` writing in place, the migration guide).
+- 2026-12-14 — S4 done (T-423): a default turn's `bash` runs in the project
+  and its writes land as made; `/undo` from the file tools' earlier contents
+  and git snapshots around each command, its record written after each
+  write; a killed daemon's turn undone after the restart; an agent's
+  command outside its files put back. Linked on the fixture model; gate
+  passed. Next: S4b (`run_checks` in the project, the hidden-path check,
+  the `host` rename with `oci` in place, the migration guide).
