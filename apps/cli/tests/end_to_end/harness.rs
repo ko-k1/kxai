@@ -520,13 +520,16 @@ impl Scenario {
     }
 
     /// Undo `session`'s file changes in `conversation`, as `/undo` does.
-    pub fn undo_turn(&self, conversation: &str, session: &str) -> Result<(), String> {
+    pub fn undo_turn(
+        &self,
+        conversation: &str,
+        session: &str,
+    ) -> Result<koteli_protocol::ChatAgentUndoResult, String> {
         let (conversation, session) = (conversation.to_owned(), session.to_owned());
         self.with_client(|mut client| async move {
             client
                 .chat_agent_undo(conversation, session)
                 .await
-                .map(|_| ())
                 .map_err(|error| error.to_string())
         })
     }

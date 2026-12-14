@@ -1809,11 +1809,21 @@ impl ChatService {
         {
             return Err(ChatUndoError::TurnInProgress);
         }
-        // WHY the project's store and staging root: as for a turn's own
-        // commit, start-up recovery reads only those.
+        // WHY the working tree unless `run_coding_task` is on: turns then
+        // write in place and keep no store (ADR-0025 Decision 2, I-098 S7);
+        // a staged turn's undo commits through the project's store and
+        // staging root, as its own commit did, since start-up recovery
+        // reads only those.
+        let in_place = !self.subagents.run_coding_task;
         let outcome = self
             .undo
             .undo_with_base(&params.conversation_id, &params.session_id, |root| {
+                if in_place {
+                    return Ok(crate::chat_undo::UndoBase {
+                        working_tree: true,
+                        ..crate::chat_undo::UndoBase::default()
+                    });
+                }
                 Ok(crate::chat_undo::UndoBase {
                     pins: self.turn_pins(root, &params.conversation_id),
                     store_dir: Some(
@@ -1823,6 +1833,7 @@ impl ChatService {
                             .map_err(|error| error.to_string())?,
                     ),
                     staging_root: Some(self.workspace.project_root.clone()),
+                    working_tree: false,
                 })
             })
             .await?;
@@ -1848,6 +1859,7 @@ impl ChatService {
             reverted: outcome.reverted,
             delegated_kept: outcome.delegated_kept,
             conversation_trimmed_to,
+            not_taken_back: outcome.not_taken_back,
         })
     }
 
@@ -2715,19 +2727,21 @@ mod tests {
             std::fs::read(project.path().join("a.txt")).unwrap(),
             b"before"
         );
-        // WHY: the undo's commit is recorded where start-up recovery reads,
-        // and leaves no store in the project.
+        // WHY: a default daemon's turns write in place, so their undo writes
+        // the working tree and keeps no store, in the project or in its
+        // runtime directory (I-098 S7).
         assert!(
             !project.path().join(".koteli").exists(),
             "the undo left a store in the project"
         );
         assert!(
-            chat.workspace
+            !chat
+                .workspace
                 .state
                 .store_dir(project.path())
                 .join("commits.jsonl")
-                .is_file(),
-            "the undo's commit is in the project's runtime store"
+                .exists(),
+            "a default daemon's undo committed through the runtime store"
         );
 
         runtime.shutdown().await.unwrap();

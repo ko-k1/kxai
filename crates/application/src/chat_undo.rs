@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex};
 
 use koteli_core::repository::Repository;
 use koteli_core::snapshot_pins::PinningRepository;
-use koteli_infrastructure::repository::FilesystemRepository;
+use koteli_core::turn_ledger::LedgerUndo;
+use koteli_infrastructure::repository::{FilesystemRepository, WorkingTreeRepository};
 use koteli_infrastructure::undo_journal::{FileUndoJournal, UndoEntry};
 use koteli_shared::event::{ChangeProposal, FileChange};
 use koteli_shared::id::{AgentId, ProposalId, TaskId};
@@ -24,6 +25,12 @@ const MAX_RECORDS_PER_CONVERSATION: usize = 20;
 /// Inverse content kept across the daemon; the oldest records go first.
 const MAX_STORED_BYTES: usize = 64 * 1024 * 1024;
 
+/// What `/undo` of a turn that ran a command in place says it cannot take
+/// back: no snapshot holds what `.gitignore` or the agent policy hides
+/// (ADR-0025 Decision 3, I-098 S7).
+pub(crate) const HIDDEN_UNTAKEN: &str =
+    "what its commands did to files .gitignore or the agent policy hides, such as .env or target/";
+
 /// What one turn changed, as the changes that take it back.
 #[derive(Clone, Debug)]
 struct UndoRecord {
@@ -32,6 +39,8 @@ struct UndoRecord {
     inverse: Vec<FileChange>,
     /// The turn ran `run_coding_task`, whose merged change `/undo` keeps.
     delegated: bool,
+    /// What `/undo` cannot take back, each said once.
+    notes: Vec<String>,
     /// Insertion order across the daemon, for byte-bound eviction.
     sequence: u64,
 }
@@ -41,7 +50,8 @@ impl UndoRecord {
         self.inverse
             .iter()
             .map(|change| change.new_content.len() + change.path.len())
-            .sum()
+            .sum::<usize>()
+            + self.notes.iter().map(String::len).sum::<usize>()
     }
 }
 
@@ -124,6 +134,8 @@ pub struct UndoOutcome {
     pub reverted: Vec<String>,
     /// The turn delegated a coding task whose change stays.
     pub delegated_kept: bool,
+    /// What the undo could not take back, each said once (I-098 S7).
+    pub not_taken_back: Vec<String>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -162,6 +174,7 @@ impl UndoStore {
                     root: entry.root,
                     inverse: entry.inverse,
                     delegated: entry.delegated,
+                    notes: entry.notes,
                     sequence: entry.sequence,
                 };
                 // WHY: a daemon killed between keeping a turn's newer record
@@ -209,8 +222,56 @@ impl UndoStore {
         inverse: Vec<FileChange>,
         delegated: bool,
     ) {
+        self.record_with_notes(
+            conversation_id,
+            turn_id,
+            root,
+            inverse,
+            delegated,
+            Vec::new(),
+        )
+        .await;
+    }
+
+    /// [`Self::record`] for a turn that writes in place, keeping what its
+    /// `/undo` cannot take back too (I-098 S7).
+    ///
+    /// WHY a record for notes alone: a command run without `git` changed
+    /// files `/undo` cannot name otherwise. WHY the hidden files' note only
+    /// on a record kept anyway: a turn that ran `cargo test` and changed
+    /// nothing else would otherwise become the newest turn to undo.
+    pub(crate) async fn record_in_place(
+        &self,
+        conversation_id: &str,
+        turn_id: &str,
+        root: &Path,
+        undo: LedgerUndo,
+        delegated: bool,
+    ) {
+        let LedgerUndo {
+            inverse,
+            mut untaken,
+            ran_command,
+        } = undo;
+        let kept = !inverse.is_empty() || delegated || !untaken.is_empty();
+        if kept && ran_command {
+            untaken.push(HIDDEN_UNTAKEN.to_owned());
+        }
+        self.record_with_notes(conversation_id, turn_id, root, inverse, delegated, untaken)
+            .await;
+    }
+
+    async fn record_with_notes(
+        &self,
+        conversation_id: &str,
+        turn_id: &str,
+        root: &Path,
+        inverse: Vec<FileChange>,
+        delegated: bool,
+        notes: Vec<String>,
+    ) {
         let replaced = self.state().remove_turn(conversation_id, turn_id);
-        if inverse.is_empty() && !delegated {
+        if inverse.is_empty() && !delegated && notes.is_empty() {
             self.forget(&Vec::from_iter(replaced)).await;
             return;
         }
@@ -223,6 +284,7 @@ impl UndoStore {
                 root: root.to_path_buf(),
                 inverse,
                 delegated,
+                notes,
                 sequence,
             };
             let bytes = record.bytes();
@@ -247,6 +309,7 @@ impl UndoStore {
                 root: record.root,
                 delegated: record.delegated,
                 inverse: record.inverse,
+                notes: record.notes,
             };
             if let Err(error) = journal.save(&entry).await {
                 tracing::warn!(
@@ -319,6 +382,7 @@ impl UndoStore {
         Ok(UndoOutcome {
             reverted,
             delegated_kept: record.delegated,
+            not_taken_back: record.notes,
         })
     }
 }
@@ -334,6 +398,10 @@ pub(crate) struct UndoBase {
     /// A directory holding the turn's root to stage the commit under, or
     /// `None` for the root itself.
     pub staging_root: Option<PathBuf>,
+    /// Apply in the working tree, with no store and no transaction: a
+    /// daemon whose turns write in place (ADR-0025 Decision 2). `store_dir`
+    /// and `staging_root` then serve nothing.
+    pub working_tree: bool,
 }
 
 /// Commit `inverse` to the files at `root`, all or nothing, through `base`.
@@ -342,19 +410,28 @@ async fn apply(root: &Path, inverse: Vec<FileChange>, base: UndoBase) -> Result<
         pins,
         store_dir,
         staging_root,
+        working_tree,
     } = base;
-    let repository = match store_dir {
-        Some(store_dir) => {
-            FilesystemRepository::try_create_with_store(root.to_path_buf(), store_dir, None)
+    // WHY the working tree for a turn in place (I-098 S7): the store's
+    // commit snapshots the whole project, build output included, into the
+    // store, which turns in place no longer keep; the working tree checks
+    // every file's precondition before its first write all the same.
+    let repository: Arc<dyn Repository> = if working_tree {
+        Arc::new(WorkingTreeRepository::new(root.to_path_buf()))
+    } else {
+        let repository = match store_dir {
+            Some(store_dir) => {
+                FilesystemRepository::try_create_with_store(root.to_path_buf(), store_dir, None)
+            }
+            None => FilesystemRepository::try_create(root.to_path_buf(), None),
         }
-        None => FilesystemRepository::try_create(root.to_path_buf(), None),
-    }
-    .and_then(|repository| match &staging_root {
-        Some(staging_root) => repository.with_staging_root(staging_root),
-        None => Ok(repository),
-    })
-    .map_err(|error| error.to_string())?;
-    let repository: Arc<dyn Repository> = Arc::new(repository);
+        .and_then(|repository| match &staging_root {
+            Some(staging_root) => repository.with_staging_root(staging_root),
+            None => Ok(repository),
+        })
+        .map_err(|error| error.to_string())?;
+        Arc::new(repository)
+    };
     let repository: Arc<dyn Repository> = match pins {
         Some(pins) => Arc::new(PinningRepository::for_chat(
             repository,
@@ -364,8 +441,14 @@ async fn apply(root: &Path, inverse: Vec<FileChange>, base: UndoBase) -> Result<
         )),
         None => repository,
     };
+    // WHY only the undo's files: a commit checks each change against the
+    // file on disk, so reading the rest of the project would buy nothing.
+    let scope: Vec<PathBuf> = inverse
+        .iter()
+        .map(|change| PathBuf::from(&change.path))
+        .collect();
     let snapshot = repository
-        .snapshot(&[])
+        .snapshot(&scope)
         .await
         .map_err(|error| error.to_string())?;
     let id = ProposalId::new();
@@ -608,6 +691,7 @@ mod tests {
                     root: home.path().to_path_buf(),
                     delegated: false,
                     inverse: vec![create(path, b"")],
+                    notes: Vec::new(),
                 })
                 .await
                 .unwrap();
@@ -744,6 +828,7 @@ mod tests {
                     }),
                     store_dir: Some(state.path().join("store")),
                     staging_root: Some(project.path().to_path_buf()),
+                    working_tree: false,
                 })
             })
             .await
@@ -763,6 +848,162 @@ mod tests {
         assert_eq!(
             *heard.0.lock().unwrap(),
             [("chat-1".to_string(), vec!["sub/notes.md".to_string()])]
+        );
+    }
+
+    /// I-098 S7 (F3): `/undo` of a turn in place names what it could not
+    /// take back, kept across a restart; a record of notes alone is kept, and
+    /// a turn that only ran a command keeps none.
+    #[tokio::test]
+    async fn an_undo_in_place_names_what_it_could_not_take_back() {
+        let root = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("a.txt"), b"turn").unwrap();
+        let journal = || FileUndoJournal::new(home.path().join("undo"));
+        let store = UndoStore::open(journal()).await;
+        let untaken = "what its commands changed, as git is not on the PATH";
+        store
+            .record_in_place(
+                "c",
+                "t1",
+                root.path(),
+                LedgerUndo {
+                    inverse: vec![modify("a.txt", b"turn", b"before")],
+                    untaken: vec![untaken.into()],
+                    ran_command: true,
+                },
+                false,
+            )
+            .await;
+        store
+            .record_in_place(
+                "c",
+                "t2",
+                root.path(),
+                LedgerUndo {
+                    inverse: Vec::new(),
+                    untaken: vec![untaken.into()],
+                    ran_command: true,
+                },
+                false,
+            )
+            .await;
+        store
+            .record_in_place(
+                "c",
+                "t3",
+                root.path(),
+                LedgerUndo {
+                    ran_command: true,
+                    ..LedgerUndo::default()
+                },
+                false,
+            )
+            .await;
+
+        let reopened = UndoStore::open(journal()).await;
+        assert_eq!(
+            reopened.undo("c", "t3").await.unwrap(),
+            UndoOutcome::default(),
+            "a turn that only ran a command keeps no record"
+        );
+        let second = reopened.undo("c", "t2").await.unwrap();
+        assert!(second.reverted.is_empty());
+        assert_eq!(second.not_taken_back, [untaken, HIDDEN_UNTAKEN]);
+        let first = reopened.undo("c", "t1").await.unwrap();
+        assert_eq!(first.reverted, ["a.txt"]);
+        assert_eq!(first.not_taken_back, [untaken, HIDDEN_UNTAKEN]);
+        assert_eq!(std::fs::read(root.path().join("a.txt")).unwrap(), b"before");
+    }
+
+    /// I-098 S7 (F2): a daemon whose turns write in place takes a turn back
+    /// in the working tree, copying nothing into a store.
+    #[tokio::test]
+    async fn an_undo_in_the_working_tree_stores_nothing() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("a.txt"), b"turn").unwrap();
+        std::fs::create_dir_all(project.path().join("target/debug")).unwrap();
+        let built: Vec<u8> = (0..4 * 1024 * 1024u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(project.path().join("target/debug/built"), &built).unwrap();
+        let store = UndoStore::default();
+        store
+            .record(
+                "c",
+                "t1",
+                project.path(),
+                vec![
+                    modify("a.txt", b"turn", b"before"),
+                    create("gone.txt", b"was here"),
+                ],
+                false,
+            )
+            .await;
+        let state = tempfile::tempdir().unwrap();
+        let outcome = store
+            .undo_with_base("c", "t1", |_| {
+                Ok(UndoBase {
+                    pins: None,
+                    store_dir: Some(state.path().join("store")),
+                    staging_root: Some(project.path().to_path_buf()),
+                    working_tree: true,
+                })
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(outcome.reverted, ["a.txt", "gone.txt"]);
+        assert_eq!(
+            std::fs::read(project.path().join("a.txt")).unwrap(),
+            b"before"
+        );
+        assert_eq!(
+            std::fs::read(project.path().join("gone.txt")).unwrap(),
+            b"was here"
+        );
+        assert!(
+            !state.path().join("store").exists(),
+            "nothing of the project was copied into a store"
+        );
+        assert!(!project.path().join(".koteli").exists());
+    }
+
+    /// The working tree's undo refuses, writing nothing, when a file changed
+    /// after the turn, as the store's does.
+    #[tokio::test]
+    async fn an_undo_in_the_working_tree_over_a_later_edit_writes_nothing() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("a.txt"), b"turn").unwrap();
+        std::fs::write(project.path().join("b.txt"), b"the user's").unwrap();
+        let store = UndoStore::default();
+        store
+            .record(
+                "c",
+                "t1",
+                project.path(),
+                vec![
+                    modify("a.txt", b"turn", b"before"),
+                    modify("b.txt", b"turn", b"before"),
+                ],
+                false,
+            )
+            .await;
+        let refused = store
+            .undo_with_base("c", "t1", |_| {
+                Ok(UndoBase {
+                    working_tree: true,
+                    ..UndoBase::default()
+                })
+            })
+            .await;
+
+        assert!(refused.is_err(), "{refused:?}");
+        assert_eq!(
+            std::fs::read(project.path().join("a.txt")).unwrap(),
+            b"turn"
+        );
+        assert_eq!(
+            std::fs::read(project.path().join("b.txt")).unwrap(),
+            b"the user's"
         );
     }
 }

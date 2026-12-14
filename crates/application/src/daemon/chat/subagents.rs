@@ -21,6 +21,7 @@ use koteli_core::tool::{ChatMessage, Tool, ToolCall, ToolConcurrency, ToolDef, T
 use koteli_core::tool_loop::{
     ToolDecision, ToolLoopConfig, ToolLoopObserver, ToolSpend, run_tool_loop,
 };
+use koteli_infrastructure::tools::KeptOutside;
 use koteli_shared::id::TaskId;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
@@ -188,6 +189,9 @@ struct Finished {
     /// turns.
     stopped: Option<WrapUp>,
     changed: Vec<String>,
+    /// The files its commands changed outside its part, kept as they are
+    /// (I-098 S7).
+    outside: Vec<String>,
 }
 
 #[async_trait]
@@ -418,7 +422,8 @@ impl AgentTool {
         let mut conversation = Conversation::new(Some(CHANGE_AGENT_PROMPT.to_owned()));
         conversation.request_context.context_window = self.context_window;
         conversation.messages = change.brief(index, parts, joins, &before).await;
-        let tools = change.parts.for_files(&part.files);
+        let kept = KeptOutside::default();
+        let tools = change.parts.for_files(&part.files, &kept);
         let mut observer = self.observer(
             Agent::Change {
                 number: index + 1,
@@ -449,11 +454,13 @@ impl AgentTool {
                 answer: Ok(outcome.final_content),
                 stopped: observer.stopped(outcome.hit_turn_limit),
                 changed,
+                outside: kept.paths(),
             },
             Err(failure) => Finished {
                 answer: Err(failure.to_string()),
                 stopped: None,
                 changed,
+                outside: kept.paths(),
             },
         }
     }
@@ -595,6 +602,15 @@ fn report(parts: &[Part], finished: &[Finished], checks: Option<&ToolResult>) ->
             index + 1,
             part.files.join(", ")
         ));
+        // WHY named here: the root decides what to do with them, and only
+        // this result reaches it (I-098 S7).
+        if !finished.outside.is_empty() {
+            text.push_str(&format!(
+                "; its commands also changed {}, outside its files: kept as they are, and \
+                 /undo takes them back",
+                finished.outside.join(", ")
+            ));
+        }
         if let Some(stopped) = finished.stopped {
             text.push_str(&format!("; it stopped at {}", stopped.reason()));
         }

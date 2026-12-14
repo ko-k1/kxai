@@ -24,8 +24,8 @@ use koteli_infrastructure::repository::{
     FilesystemRepository, ProjectSnapshots, WorkingTreeRepository,
 };
 use koteli_infrastructure::tools::{
-    AgentIgnorePolicy, AgentIgnoreRepository, CommandTool, CommandToolConfig, InPlace, WebFetch,
-    WebSearch, WorkspaceBash, WorkspaceExecutor,
+    AgentIgnorePolicy, AgentIgnoreRepository, CommandTool, CommandToolConfig, InPlace, KeptOutside,
+    WebFetch, WebSearch, WorkspaceBash, WorkspaceExecutor,
 };
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::task::ToolPermissions;
@@ -187,7 +187,7 @@ pub(crate) struct TurnWorkspace {
 }
 
 /// Builds a `bash` that may change only the given files.
-type ScopedShell = Arc<dyn Fn(Vec<PathBuf>) -> Arc<dyn Tool> + Send + Sync>;
+type ScopedShell = Arc<dyn Fn(Vec<PathBuf>, KeptOutside) -> Arc<dyn Tool> + Send + Sync>;
 
 /// What an agent's tools are made of: the root turn's own repository (its
 /// overlay, with the turn's write checks) and, when the turn has `bash`, a
@@ -206,8 +206,9 @@ pub(crate) struct PartTools {
 impl PartTools {
     /// The tools of an agent that may create or change only `files`: the
     /// reading tools, `write_file` and `edit_file` held to `files`, and a
-    /// `bash` whose changes are kept only inside them.
-    pub(crate) fn for_files(&self, files: &[String]) -> Vec<Arc<dyn Tool>> {
+    /// `bash` whose changes are kept only inside them, or, in place, kept
+    /// and named in `kept` when outside them (I-098 S7).
+    pub(crate) fn for_files(&self, files: &[String], kept: &KeptOutside) -> Vec<Arc<dyn Tool>> {
         let files: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
         let mut tools = koteli_agents::code_repository_tools_recorded(
             self.repository.clone(),
@@ -216,7 +217,7 @@ impl PartTools {
             self.audit.clone(),
         );
         if let Some(shell) = &self.shell {
-            tools.push(shell(files));
+            tools.push(shell(files, kept.clone()));
         }
         tools
     }
@@ -340,9 +341,10 @@ struct InPlaceTransaction {
 }
 
 impl InPlaceTransaction {
-    /// Record a command the turn's end dropped, then keep the undo record.
+    /// Record a command the turn's end dropped and prune the snapshots no
+    /// command needs, then keep the undo record.
     async fn settle(&self) {
-        self.place.settle_interrupted().await;
+        self.place.end_turn().await;
         self.ledger.flush().await;
     }
 }
@@ -371,15 +373,16 @@ struct UndoSink(Arc<UndoTarget>);
 
 #[async_trait]
 impl LedgerSink for UndoSink {
-    async fn changed(&self, inverse: Vec<koteli_shared::event::FileChange>) {
-        let undo = &self.0;
-        undo.store
-            .record(
-                &undo.conversation_id,
-                &undo.turn_id,
-                &undo.root,
-                inverse,
-                (undo.delegated)(),
+    async fn changed(&self, undo: koteli_core::turn_ledger::LedgerUndo) {
+        let target = &self.0;
+        target
+            .store
+            .record_in_place(
+                &target.conversation_id,
+                &target.turn_id,
+                &target.root,
+                undo,
+                (target.delegated)(),
             )
             .await;
     }
@@ -729,7 +732,7 @@ pub(crate) fn turn_workspace(
                 shell = Some(with_audit(executor, &records));
                 tools.push(Arc::new(bash_with_audit(oci_bash(), &records)));
                 let records = records.clone();
-                scoped_shell = Some(Arc::new(move |files: Vec<PathBuf>| {
+                scoped_shell = Some(Arc::new(move |files: Vec<PathBuf>, _: KeptOutside| {
                     Arc::new(bash_with_audit(oci_bash(), &records).with_write_scope(files))
                         as Arc<dyn Tool>
                 }));
@@ -751,7 +754,7 @@ pub(crate) fn turn_workspace(
                 let (workspace, policy, records) =
                     (workspace.clone(), policy.clone(), records.clone());
                 // WHY never interactive: as `host_scoped_shell`'s.
-                scoped_shell = Some(Arc::new(move |files: Vec<PathBuf>| {
+                scoped_shell = Some(Arc::new(move |files: Vec<PathBuf>, kept: KeptOutside| {
                     Arc::new(
                         bash_with_audit(
                             WorkspaceBash::in_place(
@@ -762,7 +765,8 @@ pub(crate) fn turn_workspace(
                             ),
                             &records,
                         )
-                        .with_write_scope(files),
+                        .with_write_scope(files)
+                        .with_kept_outside(kept),
                     ) as Arc<dyn Tool>
                 }));
             }
@@ -811,8 +815,8 @@ pub(crate) fn turn_workspace(
     // WHY confirmed as the turn's are: an agent's commands run with the
     // same authority (ADR-0024 Decision 4).
     let scoped_shell = match (scoped_shell, confirm_each_command) {
-        (Some(inner), true) => Some(Arc::new(move |files: Vec<PathBuf>| {
-            Arc::new(ConfirmEachCall(inner(files))) as Arc<dyn Tool>
+        (Some(inner), true) => Some(Arc::new(move |files: Vec<PathBuf>, kept: KeptOutside| {
+            Arc::new(ConfirmEachCall(inner(files, kept))) as Arc<dyn Tool>
         }) as ScopedShell),
         (scoped, _) => scoped,
     };
@@ -843,7 +847,7 @@ fn host_scoped_shell(
     records: &ShellRecords,
 ) -> ScopedShell {
     let (workspace, policy, records) = (workspace.clone(), policy.clone(), records.clone());
-    Arc::new(move |files: Vec<PathBuf>| {
+    Arc::new(move |files: Vec<PathBuf>, _: KeptOutside| {
         Arc::new(
             bash_with_audit(
                 WorkspaceBash::untrusted_host(workspace.clone(), policy.clone()),

@@ -36,6 +36,9 @@ pub struct UndoEntry {
     pub delegated: bool,
     /// The changes that take the turn back.
     pub inverse: Vec<FileChange>,
+    /// What `/undo` cannot take back, each said once (ADR-0025 Decision 3,
+    /// I-098 S7).
+    pub notes: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -46,6 +49,10 @@ struct StoredEntry {
     root: PathBuf,
     delegated: bool,
     inverse: Vec<StoredChange>,
+    /// WHY optional within version 1: an older daemon ignores the field, and
+    /// a record without it loads with none (I-098 S7, the user's choice).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -172,6 +179,7 @@ fn encode(entry: &UndoEntry) -> StoredEntry {
                 content: STANDARD.encode(&change.new_content),
             })
             .collect(),
+        notes: entry.notes.clone(),
     }
 }
 
@@ -204,6 +212,7 @@ fn decode(sequence: u64, bytes: &[u8]) -> Result<UndoEntry, String> {
         root: stored.root,
         delegated: stored.delegated,
         inverse,
+        notes: stored.notes,
     })
 }
 
@@ -253,6 +262,7 @@ mod tests {
                     change_type: ChangeType::Delete,
                 },
             ],
+            notes: Vec::new(),
         }
     }
 
@@ -302,6 +312,35 @@ mod tests {
 
         assert_eq!(seen(&journal.load().await), seen(&[entry(1, "t1")]));
         assert!(corrupt.exists() && newer_path.exists());
+    }
+
+    /// I-098 S7: a record's notes round-trip as an optional field, and a
+    /// record written before them loads with none.
+    #[tokio::test]
+    async fn notes_are_kept_and_a_record_without_them_loads() {
+        let directory = tempfile::tempdir().unwrap();
+        let journal = FileUndoJournal::new(directory.path());
+        let mut noted = entry(1, "t1");
+        noted.notes = vec!["what a command changed: git was not on the PATH".into()];
+        journal.save(&noted).await.unwrap();
+        let mut older = serde_json::to_value(encode(&entry(2, "t2"))).unwrap();
+        assert!(older.get("notes").is_none(), "no field when there are none");
+        older.as_object_mut().unwrap().remove("notes");
+        std::fs::write(
+            directory.path().join(file_name(2)),
+            serde_json::to_vec(&older).unwrap(),
+        )
+        .unwrap();
+
+        let loaded = journal.load().await;
+        assert_eq!(loaded[0].notes, noted.notes);
+        assert!(loaded[1].notes.is_empty());
+        let wire = serde_json::to_value(encode(&noted)).unwrap();
+        assert_eq!(wire["version"], 1, "still format version 1");
+        assert_eq!(
+            wire["notes"],
+            serde_json::json!(["what a command changed: git was not on the PATH"])
+        );
     }
 
     #[test]

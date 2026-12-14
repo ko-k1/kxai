@@ -18,7 +18,8 @@ pub use config::RepositoryStoreConfig;
 pub use filesystem::{FilesystemRepository, RecoveredTransaction, RecoveryOutcome};
 pub use memory::InMemoryRepository;
 pub use snapshots::{
-    ProjectSnapshots, SNAPSHOT_NEW_FILE_BYTES, SnapshotChange, SnapshotError, SnapshotTree,
+    ProjectSnapshots, SNAPSHOT_NEW_FILE_BYTES, SNAPSHOT_PRUNE_AGE, SnapshotChange, SnapshotError,
+    SnapshotTree,
 };
 pub use working_tree::WorkingTreeRepository;
 

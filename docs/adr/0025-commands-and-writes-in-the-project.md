@@ -8,9 +8,9 @@ reading_order: 25
 
 # ADR-0025: Commands and writes in the project
 
-Status: **Partial — accepted decision; Decisions 1 to 6 built on the
-default path (I-098 S4, S4b); `/undo` does not yet name what it could not
-take back (Decision 3's limits)** as of 2026-12-14. It answers findings B1–B3 and C2 of the
+Status: **Current — accepted decision; Decisions 1 to 6 built on the
+default path (I-098 S4, S4b), and S7's review built `/undo` naming what it
+could not take back (Decision 3's limits)** as of 2026-12-14. It answers findings B1–B3 and C2 of the
 [process audit](../../.agents/plans/2026-12-13-process-audit.md#b-commands-and-writes),
 which the user sent to an ADR at S1's checkpoint ("all as recommended").
 The user accepted its six Decisions as proposed on 2026-12-13 ("yes"),
@@ -24,8 +24,16 @@ before and after itself rather than per batch, one write or command of a
 turn at a time, and the file tools record earlier contents as they write;
 without `git` an agent's command is refused, since nothing could hold it
 to its files; a turn's runs of the project's checks reach only the world,
-so a default turn keeps none (C1, S5); and `/undo` does not yet name what
-it could not take back. As built in S4b: an `oci` command's changes are
+so a default turn keeps none (C1, S5). As built in S7, the review of
+I-098, each finding as the user chose on 2026-12-14: `/undo` names what it
+could not take back, its record keeping the notes in an optional field of
+format version 1; an agent's command in place keeps what it changed
+outside its part, named and in `/undo`, where putting it back reverted a
+file the user saved while it ran; a default daemon's `/undo` writes the
+working tree, where the store's commit copied the whole project, build
+output included, into the content store; and each turn's end prunes the
+snapshots' objects older than a day that the index no longer holds. As
+built in S4b: an `oci` command's changes are
 written when it ends, each file only if the project did not change it
 meanwhile, and recorded with no snapshot; `run_checks` in place has the
 cold limit per check and validation's host environment, without its

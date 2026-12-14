@@ -21,7 +21,9 @@ use koteli_core::turn_checks::{TurnCheckRun, TurnChecks};
 use koteli_core::turn_ledger::TurnLedger;
 use koteli_shared::error::RepoError;
 
-use crate::repository::{ProjectSnapshots, SNAPSHOT_NEW_FILE_BYTES, SnapshotTree};
+use crate::repository::{
+    ProjectSnapshots, SNAPSHOT_NEW_FILE_BYTES, SNAPSHOT_PRUNE_AGE, SnapshotTree,
+};
 
 use super::AgentIgnorePolicy;
 use super::render_process_output;
@@ -65,6 +67,38 @@ pub struct WorkspaceExecutor {
     /// The only files a run may change, when it is limited (a change agent's
     /// part, ADR-0024 Decision 4); `None` lets it change any file.
     write_scope: Option<BTreeSet<PathBuf>>,
+    /// Where a limited run in place names the files it changed outside
+    /// `write_scope`, which it keeps (I-098 S7).
+    kept_outside: Option<KeptOutside>,
+}
+
+/// The files a change agent's commands in place changed outside its part,
+/// kept on disk and in the turn's `/undo`, for the agent call's result.
+///
+/// WHY kept and not put back (I-098 S7, the user's choice): a command's
+/// before and after snapshots also hold what the user or another
+/// conversation saved while it ran, and putting those back reverted their
+/// work with no record of it.
+#[derive(Clone, Default)]
+pub struct KeptOutside(Arc<std::sync::Mutex<BTreeSet<PathBuf>>>);
+
+impl KeptOutside {
+    fn extend(&self, paths: impl IntoIterator<Item = PathBuf>) {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .extend(paths);
+    }
+
+    /// The files named so far, project-relative with `/`, sorted.
+    pub fn paths(&self) -> Vec<String> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .collect()
+    }
 }
 
 enum WorkspaceShellRunner {
@@ -100,6 +134,9 @@ pub struct InPlace {
 const UNTRACKED: &str =
     "git is not on the PATH, so /undo cannot take back what this command changed";
 
+/// What `/undo` names for such a command (I-098 S7).
+const UNTAKEN_WITHOUT_GIT: &str = "what its commands changed, as git is not on the PATH";
+
 impl InPlace {
     /// Runs in `root`, recording changes in `ledger` from `snapshots`.
     pub fn new(
@@ -129,6 +166,21 @@ impl InPlace {
         let _changing = self.ledger.hold().await;
         if let Err(error) = record_changes(snapshots, &self.ledger, &before, None).await {
             tracing::warn!(%error, "cannot record what a stopped command changed; /undo will not take it back");
+            self.ledger.note_untaken(format!(
+                "what the command the turn's stop ended changed ({error})"
+            ));
+        }
+    }
+
+    /// The turn's end: record what a command the turn's stop dropped
+    /// changed, then prune the snapshots no command needs any more
+    /// ([`SNAPSHOT_PRUNE_AGE`]; I-098 S7).
+    pub async fn end_turn(&self) {
+        self.settle_interrupted().await;
+        if let Some(snapshots) = &self.snapshots
+            && let Err(error) = snapshots.prune(SNAPSHOT_PRUNE_AGE).await
+        {
+            tracing::warn!(%error, "cannot prune the project's snapshots");
         }
     }
 
@@ -271,6 +323,13 @@ impl WorkspaceBash {
         self.executor = self.executor.with_write_scope(files);
         self
     }
+
+    /// Name in `kept` what a limited command in place changed outside its
+    /// files; see [`WorkspaceExecutor::with_kept_outside`].
+    pub fn with_kept_outside(mut self, kept: KeptOutside) -> Self {
+        self.executor = self.executor.with_kept_outside(kept);
+        self
+    }
 }
 
 impl WorkspaceExecutor {
@@ -287,6 +346,7 @@ impl WorkspaceExecutor {
             recorder: None,
             checks: None,
             write_scope: None,
+            kept_outside: None,
         }
     }
 
@@ -305,6 +365,7 @@ impl WorkspaceExecutor {
             recorder: None,
             checks: None,
             write_scope: None,
+            kept_outside: None,
         }
     }
 
@@ -320,6 +381,7 @@ impl WorkspaceExecutor {
             recorder: None,
             checks: None,
             write_scope: None,
+            kept_outside: None,
         }
     }
 
@@ -336,6 +398,7 @@ impl WorkspaceExecutor {
             recorder: None,
             checks: None,
             write_scope: None,
+            kept_outside: None,
         }
     }
 
@@ -375,9 +438,11 @@ impl WorkspaceExecutor {
         self
     }
 
-    /// Let a run change only `files`, workspace-relative: a run that changed
-    /// any other file stages none of its changes, and its warning names the
-    /// files, while its output is kept.
+    /// Let a run change only `files`, workspace-relative: a run on a copy
+    /// (staged, or `oci`) that changed any other file keeps none of its
+    /// changes, and its warning names the files, while its output is kept. A
+    /// run in place keeps what changed and its warning names the files
+    /// outside `files` ([`Self::with_kept_outside`]).
     ///
     /// WHY all or none: a command's changes are one effect, and staging only
     /// the allowed ones could leave a half-made change; WHY checked here,
@@ -385,6 +450,14 @@ impl WorkspaceExecutor {
     /// never mistaken for this command's (ADR-0024 Decision 4).
     pub fn with_write_scope(mut self, files: impl IntoIterator<Item = PathBuf>) -> Self {
         self.write_scope = Some(files.into_iter().collect());
+        self
+    }
+
+    /// Name in `kept` each file a limited run in place changed outside its
+    /// files. In place nothing is put back: the run's changes stay, in the
+    /// turn's `/undo`, and its result names those outside its files.
+    pub fn with_kept_outside(mut self, kept: KeptOutside) -> Self {
+        self.kept_outside = Some(kept);
         self
     }
 
@@ -702,6 +775,9 @@ impl WorkspaceExecutor {
             }
             None => None,
         };
+        // WHY noted: a command may change files no snapshot holds, which
+        // `/undo` then says it cannot take back (I-098 S7).
+        place.ledger.note_command();
         place.set_running(before.clone());
         let result =
             Self::run_on_host(&place.root, invocation, workdir, timeout, sink, input).await;
@@ -709,20 +785,34 @@ impl WorkspaceExecutor {
         // WHY settled whatever the run's result: a command that timed out
         // may have changed files before it was killed.
         let warnings = match (&place.snapshots, &before) {
-            (Some(snapshots), Some(before)) => self
-                .settle_in_place(place, snapshots, before)
-                .await
-                .unwrap_or_else(|error| {
-                    vec![format!(
-                        "/undo cannot take back what this command changed: {error}"
-                    )]
-                }),
-            (Some(_), None) => vec![
-                "/undo cannot take back what this command changed: the project could not be \
-                 snapshotted before it ran"
-                    .into(),
-            ],
-            (None, _) => vec![UNTRACKED.into()],
+            (Some(snapshots), Some(before)) => {
+                match self.settle_in_place(place, snapshots, before).await {
+                    Ok(warnings) => warnings,
+                    Err(error) => {
+                        place
+                            .ledger
+                            .note_untaken(format!("what a command changed ({error})"));
+                        vec![format!(
+                            "/undo cannot take back what this command changed: {error}"
+                        )]
+                    }
+                }
+            }
+            (Some(_), None) => {
+                place.ledger.note_untaken(
+                    "what a command changed, as the project could not be snapshotted before it \
+                     ran",
+                );
+                vec![
+                    "/undo cannot take back what this command changed: the project could not be \
+                     snapshotted before it ran"
+                        .into(),
+                ]
+            }
+            (None, _) => {
+                place.ledger.note_untaken(UNTAKEN_WITHOUT_GIT);
+                vec![UNTRACKED.into()]
+            }
         };
         drop(changing);
         place.ledger.flush().await;
@@ -754,56 +844,55 @@ impl WorkspaceExecutor {
             .snapshot()
             .await
             .map_err(|error| error.to_string())?;
+        let left_out = after.left_out_since(before);
+        let changed = record_changes(snapshots, &place.ledger, before, Some(after)).await?;
+        let mut warnings = Vec::new();
+        // WHY kept, not put back (I-098 S7): the snapshots cannot tell this
+        // run's change from a file the user or another conversation saved
+        // while it ran, so writing back would revert theirs with no record.
         if let Some(scope) = &self.write_scope {
-            let changed: Vec<PathBuf> = snapshots
-                .changes(before, &after)
-                .await
-                .map_err(|error| error.to_string())?
+            let outside: Vec<PathBuf> = changed
                 .into_iter()
-                .map(|(path, _)| path)
-                .collect();
-            let outside: Vec<String> = changed
-                .iter()
-                .filter(|path| !scope.contains(*path))
-                .map(|path| path.to_string_lossy().replace('\\', "/"))
+                .filter(|path| !scope.contains(path))
                 .collect();
             if !outside.is_empty() {
-                let paths =
-                    ProjectPathResolver::new(&place.root).map_err(|error| error.to_string())?;
-                for path in &changed {
-                    let earlier = snapshots
-                        .read(before, path)
-                        .await
-                        .map_err(|error| error.to_string())?;
-                    write_or_delete(&paths, path, earlier, "putting back").await?;
-                }
+                let names: Vec<String> = outside
+                    .iter()
+                    .map(|path| path.to_string_lossy().replace('\\', "/"))
+                    .collect();
                 let allowed: Vec<String> = scope
                     .iter()
                     .map(|path| path.to_string_lossy().replace('\\', "/"))
                     .collect();
-                return Ok(vec![format!(
-                    "none of this command's changes were kept: it changed {}, outside the \
-                     files this agent may change ({})",
-                    outside.join(", "),
+                warnings.push(format!(
+                    "{} changed while this command ran, outside the files this agent may change \
+                     ({}): kept as they are, and the turn's /undo takes them back",
+                    names.join(", "),
                     allowed.join(", ")
-                )]);
+                ));
+                if let Some(kept) = &self.kept_outside {
+                    kept.extend(outside);
+                }
             }
         }
-        let left_out = after.left_out_since(before);
-        record_changes(snapshots, &place.ledger, before, Some(after)).await?;
-        if left_out.is_empty() {
-            return Ok(Vec::new());
+        if !left_out.is_empty() {
+            let names: Vec<String> = left_out
+                .iter()
+                .map(|path| path.to_string_lossy().replace('\\', "/"))
+                .collect();
+            place.ledger.note_untaken(format!(
+                "what a command did to {}, a file over {} MiB that no snapshot holds",
+                names.join(", "),
+                SNAPSHOT_NEW_FILE_BYTES / (1024 * 1024)
+            ));
+            warnings.push(format!(
+                "/undo cannot take back what this command did to {}: a file over {} MiB that \
+                 no snapshot holds is left out of them",
+                names.join(", "),
+                SNAPSHOT_NEW_FILE_BYTES / (1024 * 1024)
+            ));
         }
-        let names: Vec<String> = left_out
-            .iter()
-            .map(|path| path.to_string_lossy().replace('\\', "/"))
-            .collect();
-        Ok(vec![format!(
-            "/undo cannot take back what this command did to {}: a file over {} MiB that \
-             no snapshot holds is left out of them",
-            names.join(", "),
-            SNAPSHOT_NEW_FILE_BYTES / (1024 * 1024)
-        )])
+        Ok(warnings)
     }
 
     fn output_or_staging_error(executed: Executed) -> Result<ProcessOutput, String> {
@@ -1892,6 +1981,13 @@ mod tests {
                 Vec::new()
             )]
         );
+        let undo = ledger.undo();
+        assert_eq!(
+            undo.untaken,
+            ["what a command did to data.bin, a file over 16 MiB that no snapshot holds"],
+            "/undo names it (I-098 S7)"
+        );
+        assert!(undo.ran_command);
     }
 
     /// ADR-0025 Decision 6: a command whose words name a path the agent
@@ -2066,20 +2162,25 @@ mod tests {
         );
     }
 
+    /// I-098 S7: an agent's command in place that changed files outside its
+    /// part keeps them, recorded for `/undo`, its result naming them.
     #[cfg(unix)]
     #[tokio::test]
-    async fn an_agents_in_place_command_outside_its_files_is_put_back() {
+    async fn an_agents_in_place_command_outside_its_files_is_kept_and_named() {
         let (project, _state, ledger, _place, bash) = in_place_bash(true).await;
-        let bash = bash.with_write_scope([PathBuf::from("mine.txt")]);
+        let kept = KeptOutside::default();
+        let bash = bash
+            .with_write_scope([PathBuf::from("mine.txt")])
+            .with_kept_outside(kept.clone());
 
         let inside = bash
             .call(json!({ "command": "echo ours > mine.txt" }))
             .await;
         assert!(
-            matches!(&inside, ToolResult::Text(text) if !text.contains("none of")),
+            matches!(&inside, ToolResult::Text(text) if !text.contains("outside")),
             "{inside:?}"
         );
-        assert_eq!(ledger.paths(), ["mine.txt"]);
+        assert!(kept.paths().is_empty());
 
         let outside = bash
             .call(json!({ "command": "echo again > mine.txt; echo theirs > other.txt; rm seed.txt; echo ran" }))
@@ -2090,24 +2191,57 @@ mod tests {
         assert!(outside.contains("stdout:\nran"), "{outside}");
         assert!(
             outside.contains(
-                "none of this command's changes were kept: it changed other.txt, seed.txt, \
-                 outside the files this agent may change (mine.txt)"
+                "other.txt, seed.txt changed while this command ran, outside the files this \
+                 agent may change (mine.txt): kept as they are, and the turn's /undo takes \
+                 them back"
             ),
             "{outside}"
         );
         assert_eq!(
             std::fs::read_to_string(project.path().join("mine.txt")).unwrap(),
-            "ours\n"
+            "again\n"
         );
-        assert!(!project.path().join("other.txt").exists());
         assert_eq!(
-            std::fs::read_to_string(project.path().join("seed.txt")).unwrap(),
-            "seed\n"
+            std::fs::read_to_string(project.path().join("other.txt")).unwrap(),
+            "theirs\n"
         );
+        assert!(!project.path().join("seed.txt").exists());
+        assert_eq!(kept.paths(), ["other.txt", "seed.txt"]);
         assert_eq!(
             ledger.paths(),
-            ["mine.txt"],
-            "what was put back is no change of the turn's"
+            ["mine.txt", "other.txt", "seed.txt"],
+            "all of it is the turn's to undo"
+        );
+    }
+
+    /// I-098 S7 (F1): a file the user saves while an agent's command runs is
+    /// never put back, and the agent's own write is kept.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_users_save_while_an_agents_command_runs_is_kept() {
+        let (project, _state, _ledger, _place, bash) = in_place_bash(true).await;
+        let bash = bash.with_write_scope([PathBuf::from("mine.txt")]);
+        let seed = project.path().join("seed.txt");
+        let user = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            std::fs::write(seed, "the user's edit\n").unwrap();
+        });
+
+        let result = bash
+            .call(json!({ "command": "echo ours > mine.txt; sleep 1" }))
+            .await;
+        user.await.unwrap();
+
+        assert!(matches!(&result, ToolResult::Text(_)), "{result:?}");
+        assert_eq!(
+            std::fs::read_to_string(project.path().join("seed.txt")).unwrap(),
+            "the user's edit\n",
+            "the user's save is kept"
+        );
+        assert_eq!(
+            std::fs::read_to_string(project.path().join("mine.txt")).unwrap(),
+            "ours\n",
+            "the agent's own write is kept"
         );
     }
 
@@ -2123,6 +2257,11 @@ mod tests {
         assert!(text.contains(UNTRACKED), "{text}");
         assert!(project.path().join("made.txt").exists());
         assert!(ledger.inverse().is_empty());
+        assert_eq!(
+            ledger.undo().untaken,
+            [UNTAKEN_WITHOUT_GIT],
+            "/undo names it (I-098 S7)"
+        );
 
         let scoped = bash.with_write_scope([PathBuf::from("mine.txt")]);
         let refused = scoped
@@ -2152,6 +2291,59 @@ mod tests {
         assert_eq!(ledger.paths(), ["made.txt"]);
         place.settle_interrupted().await;
         assert_eq!(ledger.paths(), ["made.txt"], "settled once");
+    }
+
+    /// I-098 S7 (F4): a turn's end prunes the snapshots older than a day
+    /// that the index no longer holds.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_turns_end_prunes_old_snapshots() {
+        let (project, state, _ledger, place, bash) = in_place_bash(true).await;
+        for content in ["one", "two"] {
+            let ran = bash
+                .call(json!({ "command": format!("echo {content} > seed.txt") }))
+                .await;
+            assert!(matches!(ran, ToolResult::Text(_)), "{ran:?}");
+        }
+        fn objects(path: &Path) -> Vec<PathBuf> {
+            match std::fs::read_dir(path) {
+                Ok(entries) => entries
+                    .flatten()
+                    .flat_map(|entry| objects(&entry.path()))
+                    .collect(),
+                Err(_) if path.is_file() => vec![path.to_path_buf()],
+                Err(_) => Vec::new(),
+            }
+        }
+        let directory = state.path().join("snapshots/objects");
+        let old = std::time::SystemTime::now() - Duration::from_secs(2 * 24 * 60 * 60);
+        let aged = objects(&directory);
+        for object in &aged {
+            std::fs::File::open(object)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+
+        place.end_turn().await;
+
+        let left = objects(&directory);
+        assert!(
+            left.len() < aged.len(),
+            "nothing was pruned: {} objects",
+            left.len()
+        );
+        let again = bash
+            .call(json!({ "command": "echo three > seed.txt" }))
+            .await;
+        assert!(
+            matches!(&again, ToolResult::Text(text) if !text.contains("/undo cannot")),
+            "{again:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(project.path().join("seed.txt")).unwrap(),
+            "three\n"
+        );
     }
 
     #[cfg(unix)]

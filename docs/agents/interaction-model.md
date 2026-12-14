@@ -223,7 +223,7 @@ daemon answers an unknown method, sending nothing. Those names (`conversation.*`
 `.undo`) keep their shapes and are answered for one migration release, each
 logged once by the daemon
 ([migration](../migrations/2026-12-session-namespace.md)).
-| `chat_agent.undo` | conversation, the turn's session ID | `reverted` paths, `delegated_kept`, `conversation_trimmed_to` (the stored conversation was cut to that many messages, absent when the daemon does not know where the turn began); `Conflict` while a turn runs, when a later turn must be undone first, or when a file changed since |
+| `chat_agent.undo` | conversation, the turn's session ID | `reverted` paths, `delegated_kept`, `conversation_trimmed_to` (the stored conversation was cut to that many messages, absent when the daemon does not know where the turn began), `not_taken_back` (what the undo could not take back, each said once: a command's changes made without `git`, a file over the snapshots' 16 MiB cap, what its commands did to files `.gitignore` or the agent policy hides; absent when none, I-098 S7); `Conflict` while a turn runs, when a later turn must be undone first, or when a file changed since |
 | `workspace.open` / `workspace.call` / `workspace.commit` / `workspace.rollback` | workspace ops | receipts |
 | `daemon_status` | — | scheduler + event bus stats, and `default_agent` (`auto`, or the profile new sessions start with) |
 | `client_token.issue` | `label` (1 to 64 of `A-Z a-z 0-9 . _ -`), `expires_in_secs?` (default 30 days, at most 365) | the whole `token`, shown once, its `summary`, and `remote?` (the TLS listener's `listen` and `tls_fingerprint`, when `[remote]` started one); `Conflict` when the label is taken; per-start token only ([client tokens](#client-tokens)) |

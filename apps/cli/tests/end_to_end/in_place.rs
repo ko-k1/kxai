@@ -114,7 +114,7 @@ fn undo_takes_back_a_commands_writes_and_is_refused_after_a_later_edit() {
     );
 
     std::fs::write(&util, &changed).unwrap();
-    scenario
+    let undone = scenario
         .undo_turn(conversation, &session)
         .unwrap_or_else(|error| {
             panic!(
@@ -122,14 +122,51 @@ fn undo_takes_back_a_commands_writes_and_is_refused_after_a_later_edit() {
                 scenario.daemon_log()
             )
         });
+    assert_eq!(
+        undone.not_taken_back,
+        [
+            "what its commands did to files .gitignore or the agent policy hides, such as .env or target/"
+        ],
+        "the undo names what no snapshot held (I-098 S7)"
+    );
     assert_eq!(read(&scenario, "notes/made.txt"), None);
     assert_eq!(read(&scenario, "src/util.rs").as_deref(), Some(UTIL_RS));
+    assert_eq!(
+        stored_files(&scenario.home()),
+        Vec::<PathBuf>::new(),
+        "the undo copied the project into a store (I-098 S7)"
+    );
 }
 
-/// ADR-0024 Decision 4, in place: an agent's command that changed a file
-/// outside its part keeps none of its changes, and the agent is told so.
+/// Each file under a `store/` of `home`'s runtime directories: the content
+/// store, which a turn in place and its `/undo` never write.
+fn stored_files(home: &Path) -> Vec<PathBuf> {
+    fn walk(path: &Path, files: &mut Vec<PathBuf>) {
+        match std::fs::read_dir(path) {
+            Ok(entries) => entries
+                .flatten()
+                .for_each(|entry| walk(&entry.path(), files)),
+            Err(_) if path.is_file() => files.push(path.to_path_buf()),
+            Err(_) => {}
+        }
+    }
+    let mut files = Vec::new();
+    for project in std::fs::read_dir(home.join(".koteli/runtime"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        walk(&project.path().join("store"), &mut files);
+    }
+    files
+}
+
+/// I-098 S7, the user's choice: in place, an agent's command that changed a
+/// file outside its part keeps it, as nothing can tell its change from one
+/// the user saved meanwhile; the agent is told, and the root's result names
+/// the file.
 #[test]
-fn an_agents_command_outside_its_files_is_not_kept() {
+fn an_agents_command_outside_its_files_is_kept_and_named() {
     let scenario = Scenario::start(append_marker);
 
     let run = ask(
@@ -146,9 +183,9 @@ fn an_agents_command_outside_its_files_is_not_kept() {
     assert_eq!(read(&scenario, "notes/a.md").as_deref(), Some(MARKER));
     assert_eq!(read(&scenario, "notes/b.md").as_deref(), Some(MARKER));
     assert_eq!(
-        read(&scenario, "notes/outside.md"),
-        None,
-        "the command's write outside the agent's files was put back"
+        read(&scenario, "notes/outside.md").as_deref(),
+        Some("agent\n"),
+        "the command's write outside the agent's files was kept"
     );
     let results: Vec<String> = scenario
         .model
@@ -157,9 +194,18 @@ fn an_agents_command_outside_its_files_is_not_kept() {
         .flat_map(|request| request.tool_results)
         .collect();
     assert!(
-        results.iter().any(|result| result
-            .contains("none of this command's changes were kept: it changed notes/outside.md")),
+        results.iter().any(|result| result.contains(
+            "notes/outside.md changed while this command ran, outside the files this agent may \
+             change (notes/a.md): kept as they are"
+        )),
         "the agent was not told: {results:?}"
+    );
+    assert!(
+        results.iter().any(|result| result.contains(
+            "its commands also changed notes/outside.md, outside its files: kept as they are, \
+             and /undo takes them back"
+        )),
+        "the root was not told: {results:?}"
     );
 }
 

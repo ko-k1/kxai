@@ -30,6 +30,15 @@ use tokio::process::Command;
 /// against 0.007 s and 0.03 MiB without it.
 pub const SNAPSHOT_NEW_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
+/// How long a snapshot's objects outlive their use before a prune removes
+/// them: a day.
+///
+/// WHY a day and not at once: a command another conversation runs now in
+/// the same project holds its before-snapshot outside the index, and needs
+/// it until the command ends; WHY at all: nothing else ever removes them
+/// (`gc.auto=0`), and each turn's undo record holds what its `/undo` needs.
+pub const SNAPSHOT_PRUNE_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
 /// One snapshot of the project's files: a git tree id, and the files over
 /// [`SNAPSHOT_NEW_FILE_BYTES`] it left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -222,6 +231,16 @@ impl ProjectSnapshots {
         Ok(SnapshotTree { id: tree, left_out })
     }
 
+    /// Remove the objects older than `age` that the index does not hold:
+    /// snapshots no running command needs any more (I-098 S7).
+    pub async fn prune(&self, age: std::time::Duration) -> Result<(), SnapshotError> {
+        let _index = self.index.lock().await;
+        let expire = format!("--expire={}.seconds.ago", age.as_secs());
+        self.git("prune", &["prune", &expire], None)
+            .await
+            .map(|_| ())
+    }
+
     /// Each path that differs between `from` and `to`, project-relative.
     pub async fn changes(
         &self,
@@ -390,6 +409,57 @@ mod tests {
             .unwrap()
             .set_len(len)
             .unwrap();
+    }
+
+    /// I-098 S7 (F4): a prune removes what the index no longer holds once
+    /// it is older than the age given, and keeps what is newer.
+    #[tokio::test]
+    async fn a_prune_removes_old_snapshots_the_index_no_longer_holds() {
+        let (project, state, snapshots) = opened("").await;
+        std::fs::write(project.path().join("a.txt"), "one").unwrap();
+        let first = snapshots.snapshot().await.unwrap();
+        std::fs::write(project.path().join("a.txt"), "two").unwrap();
+        let second = snapshots.snapshot().await.unwrap();
+        let objects = || {
+            walk_files(&state.path().join("snapshots/objects"))
+                .into_iter()
+                .filter(|path| !path.to_string_lossy().contains("/info/"))
+                .count()
+        };
+        let before = objects();
+
+        snapshots.prune(SNAPSHOT_PRUNE_AGE).await.unwrap();
+        assert_eq!(objects(), before, "a day keeps what was made just now");
+        assert_eq!(
+            snapshots.read(&first, Path::new("a.txt")).await.unwrap(),
+            Some(b"one".to_vec())
+        );
+
+        snapshots.prune(std::time::Duration::ZERO).await.unwrap();
+        assert!(objects() < before, "nothing was pruned");
+        assert_eq!(
+            snapshots.read(&first, Path::new("a.txt")).await.unwrap(),
+            None,
+            "the first snapshot is gone"
+        );
+        assert_eq!(
+            snapshots.read(&second, Path::new("a.txt")).await.unwrap(),
+            Some(b"two".to_vec()),
+            "what the index holds stays"
+        );
+        let third = snapshots.snapshot().await.unwrap();
+        assert_eq!(third, second, "the next snapshot still works");
+    }
+
+    fn walk_files(path: &Path) -> Vec<PathBuf> {
+        match std::fs::read_dir(path) {
+            Ok(entries) => entries
+                .flatten()
+                .flat_map(|entry| walk_files(&entry.path()))
+                .collect(),
+            Err(_) if path.is_file() => vec![path.to_path_buf()],
+            Err(_) => Vec::new(),
+        }
     }
 
     /// The cap (ADR-0025 Consequences): a file over it that no snapshot

@@ -586,23 +586,36 @@ undone, and a file over 16 MiB that no snapshot holds yet: one untracked
 1 GiB file made the first snapshot take 19.8 s and store 1,024 MiB (I-098
 S4b), and a command that changes such a file says `/undo` cannot take that
 change back. One write or command of a turn runs at a time, so a command's
-snapshots hold only its own changes. The record is written again after
+snapshots hold only its own changes. Each turn's end prunes the snapshots'
+objects older than a day that their index no longer holds (I-098 S7): the
+records hold what `/undo` needs, and a day leaves a command another
+conversation runs meanwhile its snapshot before. The record is written again after
 each write and command, so a turn whose daemon was killed can be undone
 after the restart. Without `git` on the `PATH` only the file tools' writes
 are kept: a command's result says `/undo` cannot take back what it changed,
-and an agent's command is refused. Under `[agent_shell] mode = "oci"` a
+and an agent's command is refused. `/undo` names what it could not take
+back (`not_taken_back`, I-098 S7): a command's changes made without `git`, a
+file over the cap a command changed, and, when the turn ran a command, what
+its commands did to files `.gitignore` or the agent policy hides. The TUI
+shows each as a warning and `koteli-cli chat` as a `Not taken back:` line.
+A turn whose only change no snapshot held keeps a record of the notes
+alone, so its `/undo` still names them; a turn that ran a command and
+changed nothing else keeps none. Under `[agent_shell] mode = "oci"` a
 command's changes are known from its copy, so they are recorded as the file
 tools' writes are, with no snapshot (I-098 S4b). A turn under `[subagents]
 run_coding_task = true` stages its writes instead, and its record is built
 from its overlay just before its commit.
 `chat_agent.undo` applies
-them as one change proposal on the project store, so a file edited since
-the turn refuses the whole undo before anything is written. Turns are taken
+them as one change proposal, in the working tree for a turn in place
+(nothing copied into the content store, I-098 S7) and on the project store
+for a staged one, so a file edited since the turn refuses the whole undo
+before anything is written. Turns are taken
 back newest first, never while a turn runs in the session. Records are
 bounded (20 per session, 64 MiB in all). `kotelid` also writes each to
 `~/.koteli/runtime/<project-hash>/undo/<sequence>.json` (format version 1:
 the session and turn ids, the project root, whether the turn delegated,
-and each inverse change with its content in base64) and loads them at start,
+each inverse change with its content in base64, and, when there are any,
+the notes of what it cannot take back, a field an older daemon ignores) and loads them at start,
 so they survive a restart; an undone or evicted record's file is deleted,
 and one that does not parse or that a newer koteli wrote is skipped with a
 warning and left in place. Like worker checkpoints, the files hold earlier
@@ -758,10 +771,15 @@ that can be made at the same time, and to make a small change itself.
   memory go ahead of each of its requests, as the turn's do. It has an
   [explorer's bound](#explorers), and its tokens are the turn's.
 - **Its tools** are the turn's reading tools, `write_file` and `edit_file`
-  held to its part's files, and a `bash` whose changes are kept only inside
-  them: a command that changed any other file keeps none of its changes,
-  and its result names the files; in place, those changes are put back
-  from the snapshot before the command. It has no `agent` tool. Everything
+  held to its part's files, and a `bash`. A command in a copy (`oci`, or a
+  staged turn) that changed any other file keeps none of its changes, and
+  its result names the files. In place, a command keeps what changed:
+  its before and after snapshots cannot tell its change from a file the user
+  or another conversation saved while it ran, and putting those back would
+  revert their work (I-098 S7). Its result names each file outside its part,
+  the `agent` call's result names them again for the turn ("its commands
+  also changed … outside its files"), and `/undo` takes them back with the
+  turn. It has no `agent` tool. Everything
   it writes is the turn's, so a stop and one `/undo` cover it: a turn
   stopped while its agents run
   keeps what they wrote, and the `agent` call stays in the conversation
@@ -1025,9 +1043,14 @@ in one commit, each file changed once.
 - Path checks reduce accidental escape but not a hostile same-user process
   racing entries after validation.
 - Process authorization is not an OS sandbox.
-- `kotelid` undoes a commit a crash interrupted at its next start, a
-  turn's or an undo's (an undo commits the reverted files); residue it
-  cannot prove safe is kept and stops startup ([repository model](../core/repository-model.md#multi-file-transaction-behavior)).
+- With `[subagents] run_coding_task = true`, `kotelid` undoes a commit a
+  crash interrupted at its next start, a staged turn's or its undo's;
+  residue it cannot prove safe is kept and stops startup ([repository model](../core/repository-model.md#multi-file-transaction-behavior)).
+  On the default path a turn writes in place and `/undo` writes the
+  reverted files in the working tree, each one's precondition checked
+  before the first write and nothing copied into the content store (I-098
+  S7); a daemon killed in the middle of an undo can leave it half done, the
+  record kept, and the files already restored then refuse a second `/undo`.
 - TUI session/compaction persistence is a separate versioned boundary outside
   repository transactions.
 - Two `change` calls of one response run one after the other. The GUI
