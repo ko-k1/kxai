@@ -9,7 +9,7 @@ reading_order: 2
 
 # Semantic World
 
-Status: **Partial — design, proposed; [every change in the world](#every-change-in-the-world-design-i-061) accepted, outside edits observed (I-061 S2); world versions, file and Rust-symbol entities, evidence, causal edges, a commit check over touched definitions, and memory by definition are built ([what exists today](#what-exists-today), I-055); [renamed and moved definitions](#renamed-and-moved-definitions-design-i-080) detected and followed by `world entity`, `world why`, assumptions, and memory (I-080); the rest is Future** as of 2026-11-29.
+Status: **Partial — design, proposed; [every change in the world](#every-change-in-the-world-design-i-061) accepted, outside edits observed (I-061 S2); world versions, file and Rust-symbol entities, evidence, causal edges, a commit check over touched definitions, and memory by definition are built ([what exists today](#what-exists-today), I-055); [renamed and moved definitions](#renamed-and-moved-definitions-design-i-080) detected and followed by `world entity`, `world why`, assumptions, and memory (I-080); kept only with `[subagents] run_coding_task = true` (I-098 S5); the rest is Future** as of 2026-12-14.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -493,6 +493,11 @@ item about an unrelated definition did not.
   followed, is not measured.
 
 ## What exists today
+
+Only a daemon with `[subagents] run_coding_task = true` keeps a world (I-098
+S5): a default daemon builds none, writes and observes nothing, answers
+`world status` with version 0, and refuses `world entity` and `world why`
+naming that setting; the files an earlier daemon kept stay on disk, unread.
 
 World versions and entities (I-055 S2, 2026-11-26):
 
