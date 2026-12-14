@@ -1,7 +1,7 @@
 ---
 title: Now
 description: The single active development Initiative and its slice queue, or None.
-last_updated: 2026-12-13
+last_updated: 2026-12-14
 ---
 
 # Now
@@ -15,34 +15,38 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-098
-- **Status**: approved (2026-12-13, the user: "go ahead with the audit of unexplained processes" for S1, then at its checkpoint "all as recommended" for S2–S7); S2's open choices decided 2026-12-13 (the user, each as recommended: `[router] mode` defaults to `off` with a migration guide; the compiled context and `world_why` under `[subagents] run_coding_task`, the other six tools by name in `[tools] extra`; the failed-rounds stop dropped for turns and agents, a turn's real limit being 250 model calls, not the audit's 50); S3 done 2026-12-13: [ADR-0025](../docs/adr/0025-commands-and-writes-in-the-project.md), its six Decisions accepted by the user as proposed ("yes"), with the security-boundary, persisted-format, and configuration changes it lists; S4's open choices decided 2026-12-14 (the user, each as recommended): with `[subagents] run_coding_task = true` chat turns keep today's staged path; undo records stay format 1, rewritten after each write so a killed daemon's turn can be undone; S4 split into S4 and S4b
-- **Outcome**: **Every process koteli runs is explained or gone**: each process a default turn, its commits, and the daemon run without being asked is measured, set beside the reference harnesses, and kept, taken off the default path, or redesigned as the user decides, so a default turn sends the model only what it needs and runs commands where the project's git and build output are. The [audit](../.agents/plans/2026-12-13-process-audit.md) holds the findings.
-- **Why now**: [override](../docs/quality/agent-development-flow.md#overrides) 4: the user asked for it (2026-12-13), the audit the [agentic core reset](../.agents/plans/2026-12-06-agentic-core-reset.md#program) left for after I-091, of "the other unexplained processes" of the user's direction of 2026-12-06. No Design row is actionable (the session task list's build is deferred by the user) and no row is Not Yet Documented.
-- **Source gaps**: [Interaction routing, Semantic World](gaps.md#semantic-world), [Context Compiler](gaps.md#semantic-world), [Per-worker write overlay](gaps.md#repository), [Warm validation](gaps.md#durable-execution-runtime), [Semantic Analysis](gaps.md#semantic-analysis), [Signed capability grants](gaps.md#security-model). Owning pages: the [conversational agent](../docs/agents/conversational-agent.md), [interaction routing](../docs/semantic/interaction-routing.md), and a new ADR for writes on disk (S3).
-- **Scope**: S1, the audit; S2, the model's path (A1–A5); S3, the design of commands and writes in the project (B1–B3), with P30 on six harnesses; S4, its build; S5, the start and the records around a turn (C1, D1, D2); S6, live on both models; S7, the review. Each as decided at S1's checkpoint.
-- **Non-goals**: deleting the old pipeline or any system (asked separately); the clients' views of the old pipeline; the session task list; new features.
-- **First Vertical Slice**: S1.
-- **Dependencies**: the user's decision on each finding at S1's checkpoint; the ask-first items each decision brings (config keys and their defaults, a migration guide for a default changed, the ADR and a persisted-format change in S3–S4); LM Studio `qwen4-35b-a3b` and the Kilo gateway for S3 and S6; the harnesses as installed.
-- **Verification**: the observed run and counts behind each finding (S1); linked tests on the fixture model, each seen failing first, and the gate (S2, S4, S5); P30 on six harnesses (S3); live runs judged by outcome, with the greenfield prompt and a re-attach (S6); review-change over the whole implementation (S7).
-- **Feedback checkpoint**: after S1, the user decides each finding (A1–D4): keep, off the default path, or redesign. Held 2026-12-13 ("all as recommended"): A1 and A2 off the default path, A3 removed, A4's seven tools out of the default set, A5's stop dropped and its refusal kept; B1–B3 redesigned through an ADR (S3) before any build, B2 with them, C2 decided by that design; C1 not written on the default path; D1 built only under `[subagents] run_coding_task = true`; D2 made at a peer's first pairing; C3, C4, D3, and D4 kept. Removing any system stays asked separately.
-- **Exit criteria**: S1–S7 done as decided: each finding carries the user's decision and each decided change is built and linked; on both models koteli passes P1–P10 no worse than the baseline and P30; each verified review finding fixed or deferred by the user; or each blocker named and deferred by the user.
-- **Deferred**: removing what leaves the default path (the router, the compiled context, the old pipeline), asked separately.
-
-## Queue
-
-| Slice | Observable acceptance | Task | State |
-|---|---|---|---|
-| S1 | The audit: each process a default turn, its commits, and the daemon run unasked, with when it runs, what it costs (measured on an observed run, the kept parity runs, and the user's runtime sizes), what the reference harnesses do, and a recommendation, recorded in the plan for the user to decide. | T-420 | done |
-| S2 | As decided for A1–A5. On the fixture model, linked: a default turn's request holds no route line, compiled context, or evidence note; the tools taken out are not offered; a turn whose calls keep failing ends at its limit with an answer; P1's first request measured smaller. | T-421 | done |
-| S3 | As decided for B1–B3: P30 (a change and its tests in a project with dependencies under git) on six harnesses; an ADR for writes on disk as made, with `/undo` and a stop's kept work. | T-422 | done |
-| S4 | ADR-0025 Decisions 1–4 on the default path, linked on the fixture model: `git` and a warm `cargo` work in `bash`; writes land as made; `/undo` takes back a turn's file and command writes from snapshots, refused after a later edit; a stopped turn and a killed daemon keep their writes, `/undo` after the restart taking them back; an agent's command held to its files; with `[subagents] run_coding_task = true` the staged path as before. | T-423 | done |
-| S4b | ADR-0025 Decisions 5 and 6 and Decision 1's rename: `run_checks` builds in the project; a command naming a hidden path is asked first; `[agent_shell] mode = "host"` (the old name read with a warning) and `oci` writing in place; a migration guide. | T-424 | done |
-| S5 | As decided for C1, D1, D2: a default daemon writes no world records, builds no task runtime, and makes no node key; with `[subagents] run_coding_task = true` the old pipeline runs as before. | T-425 | done |
-| S6 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P1–P10 and P30 against the baseline, the greenfield prompt, a re-attach. | T-426 | done |
-| S7 | review-change over the Initiative's whole implementation; each verified finding fixed with a test seen failing first or deferred by the user. | T-427 | done |
+None
 
 ## Last closed
+
+I-098 (every process koteli runs is explained or gone) closed 2026-12-14
+by the user ("next") on its exit criteria, after its review Slice: S1
+(T-420) audited what a default turn, its commits, and the daemon run
+unasked, and the user took every recommendation; S2 (T-421) took the route
+line, the compiled context, the evidence note, and seven unused tools off a
+default turn's request (P1's first request 15,885 bytes and 18 tools, then
+10,168 and 11) and dropped the failed-rounds stop; S3 (T-422) added P30 (a
+change and its tests under git) on six harnesses, where koteli alone read
+PARTIAL, its `bash` in a copy without `.git`, and designed
+[ADR-0025](../docs/adr/0025-commands-and-writes-in-the-project.md); S4 and
+S4b (T-423, T-424) built it: commands and writes in the project, `/undo`
+from git snapshots kept outside it, a stop or a killed daemon keeping what
+is on disk, `run_checks` in the project, a command naming a hidden path
+asked first, `[agent_shell] mode = "host"`; S5 (T-425) left the old
+pipeline, the world, the project memory, and the node key off a default
+daemon; S6 (T-426), live, saw P1–P10 and P30 pass on LM Studio
+`qwen4-35b-a3b` and Kilo nemotron, LM Studio in half the baseline's time
+and 59% of its tokens, Kilo in half its tokens and 2.6 times its time, the
+gateway's (13 of 61 model calls over 30 s, most writing under 300 tokens),
+which the close reads as no worse on outcome; P30 named the user's edit
+from `git status` on both, P12 read PARTIAL then FAIL at the hour on LM
+Studio and PARTIAL then PASS on Kilo, and the re-attach followed the turn
+on both; S7 (T-427), the review, fixed an agent's command putting back a
+file the user saved while it ran, `/undo` copying the whole project into
+the content store, `/undo` not naming what it could not take back, and
+snapshots never pruned; none deferred. UNVERIFIED: a real-model run after
+S7; Windows. Not done: removing what left the default path (the router,
+the compiled context, the old pipeline), asked separately.
 
 I-091 (subagents) closed 2026-12-13 by the user ("next") on its exit
 criteria, after its review Slice, the last Initiative of the agentic core
