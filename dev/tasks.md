@@ -18,7 +18,10 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-427: I-098 S7 — review-change over the Initiative's whole implementation
+- **Status**: 🔵 in_progress | **Priority**: high | **Area**: the I-098 diff (`d7d2a316..0b4b1a7e`: #725 S2, #728 S4, #729 S4b, #731 S5); fixes only where a finding is verified
+- **Desc**: S7 of [I-098](../.agents/plans/2026-12-13-process-audit.md): [review-change](../.agents/skills/review-change/SKILL.md) over the diff from before S1 to S5's merge. Acceptance: each verified finding fixed with a test seen failing first, or deferred by the user, and recorded here.
+- **Plan** (under the Initiative's approval): (1) Read the diff and the rules of its paths (architecture, rust, workers, compatibility, docs). (2) Set each approved decision (the plan's A1–A5, B1–B3, C1, D1, D2 as decided, ADR-0025 Decisions 1–6) beside the mechanism that ships, including a stopped turn, a closed client, and a killed daemon. (3) Verify each finding by reading the code around it or reproducing it. (4) Fix each verified finding with a test seen failing first, or ask the user to defer it. (5) Record the findings and their outcome here.
 
 ## Completed
 

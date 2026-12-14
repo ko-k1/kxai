@@ -40,7 +40,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S4b | ADR-0025 Decisions 5 and 6 and Decision 1's rename: `run_checks` builds in the project; a command naming a hidden path is asked first; `[agent_shell] mode = "host"` (the old name read with a warning) and `oci` writing in place; a migration guide. | T-424 | done |
 | S5 | As decided for C1, D1, D2: a default daemon writes no world records, builds no task runtime, and makes no node key; with `[subagents] run_coding_task = true` the old pipeline runs as before. | T-425 | done |
 | S6 | Live on LM Studio `qwen4-35b-a3b` and Kilo nemotron: P1–P10 and P30 against the baseline, the greenfield prompt, a re-attach. | T-426 | done |
-| S7 | review-change over the Initiative's whole implementation; each verified finding fixed with a test seen failing first or deferred by the user. | to create | pending |
+| S7 | review-change over the Initiative's whole implementation; each verified finding fixed with a test seen failing first or deferred by the user. | T-427 | in_progress |
 
 ## Last closed
 
