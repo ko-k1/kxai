@@ -5,7 +5,7 @@
 
 use std::time::Instant;
 
-use crate::app::{ChatEntryRenderCache, ChatPaneRenderState, TranscriptRow};
+use crate::app::{ChatEntryRenderCache, ChatPaneRenderState, Motion, TranscriptRow, motion};
 use crate::model::chat::{ChatEntry, ChatEntryKind, ChatModel};
 
 use super::HIGHLIGHT_FRAME_BUDGET;
@@ -52,6 +52,10 @@ pub(super) fn lay_out_transcript(
         .entry_starts
         .partition_point(|&start| start <= pane_render.transcript.scroll)
         .saturating_sub(1);
+    let found_nothing = pane_render
+        .search
+        .as_ref()
+        .is_some_and(search::finds_nothing);
     let reveal = pane_render.search.as_mut().and_then(|search| {
         search::refresh(
             search,
@@ -63,6 +67,19 @@ pub(super) fn lay_out_transcript(
         let entry = search::prepare_reveal(search, chat)?;
         Some((entry, search.matches[search.current?].range.clone()))
     });
+    // WHY: each motion marks a change the eye would otherwise hunt for: the
+    // match a jump landed on, and a query that has just stopped matching.
+    if reveal.is_some() {
+        pane_render.motion.match_pulse = Some(Motion::new(motion::MATCH_PULSE));
+    }
+    if !found_nothing
+        && pane_render
+            .search
+            .as_ref()
+            .is_some_and(search::finds_nothing)
+    {
+        pane_render.motion.no_match = Some(Motion::new(motion::NO_MATCH_FLASH));
+    }
     let mut pass = LayoutPass {
         inputs: entry_render_inputs(chat, thinking_wave_phase),
         avail,

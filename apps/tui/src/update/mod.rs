@@ -53,6 +53,12 @@ pub fn maintenance_tick(app: &mut App) -> bool {
         || previous_status != app.connection.status_message
 }
 
+/// Collect what changed on screen and, when `animate`, run the animations
+/// `elapsed` further. Returns whether a frame is needed.
+///
+/// `animate` is false while the terminal is unfocused and also on every
+/// maintenance tick, which polls events between fast frames: it means "do
+/// not advance", never "the terminal is unfocused" ([`finish_motions`]).
 pub fn poll_visible(app: &mut App, elapsed: Duration, animate: bool) -> bool {
     let mut visible_changed = false;
     // Code left plain past a frame's highlight budget finishes on later frames.
@@ -75,10 +81,14 @@ pub fn poll_visible(app: &mut App, elapsed: Duration, animate: bool) -> bool {
         return visible_changed;
     }
 
+    for pane in app.render.chat_panes.values_mut() {
+        visible_changed |= pane.motion.advance(elapsed);
+    }
+
     let chat_is_busy = app
         .chat_workspace()
         .is_some_and(|workspace| workspace.tabs().iter().any(|tab| tab.chat.agent_busy));
-    if (chat_is_busy || agent_tab_is_working(app)) && !elapsed.is_zero() {
+    if (chat_is_busy || agent_tab_is_working(app) || search_is_reading(app)) && !elapsed.is_zero() {
         // One full shimmer sweep every two seconds.
         app.render.thinking_wave_phase = (app.render.thinking_wave_phase
             + elapsed.as_secs_f64() * std::f64::consts::PI)
@@ -95,6 +105,29 @@ pub fn poll_visible(app: &mut App, elapsed: Duration, animate: bool) -> bool {
         }
     }
     visible_changed
+}
+
+/// End every pane's motions at once. Returns whether any was playing.
+///
+/// WHY: an unfocused terminal draws no fast frames, so a motion would hang
+/// halfway until focus returns; it shows its end instead. Only focus says
+/// so: `poll_visible` also runs without animating on every maintenance
+/// tick, and a motion ended there never plays.
+pub fn finish_motions(app: &mut App) -> bool {
+    let mut finished = false;
+    for pane in app.render.chat_panes.values_mut() {
+        finished |= pane.motion.finish();
+    }
+    finished
+}
+
+/// A shown Find bar's search still reads entries, so its count shimmers.
+fn search_is_reading(app: &App) -> bool {
+    app.render.chat_panes.values().any(|pane| {
+        pane.search
+            .as_ref()
+            .is_some_and(|search| !search.parked && !search.query.is_empty() && !search.complete)
+    })
 }
 
 fn has_pending_highlight(app: &App) -> bool {
@@ -127,6 +160,11 @@ pub fn has_high_frequency_work(app: &App) -> bool {
         || has_pending_highlight(app)
         || app.active_shell_is_alive()
         || app.sidebar.model.is_loading()
+        || app
+            .render
+            .chat_panes
+            .values()
+            .any(|pane| pane.motion.is_running())
         || app
             .chat_workspace()
             .is_some_and(|workspace| workspace.tabs().iter().any(|tab| tab.chat.agent_busy))
@@ -172,6 +210,89 @@ mod tests {
         let settled = app.render.thinking_wave_phase;
         poll_visible(&mut app, Duration::from_millis(100), true);
         assert_eq!(app.render.thinking_wave_phase, settled);
+    }
+
+    /// An idle chat app whose focused pane plays a bar's intro.
+    fn app_with_intro() -> (App, crate::model::chat::ChatTabId) {
+        let mut app = App::new_disconnected();
+        app.mode = crate::model::Mode::Chat;
+        let tab = app.chat_workspace().unwrap().focused_tab_id();
+        app.render
+            .chat_panes
+            .entry(tab)
+            .or_default()
+            .motion
+            .bar_intro = Some(crate::app::Motion::new(crate::app::motion::BAR_INTRO));
+        (app, tab)
+    }
+
+    #[test]
+    fn a_motion_draws_fast_frames_until_it_ends_and_then_none() {
+        let (mut app, tab) = app_with_intro();
+        assert!(has_high_frequency_work(&app));
+        assert!(poll_visible(&mut app, Duration::from_secs(60), true));
+        let intro = |app: &App| app.render.chat_panes[&tab].motion.bar_intro;
+        assert_eq!(
+            intro(&app).unwrap().linear(),
+            0.0,
+            "the idle step is skipped"
+        );
+
+        assert!(poll_visible(&mut app, Duration::from_millis(100), true));
+        assert!(intro(&app).unwrap().linear() > 0.0);
+        assert!(poll_visible(&mut app, crate::app::motion::BAR_INTRO, true));
+        assert!(intro(&app).is_none());
+        assert!(
+            !has_high_frequency_work(&app),
+            "an idle pane draws no fast frames"
+        );
+        assert!(!poll_visible(&mut app, Duration::from_millis(16), true));
+    }
+
+    #[test]
+    fn a_search_still_reading_moves_the_shimmer_and_a_finished_one_does_not() {
+        let (mut app, tab) = app_with_intro();
+        app.render.chat_panes.get_mut(&tab).unwrap().motion = Default::default();
+        app.render.chat_panes.get_mut(&tab).unwrap().search = Some(crate::app::TranscriptSearch {
+            query: "needle".into(),
+            complete: false,
+            ..Default::default()
+        });
+        let before = app.render.thinking_wave_phase;
+        assert!(poll_visible(&mut app, Duration::from_millis(100), true));
+        assert_ne!(app.render.thinking_wave_phase, before);
+
+        let search = app
+            .render
+            .chat_panes
+            .get_mut(&tab)
+            .unwrap()
+            .search
+            .as_mut()
+            .unwrap();
+        search.complete = true;
+        let settled = app.render.thinking_wave_phase;
+        poll_visible(&mut app, Duration::from_millis(100), true);
+        assert_eq!(app.render.thinking_wave_phase, settled);
+    }
+
+    #[test]
+    fn a_maintenance_tick_leaves_a_motion_playing() {
+        let (mut app, tab) = app_with_intro();
+        poll_visible(&mut app, Duration::ZERO, false);
+        maintenance_tick(&mut app);
+        let intro = app.render.chat_panes[&tab].motion.bar_intro;
+        assert!(intro.is_some_and(|intro| intro.is_running()));
+        assert!(has_high_frequency_work(&app));
+    }
+
+    #[test]
+    fn an_unfocused_terminal_shows_a_motion_at_its_end() {
+        let (mut app, tab) = app_with_intro();
+        assert!(finish_motions(&mut app));
+        assert!(app.render.chat_panes[&tab].motion.bar_intro.is_none());
+        assert!(!has_high_frequency_work(&app));
+        assert!(!finish_motions(&mut app), "nothing left to end");
     }
 
     #[test]

@@ -9,6 +9,11 @@ use crate::app::{ChatEntryRenderCache, SearchMatch, TranscriptSearch};
 use crate::markdown::{self, MarkdownRenderMode};
 use crate::model::chat::{ChatEntry, ChatEntryKind, ChatModel, ToolActionState};
 
+/// The search has read every entry and found nothing for its query.
+pub(in crate::view::chat) fn finds_nothing(search: &TranscriptSearch) -> bool {
+    !search.query.is_empty() && search.complete && search.matches.is_empty()
+}
+
 /// What an entry's search text depends on: its kind, text, tool result, and
 /// whether it streams. Expansion is left out, because the search text is
 /// always the expanded one.

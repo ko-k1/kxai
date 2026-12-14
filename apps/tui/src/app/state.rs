@@ -512,6 +512,8 @@ pub struct ChatPaneRenderState {
     pub search: Option<TranscriptSearch>,
     /// The keyboard transcript mode (`Ctrl+O`), if open.
     pub transcript_mode: Option<TranscriptMode>,
+    /// The one-shot motions playing over the transcript and its bars.
+    pub motion: super::PaneMotion,
     /// The agent tabs the last frame drew on the composer's top row.
     pub agent_tabs: Vec<AgentTabHitArea>,
     /// Where the last frame drew an agent's transcript in the chat's place;
@@ -549,6 +551,7 @@ impl ChatPaneRenderState {
         self.selection = None;
         self.search = None;
         self.transcript_mode = None;
+        self.motion = super::PaneMotion::default();
         self.pending_detail_viewport_adjustment = None;
         self.detail_toggle_areas.clear();
     }
@@ -694,6 +697,7 @@ impl Default for ChatPaneRenderState {
             last_press: None,
             search: None,
             transcript_mode: None,
+            motion: super::PaneMotion::default(),
             agent_tabs: Vec::new(),
             agent_view_area: None,
             entry_caches_of: None,

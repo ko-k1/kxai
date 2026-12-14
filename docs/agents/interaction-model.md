@@ -636,14 +636,18 @@ selection (`off`); see
 `Ctrl+F` replaces the composer with a Find bar (the draft stays as it was)
 that searches every entry's plain text, including entries not yet laid out
 and the bodies of collapsed thoughts and tool calls. Matching is literal and
-smart-case: an uppercase letter makes it case-sensitive. The bar shows
+smart-case: an uppercase letter makes it case-sensitive. An empty bar shows
+`type to find` and its keys until the first character. The bar shows
 `current/total`; `Enter` or `↓` moves to the next match and `Shift+Enter`
 or `↑` to the previous, wrapping at both ends, and the current match is
 scrolled a third of the way down the pane, expanding its block if it was
-collapsed. Visible matches are highlighted and the current one stands out.
+collapsed. Visible matches are highlighted and the current one stands out;
+a match a jump or the typed query lands on is lit at first and settles to
+its tint. A query that finds nothing turns the warning colour, and its
+`no matches` count flashes once as the last match goes.
 `PageUp`/`PageDown` and the mouse still scroll; `Esc` closes the bar. A long
 session's first search reads its entries over a few frames, 8 ms at a time;
-until it is done the count ends in `…`.
+until it is done the count ends in `…` and shimmers.
 `/undo` takes back the last turn: the daemon restores the files the turn
 changed, by its writes and by its commands (`chat_agent.undo`), but not a
 file the agent policy hides, a file over 16 MiB that no snapshot held, or a
@@ -670,7 +674,12 @@ the agent's name in its colour while the composer has focus and muted
 otherwise. The Find bar (`Ctrl+F`) and the Transcript bar (`Ctrl+O`) take its
 place on the same panel: their line where the draft goes, its count or state
 at the right, and `Find` or `Transcript` where the agent's name goes, in the
-accent while the bar has focus. The slash, `@` mention, and `Ctrl+R` lists open right above it on
+accent while the bar has focus. A bar's line fades in as it opens while one
+shimmer sweeps its name, and its keys stand in the text colour beside their
+muted actions. These motions, like the Find bar's and transcript mode's
+flashes, play once after a key, end within half a second, and draw fast
+frames only while they play; an unfocused terminal, or a theme of named
+terminal colours, shows them at their end. The slash, `@` mention, and `Ctrl+R` lists open right above it on
 the same colour, also without a frame: the chosen row sits on a soft tint of
 the accent with its name in bold accent (a history entry in the accent, its
 match in bold), other names are plain text with muted descriptions, and a thin muted thumb on the right shows the position when the
@@ -805,7 +814,8 @@ to keep it in view. `j`/`k` (or `↓`/`↑`) move it a row, `Ctrl+D`/`Ctrl+U` ha
 a page, `PageDown`/`PageUp` a page, and `g`/`G` (or `Home`/`End`) to the top
 or bottom. `v` starts selecting whole rows from the cursor, moving extends
 the selection, and `y` copies it, or the cursor row when nothing is
-selected, and closes the mode. `/` opens the Find bar; `Esc` there returns to
+selected, and closes the mode while the copied text flashes green and
+fades. `/` opens the Find bar; `Esc` there returns to
 the mode with the matches kept, and `n`/`N` move the cursor to the next or
 previous match. `Esc` clears a selection, then closes the mode, as does
 `Ctrl+O`.
