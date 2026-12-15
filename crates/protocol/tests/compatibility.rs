@@ -639,3 +639,63 @@ fn an_extension_listing_keeps_its_field_names() {
     assert_eq!(later.extensions[0].name, "x");
     assert_eq!(later.error, None);
 }
+
+const SESSION_STEER: &str = include_str!("fixtures/session-steer.json");
+
+/// `session.steer` and the event that says a message joined keep their
+/// wire spellings and field names: a result names a task only when one took
+/// the message, the event reaches only attachments that ask for it, and a
+/// field a later client adds is ignored.
+#[test]
+fn steering_keeps_its_field_names() {
+    use koteli_protocol::{
+        ChatAgentEvent, EVENT_MESSAGE_JOINED, SessionSteerParams, SessionSteerResult, SteerJoined,
+        TURN_STEERING,
+    };
+    let fixture: serde_json::Value = serde_json::from_str(SESSION_STEER).unwrap();
+    let request =
+        |name: &str| -> RequestEnvelope { serde_json::from_value(fixture[name].clone()).unwrap() };
+
+    let steer = request("steer");
+    assert_eq!(
+        steer.method.parse::<RpcMethod>().unwrap(),
+        RpcMethod::SessionSteer
+    );
+    assert_eq!(RpcMethod::SessionSteer.as_str(), "session.steer");
+    let params: SessionSteerParams = serde_json::from_value(steer.params.clone()).unwrap();
+    assert_eq!(
+        (params.session_id.as_str(), params.id.as_str()),
+        ("c-stored", "steer-1")
+    );
+    assert_eq!(params.messages[0].content, "use the other file");
+    assert_eq!(serde_json::to_value(&params).unwrap(), steer.params);
+    let later: SessionSteerParams = serde_json::from_value(request("later_steer").params).unwrap();
+    assert_eq!(later.id, "steer-2");
+
+    for (key, joined, task) in [
+        ("joined_turn", SteerJoined::Turn, None),
+        ("joined_task", SteerJoined::Task, Some("task-7")),
+        ("control_word", SteerJoined::Task, None),
+    ] {
+        let result: SessionSteerResult = serde_json::from_value(fixture[key].clone()).unwrap();
+        assert_eq!(
+            (result.joined, result.joined_task.as_deref()),
+            (joined, task),
+            "{key}"
+        );
+        assert_eq!(
+            serde_json::to_value(&result).unwrap(),
+            fixture[key],
+            "{key}"
+        );
+    }
+
+    let event: ChatAgentEvent = serde_json::from_value(fixture["message_joined"].clone()).unwrap();
+    assert_eq!(event.opt_in_name(), Some(EVENT_MESSAGE_JOINED));
+    assert_eq!(EVENT_MESSAGE_JOINED, "message_joined");
+    assert_eq!(
+        serde_json::to_value(&event).unwrap(),
+        fixture["message_joined"]
+    );
+    assert_eq!(TURN_STEERING, "turn_steering");
+}

@@ -15,6 +15,7 @@ mod session_api;
 mod session_store;
 mod side_question;
 mod skill;
+mod steer;
 mod subagents;
 mod turn_snapshots;
 mod unattended;
@@ -712,23 +713,21 @@ impl ChatService {
         ))
     }
 
-    /// Join `params`' message to a running task the running turn `current`
-    /// delegated (I-063 S2): a steering ask to its worker, a notice queued
-    /// for the conversation, and `current`'s session as the result with the
-    /// task it joined. `None` when the message joins no task.
+    /// Join the last user message of `messages` to a running task the
+    /// running turn `current` of `conversation_id` delegated (I-063 S2): a
+    /// steering ask to its worker, a notice queued for the conversation, and
+    /// `current`'s session as the result with the task it joined. `None`
+    /// when the message joins no task.
     async fn inject(
         &self,
-        params: &ChatAgentStartParams,
+        conversation_id: &str,
+        messages: &[koteli_protocol::ChatMessage],
         current: &str,
     ) -> Result<Option<ChatSessionStartResult>, ChatSessionError> {
         let Some(pipeline) = &self.coding_tasks else {
             return Ok(None);
         };
-        if params.retry.is_some() {
-            return Ok(None);
-        }
-        let Some(message) = params
-            .messages
+        let Some(message) = messages
             .iter()
             .rev()
             .find(|message| message.role == koteli_protocol::ChatRole::User)
@@ -737,14 +736,14 @@ impl ChatService {
         };
         // WHY the conversation: a delegated task's `session` is its
         // conversation's id, not the turn's session id.
-        let running = pipeline.running_tasks(&params.conversation_id).await;
+        let running = pipeline.running_tasks(conversation_id).await;
         if running.is_empty() {
             return Ok(None);
         }
         let named = self.named_files(&message.content).await;
         if let Some(control) = injection::control_of(&message.content) {
             return self
-                .steer_running(params, current, &running, &named, &control)
+                .steer_running(conversation_id, current, &running, &named, &control)
                 .await
                 .map(Some);
         }
@@ -769,13 +768,10 @@ impl ChatService {
             })?;
         let notice =
             session_store::task_notice(injection::notice_text(task.task_id, &message.content));
-        if let Err(error) = self
-            .conversations
-            .append_notice(&params.conversation_id, notice)
-        {
-            warn!(conversation = %params.conversation_id, %error, "the joined task's notice was not kept");
+        if let Err(error) = self.conversations.append_notice(conversation_id, notice) {
+            warn!(conversation = %conversation_id, %error, "the joined task's notice was not kept");
         }
-        tracing::info!(conversation = %params.conversation_id, task = %task.task_id, "a message joined a running task");
+        tracing::info!(conversation = %conversation_id, task = %task.task_id, "a message joined a running task");
         Ok(Some(ChatSessionStartResult {
             session_id: current.to_owned(),
             next_cursor: 0,
@@ -789,7 +785,7 @@ impl ChatService {
     /// none. No new turn starts either way.
     async fn steer_running(
         &self,
-        params: &ChatAgentStartParams,
+        conversation_id: &str,
         current: &str,
         running: &[injection::RunningTask],
         named: &[String],
@@ -815,7 +811,7 @@ impl ChatService {
                             task.task_id
                         ))
                     })?;
-                tracing::info!(conversation = %params.conversation_id, task = %task.task_id, ?control, "a chat message steered a running task");
+                tracing::info!(conversation = %conversation_id, task = %task.task_id, ?control, "a chat message steered a running task");
                 (
                     injection::control_notice(task.task_id, control),
                     Some(task.task_id.to_string()),
@@ -826,9 +822,9 @@ impl ChatService {
         };
         if let Err(error) = self
             .conversations
-            .append_notice(&params.conversation_id, session_store::task_notice(text))
+            .append_notice(conversation_id, session_store::task_notice(text))
         {
-            warn!(conversation = %params.conversation_id, %error, "a steering notice was not kept");
+            warn!(conversation = %conversation_id, %error, "a steering notice was not kept");
         }
         Ok(ChatSessionStartResult {
             session_id: current.to_owned(),
@@ -1622,10 +1618,16 @@ impl ChatService {
                 // WHY released first: joining a task binds no turn, and the
                 // runtime calls must not run under the binding lock.
                 drop(bindings);
-                return match self.inject(&params, &current).await? {
-                    Some(joined) => Ok(joined),
-                    None => Err(ChatSessionError::TurnInProgress),
+                // WHY no task for a retry: it replays the stored turn, not a
+                // message for the turn's delegated work.
+                let joined = match &params.retry {
+                    Some(_) => None,
+                    None => {
+                        self.inject(&params.conversation_id, &params.messages, &current)
+                            .await?
+                    }
                 };
+                return joined.ok_or(ChatSessionError::TurnInProgress);
             }
             // INVARIANT: recorded under the same lock, so the stored
             // conversation says `running` exactly while a turn is bound.
@@ -1718,6 +1720,7 @@ impl ChatService {
             });
         session.store_stop(prepared.stop_handle());
         session.store_progress(prepared.progress_handle());
+        session.store_inbox(prepared.inbox_handle());
         let handle = tokio::spawn(async move {
             let ended = agent::run_turn(prepared, session_for_task, pending, timings).await;
             // WHY after the turn: the notice follows the turn it routed in

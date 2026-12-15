@@ -282,10 +282,13 @@ pub(super) fn session_error_response(request_id: u64, error: ChatSessionError) -
         ChatSessionError::NotFound | ChatSessionError::NoSuchSkill(_) => {
             ProtocolErrorCode::NotFound
         }
-        ChatSessionError::CursorAhead { .. } => ProtocolErrorCode::InvalidRequest,
+        ChatSessionError::CursorAhead { .. } | ChatSessionError::InvalidRequest(_) => {
+            ProtocolErrorCode::InvalidRequest
+        }
         ChatSessionError::Detached => ProtocolErrorCode::Internal,
         ChatSessionError::ReplayGap { .. }
         | ChatSessionError::TurnInProgress
+        | ChatSessionError::NoRunningTurn
         | ChatSessionError::TaskNotWorking(_) => ProtocolErrorCode::Conflict,
     };
     ResponseEnvelope::coded_err(request_id, code, error.to_string())

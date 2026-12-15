@@ -235,12 +235,15 @@ impl ChatAgentGateway for LocalGateway {
 fn map_chat_session_error(error: ChatSessionError) -> CliError {
     match error {
         ChatSessionError::NotFound => CliError::Unavailable(error.to_string()),
-        ChatSessionError::NoSuchSkill(_) => CliError::InvalidInput(error.to_string()),
+        ChatSessionError::NoSuchSkill(_) | ChatSessionError::InvalidRequest(_) => {
+            CliError::InvalidInput(error.to_string())
+        }
         ChatSessionError::ReplayGap { .. } | ChatSessionError::CursorAhead { .. } => {
             CliError::internal(anyhow::anyhow!(error.to_string()))
         }
         ChatSessionError::Detached
         | ChatSessionError::TurnInProgress
+        | ChatSessionError::NoRunningTurn
         | ChatSessionError::TaskNotWorking(_) => CliError::Unavailable(error.to_string()),
         ChatSessionError::Provider(failure) => super::setup_refusal(&failure.error)
             .unwrap_or_else(|| CliError::OperationFailed(failure.to_string())),

@@ -211,6 +211,11 @@ impl PreparedAgentTurn {
         self.agent.progress_handle()
     }
 
+    /// Where a message sent into this turn waits to join it.
+    pub(super) fn inbox_handle(&self) -> koteli_core::chat::TurnInbox {
+        self.agent.inbox_handle()
+    }
+
     /// Track the work this turn's `run_coding_task` delegates.
     pub(super) fn with_delegated_work(self, delegated: DelegatedWork) -> Self {
         Self { delegated, ..self }
@@ -399,6 +404,14 @@ pub(super) async fn run_turn(
                 {
                     recorder.mark_retry_uncertain().await;
                     replay_marked = true;
+                }
+                // WHY kept with the replay: a daemon stopped mid-turn
+                // leaves the turn replayable, and the replay must say what
+                // joined it, not only what started it.
+                if let (ChatAgentEvent::MessageJoined { messages, .. }, Some(recorder)) =
+                    (&wire, &recorder)
+                {
+                    recorder.join_running_turn(messages.clone()).await;
                 }
                 match &wire {
                     ChatAgentEvent::ConfirmRequest { name, .. } => {
@@ -746,6 +759,8 @@ mod tests {
 
     use super::*;
     use crate::chat_tools::{ChatWorkspaceStore, per_agent_runtime_with_shell};
+
+    mod steering;
 
     /// Asks for one `write_file`, then answers in text once it has a result.
     struct WritesThenAnswers {

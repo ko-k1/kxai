@@ -615,6 +615,22 @@ impl SessionStore {
         })
     }
 
+    /// Add `messages`, which joined the running turn, to its replay.
+    pub fn join_running_turn(
+        &self,
+        id: &str,
+        messages: Vec<ChatMessage>,
+    ) -> Result<(), SessionError> {
+        self.locked(|directory| {
+            let (mut record, _) = read(directory, id)?;
+            let Some(turn) = &mut record.failed_turn else {
+                return Ok(());
+            };
+            turn.prepared.extend(messages);
+            write(directory, &mut record)
+        })
+    }
+
     /// Store how a turn ended.
     pub fn finish_turn(&self, id: &str, end: TurnEnd) -> Result<(), SessionError> {
         self.locked(|directory| {
@@ -674,6 +690,17 @@ impl TurnRecorder {
         })
         .await;
         self.log("mark the turn unsafe to replay", written);
+    }
+
+    pub async fn join_running_turn(&self, messages: Vec<ChatMessage>) {
+        let recorder = self.clone();
+        let written = tokio::task::spawn_blocking(move || {
+            recorder
+                .store
+                .join_running_turn(&recorder.session_id, messages)
+        })
+        .await;
+        self.log("keep a joined message with the turn's replay", written);
     }
 
     /// Keep "allow for this session" with the session, so its later turns
@@ -1523,6 +1550,40 @@ mod tests {
                 .begin_turn(start("imported", Some(Vec::new()), "hi"))
                 .is_ok()
         );
+    }
+
+    /// A message that joined the running turn is in its replay, so a daemon
+    /// stopped mid-turn replays it too; a session with no turn running is
+    /// left as it was.
+    #[test]
+    fn a_joined_message_waits_in_the_running_turns_replay() {
+        let (_dir, store) = store();
+        store
+            .begin_turn(start("c1", Some(vec![ChatMessage::user("before")]), "now"))
+            .unwrap();
+
+        store
+            .join_running_turn("c1", vec![ChatMessage::user("and the tests")])
+            .unwrap();
+
+        let reopened = SessionStore::new(store.directory.clone());
+        let (record, _) = reopened.load("c1").unwrap();
+        let replay = record.failed_turn.unwrap();
+        assert_eq!(
+            replay.prepared,
+            vec![ChatMessage::user("now"), ChatMessage::user("and the tests")]
+        );
+        assert_eq!(replay.turn_start, 1);
+        assert_eq!(record.messages, vec![ChatMessage::user("before")]);
+
+        let idle = store.create(None, None).unwrap().session_id;
+        let revision = store.load(&idle).unwrap().0.revision;
+        store
+            .join_running_turn(&idle, vec![ChatMessage::user("late")])
+            .unwrap();
+        let (record, _) = store.load(&idle).unwrap();
+        assert!(record.failed_turn.is_none());
+        assert_eq!(record.revision, revision, "not written");
     }
 
     /// The table of how an unfinished turn settles: a later process marks

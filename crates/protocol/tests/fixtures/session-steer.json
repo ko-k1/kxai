@@ -1,0 +1,32 @@
+{
+  "steer": {
+    "id": 31,
+    "method": "session.steer",
+    "protocol_version": 1,
+    "params": {
+      "session_id": "c-stored",
+      "id": "steer-1",
+      "messages": [{"role": "user", "content": "use the other file", "trust": "legacy"}]
+    }
+  },
+  "later_steer": {
+    "id": 32,
+    "method": "session.steer",
+    "protocol_version": 1,
+    "params": {
+      "session_id": "c-stored",
+      "id": "steer-2",
+      "messages": [{"role": "user", "content": "and the tests"}],
+      "a_later_field": true
+    }
+  },
+  "joined_turn": {"joined": "turn"},
+  "joined_task": {"joined": "task", "joined_task": "task-7"},
+  "control_word": {"joined": "task"},
+  "message_joined": {
+    "event": "message_joined",
+    "id": "steer-1",
+    "messages": [{"role": "user", "content": "use the other file", "trust": "legacy"}],
+    "by_client": "client-2"
+  }
+}

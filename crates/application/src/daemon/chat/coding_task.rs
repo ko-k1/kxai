@@ -710,7 +710,7 @@ impl CodingTaskPipeline {
         Self::with_runtime(Arc::new(runtime), events, repository_root)
     }
 
-    fn with_runtime(
+    pub(super) fn with_runtime(
         runtime: Arc<dyn CodingTaskRuntime>,
         events: EventService,
         repository_root: PathBuf,

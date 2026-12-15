@@ -829,6 +829,7 @@ impl DaemonApplication {
                 koteli_protocol::HEARTBEATS.to_owned(),
                 koteli_protocol::SESSION_FORK.to_owned(),
                 koteli_protocol::SIDE_QUESTIONS.to_owned(),
+                koteli_protocol::TURN_STEERING.to_owned(),
                 koteli_protocol::PROJECT_MCP_SERVERS.to_owned(),
                 koteli_protocol::EXTENSIONS.to_owned(),
             ],

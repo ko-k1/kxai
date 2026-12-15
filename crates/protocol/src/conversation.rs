@@ -119,6 +119,44 @@ pub struct SideQuestionExchange {
     pub answer: String,
 }
 
+/// `session.steer` parameters: a message for the session's running turn.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SessionSteerParams {
+    pub session_id: String,
+    /// The sender's name for the message, which
+    /// [`crate::ChatAgentEvent::MessageJoined`] repeats when it joins.
+    ///
+    /// WHY the client's: the event can arrive before this request's reply.
+    pub id: String,
+    /// The message as a turn's `messages` would carry it: the request and
+    /// its attachments.
+    pub messages: Vec<ChatMessage>,
+}
+
+/// `session.steer` result: the message was taken, and by what.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionSteerResult {
+    pub joined: SteerJoined,
+    /// The running task whose worker took the message, when `joined` is
+    /// [`SteerJoined::Task`] and one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joined_task: Option<String>,
+}
+
+/// What took a message sent into a running turn.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SteerJoined {
+    /// It joins the turn before its next model call;
+    /// [`crate::ChatAgentEvent::MessageJoined`] says when.
+    #[default]
+    Turn,
+    /// The turn's delegated work took it, as a message sent to the session
+    /// would be (I-063): a running task's worker, or, for a control word,
+    /// a notice on the session. It never joins the turn.
+    Task,
+}
+
 /// `session.side_question` parameters (I-094, ADR-0022 Decisions 1 and 2):
 /// the session asked about, the question, and the same panel's earlier
 /// exchanges, oldest first.
