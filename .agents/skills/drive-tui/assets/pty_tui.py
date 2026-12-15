@@ -1,6 +1,10 @@
 """Drive the koteli TUI against a scratch kotelid in a real pty.
 
-Usage: python3 -I pty_tui.py <kotelid> <koteli> <scratch-dir>
+Usage: python3 -I pty_tui.py <kotelid> <koteli> <scratch-dir> [kotelid args...]
+
+Give both binaries as absolute paths: the daemon runs in
+<scratch-dir>/home/workspace. Arguments after <scratch-dir> go to kotelid,
+such as a stub model's --llm-* flags.
 
 Both processes get HOME and USERPROFILE = <scratch-dir>/home, and the TUI
 starts only once the scratch daemon's endpoint record names the scratch
@@ -8,7 +12,7 @@ port. Clipboard routes are stripped from the environment, so a copy stays
 an OSC 52 write into this pty. The output is replayed through a small VT
 model (cursor moves, erase, SGR foreground and background):
 
-- snapshot(label) prints rows 14 and down; a blank cell on a background
+- snapshot(label, first=14) prints rows `first` and down; a blank cell on a background
   prints as a shade per distinct background colour.
 - timeline(label, keys, probes) sends keys and prints the probe cells'
   colours at every frame that changed them, in ms after the key.
@@ -32,6 +36,7 @@ import time
 import unicodedata
 
 kotelid, koteli, base = sys.argv[1], sys.argv[2], sys.argv[3]
+extra = sys.argv[4:]
 cols, rows = 80, 24
 home = os.path.join(base, "home")
 workspace = os.path.join(home, "workspace")
@@ -56,7 +61,7 @@ def free_port():
 port, http_port = free_port(), free_port()
 daemon_log = open(os.path.join(base, "kotelid.log"), "wb")
 daemon = subprocess.Popen(
-    [kotelid, "--port", str(port), "--http-port", str(http_port)],
+    [kotelid, "--port", str(port), "--http-port", str(http_port), *extra],
     cwd=workspace, env=env, stdout=daemon_log, stderr=subprocess.STDOUT,
     start_new_session=True,
 )
@@ -251,8 +256,8 @@ def screen_at(offset):
     return screen
 
 
-def snapshot(label):
-    screen_at(len(raw_log)).show(label)
+def snapshot(label, first=14):
+    screen_at(len(raw_log)).show(label, first)
 
 
 def send(keys, wait=0.8):
