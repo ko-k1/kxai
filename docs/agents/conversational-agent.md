@@ -8,7 +8,7 @@ reading_order: 4
 
 # Conversational Agent
 
-Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-12-14.
+Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-12-15.
 
 ## Current implementation
 
@@ -957,6 +957,19 @@ rolled back and failed, and live a correct, checked fix was lost that way.
 A worker's tool loop has no repeat limit, and its turn limit still fails its
 attempt. Context capacity tracks separately via the optional model window and
 TUI compaction settings.
+
+A message sent into a running turn (`session.steer`; in the TUI, `Enter`
+while the turn runs) waits in the turn's inbox and joins the conversation
+before the turn's next model call, after the results of the tool calls in
+flight, so the model reads it with them; one sent while the model writes
+an answer with no tool calls joins after it, and the turn goes on to answer
+it instead of ending. Each joined message is announced with
+`MessageJoined` where it joined, stays with the turn's request in its retry
+(a turn rolled back, or one a stopped daemon replays, sends it again), and
+is stored like the request. The inbox opens when the turn starts and
+closes as it ends, so a message after the turn's last model call is refused
+and never starts a turn; a running task the turn delegated takes it first
+([task injection](../semantic/interaction-routing.md#what-exists-today)).
 
 ### A stopped or failed turn
 
