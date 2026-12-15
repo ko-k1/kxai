@@ -32,6 +32,9 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **The TUI jumps back to the latest output**: a transcript scrolled back from its end shows
+  `↓ latest` at the right of its bottom row; clicking it, or `Ctrl+End`, goes back to the end and
+  follows new output again, on the chat or on an agent shown from its tab.
 - **A message can join a running turn**: a new typed RPC, `session.steer`, listed as
   `turn_steering` in `daemon_status.features`, hands a message to a session's running turn, which
   reads it at its next model call (after the current tool batch), or right after its answer and then
