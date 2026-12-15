@@ -32,6 +32,7 @@ pub(super) fn help_rows() -> Vec<HelpRow> {
         Key("↑ / ↓", "Navigate history / command list"),
         Key("↑ (empty)", "Edit the last waiting message"),
         Key("PgUp / PgDn", "Scroll chat"),
+        Key("Ctrl+End", "Jump to latest (or click ↓ latest)"),
         Key("Ctrl+F", "Find in the transcript"),
         Key("Ctrl+O", "Transcript mode (keyboard)"),
         Blank,

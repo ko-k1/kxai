@@ -93,7 +93,7 @@ fn shown_transcript_mut(
 }
 
 pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
-    use crossterm::event::KeyCode;
+    use crossterm::event::{KeyCode, KeyModifiers};
 
     let daemon_connected = app.connection.connected;
 
@@ -452,6 +452,11 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         }
         KeyCode::PageUp => {
             chat.shown_transcript_mut(agent_shown).page_up();
+            false
+        }
+        // WHY Ctrl: a plain End is the composer's line end.
+        KeyCode::End if key.modifiers == KeyModifiers::CONTROL => {
+            chat.shown_transcript_mut(agent_shown).jump_to_latest();
             false
         }
         KeyCode::PageDown => {

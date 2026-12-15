@@ -657,6 +657,14 @@ Tasks table, and the sidebar's lists while it has focus, each row other than
 the chosen one recedes toward its background, by about 8% a row down to half
 six rows away. The chosen row keeps its colours, a scroll thumb keeps its
 own, and a picker whose lines wrap in a narrow window is left as drawn.
+A transcript scrolled back from its end stops following new output and
+shows `↓ latest` at the right of its bottom row, in the prompt's colours,
+fading in and out as the surfaces do. Clicking it, or `Ctrl+End` (from the
+Find bar too), goes back to the end and follows new output again; on an
+agent shown from its tab it moves that agent's transcript. It stays away in
+transcript mode, where `G` goes to the end, under the `/btw` panel or an
+overlay, and from a transcript narrower than 24 columns or shorter than 3
+rows.
 Each line maps its text columns to the entry's plain text (its Text
 Projection). Dragging the mouse over the transcript selects that text, not
 screen cells: the selection stays on its text while the transcript scrolls,
