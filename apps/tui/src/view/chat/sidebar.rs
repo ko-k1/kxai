@@ -213,6 +213,17 @@ fn render_files(
             x += str_display_width(segment) as u16;
         }
     }
+    fade_list(f, area, focused, files.selected, scroll);
+}
+
+/// The row fade around the chosen row, while the list has focus. WHY only
+/// then: a sidebar left open beside the chat reads evenly; the fade guides
+/// the eye only while it moves through the list.
+fn fade_list(f: &mut Frame, area: Rect, focused: bool, selected: usize, scroll: usize) {
+    if focused && let Some(offset) = selected.checked_sub(scroll) {
+        let chosen = area.y.saturating_add(offset as u16);
+        crate::view::row_fade::fade_rows(f.buffer_mut(), area, chosen);
+    }
 }
 
 /// The largest char boundary of `text` at or below `index`.
@@ -356,6 +367,7 @@ fn render_changes(
             Rect::new(area.x, y, area.width, 1),
         );
     }
+    fade_list(f, area, focused, changes.selected, scroll);
 }
 
 fn diff_line_style(line: &str) -> Style {
@@ -425,6 +437,27 @@ mod tests {
         height: u16,
         icons: FileIcons,
     ) -> (Buffer, ChatWorkspaceRenderState) {
+        draw_focus(model, width, height, icons, true)
+    }
+
+    /// The sidebar open beside the chat without focus: no row fade, so
+    /// each row shows its own colours.
+    fn draw_resting(
+        model: &mut SidebarModel,
+        width: u16,
+        height: u16,
+        icons: FileIcons,
+    ) -> (Buffer, ChatWorkspaceRenderState) {
+        draw_focus(model, width, height, icons, false)
+    }
+
+    fn draw_focus(
+        model: &mut SidebarModel,
+        width: u16,
+        height: u16,
+        icons: FileIcons,
+        focused: bool,
+    ) -> (Buffer, ChatWorkspaceRenderState) {
         let mut render = ChatWorkspaceRenderState::default();
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         let buffer = terminal
@@ -434,7 +467,7 @@ mod tests {
                     Rect::new(0, 0, width, height),
                     model,
                     "~/src/project",
-                    true,
+                    focused,
                     icons,
                     &mut render,
                 );
@@ -476,7 +509,7 @@ mod tests {
         ]);
         model.files.activate();
 
-        let (buffer, render) = draw(&mut model, 30, 6);
+        let (buffer, render) = draw_resting(&mut model, 30, 6, FileIcons::Plain);
 
         assert_eq!(
             rows(&buffer)[..5],
@@ -499,6 +532,34 @@ mod tests {
     }
 
     #[test]
+    fn a_focused_list_fades_its_rows_around_the_choice_and_a_resting_one_does_not() {
+        let mut model = icon_tree();
+        let (resting, _) = draw_resting(&mut model, 30, 7, FileIcons::Plain);
+        let (focused, render) = draw(&mut model, 30, 7);
+        let list = render.sidebar_list;
+        let chosen = (list.top()..list.bottom())
+            .find(|y| focused[(list.x, *y)].bg == theme().selected)
+            .expect("a chosen row");
+        let far = (list.top()..list.bottom())
+            .max_by_key(|y| y.abs_diff(chosen))
+            .unwrap();
+        let name = |buffer: &Buffer, y: u16| {
+            (list.left()..list.right())
+                .map(|x| buffer[(x, y)].clone())
+                .find(|cell| cell.symbol().chars().all(char::is_alphanumeric))
+                .unwrap()
+        };
+        assert_eq!(name(&focused, chosen).fg, name(&resting, chosen).fg);
+        let (shown, own) = (name(&focused, far), name(&resting, far));
+        assert_eq!(
+            shown.fg,
+            crate::view::row_fade::faded(own.fg, own.bg, far.abs_diff(chosen)),
+            "the farthest row recedes"
+        );
+        assert_ne!(shown.fg, own.fg);
+    }
+
+    #[test]
     fn nested_open_folders_draw_one_rail_per_level_under_their_arrows() {
         let entry = |target: &str, is_directory| FileEntry {
             target: target.into(),
@@ -515,7 +576,7 @@ mod tests {
         model.files.move_by(1);
         model.files.activate(); // open src/app
 
-        let (buffer, _) = draw(&mut model, 30, 7);
+        let (buffer, _) = draw_resting(&mut model, 30, 7, FileIcons::Plain);
 
         assert_eq!(
             rows(&buffer)[2..6],
@@ -548,7 +609,7 @@ mod tests {
     fn text_icons_draw_a_muted_page_on_files_and_keep_the_folder_arrows() {
         let mut model = icon_tree();
 
-        let (buffer, _) = draw_with(&mut model, 30, 7, FileIcons::Text);
+        let (buffer, _) = draw_resting(&mut model, 30, 7, FileIcons::Text);
 
         assert_eq!(
             rows(&buffer)[2..7],
@@ -568,7 +629,7 @@ mod tests {
     fn nerd_icons_draw_coloured_filetype_glyphs_and_open_or_closed_folders() {
         let mut model = icon_tree();
 
-        let (buffer, _) = draw_with(&mut model, 30, 7, FileIcons::Nerd);
+        let (buffer, _) = draw_resting(&mut model, 30, 7, FileIcons::Nerd);
 
         assert_eq!(
             rows(&buffer)[2..7],

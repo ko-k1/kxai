@@ -129,6 +129,7 @@ pub(super) fn render_model_picker(
         .saturating_sub(room / 2)
         .min(body.len().saturating_sub(room));
     let shown: Vec<Line> = body.into_iter().skip(first).take(room).collect();
+    let (head_rows, shown_rows) = (head.len(), shown.len());
 
     let mut content = Vec::new();
     content.append(&mut head);
@@ -154,6 +155,9 @@ pub(super) fn render_model_picker(
         .title_style(accent.add_modifier(Modifier::BOLD));
     clear(f, popup_area);
     f.render_widget(Paragraph::new(Text::from(content)).block(block), popup_area);
+    // WHY width 0: lines too wide for the popup are cut here, not wrapped.
+    let chosen = selected_line.saturating_sub(first);
+    super::fade_picker_rows(f, popup_area, 0, head_rows, shown_rows, chosen);
 }
 
 /// The `/login` and `/logout` panes: the providers to pick from, then the
@@ -165,6 +169,8 @@ pub(super) fn render_login_pane(f: &mut Frame, pane: &crate::model::chat::LoginP
     let muted = Style::default().fg(theme().muted);
     let text = Style::default().fg(theme().text);
     let title = if pane.logout { "Log out" } else { "Log in" };
+    // The provider list's first line and length, on the step that has one.
+    let mut list = None;
     let mut content = vec![
         Line::from(""),
         Line::from(Span::styled(
@@ -184,6 +190,7 @@ pub(super) fn render_login_pane(f: &mut Frame, pane: &crate::model::chat::LoginP
             ]));
             content.push(Line::from(""));
             let visible = pane.visible();
+            list = Some((content.len(), visible.len()));
             for (index, choice) in visible.iter().enumerate() {
                 let selected = index == pane.selection;
                 let mut spans = vec![
@@ -276,6 +283,9 @@ pub(super) fn render_login_pane(f: &mut Frame, pane: &crate::model::chat::LoginP
         .title_style(accent.add_modifier(Modifier::BOLD));
     clear(f, popup_area);
     f.render_widget(Paragraph::new(Text::from(content)).block(block), popup_area);
+    if let Some((head, rows)) = list {
+        super::fade_picker_rows(f, popup_area, 0, head, rows, pane.selection);
+    }
 }
 
 pub(super) fn render_agent_picker(
@@ -328,6 +338,7 @@ pub(super) fn render_agent_picker(
         )),
         Line::from(""),
     ];
+    let head_rows = content.len();
     for (i, agent) in AgentType::list().iter().enumerate() {
         content.push(agent_line(
             agent,
@@ -371,6 +382,9 @@ pub(super) fn render_agent_picker(
             .wrap(Wrap { trim: false }),
         popup_area,
     );
+    let rows = AgentType::list().len();
+    let chosen = chat.agent_picker_selection;
+    super::fade_picker_rows(f, popup_area, max_content_w, head_rows, rows, chosen);
 }
 
 pub(super) fn theme_picker_line(
@@ -446,6 +460,7 @@ pub(super) fn render_theme_picker(f: &mut Frame, chat: &ChatModel, area: Rect) {
         )),
         Line::from(""),
     ];
+    let head_rows = content.len();
     for (index, (name, colors)) in chat.theme_picker_items[start..end].iter().enumerate() {
         content.push(theme_picker_line(
             name,
@@ -509,5 +524,14 @@ pub(super) fn render_theme_picker(f: &mut Frame, chat: &ChatModel, area: Rect) {
             .block(block)
             .wrap(Wrap { trim: false }),
         popup_area,
+    );
+    let chosen = selected - start;
+    super::fade_picker_rows(
+        f,
+        popup_area,
+        max_content_width,
+        head_rows,
+        end - start,
+        chosen,
     );
 }

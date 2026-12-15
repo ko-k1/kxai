@@ -139,9 +139,23 @@ pub(in crate::view::chat) fn render_slash_pane(
     else {
         return;
     };
+    if !display.is_empty() {
+        fade_list_rows(f, area, visible, sel - start);
+    }
     if let Some(thumb) = thumb {
         paint_scroll_thumb(f, area, thumb, visible);
     }
+}
+
+/// The row fade over a suggestion list's first `visible` rows, around the
+/// one `chosen` rows down. WHY before the thumb: it stays as bright as a
+/// scroll position needs to be.
+fn fade_list_rows(f: &mut Frame, area: Rect, visible: usize, chosen: usize) {
+    let rows = Rect {
+        height: area.height.min(visible as u16),
+        ..area
+    };
+    crate::view::row_fade::fade_rows(f.buffer_mut(), rows, area.y + chosen as u16);
 }
 
 /// The rows a list scrolled to `start` of `total` marks as its thumb.
@@ -277,13 +291,18 @@ pub(in crate::view::chat) fn render_history_search_pane(
         })
         .collect();
     lines.reverse();
+    let shown = lines.len();
     if lines.is_empty() {
         lines.push(Line::from(Span::styled(
             " no match",
             Style::default().fg(theme().error),
         )));
     }
-    render_suggestion_list(f, lines, input_area.x, input_area.width, input_area);
+    let area = render_suggestion_list(f, lines, input_area.x, input_area.width, input_area);
+    // WHY counted from the bottom: the newest match sits lowest.
+    if let (Some(area), Some(chosen)) = (area, chosen) {
+        fade_list_rows(f, area, shown, shown - 1 - (chosen - start));
+    }
 }
 
 /// One sent message as a search row: on one line (`⏎` for each line
@@ -409,6 +428,9 @@ pub(in crate::view::chat) fn render_mention_pane(
     let Some(area) = render_suggestion_list(f, rows, x, width, input_area) else {
         return;
     };
+    if !no_match {
+        fade_list_rows(f, area, visible, selected - start);
+    }
     if let Some(thumb) = thumb {
         paint_scroll_thumb(f, area, thumb, visible);
     }

@@ -69,6 +69,8 @@ pub(super) fn render_session_picker(
         Line::from(""),
     ];
 
+    // The list's first line, length, and chosen row, when it has rows.
+    let mut list = None;
     if catalog.sessions.is_empty() {
         content.push(Line::from(Span::styled(
             "  No saved sessions",
@@ -85,6 +87,7 @@ pub(super) fn render_session_picker(
         let list_height = popup_area.height.saturating_sub(12).max(1) as usize;
         let start = centered_window_start(sessions.len(), selected, list_height);
         let end = (start + list_height).min(sessions.len());
+        list = Some((content.len(), end - start, selected - start));
 
         for (idx, info) in sessions[start..end].iter().enumerate() {
             let actual_idx = start + idx;
@@ -133,6 +136,7 @@ pub(super) fn render_session_picker(
         ]));
     }
 
+    let widest = content.iter().map(Line::width).max().unwrap_or(0);
     clear(f, popup_area);
     f.render_widget(
         Paragraph::new(Text::from(content))
@@ -140,6 +144,9 @@ pub(super) fn render_session_picker(
             .wrap(Wrap { trim: false }),
         popup_area,
     );
+    if let Some((head, rows, chosen)) = list {
+        super::fade_picker_rows(f, popup_area, widest, head, rows, chosen);
+    }
 
     if let Some(session_id) = chat.pending_session_delete {
         render_session_delete_confirmation(f, session_id, catalog, area);
