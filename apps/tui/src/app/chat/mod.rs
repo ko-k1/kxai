@@ -162,6 +162,8 @@ impl App {
 }
 
 #[cfg(test)]
+mod queue_tests;
+#[cfg(test)]
 mod restore_probe;
 
 #[cfg(test)]

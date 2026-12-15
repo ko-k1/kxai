@@ -21,7 +21,7 @@ impl App {
         ProjectContext::new(self.mention_project_root()).prepare_turn(input, mentions)
     }
 
-    pub fn send_prepared_chat_turn(&mut self, mut turn: PreparedChatTurn) {
+    pub fn send_prepared_chat_turn(&mut self, turn: PreparedChatTurn) {
         let Some(tab_id) = self
             .chat
             .workspace
@@ -30,30 +30,134 @@ impl App {
         else {
             return;
         };
+        // The shown tab can always start a compaction, so it never waits.
+        let _ = self.send_prepared_chat_turn_in(tab_id, turn, false);
+    }
+
+    /// Send the oldest queued message of every tab whose turn has ended:
+    /// one per turn, prepared as Enter prepares it, and through the same
+    /// path. Returns whether any was sent.
+    ///
+    /// WHY a tab waits while compacting or disconnected: the compaction
+    /// sends its own held turn first, and a send would fail and lose the
+    /// message.
+    pub fn send_queued_messages(&mut self) -> bool {
+        if !self.connection.connected {
+            return false;
+        }
+        let Some(workspace) = self.chat.workspace.as_ref() else {
+            return false;
+        };
+        let shown = workspace.focused_tab_id();
+        // WHY skipped until shown: preparing reads every mentioned file, too
+        // much to redo each frame only to wait again.
+        let ready: Vec<ChatTabId> = workspace
+            .tabs()
+            .iter()
+            .filter(|tab| {
+                let chat = &tab.chat;
+                !chat.agent_busy
+                    && !chat.has_queued_turn()
+                    && !chat.queued_messages().is_empty()
+                    && !self.chat.pending_compactions.contains_key(&tab.id)
+                    && (tab.id == shown || !self.chat.queue_waits_for_view.contains(&tab.id))
+            })
+            .map(|tab| tab.id)
+            .collect();
+        let mut sent = false;
+        for tab_id in ready {
+            let Some(message) = self
+                .tab_chat_mut(tab_id)
+                .and_then(ChatModel::take_next_queued)
+            else {
+                continue;
+            };
+            let turn = self.prepare_chat_turn(message.input.trim().to_string(), &message.mentions);
+            match self.send_prepared_chat_turn_in(tab_id, turn, true) {
+                Ok(()) => {
+                    self.chat.queue_waits_for_view.remove(&tab_id);
+                    sent = true;
+                }
+                Err(_) => {
+                    self.chat.queue_waits_for_view.insert(tab_id);
+                    if let Some(chat) = self.tab_chat_mut(tab_id) {
+                        chat.requeue_next(message);
+                    }
+                }
+            }
+        }
+        sent
+    }
+
+    /// Whether the shown tab is compacting, which holds its next turn.
+    pub fn focused_chat_is_compacting(&self) -> bool {
+        self.chat.workspace.as_ref().is_some_and(|workspace| {
+            self.chat
+                .pending_compactions
+                .contains_key(&workspace.focused_tab_id())
+        })
+    }
+
+    fn tab_chat(&self, tab_id: ChatTabId) -> Option<&ChatModel> {
+        self.chat
+            .workspace
+            .as_ref()?
+            .tab(tab_id)
+            .map(|tab| &tab.chat)
+    }
+
+    fn tab_chat_mut(&mut self, tab_id: ChatTabId) -> Option<&mut ChatModel> {
+        self.chat
+            .workspace
+            .as_mut()?
+            .tab_mut(tab_id)
+            .map(|tab| &mut tab.chat)
+    }
+
+    /// Send `turn` as `tab_id`'s next turn, or give it back when it must
+    /// wait: an automatic compaction due first starts only in the shown
+    /// tab. `keep_draft` leaves the composer as it is, for a queued message
+    /// sent while a new one is being typed.
+    fn send_prepared_chat_turn_in(
+        &mut self,
+        tab_id: ChatTabId,
+        mut turn: PreparedChatTurn,
+        keep_draft: bool,
+    ) -> Result<(), PreparedChatTurn> {
+        let shown = self
+            .chat
+            .workspace
+            .as_ref()
+            .is_some_and(|workspace| workspace.focused_tab_id() == tab_id);
         if let Some(pending) = self.chat.pending_compactions.get_mut(&tab_id) {
             if pending.queued_turn.is_none() {
                 pending.queued_turn = Some(turn);
             }
-            if let Some(chat) = self.chat_model_mut() {
+            if let Some(chat) = self.tab_chat_mut(tab_id) {
                 chat.notify_info("Queued until compaction finishes.");
             }
-            return;
+            return Ok(());
         }
 
-        let plan = self.chat_model().map_or(AutoCompaction::NotDue, |chat| {
-            chat.auto_compaction_for(&turn.messages)
-        });
+        let plan = self
+            .tab_chat(tab_id)
+            .map_or(AutoCompaction::NotDue, |chat| {
+                chat.auto_compaction_for(&turn.messages)
+            });
         match plan {
             AutoCompaction::Compact { .. } => {
+                if !shown {
+                    return Err(turn);
+                }
                 if self.start_chat_compaction(Some(turn.clone()), true) {
-                    return;
+                    return Ok(());
                 }
             }
             AutoCompaction::Unhelpful {
                 fixed_tokens,
                 window,
             } => {
-                if let Some(chat) = self.chat_model_mut() {
+                if let Some(chat) = self.tab_chat_mut(tab_id) {
                     chat.warn_unhelpful_auto_compaction(fixed_tokens, window);
                 }
             }
@@ -62,11 +166,15 @@ impl App {
         // WHY before sending: the session's first turn is the one with no
         // message yet (ADR-0023 decision 5).
         let first_turn = self
-            .chat_model()
+            .tab_chat(tab_id)
             .is_some_and(|chat| chat.messages.is_empty());
-        let sent = if let Some(chat) = self.chat_model_mut() {
+        let sent = if let Some(chat) = self.tab_chat_mut(tab_id) {
             chat.fit_prepared_turn(&mut turn);
-            chat.send_prepared(turn)
+            if keep_draft {
+                chat.send_prepared_keeping_draft(turn)
+            } else {
+                chat.send_prepared(turn)
+            }
         } else {
             false
         };
@@ -76,6 +184,7 @@ impl App {
                 self.request_first_turn_mcp();
             }
         }
+        Ok(())
     }
 
     /// `/undo`: take back the focused tab's last turn. The daemon restores
