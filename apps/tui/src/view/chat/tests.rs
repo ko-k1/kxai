@@ -1709,7 +1709,7 @@ fn thought_renders_collapsed_and_expands_in_place() {
 
     draw(&mut terminal, &mut chat, &mut pane_render);
     let collapsed = terminal_text(&terminal, 60, 12);
-    assert!(collapsed.contains("▶ Thought · 3s"), "{collapsed}");
+    assert!(collapsed.contains("▶  Thought · 3s"), "{collapsed}");
     assert_eq!(pane_render.entry_caches[0].lines.len(), 1);
     let hit_y = pane_render.detail_toggle_areas[0].area.y;
     let old_scroll = chat.scroll;
@@ -1720,7 +1720,7 @@ fn thought_renders_collapsed_and_expands_in_place() {
     draw(&mut terminal, &mut chat, &mut pane_render);
 
     let expanded = terminal_text(&terminal, 60, 12);
-    assert!(expanded.contains("▼ Thought · 3s"));
+    assert!(expanded.contains("▼  Thought · 3s"));
     assert!(expanded.contains("Inspecting repository"));
     assert!(expanded.contains("second"));
     assert_eq!(pane_render.detail_toggle_areas[0].area.y, hit_y);
@@ -1789,11 +1789,11 @@ fn streaming_thought_reads_thinking_on_a_moving_wave_until_it_completes() {
 
     draw(&mut terminal, &mut chat, &mut pane_render, 0.0);
     let text = terminal_text(&terminal, 60, 12);
-    assert!(text.contains("▼ Thinking · 4s"), "{text}");
+    assert!(text.contains("▼  Thinking · 4s"), "{text}");
     assert!(!text.contains("Thought"), "{text}");
     let hit = pane_render.detail_toggle_areas[0].area;
     let label_color = |terminal: &Terminal<TestBackend>| {
-        terminal.backend().buffer()[(hit.x + 2, hit.y)].style().fg
+        terminal.backend().buffer()[(hit.x + 3, hit.y)].style().fg
     };
     let resting = label_color(&terminal);
 
@@ -1815,7 +1815,7 @@ fn streaming_thought_reads_thinking_on_a_moving_wave_until_it_completes() {
     };
     draw(&mut terminal, &mut chat, &mut pane_render, 0.0);
     let text = terminal_text(&terminal, 60, 12);
-    assert!(text.contains("▶ Thought · 2s"), "{text}");
+    assert!(text.contains("▶  Thought · 2s"), "{text}");
 }
 
 #[test]

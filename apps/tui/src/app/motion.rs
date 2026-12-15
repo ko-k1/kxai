@@ -35,7 +35,7 @@ pub const THOUGHT_FOLD: Duration = Duration::from_millis(250);
 
 /// A row just added to a live transcript (a sent prompt, an answer, a
 /// thought, a tool call) fading in.
-pub const ENTRY_ARRIVAL: Duration = Duration::from_millis(200);
+pub const ENTRY_ARRIVAL: Duration = Duration::from_millis(140);
 /// The most rows that can be arriving at once; older ones end first.
 pub const MAX_ARRIVALS: usize = 16;
 

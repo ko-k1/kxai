@@ -313,7 +313,10 @@ pub(super) fn render_thought_heading(
             if expanded { "▼" } else { "▶" },
             Style::default().fg(theme().accent),
         ),
-        Span::raw(" "),
+        // WHY two cells: the label lines up with the body under the
+        // `│  ` rail, and a terminal that draws the triangle wider than its
+        // cell still leaves a gap before the label.
+        Span::raw("  "),
     ];
     match live {
         Some(live) => heading.extend(super::shimmer::thinking_wave_spans(
