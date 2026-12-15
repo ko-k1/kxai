@@ -56,6 +56,8 @@ pub struct DaemonClient {
     project_mcp_servers: bool,
     /// The daemon answers `extension.list` (I-097 S3).
     extensions: bool,
+    /// The daemon answers `session.steer`.
+    turn_steering: bool,
 }
 
 impl DaemonClient {
@@ -145,6 +147,7 @@ impl DaemonClient {
                 side_questions: false,
                 project_mcp_servers: false,
                 extensions: false,
+                turn_steering: false,
             };
             let status = client.daemon_status().await?;
             client.session_methods = status
@@ -171,6 +174,10 @@ impl DaemonClient {
                 .features
                 .iter()
                 .any(|feature| feature == koteli_protocol::EXTENSIONS);
+            client.turn_steering = status
+                .features
+                .iter()
+                .any(|feature| feature == koteli_protocol::TURN_STEERING);
             Ok(client)
         };
 
@@ -366,6 +373,13 @@ impl DaemonClient {
     /// approve them ([`koteli_protocol::PROJECT_MCP_SERVERS`], I-097).
     pub fn project_mcp_servers(&self) -> bool {
         self.project_mcp_servers
+    }
+
+    /// Whether the daemon takes a message into a running turn
+    /// ([`koteli_protocol::TURN_STEERING`]); without it a client holds the
+    /// message for the next turn.
+    pub fn turn_steering(&self) -> bool {
+        self.turn_steering
     }
 
     /// Approve the project's server `name` for its command line
@@ -965,6 +979,25 @@ impl DaemonClient {
         params: SessionSendParams,
     ) -> Result<ChatSessionStartResult, ClientError> {
         self.call_session(RpcMethod::ConversationSend, params).await
+    }
+
+    /// Send a message into a session's running turn (`session.steer`): a
+    /// task the turn delegated takes it first, as a sent message; otherwise
+    /// it joins the turn before its next model call. A conflict when no turn
+    /// runs, which then never starts one.
+    ///
+    /// [`koteli_protocol::TURN_STEERING`]: as [`Self::session_fork`].
+    pub async fn session_steer(
+        &mut self,
+        params: koteli_protocol::SessionSteerParams,
+    ) -> Result<koteli_protocol::SessionSteerResult, ClientError> {
+        if !self.turn_steering {
+            return Err(ClientError::Daemon {
+                code: Some(ProtocolErrorCode::MethodNotFound),
+                message: "this kotelid cannot send into a running turn; upgrade it".to_owned(),
+            });
+        }
+        self.call(RpcMethod::SessionSteer, params).await
     }
 
     /// Summarize a stored session's older turns into one message.
@@ -1609,6 +1642,23 @@ mod tests {
         DaemonEndpoint,
         tokio::sync::mpsc::Receiver<(String, serde_json::Value)>,
     ) {
+        answering_daemon(
+            features,
+            serde_json::json!({"session_id": "s2", "title": "Parser (fork)",
+                "created_at": "", "updated_at": "", "message_count": 2}),
+        )
+        .await
+    }
+
+    /// A fake daemon listing `features`, which answers every method but its
+    /// status with `answer` and reports each one it was asked.
+    async fn answering_daemon(
+        features: &'static [&'static str],
+        answer: serde_json::Value,
+    ) -> (
+        DaemonEndpoint,
+        tokio::sync::mpsc::Receiver<(String, serde_json::Value)>,
+    ) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
         let (seen_tx, seen_rx) = tokio::sync::mpsc::channel(8);
@@ -1625,8 +1675,7 @@ mod tests {
                         .send((request.method.clone(), request.params.clone()))
                         .await
                         .unwrap();
-                    serde_json::json!({"session_id": "s2", "title": "Parser (fork)",
-                        "created_at": "", "updated_at": "", "message_count": 2})
+                    answer.clone()
                 };
                 connection::send_frame(&mut stream, &ResponseEnvelope::ok(request.id, result))
                     .await
@@ -1634,6 +1683,64 @@ mod tests {
             }
         });
         (endpoint, seen_rx)
+    }
+
+    /// A daemon that lists `turn_steering` is asked by `session.steer`, and
+    /// says what took the message.
+    #[tokio::test]
+    async fn a_daemon_that_steers_is_asked_to() {
+        let (endpoint, mut seen) = answering_daemon(
+            &["session_methods", "turn_steering"],
+            serde_json::json!({"joined": "turn"}),
+        )
+        .await;
+        let mut client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
+        assert!(client.turn_steering());
+
+        let joined = client
+            .session_steer(koteli_protocol::SessionSteerParams {
+                session_id: "s1".into(),
+                id: "steer-1".into(),
+                messages: vec![koteli_protocol::ChatMessage::user("use the other file")],
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(joined.joined, koteli_protocol::SteerJoined::Turn);
+        let (method, params) = seen.recv().await.unwrap();
+        assert_eq!(method, "session.steer");
+        assert_eq!(
+            (params["session_id"].as_str(), params["id"].as_str()),
+            (Some("s1"), Some("steer-1"))
+        );
+        assert_eq!(params["messages"][0]["content"], "use the other file");
+    }
+
+    /// One that does not is never sent the method, so its client holds the
+    /// message for the next turn.
+    #[tokio::test]
+    async fn a_daemon_that_does_not_steer_is_never_asked() {
+        let (endpoint, mut seen) =
+            answering_daemon(&["session_methods"], serde_json::json!({"joined": "turn"})).await;
+        let mut client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
+        assert!(!client.turn_steering());
+
+        let refused = client
+            .session_steer(koteli_protocol::SessionSteerParams::default())
+            .await;
+
+        assert!(
+            matches!(
+                refused,
+                Err(ClientError::Daemon {
+                    code: Some(ProtocolErrorCode::MethodNotFound),
+                    ..
+                })
+            ),
+            "{refused:?}"
+        );
+        drop(client);
+        assert!(seen.recv().await.is_none(), "nothing was sent");
     }
 
     /// I-094: a daemon that lists `session_fork` is asked by `session.fork`.
