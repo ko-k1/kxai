@@ -1,7 +1,8 @@
 //! The queued strip: messages typed while a turn runs wait above the
-//! composer, one muted row each, until their turn comes. The oldest, sent
-//! next, is on top; the newest, which Up takes back to edit, is at the
-//! bottom, next to the composer, and carries the hint.
+//! composer, one muted row each. One sent into the running turn reads
+//! `steering` until the turn takes it in; one waiting for the next turn
+//! reads `queued`. The oldest is on top; the newest waiting one, which Up
+//! takes back to edit, carries the hint.
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -16,7 +17,8 @@ use crate::theme::theme;
 /// Rows the strip takes at most; past them the middle messages fold into
 /// one "+N more" row.
 const MAX_ROWS: usize = 3;
-const LABEL: &str = "↳ queued  ";
+const QUEUED: &str = "↳ queued  ";
+const STEERING: &str = "↳ steering  ";
 const EDIT_HINT: &str = "↑ edit";
 
 /// Rows the strip needs: none without a queue.
@@ -27,45 +29,39 @@ pub(super) fn queue_strip_height(chat: &ChatModel) -> u16 {
 enum StripRow<'a> {
     Message {
         message: &'a QueuedMessage,
-        newest: bool,
+        hint: bool,
     },
     More(usize),
 }
 
 pub(super) fn render_queue_strip(f: &mut Frame, chat: &ChatModel, area: Rect) {
     let queued = chat.queued_messages();
-    let Some(newest) = queued.back() else {
+    if queued.is_empty() {
         return;
+    }
+    // WHY the newest waiting one: Up takes it back; one sent into the turn
+    // stays where it is.
+    let editable = queued.iter().rposition(|message| !message.is_steering());
+    let row = |index: usize| StripRow::Message {
+        message: &queued[index],
+        hint: Some(index) == editable,
     };
     let rows: Vec<StripRow> = if queued.len() <= MAX_ROWS {
-        queued
-            .iter()
-            .enumerate()
-            .map(|(index, message)| StripRow::Message {
-                message,
-                newest: index + 1 == queued.len(),
-            })
-            .collect()
+        (0..queued.len()).map(row).collect()
     } else {
         vec![
-            StripRow::Message {
-                message: &queued[0],
-                newest: false,
-            },
+            row(0),
             StripRow::More(queued.len() - 2),
-            StripRow::Message {
-                message: newest,
-                newest: true,
-            },
+            row(queued.len() - 1),
         ]
     };
     let width = area.width as usize;
     let lines: Vec<Line> = rows
         .into_iter()
         .map(|row| match row {
-            StripRow::Message { message, newest } => message_line(message, newest, width),
+            StripRow::Message { message, hint } => message_line(message, hint, width),
             StripRow::More(count) => Line::from(Span::styled(
-                format!("{}+{count} more", " ".repeat(str_display_width(LABEL))),
+                format!("{}+{count} more", " ".repeat(str_display_width(QUEUED))),
                 Style::default().fg(theme().muted),
             )),
         })
@@ -73,13 +69,19 @@ pub(super) fn render_queue_strip(f: &mut Frame, chat: &ChatModel, area: Rect) {
     f.render_widget(Paragraph::new(lines), area);
 }
 
-/// `↳ queued  <the message on one line>  ↑ edit`, cut to `width`.
-fn message_line(message: &QueuedMessage, newest: bool, width: usize) -> Line<'static> {
+/// `↳ queued  <the message on one line>  ↑ edit`, or `↳ steering  …` for
+/// one sent into the turn, cut to `width`.
+fn message_line(message: &QueuedMessage, hint: bool, width: usize) -> Line<'static> {
     let muted = Style::default().fg(theme().muted);
-    let hint = if newest { EDIT_HINT } else { "" };
-    let hint_width = str_display_width(hint);
+    let label = if message.is_steering() {
+        STEERING
+    } else {
+        QUEUED
+    };
+    let hint_text = if hint { EDIT_HINT } else { "" };
+    let hint_width = str_display_width(hint_text);
     // WHY a gap of two only with a hint: it parts the message from it.
-    let reserved = str_display_width(LABEL) + hint_width + if newest { 2 } else { 0 };
+    let reserved = str_display_width(label) + hint_width + if hint { 2 } else { 0 };
     let room = width.saturating_sub(reserved);
     // WHY one line: the strip is a reminder; the whole message comes back
     // into the composer to be read and edited.
@@ -90,12 +92,12 @@ fn message_line(message: &QueuedMessage, newest: bool, width: usize) -> Line<'st
         .join(" ");
     let text = ellipsize(&flat, room);
     let pad =
-        width.saturating_sub(str_display_width(LABEL) + str_display_width(&text) + hint_width);
+        width.saturating_sub(str_display_width(label) + str_display_width(&text) + hint_width);
     let mut spans = vec![
-        Span::styled(LABEL, muted),
+        Span::styled(label, muted),
         Span::styled(text, Style::default().fg(theme().muted_light)),
     ];
-    if newest {
+    if hint {
         spans.push(Span::raw(" ".repeat(pad)));
         spans.push(Span::styled(EDIT_HINT, muted));
     }
@@ -150,6 +152,29 @@ mod tests {
                 "↳ queued  run the tests",
                 "↳ queued  then fix them           ↑ edit",
             ]
+        );
+    }
+
+    #[test]
+    fn a_message_sent_into_the_turn_reads_steering_and_up_edits_the_waiting_one() {
+        let mut chat = chat_with(&["waiting"]);
+        chat.input = "sent into the turn".into();
+        chat.queue_input();
+        chat.mark_newest_steering();
+        assert_eq!(
+            strip(&chat, 40),
+            [
+                "↳ queued  waiting                 ↑ edit",
+                "↳ steering  sent into the turn",
+            ]
+        );
+
+        let mut alone = chat_with(&["only this"]);
+        alone.mark_newest_steering();
+        assert_eq!(
+            strip(&alone, 40),
+            ["↳ steering  only this"],
+            "nothing to edit"
         );
     }
 

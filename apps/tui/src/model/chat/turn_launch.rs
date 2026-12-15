@@ -57,10 +57,38 @@ pub(crate) struct TurnStream {
     pub(crate) task: JoinHandle<()>,
 }
 
+/// What took a message sent into a running turn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SteerOutcome {
+    /// The turn takes it at its next model call; a
+    /// [`ChatEvent::MessageJoined`] with its id says when.
+    Turn,
+    /// A running task the turn delegated took it (I-063), naming the task
+    /// when one worker did; it never joins the turn.
+    Task(Option<String>),
+    /// Nothing took it: no turn running, one ending, or a daemon that
+    /// cannot. It waits for the next turn.
+    Refused,
+}
+
 /// Starts turns somewhere the model does not need to know about.
 pub(crate) trait TurnLauncher: Send + Sync {
     /// Start `request`. Must be called inside a Tokio runtime.
     fn launch(&self, request: TurnRequest) -> TurnStream;
+
+    /// Send `messages` into `conversation_id`'s running turn as `id`; the
+    /// answer arrives on the returned channel, dropped unsent counting as
+    /// refused. `None` where turns cannot take a message while they run, as
+    /// in process: it waits for the next turn. Must be called inside a
+    /// Tokio runtime.
+    fn steer(
+        &self,
+        _conversation_id: String,
+        _id: String,
+        _messages: Vec<ChatMessage>,
+    ) -> Option<oneshot::Receiver<SteerOutcome>> {
+        None
+    }
 
     /// Whether a turn this launcher started keeps running after the client
     /// exits: true where the daemon runs it (ADR-0015), false in process.

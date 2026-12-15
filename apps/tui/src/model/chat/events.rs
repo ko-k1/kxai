@@ -308,8 +308,9 @@ impl ChatModel {
             None => TurnMark::Completed,
             Some(_) => TurnMark::Failed,
         };
-        if mark == TurnMark::Failed {
-            self.return_queue_to_composer();
+        match mark {
+            TurnMark::Failed => self.return_queue_to_composer(),
+            TurnMark::Completed => self.wait_for_next_turn(),
         }
         self.record_turn_footer(outcome, log, !was_remote);
         self.moments.record(ChatMoment::TurnEnded {
@@ -665,6 +666,7 @@ impl ChatModel {
             changed = true;
         }
         changed |= self.finish_pending_response();
+        changed |= self.poll_steer_replies();
 
         while let Ok(event) = self.event_rx.try_recv() {
             changed = true;
@@ -735,9 +737,9 @@ impl ChatModel {
                 ChatEvent::UserMessage { by, .. } => {
                     self.notify_info(format!("Message from `{by}`"));
                 }
-                // WHY ignored: this client does not yet send into a running
-                // turn or ask for the event, so the daemon sends it none.
-                ChatEvent::MessageJoined { .. } => {}
+                ChatEvent::MessageJoined { id, messages, by } => {
+                    self.on_message_joined(&id, messages, &by)
+                }
                 ChatEvent::Done => {
                     self.clear_interactive_input();
                     self.begin_turn_close(None);
@@ -823,7 +825,7 @@ impl ChatModel {
     }
 
     /// The entry just pushed arrived live, so its rows fade in.
-    fn record_arrival(&mut self) {
+    pub(super) fn record_arrival(&mut self) {
         let entry = self.entries.len().saturating_sub(1);
         self.moments.record(ChatMoment::EntryArrived { entry });
     }

@@ -39,6 +39,13 @@ Highlights since 0.1.0:
   running is a `Conflict`, and none starts. An attachment that names `message_joined` gets
   `MessageJoined` (`id`, `messages`, `by_client`) where the message joined. A joined message is kept
   with the running turn's replay, so a retry or a daemon stopped mid-turn replays it.
+- **The TUI sends a message typed while a turn runs into that turn**: on a daemon that lists
+  `turn_steering`, `Enter` on a running turn sends the message with `session.steer`; it waits above
+  the composer as `↳ steering` until the turn reads it, then shows in the transcript where it
+  joined, as a reopened session shows it, and the turn's answer follows. A running task the turn
+  delegated takes it first, with a notice. A message the turn cannot take (refused, an older
+  daemon, a compaction) or one the turn took but never read waits as `↳ queued` for the next turn,
+  and `↑` takes back only a waiting one. Another client's message joins with a notice naming it.
 - **The TUI queues messages typed while a turn runs**: `Enter` on a running turn queues the message
   instead of refusing it, and each completed turn sends the oldest queued one as the next turn.
   Queued messages wait in muted rows between the busy row and the composer; `↑` on an empty composer

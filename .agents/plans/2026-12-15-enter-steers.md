@@ -1,6 +1,6 @@
 # Enter steers into the running turn
 
-Status: agreed — 2026-12-15
+Status: complete — 2026-12-15 (S1 #742, S2 stacked on it)
 
 ## Goal
 
@@ -111,3 +111,16 @@ check.
   scratch kotelid on a stub model showed the steered text in the same turn's
   next request after the tool result, answered in that turn, and the drive
   caught the start path's inbox wiring removed, which no unit test covers.
+- 2026-12-15 — S2 built on `feat/tui-enter-steers`, stacked on S1. Enter on a
+  running turn prepares the message as a turn's and sends it with
+  `session.steer`; the strip shows `↳ steering` until `message_joined`, then the
+  message renders in place as a reopened session renders it and joins both
+  retries. Refusals, older daemons, compaction, and a turn ending unread fall
+  back to #741's queue; `↑` takes back only a waiting message. Found live: a
+  message naming no file while a coordinated task and its step run joins no
+  task, so it reaches the turn only once the task ends; documented in the
+  routing page rather than changed, as injection's rules are I-063's. Evidence:
+  12 TUI tests, 17 sabotages caught, a pty drive on a stub model, LM Studio
+  `qwen/qwen4-35b-a3b` PASS (a mid-turn correction answered in the same turn:
+  total 335), worker-first through the TUI on the delegation stub, and the
+  full gate.

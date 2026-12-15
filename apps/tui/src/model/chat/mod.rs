@@ -47,7 +47,9 @@ pub use self::moments::{ChatMoment, Moments, TurnMark};
 pub use self::notifications::ChatNotification;
 pub use self::queue::QueuedMessage;
 pub use self::side_panel::SidePanel;
-pub(crate) use self::turn_launch::{TurnInput, TurnLauncher, TurnRequest, TurnStream};
+pub(crate) use self::turn_launch::{
+    SteerOutcome, TurnInput, TurnLauncher, TurnRequest, TurnStream,
+};
 pub use self::workspace::{ChatTabId, ChatWorkspace, PaneLayout, SpatialDirection};
 
 use std::cell::Cell;
@@ -142,8 +144,12 @@ pub struct ChatModel {
     event_rx: mpsc::Receiver<ChatEvent>,
     result_rx: tokio::sync::oneshot::Receiver<AgentTurnResult>,
     pending_input: Option<String>,
-    /// Messages typed while a turn ran, sent one per completed turn.
+    /// Messages typed while a turn ran: sent into it, or one per completed
+    /// turn.
     queued: std::collections::VecDeque<QueuedMessage>,
+    /// The daemon's answers, still on their way, for messages sent into the
+    /// running turn, by their ids.
+    steer_replies: Vec<(String, tokio::sync::oneshot::Receiver<SteerOutcome>)>,
     pending_turn: Option<Vec<ChatMessage>>,
     failed_turn: Option<FailedTurn>,
     active_failed_turn: Option<FailedTurn>,
@@ -611,6 +617,7 @@ impl ChatModel {
             result_rx: done_rx,
             pending_input: None,
             queued: std::collections::VecDeque::new(),
+            steer_replies: Vec::new(),
             pending_turn: None,
             failed_turn: None,
             active_failed_turn: None,

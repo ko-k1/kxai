@@ -9,7 +9,7 @@ reading_order: 8
 
 # Interaction Routing
 
-Status: **Partial — design, proposed; a deterministic router that classes each chat turn and advises its model is built ([what exists today](#what-exists-today), I-056 S5), off unless `[router] mode = "advise"` since I-098 S2, and every message reaches the model (I-087 S2; from I-066 `decide` delegated a new task without one); [task injection](#task-injection-design-i-063) built (I-063 S2), interruption from chat (I-074 S2), scopes that keep ephemeral turns out of later context (I-074 S3), and auto mode, the default when no agent is named, and its project checks (`run_checks`, I-085 S3) are built; a change naming nothing is a new task over the whole project in an empty one (I-086 S1) and one with no targets elsewhere (I-086 S2), which the turn's model makes itself or delegates (I-087 S1); an auto turn edits and runs commands itself (I-087 S1), and its delegation of one file or one coupled group is refused (I-087 S3)** as of 2026-12-13.
+Status: **Partial — design, proposed; a deterministic router that classes each chat turn and advises its model is built ([what exists today](#what-exists-today), I-056 S5), off unless `[router] mode = "advise"` since I-098 S2, and every message reaches the model (I-087 S2; from I-066 `decide` delegated a new task without one); [task injection](#task-injection-design-i-063) built (I-063 S2), and first for a message sent into a running turn, which joins the turn when no task takes it (2026-12-15), interruption from chat (I-074 S2), scopes that keep ephemeral turns out of later context (I-074 S3), and auto mode, the default when no agent is named, and its project checks (`run_checks`, I-085 S3) are built; a change naming nothing is a new task over the whole project in an empty one (I-086 S1) and one with no targets elsewhere (I-086 S2), which the turn's model makes itself or delegates (I-087 S1); an auto turn edits and runs commands itself (I-087 S1), and its delegation of one file or one coupled group is refused (I-087 S3)** as of 2026-12-15.
 
 This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
 
@@ -420,6 +420,20 @@ coordinator (the newest task naming it); with several running and none
 named, the send is refused. The client
 surfaces (CLI, TUI, TCP, HTTP) are described by the separate
 [interaction model](../agents/interaction-model.md).
+
+A message sent into the running turn (`session.steer`, 2026-12-15; the TUI's
+`Enter` while a turn runs) goes through injection first, with the same
+picking, control phrases, and notices: a task that takes it answers
+`joined: task` and the turn never sees it, and a task with no worker running
+at that moment refuses it as above, so the TUI keeps it for the next turn.
+What joins no task (a question, or a message naming no file while several
+tasks run, as a coordinated task and its step do) joins the running turn
+instead of being refused: the turn reads it before its next model call, or
+after an answer it was writing, which then goes on to answer it; a turn
+waiting on `run_coding_task` reads it once the task ends. Seen through the
+TUI on a scripted model: `in src/a.rs, use a map instead`, sent while a
+coordinated task's step on `src/a.rs` ran, joined that task; `use a map
+instead` joined the turn after the task merged.
 
 
 Scopes (I-074 S3): each routed turn's `Routing:` line ends with its scope

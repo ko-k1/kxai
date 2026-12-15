@@ -29,6 +29,7 @@ mod daemon_list;
 mod live;
 mod models;
 mod session;
+mod steer;
 mod stored;
 mod sync;
 mod tabs;

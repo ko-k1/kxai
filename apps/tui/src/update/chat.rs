@@ -345,10 +345,15 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
                     if input.is_empty() {
                         return false;
                     }
-                    // WHY queued, not refused: the message waits for the
-                    // turn to end and is sent then; slash commands run now.
+                    // WHY into the running turn, not refused: the turn reads
+                    // it at its next model call; where it cannot, the message
+                    // waits for the turn to end and is sent then. A
+                    // compaction holds the next turn, so it waits then too.
+                    // Slash commands run now.
                     if (chat.agent_busy || compacting) && !is_slash {
-                        chat.queue_input();
+                        if chat.queue_input() && !compacting {
+                            app.steer_newest_queued();
+                        }
                         return false;
                     }
                     let is_slash = input.starts_with('/');

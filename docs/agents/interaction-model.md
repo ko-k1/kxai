@@ -763,20 +763,32 @@ narrows it, `Ctrl+R` or `↑` steps to an older match and `↓` to a newer one,
 composer unsent. `Ctrl+W`, `Ctrl+B`,
 `Ctrl+F`, and `Ctrl+H/J/K/L` keep their workspace meaning (close tab,
 sidebar, find, focus).
-`Enter` while the tab's turn runs, or while it compacts, queues the message
-with its mentions and empties the composer; a slash command still runs at
-once. Queued messages wait in muted rows between the busy row and the
-composer (`↳ queued  <message>`), oldest on top, at most three rows with the
-middle ones folded into `+N more`. Each completed turn sends the oldest as
-the next turn, one per turn and through the same path as `Enter`, leaving
-whatever is being typed in place; the daemon refuses a second turn while one
-runs, so the queue lives in the TUI tab and is lost on quit. `↑` on an empty
-composer takes the newest back to edit (the newest row says `↑ edit`), ahead
-of the history; `Enter` queues it again. A turn that fails or is interrupted
-returns every queued message to the composer, oldest first and ahead of the
-draft, joined by blank lines, so nothing runs unasked. A tab out of sight
-sends its queue as the shown one does, except that one due an automatic
-compaction waits until it is shown, where the compaction runs first.
+`Enter` while the tab's turn runs empties the composer and, on a daemon that
+lists `turn_steering`, sends the message, prepared as a turn's, into that
+turn with `session.steer`; a slash command still runs at once. It waits in a
+muted row between the busy row and the composer (`↳ steering  <message>`)
+until `message_joined` says the turn took it in: the row leaves, and the
+message shows in the transcript where the turn read it, under its time, as
+a reopened session shows it, and the turn's answer follows. Another
+client's message joins the same way with a `Message from` notice naming
+its sender. A running task the turn delegated takes the message first; its
+row leaves with a notice naming the task. A message the turn cannot take,
+because the daemon refuses it, does not list `turn_steering`, or the tab
+compacts (the compaction holds the next turn), waits as `↳ queued  <message>`,
+and so does one the turn took but ended without reading. Rows run oldest on
+top, at most three, the middle ones folded into `+N more`. Each completed
+turn sends the oldest waiting message as the next turn, one per turn and
+through the same path as `Enter`, leaving whatever is being typed in place;
+none overtakes an older one still being sent into a turn. The daemon
+refuses a second turn while one runs, so waiting messages live in the TUI
+tab and are lost on quit. `↑` on an empty composer takes the newest waiting
+one back to edit (its row says `↑ edit`), ahead of the history; one sent
+into the turn stays. A turn that fails or is interrupted returns every
+message not yet in it to the composer, oldest first and ahead of the draft,
+joined by blank lines, so nothing runs unasked; one it already read stays
+in the transcript and in the turn's retry. A tab out of sight sends its
+queue as the shown one does, except that one due an automatic compaction
+waits until it is shown, where the compaction runs first.
 `/btw <question>` asks about the focused tab's session aside, a running turn
 included and not stopped, and shows the answer as it streams in the tab's
 side panel, apart from the transcript; Esc closes the panel; so does

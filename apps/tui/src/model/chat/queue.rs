@@ -1,17 +1,56 @@
-//! Messages typed while a turn runs. Enter queues the composer's message
-//! instead of refusing it; when the turn completes, the oldest is sent as
-//! the next turn, one per turn. Up on an empty composer takes the most
-//! recently queued one back to edit. A failed or interrupted turn returns
-//! every queued message to the composer, so nothing is lost and nothing
-//! runs unasked.
+//! Messages typed while a turn runs. Enter sends the composer's message
+//! into the running turn, which reads it at its next model call; where the
+//! turn cannot take it (a compaction holds the next turn, an older daemon,
+//! a turn ending) it waits, and when the turn completes the oldest waiting
+//! one is sent as the next turn, one per turn. Up on an empty composer takes
+//! the most recent waiting one back to edit. A failed or interrupted turn
+//! returns every message not yet in it to the composer, so nothing is lost
+//! and nothing runs unasked.
 
-use super::{ChatModel, InputMention};
+use chrono::Local;
+use koteli_core::tool::ChatMessage;
+use tokio::sync::oneshot;
 
-/// One queued message: the composer's text as typed, with its mentions.
+use super::{ChatEntry, ChatEntryKind, ChatModel, InputMention, SteerOutcome};
+
+/// One message typed while a turn ran: the composer's text as typed, with
+/// its mentions, and where it stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueuedMessage {
     pub input: String,
     pub mentions: Vec<InputMention>,
+    pub state: QueuedState,
+}
+
+/// Where a message typed while a turn ran stands.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum QueuedState {
+    /// It waits for the next turn; Up takes it back to edit.
+    #[default]
+    Waiting,
+    /// Sent into the running turn as the id, its answer not yet back.
+    Sending(String),
+    /// The running turn took it as the id and reads it at its next model
+    /// call.
+    Taken(String),
+}
+
+impl QueuedState {
+    /// The id it was sent into the running turn under.
+    fn id(&self) -> Option<&str> {
+        match self {
+            Self::Waiting => None,
+            Self::Sending(id) | Self::Taken(id) => Some(id),
+        }
+    }
+}
+
+impl QueuedMessage {
+    /// Whether it was sent into the running turn: shown as steering, and
+    /// never taken back to edit.
+    pub fn is_steering(&self) -> bool {
+        self.state != QueuedState::Waiting
+    }
 }
 
 /// What joins queued messages in the composer when they return to it.
@@ -33,17 +72,168 @@ impl ChatModel {
         self.clear_input();
         self.history_index = None;
         self.history_saved_input.clear();
-        self.queued.push_back(QueuedMessage { input, mentions });
+        self.queued.push_back(QueuedMessage {
+            input,
+            mentions,
+            state: QueuedState::Waiting,
+        });
         true
     }
 
-    /// Up on an empty composer: the most recently queued message comes back
-    /// into it, cursor at its end, to edit and queue again.
+    /// Send the newest waiting message into the running turn as
+    /// `messages`, prepared as a turn's are. False, and it goes on waiting,
+    /// where no turn runs or this tab's turns cannot take one.
+    pub(crate) fn steer_newest_queued(&mut self, messages: Vec<ChatMessage>) -> bool {
+        if !self.agent_busy
+            || self
+                .queued
+                .back()
+                .is_none_or(|newest| newest.state != QueuedState::Waiting)
+        {
+            return false;
+        }
+        let Some(conversation_id) = self.conversation_id.clone() else {
+            return false;
+        };
+        let id = uuid::Uuid::now_v7().to_string();
+        let Some(reply) = self.launcher.steer(conversation_id, id.clone(), messages) else {
+            return false;
+        };
+        if let Some(newest) = self.queued.back_mut() {
+            newest.state = QueuedState::Sending(id.clone());
+        }
+        self.steer_replies.push((id, reply));
+        true
+    }
+
+    /// Settle each message the daemon has answered for: a task's taking it
+    /// ends it here, the turn's taking it leaves it to join, and a refusal
+    /// leaves it waiting for the next turn. Returns whether any changed.
+    pub(super) fn poll_steer_replies(&mut self) -> bool {
+        let mut changed = false;
+        for (id, mut reply) in std::mem::take(&mut self.steer_replies) {
+            let outcome = match reply.try_recv() {
+                Ok(outcome) => outcome,
+                Err(oneshot::error::TryRecvError::Empty) => {
+                    self.steer_replies.push((id, reply));
+                    continue;
+                }
+                Err(oneshot::error::TryRecvError::Closed) => SteerOutcome::Refused,
+            };
+            changed |= self.settle_steer(&id, outcome);
+        }
+        changed
+    }
+
+    fn settle_steer(&mut self, id: &str, outcome: SteerOutcome) -> bool {
+        // WHY none: it joined the turn already, or returned to the composer.
+        let Some(index) = self
+            .queued
+            .iter()
+            .position(|message| message.state.id() == Some(id))
+        else {
+            return false;
+        };
+        match outcome {
+            // WHY waiting once the turn is over: a turn that took it ended
+            // without reading it.
+            SteerOutcome::Turn if self.agent_busy => {
+                self.queued[index].state = QueuedState::Taken(id.to_owned());
+            }
+            SteerOutcome::Turn | SteerOutcome::Refused => {
+                self.queued[index].state = QueuedState::Waiting;
+            }
+            SteerOutcome::Task(task) => {
+                self.queued.remove(index);
+                self.notify_info(match task {
+                    Some(task) => format!("Sent to running task {task}."),
+                    None => "Sent to the running tasks.".to_owned(),
+                });
+            }
+        }
+        true
+    }
+
+    /// A message sent into the running turn joined it here: shown as a
+    /// reopened session shows it, a prompt under its time, and kept with
+    /// the turn's retry. `id` names this tab's own; another client's is
+    /// announced with its sender.
+    pub(super) fn on_message_joined(&mut self, id: &str, messages: Vec<ChatMessage>, by: &str) {
+        let own = self
+            .queued
+            .iter()
+            .position(|message| message.state.id() == Some(id))
+            .and_then(|index| self.queued.remove(index));
+        // WHY the last: attachments go ahead of the request, as a turn's do.
+        let Some(request) = messages
+            .iter()
+            .rev()
+            .find(|message| message.is_direct_user_request())
+            .map(|message| message.content.clone())
+        else {
+            return;
+        };
+        let sent_at = chrono::Utc::now();
+        self.push_prompt_separator(sent_at.with_timezone(&Local));
+        self.prompt_times
+            .push((super::session::prompt_hash(&request), sent_at));
+        self.entries.push(ChatEntry {
+            kind: ChatEntryKind::UserMessage,
+            text: request.clone(),
+            action: None,
+        });
+        self.record_arrival();
+        // WHY: a provider retry after this drops only what streams after it.
+        self.stream_attempt_entry_start = None;
+        self.scroll_to_end();
+        if let Some(own) = own {
+            self.input_history.push(own.input.trim().to_owned());
+        } else {
+            self.notify_info(format!("Message from `{by}`"));
+        }
+        // WHY not an observed turn's: its owner keeps the retry.
+        if self.remote_observation {
+            return;
+        }
+        if let Some(mut retry) = self.pending_retry_turn.clone() {
+            retry.extend(messages.iter().cloned());
+            let allowed = self.pending_retry_allowed;
+            self.set_pending_retry_turn(Some(retry), allowed);
+        }
+        if let Some(active) = &mut self.active_failed_turn
+            && !active.prepared.is_empty()
+            && active.checkpoint_len == active.turn_start
+        {
+            active.prepared.extend(messages);
+        }
+    }
+
+    /// A turn completed: a message it took but never read waits for the
+    /// next turn; one whose answer is still on its way settles when it
+    /// comes.
+    pub(super) fn wait_for_next_turn(&mut self) {
+        for message in &mut self.queued {
+            if matches!(message.state, QueuedState::Taken(_)) {
+                message.state = QueuedState::Waiting;
+            }
+        }
+    }
+
+    /// Up on an empty composer: the most recent waiting message comes back
+    /// into it, cursor at its end, to edit and queue again. One sent into
+    /// the turn stays.
     pub fn pull_last_queued(&mut self) -> bool {
         if !self.input.is_empty() {
             return false;
         }
-        let Some(message) = self.queued.pop_back() else {
+        let Some(index) = self
+            .queued
+            .iter()
+            .rposition(|message| message.state == QueuedState::Waiting)
+        else {
+            return false;
+        };
+        let Some(message) = self.queued.remove(index) else {
             return false;
         };
         self.clear_input();
@@ -53,8 +243,20 @@ impl ChatModel {
         true
     }
 
-    /// The next message to send, oldest first.
+    /// Mark the newest message as sent into the turn, for views to draw.
+    #[cfg(test)]
+    pub(crate) fn mark_newest_steering(&mut self) {
+        if let Some(newest) = self.queued.back_mut() {
+            newest.state = QueuedState::Sending("test".into());
+        }
+    }
+
+    /// The next message to send, oldest first; none while the oldest is
+    /// still being sent into a turn, so none overtakes it.
     pub(crate) fn take_next_queued(&mut self) -> Option<QueuedMessage> {
+        if self.queued.front()?.state != QueuedState::Waiting {
+            return None;
+        }
         self.queued.pop_front()
     }
 
@@ -84,10 +286,12 @@ impl ChatModel {
         self.queued.push_front(message);
     }
 
-    /// After a turn that failed or was interrupted: every queued message
-    /// returns to the composer, oldest first and ahead of any draft, joined
-    /// by blank lines.
+    /// After a turn that failed or was interrupted: every message not in
+    /// it returns to the composer, oldest first and ahead of any draft,
+    /// joined by blank lines.
     pub(super) fn return_queue_to_composer(&mut self) {
+        // WHY forgotten: what the turn took and never read went with it.
+        self.steer_replies.clear();
         if self.queued.is_empty() {
             return;
         }
@@ -117,6 +321,9 @@ impl ChatModel {
         self.input_mentions = mentions;
     }
 }
+
+#[cfg(test)]
+mod steer_tests;
 
 #[cfg(test)]
 mod tests {
