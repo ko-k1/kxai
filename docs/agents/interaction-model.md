@@ -761,6 +761,20 @@ narrows it, `Ctrl+R` or `↑` steps to an older match and `↓` to a newer one,
 composer unsent. `Ctrl+W`, `Ctrl+B`,
 `Ctrl+F`, and `Ctrl+H/J/K/L` keep their workspace meaning (close tab,
 sidebar, find, focus).
+`Enter` while the tab's turn runs, or while it compacts, queues the message
+with its mentions and empties the composer; a slash command still runs at
+once. Queued messages wait in muted rows between the busy row and the
+composer (`↳ queued  <message>`), oldest on top, at most three rows with the
+middle ones folded into `+N more`. Each completed turn sends the oldest as
+the next turn, one per turn and through the same path as `Enter`, leaving
+whatever is being typed in place; the daemon refuses a second turn while one
+runs, so the queue lives in the TUI tab and is lost on quit. `↑` on an empty
+composer takes the newest back to edit (the newest row says `↑ edit`), ahead
+of the history; `Enter` queues it again. A turn that fails or is interrupted
+returns every queued message to the composer, oldest first and ahead of the
+draft, joined by blank lines, so nothing runs unasked. A tab out of sight
+sends its queue as the shown one does, except that one due an automatic
+compaction waits until it is shown, where the compaction runs first.
 `/btw <question>` asks about the focused tab's session aside, a running turn
 included and not stopped, and shows the answer as it streams in the tab's
 side panel, apart from the transcript; Esc closes the panel; so does
