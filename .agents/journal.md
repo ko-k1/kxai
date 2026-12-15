@@ -896,5 +896,6 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-15 | task | feat(tui): the find and transcript bars show what changed with short motions | used: improve-agents, plan-change, rules/clients, rules/docs, rules/git, rules/rust, verify-change | helped: verify-change | misled: - | changed: drive-tui
 - 2026-12-15 | review | approve skill drive-tui | used: - | helped: - | misled: - | changed: drive-tui
 - 2026-12-15 | task | feat(tui): a turn's moments show with short motions (calls land, footer fades in, thoughts fold, tab marks, approval tint slides) | used: drive-tui, improve-agents, plan-change, rules/clients, rules/docs, rules/git, rules/rust, verify-change | helped: drive-tui, rules/clients | misled: drive-tui | changed: P89, P90
+- 2026-12-15 | task | feat(tui): standard surfaces fade in and out, screens cross-fade, new rows fade in | used: drive-tui, improve-agents, plan-change, rules/clients, rules/docs, rules/git, rules/rust, verify-change | helped: drive-tui, verify-change | misled: - | changed: -
 - 2026-12-15 | review | approve change P89, applied by hand | used: - | helped: - | misled: - | changed: P89, drive-tui, live-check-delegation
 - 2026-12-15 | review | approve change P90, applied by hand | used: - | helped: - | misled: - | changed: P90, drive-tui

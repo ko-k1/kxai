@@ -32,6 +32,13 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **The TUI fades its standard surfaces**: help, about, the pickers, sessions, preferences, the
+  slash, `@`, and `Ctrl+R` lists, toasts, the `/btw` panel, and the busy row fade in as they open
+  and out as they close, and a tool prompt and the Find and Transcript bars fade out. Switching
+  screens or tabs, opening a session, sending the first prompt, and showing the sidebar or
+  terminal pane cross-fade the old view into the new one, and each new row of a live turn fades
+  in. Fades last under a fifth of a second; typing in an open list never fades, and an unfocused
+  terminal shows each surface settled ([TUI](docs/agents/interaction-model.md#tui-koteli)).
 - **The TUI shows a turn's moments with short motions**: a tool call that ends lights its heading
   green, or red when it failed, as its `✓` or `✗` settles into its colour; the footer closing a
   turn fades in; and a thought that folds shrinks so the rows below rise instead of jumping. A

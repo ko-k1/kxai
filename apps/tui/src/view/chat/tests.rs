@@ -356,6 +356,7 @@ fn busy_chat_scrollbar_stops_above_status_row() {
                     composer_focused: true,
                     is_focused: true,
                     setup_hint: None,
+                    frame: 0,
                 },
             );
         })
@@ -404,6 +405,7 @@ fn full_width_lines_leave_a_blank_column_before_the_scrollbar() {
                     composer_focused: true,
                     is_focused: true,
                     setup_hint: None,
+                    frame: 0,
                 },
             );
         })
@@ -453,6 +455,7 @@ fn chat_transcript_draws_blank_gutter_instead_of_border() {
                     composer_focused: true,
                     is_focused: true,
                     setup_hint: None,
+                    frame: 0,
                 },
             );
         })
@@ -519,6 +522,7 @@ fn chat_without_overflow_has_no_scrollbar_hit_area() {
                     composer_focused: true,
                     is_focused: true,
                     setup_hint: None,
+                    frame: 0,
                 },
             );
         })
@@ -571,6 +575,7 @@ pub(super) fn draw_pane(
                     composer_focused: true,
                     is_focused: true,
                     setup_hint: None,
+                    frame: 0,
                 },
             );
         })
@@ -943,6 +948,7 @@ fn a_long_transcript_renders_only_entries_near_the_viewport() {
                         composer_focused: true,
                         is_focused: true,
                         setup_hint: None,
+                        frame: 0,
                     },
                 );
             })
@@ -1044,6 +1050,7 @@ fn restored_transcript_with_footers_shows_head_intact_at_the_top() {
                         composer_focused: true,
                         is_focused: true,
                         setup_hint: None,
+                        frame: 0,
                     },
                 );
             })
@@ -1235,6 +1242,7 @@ fn adjacent_tool_calls_sit_flush_set_apart_by_blank_rows() {
                     composer_focused: true,
                     is_focused: true,
                     setup_hint: None,
+                    frame: 0,
                 },
             );
         })
@@ -1388,6 +1396,7 @@ fn transcript_refreshes_animated_generic_and_write_file_actions() {
                     composer_focused: true,
                     is_focused: true,
                     setup_hint: None,
+                    frame: 0,
                 },
             );
         })
@@ -1436,6 +1445,7 @@ fn transcript_refreshes_animated_generic_and_write_file_actions() {
                     composer_focused: true,
                     is_focused: true,
                     setup_hint: None,
+                    frame: 0,
                 },
             );
         })
@@ -1477,6 +1487,7 @@ fn transcript_refreshes_animated_generic_and_write_file_actions() {
                     composer_focused: true,
                     is_focused: true,
                     setup_hint: None,
+                    frame: 0,
                 },
             );
         })
@@ -1531,6 +1542,7 @@ fn tool_detail_hit_area_tracks_scroll_and_preserves_its_viewport_row() {
                         composer_focused: true,
                         is_focused: true,
                         setup_hint: None,
+                        frame: 0,
                     },
                 );
             })
@@ -1595,6 +1607,7 @@ fn hovering_a_toggle_row_highlights_it() {
                         composer_focused: true,
                         is_focused: true,
                         setup_hint: None,
+                        frame: 0,
                     },
                 );
             })
@@ -1687,6 +1700,7 @@ fn thought_renders_collapsed_and_expands_in_place() {
                         composer_focused: true,
                         is_focused: true,
                         setup_hint: None,
+                        frame: 0,
                     },
                 );
             })
@@ -1766,6 +1780,7 @@ fn streaming_thought_reads_thinking_on_a_moving_wave_until_it_completes() {
                         composer_focused: true,
                         is_focused: true,
                         setup_hint: None,
+                        frame: 0,
                     },
                 );
             })
@@ -2341,6 +2356,7 @@ fn sticky_user_message_row_supports_multiple_prompts() {
                         composer_focused: true,
                         is_focused: true,
                         setup_hint: None,
+                        frame: 0,
                     },
                 );
             })
@@ -2515,6 +2531,7 @@ fn sticky_user_message_row_never_starves_the_transcript_on_short_panes() {
                         composer_focused: true,
                         is_focused: true,
                         setup_hint: None,
+                        frame: 0,
                     },
                 );
             })
@@ -2768,6 +2785,7 @@ fn the_landing_page_shows_the_setup_line_until_a_model_is_picked() {
                             is_focused: true,
                             composer_focused: true,
                             setup_hint,
+                            frame: 0,
                         },
                     );
                 })

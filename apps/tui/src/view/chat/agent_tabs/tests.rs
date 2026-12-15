@@ -90,6 +90,7 @@ impl Fixture {
                         is_focused: true,
                         composer_focused: true,
                         setup_hint: None,
+                        frame: 0,
                     },
                 );
             })

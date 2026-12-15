@@ -178,6 +178,10 @@ fn run_loop<C: TerminalControl>(
             let synchronized =
                 synchronized_output_enabled(app.render.preferences.synchronized_output);
             let draw_started = Instant::now();
+            // WHY focused only: this loop advances fades only while the
+            // terminal has focus, so an unfocused one shows each surface
+            // settled instead of starting a fade that would end at once.
+            app.render.fades.live = focused;
             session.synchronized_output(synchronized, || {
                 if clear_pending {
                     reset_screen(terminal)?;

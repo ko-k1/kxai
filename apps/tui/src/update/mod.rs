@@ -84,7 +84,9 @@ pub fn poll_visible(app: &mut App, elapsed: Duration, animate: bool) -> bool {
 
     for pane in app.render.chat_panes.values_mut() {
         visible_changed |= pane.motion.advance(elapsed);
+        visible_changed |= pane.fades.advance(elapsed);
     }
+    visible_changed |= app.render.fades.advance(elapsed);
 
     let chat_is_busy = app
         .chat_workspace()
@@ -156,6 +158,7 @@ fn stage_moment(
     use crate::model::chat::ChatMoment;
     match moment {
         ChatMoment::CallSettled { entry, succeeded } => pane.motion.land(entry, succeeded),
+        ChatMoment::EntryArrived { entry } => pane.motion.arrive(entry),
         ChatMoment::TurnEnded { footer, .. } => {
             pane.motion.turn_settle = Some((footer, Motion::new(motion::TURN_SETTLE)));
             if !shown {
@@ -194,9 +197,10 @@ fn stage_moment(
 /// so: `poll_visible` also runs without animating on every maintenance
 /// tick, and a motion ended there never plays.
 pub fn finish_motions(app: &mut App) -> bool {
-    let mut finished = false;
+    let mut finished = app.render.fades.finish();
     for pane in app.render.chat_panes.values_mut() {
         finished |= pane.motion.finish();
+        finished |= pane.fades.finish();
     }
     finished
 }
@@ -244,7 +248,8 @@ pub fn has_high_frequency_work(app: &App) -> bool {
             .render
             .chat_panes
             .values()
-            .any(|pane| pane.motion.is_running())
+            .any(|pane| pane.motion.is_running() || pane.fades.is_running())
+        || app.render.fades.is_running()
         || app
             .chat_workspace()
             .is_some_and(|workspace| workspace.tabs().iter().any(|tab| tab.chat.agent_busy))
@@ -405,6 +410,43 @@ mod tests {
         tab: crate::model::chat::ChatTabId,
     ) -> &mut crate::model::chat::ChatModel {
         &mut app.chat_workspace_mut().unwrap().tab_mut(tab).unwrap().chat
+    }
+
+    /// A playing fade keeps fast frames coming and moves on each; an
+    /// unfocused terminal ends it at once.
+    #[test]
+    fn fades_run_on_the_frame_clock_and_end_when_unfocused() {
+        use crate::app::fade::{FadeDirection, LAYER_FADE_IN, SCREEN_FADE};
+        let (mut app, shown, _) = app_with_hidden_tab();
+        assert!(!has_high_frequency_work(&app));
+        let pane = app.render.chat_panes.entry(shown).or_default();
+        pane.fades.overlays.fade =
+            Some((FadeDirection::In, crate::app::Motion::new(LAYER_FADE_IN)));
+        assert!(has_high_frequency_work(&app));
+        assert!(poll_visible(&mut app, Duration::from_millis(16), true));
+        assert!(finish_motions(&mut app));
+        assert!(!has_high_frequency_work(&app));
+
+        app.render.fades.screen.motion = Some(crate::app::Motion::new(SCREEN_FADE));
+        assert!(has_high_frequency_work(&app));
+        assert!(poll_visible(&mut app, Duration::from_millis(16), true));
+        assert!(finish_motions(&mut app));
+        assert!(!has_high_frequency_work(&app));
+        assert!(!finish_motions(&mut app), "nothing left to end");
+    }
+
+    #[test]
+    fn an_arrived_row_becomes_its_panes_fade_in() {
+        let (mut app, shown, _) = app_with_hidden_tab();
+        tab_chat(&mut app, shown)
+            .moments
+            .record(crate::model::chat::ChatMoment::EntryArrived { entry: 3 });
+        poll_visible(&mut app, Duration::ZERO, false);
+        let arrivals = &app.render.chat_panes[&shown].motion.arrivals;
+        assert_eq!(
+            arrivals.iter().map(|(entry, _)| *entry).collect::<Vec<_>>(),
+            [3]
+        );
     }
 
     #[test]

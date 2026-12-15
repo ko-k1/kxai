@@ -1,5 +1,6 @@
 //! What just changed in a chat that its pane marks with a short motion: a
-//! call settling, the turn ending, a prompt opening, a thought folding.
+//! row arriving, a call settling, the turn ending, a prompt opening, a
+//! thought folding.
 //!
 //! WHY the model records them: only it tells a live change from the same
 //! state read back from a stored session, which must not animate. The
@@ -25,6 +26,9 @@ pub enum ChatMoment {
     PromptOpened,
     /// The thought at `entry` finished streaming and folded its body away.
     ThoughtFolded { entry: usize },
+    /// A new row arrived at `entry`: a sent prompt, an answer, a thought,
+    /// or a tool call.
+    EntryArrived { entry: usize },
 }
 
 /// At most this many moments wait for the next frame; older ones go first.

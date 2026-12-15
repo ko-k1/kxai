@@ -34,6 +34,7 @@ use crate::markdown;
 use crate::model::chat::{ChatEntryKind, ChatModel, ChatRegion, PaneLayout, RegionSeparator};
 use crate::model::graph::GraphNode;
 use crate::theme::*;
+use crate::view::fade::fade_layer;
 
 use confirmation::{PromptMotion, confirmation_pane_height, render_confirmation_pane};
 use messages::{
@@ -237,7 +238,7 @@ fn pad_line_to_width(line: &mut Line<'static>, width: usize, style: Style) {
     }
 }
 
-fn should_show_new_session_page(chat: &ChatModel) -> bool {
+pub(super) fn should_show_new_session_page(chat: &ChatModel) -> bool {
     should_show_new_session_page_for_state(
         chat.entries.is_empty(),
         chat.agent_busy,
@@ -337,6 +338,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         .collect();
 
     let thinking_wave_phase = app.render.thinking_wave_phase;
+    let frame = app.render.fades.frame();
     app.render
         .chat_panes
         .retain(|tab_id, _| workspace.tab(*tab_id).is_some());
@@ -366,6 +368,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
                 is_focused,
                 composer_focused: is_focused && focus == ChatRegion::Panes,
                 setup_hint: setup_hint.as_deref(),
+                frame,
             },
         );
     }
@@ -461,6 +464,8 @@ struct ChatPaneRenderInput<'a> {
     composer_focused: bool,
     /// The daemon's setup line while it has no model set up (I-088 S2).
     setup_hint: Option<&'a str>,
+    /// The frame count fades use, 0 when no frame clock runs.
+    frame: u64,
 }
 
 fn draw_chat_pane(
@@ -477,6 +482,7 @@ fn draw_chat_pane(
         is_focused,
         composer_focused,
         setup_hint,
+        frame,
     } = input;
     pane_render.detail_toggle_areas.clear();
     pane_render.version_area = None;
@@ -495,18 +501,29 @@ fn draw_chat_pane(
             composer_focused,
             setup_hint,
         );
-        if is_focused && show_slash && input_area.width > 0 && input_area.height > 0 {
-            render_slash_pane(f, chat, thinking_wave_phase, input_area);
-        }
-        if is_focused && show_mention && input_area.width > 0 && input_area.height > 0 {
-            render_mention_pane(f, chat, thinking_wave_phase, input_area);
-        }
-        if is_focused && composer_focused && input_area.width > 0 && input_area.height > 0 {
-            render_history_search_pane(f, chat, input_area);
-        }
-        if is_focused {
-            render_chat_overlays(f, chat, pane_render, sessions, area);
-        }
+        fade_layer(
+            f,
+            &mut pane_render.fades.notices,
+            frame,
+            (!chat.notifications.is_empty()).then_some(area),
+            true,
+            |f| render_notification_pane(f, &chat.notifications, area),
+        );
+        let has_input = input_area.width > 0 && input_area.height > 0;
+        let lists = ShownLists {
+            slash: is_focused && show_slash && has_input,
+            mention: is_focused && show_mention && has_input,
+            history: is_focused && composer_focused && has_input,
+        };
+        fade_lists(
+            f,
+            chat,
+            pane_render,
+            (frame, area, input_area),
+            thinking_wave_phase,
+            lists,
+        );
+        fade_overlays(f, chat, pane_render, (frame, area, is_focused), sessions);
         return;
     }
 
@@ -578,42 +595,61 @@ fn draw_chat_pane(
         ),
     };
 
-    if let Some(status_rect) = status_area {
-        render_busy_status(f, chat, status_rect);
-    }
+    fade_layer(
+        f,
+        &mut pane_render.fades.busy,
+        frame,
+        status_area,
+        true,
+        |f| {
+            if let Some(status_rect) = status_area {
+                render_busy_status(f, chat, status_rect);
+            }
+        },
+    );
 
-    render_notification_pane(f, &chat.notifications, notice_area);
-    render_side_panel(f, chat.side_panel.as_ref(), notice_area);
+    let has_notices = !chat.notifications.is_empty() || chat.side_panel.is_some();
+    fade_layer(
+        f,
+        &mut pane_render.fades.notices,
+        frame,
+        has_notices.then_some(notice_area),
+        true,
+        |f| {
+            render_notification_pane(f, &chat.notifications, notice_area);
+            render_side_panel(f, chat.side_panel.as_ref(), notice_area);
+        },
+    );
 
-    if let Some(confirmation_area) = confirmation_area {
-        render_confirmation_pane(
-            f,
-            chat,
-            confirmation_area,
-            PromptMotion {
-                intro: pane_render.motion.prompt_intro,
-                slide: pane_render.motion.choice_slide,
-            },
-        );
-    }
+    let prompt_motion = PromptMotion {
+        intro: pane_render.motion.prompt_intro,
+        slide: pane_render.motion.choice_slide,
+    };
+    // WHY no fade in: the prompt's own intro fades it in.
+    fade_layer(
+        f,
+        &mut pane_render.fades.prompt,
+        frame,
+        confirmation_area,
+        false,
+        |f| {
+            if let Some(confirmation_area) = confirmation_area {
+                render_confirmation_pane(f, chat, confirmation_area, prompt_motion);
+            }
+        },
+    );
 
     let bar_motion = BarMotion {
         intro: pane_render.motion.bar_intro,
         no_match: pane_render.motion.no_match,
         phase: thinking_wave_phase,
     };
-    if let Some(search) = pane_render.search.as_ref().filter(|search| !search.parked) {
-        render_search_bar(f, search, input_area, composer_focused, bar_motion);
-    } else if let Some(mode) = pane_render.transcript_mode {
-        render_transcript_mode_bar(
-            f,
-            mode,
-            pane_render.search.as_ref(),
-            input_area,
-            composer_focused,
-            bar_motion,
-        );
-    } else {
+    let bar_shown = pane_render
+        .search
+        .as_ref()
+        .is_some_and(|search| !search.parked)
+        || pane_render.transcript_mode.is_some();
+    if !bar_shown {
         render_input_with_focus(f, chat, thinking_wave_phase, input_area, composer_focused);
         agent_tabs::render_agent_tabs(
             f,
@@ -623,20 +659,111 @@ fn draw_chat_pane(
             input_area,
             thinking_wave_phase,
         );
-        if show_slash {
-            render_slash_pane(f, chat, thinking_wave_phase, input_area);
-        }
-        if show_mention {
-            render_mention_pane(f, chat, thinking_wave_phase, input_area);
-        }
-        if is_focused && composer_focused {
-            render_history_search_pane(f, chat, input_area);
-        }
     }
+    // WHY after the composer: a closing bar fades into the composer that
+    // takes its place; its own intro fades it in.
+    let mut bar = std::mem::take(&mut pane_render.fades.bar);
+    fade_layer(
+        f,
+        &mut bar,
+        frame,
+        bar_shown.then_some(input_area),
+        false,
+        |f| {
+            if let Some(search) = pane_render.search.as_ref().filter(|search| !search.parked) {
+                render_search_bar(f, search, input_area, composer_focused, bar_motion);
+            } else if let Some(mode) = pane_render.transcript_mode {
+                render_transcript_mode_bar(
+                    f,
+                    mode,
+                    pane_render.search.as_ref(),
+                    input_area,
+                    composer_focused,
+                    bar_motion,
+                );
+            }
+        },
+    );
+    pane_render.fades.bar = bar;
 
-    if is_focused {
+    let lists = ShownLists {
+        slash: !bar_shown && show_slash,
+        mention: !bar_shown && show_mention,
+        history: !bar_shown && is_focused && composer_focused,
+    };
+    fade_lists(
+        f,
+        chat,
+        pane_render,
+        (frame, area, input_area),
+        thinking_wave_phase,
+        lists,
+    );
+    fade_overlays(f, chat, pane_render, (frame, area, is_focused), sessions);
+}
+
+/// Which lists over the composer may draw this frame.
+#[derive(Clone, Copy)]
+struct ShownLists {
+    slash: bool,
+    mention: bool,
+    /// The `Ctrl+R` list, which draws only while a history search is open.
+    history: bool,
+}
+
+/// Draw the lists over the composer, fading as they open and close.
+fn fade_lists(
+    f: &mut Frame,
+    chat: &ChatModel,
+    pane_render: &mut ChatPaneRenderState,
+    (frame, area, input_area): (u64, Rect, Rect),
+    thinking_wave_phase: f64,
+    lists: ShownLists,
+) {
+    let history = lists.history && chat.history_search.is_some();
+    let open = lists.slash || lists.mention || history;
+    fade_layer(
+        f,
+        &mut pane_render.fades.lists,
+        frame,
+        open.then_some(area),
+        true,
+        |f| {
+            if lists.slash {
+                render_slash_pane(f, chat, thinking_wave_phase, input_area);
+            }
+            if lists.mention {
+                render_mention_pane(f, chat, thinking_wave_phase, input_area);
+            }
+            if history {
+                render_history_search_pane(f, chat, input_area);
+            }
+        },
+    );
+}
+
+/// Draw the focused pane's overlays (help, about, the pickers), fading as
+/// they open and close.
+fn fade_overlays(
+    f: &mut Frame,
+    chat: &mut ChatModel,
+    pane_render: &mut ChatPaneRenderState,
+    (frame, area, is_focused): (u64, Rect, bool),
+    sessions: &SessionCatalogView,
+) {
+    let open = is_focused
+        && (chat.show_help
+            || chat.show_about
+            || chat.show_agent_picker
+            || chat.model_picker.is_some()
+            || chat.login_pane.is_some()
+            || chat.show_theme_picker
+            || chat.show_session_picker);
+    let mut overlays = std::mem::take(&mut pane_render.fades.overlays);
+    fade_layer(f, &mut overlays, frame, open.then_some(area), true, |f| {
         render_chat_overlays(f, chat, pane_render, sessions, area);
-    }
+    });
+    pane_render.fades.overlays = overlays;
 }
 
 /// Where a chat pane's transcript goes, and how wide its entries are laid
@@ -801,6 +928,7 @@ fn draw_transcript(
                     landings: &pane_render.motion.landings,
                     turn_settle: pane_render.motion.turn_settle,
                     fold: pane_render.motion.thought_fold.as_ref(),
+                    arrivals: &pane_render.motion.arrivals,
                 }
             } else {
                 TurnMarks::default()
@@ -1138,10 +1266,11 @@ fn render_new_session_page(
         );
     }
 
-    render_notification_pane(f, &chat.notifications, area);
     layout.input_area
 }
 
+#[cfg(test)]
+mod fade_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

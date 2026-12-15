@@ -3103,7 +3103,10 @@ fn live_events_record_the_moments_a_pane_animates() {
     assert_eq!(
         chat.moments.take(),
         vec![
+            ChatMoment::EntryArrived { entry: 0 },
             ChatMoment::ThoughtFolded { entry: 0 },
+            ChatMoment::EntryArrived { entry: 1 },
+            ChatMoment::EntryArrived { entry: 2 },
             ChatMoment::CallSettled {
                 entry: 1,
                 succeeded: true
@@ -3153,6 +3156,10 @@ fn a_failed_or_interrupted_turn_ends_with_a_failed_mark() {
     .unwrap();
     chat.poll_events();
     let call = chat.entries.len() - 1;
+    assert_eq!(
+        chat.moments.take(),
+        vec![ChatMoment::EntryArrived { entry: call }]
+    );
     chat.agent_busy = true;
     chat.interrupt();
     let moments = chat.moments.take();
@@ -3191,7 +3198,39 @@ fn a_thought_kept_open_by_details_records_no_fold() {
         chat.entries[0].kind,
         ChatEntryKind::Thought { expanded: true, .. }
     ));
-    assert!(chat.moments.take().is_empty());
+    assert_eq!(
+        chat.moments.take(),
+        vec![ChatMoment::EntryArrived { entry: 0 }],
+        "it arrived, and never folded"
+    );
+}
+
+/// A sent prompt and each new row arrive once, to fade in; a token added
+/// to the answer already streaming is no new row.
+#[tokio::test]
+async fn live_rows_arrive_once_as_they_are_added() {
+    let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+    assert!(chat.send_prepared(PreparedChatTurn::text("hello".into())));
+    let prompt = chat.entries.len() - 1;
+    assert_eq!(chat.entries[prompt].kind, ChatEntryKind::UserMessage);
+    assert_eq!(
+        chat.moments.take(),
+        vec![ChatMoment::EntryArrived { entry: prompt }]
+    );
+
+    let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+    let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+    chat.event_rx = rx;
+    tx.try_send(ChatEvent::Token("first".into())).unwrap();
+    tx.try_send(ChatEvent::Token(" and more".into())).unwrap();
+    chat.poll_events();
+    let answer = chat.entries.len() - 1;
+    assert_eq!(chat.entries[answer].kind, ChatEntryKind::AssistantToken);
+    assert_eq!(
+        chat.moments.take(),
+        vec![ChatMoment::EntryArrived { entry: answer }],
+        "one arrival for the row, none per token"
+    );
 }
 
 /// A stored session reads back settled calls and ended turns, which must

@@ -399,6 +399,7 @@ fn retain_turn_motions(chat: &ChatModel, motion: &mut crate::app::PaneMotion) {
     }) {
         motion.thought_fold = None;
     }
+    motion.arrivals.retain(|(entry, _)| *entry < entries.len());
 }
 
 /// Line range a user message occupies in the transcript — the same basis as
