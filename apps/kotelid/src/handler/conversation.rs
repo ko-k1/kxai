@@ -52,6 +52,14 @@ pub(super) async fn send(request: &RequestEnvelope, service: &ChatService, clien
     ))
 }
 
+pub(super) async fn steer(request: &RequestEnvelope, service: &ChatService, client: &str) -> Reply {
+    let params: koteli_protocol::SessionSteerParams = parse_params_or_reply(request)?;
+    Ok(session_reply(
+        request.id,
+        service.steer_session_from(params, client).await,
+    ))
+}
+
 pub(super) async fn rename(request: &RequestEnvelope, service: &ChatService) -> Reply {
     let params: SessionRenameParams = parse_params_or_reply(request)?;
     Ok(conversation_reply(

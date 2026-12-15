@@ -735,6 +735,9 @@ impl ChatModel {
                 ChatEvent::UserMessage { by, .. } => {
                     self.notify_info(format!("Message from `{by}`"));
                 }
+                // WHY ignored: this client does not yet send into a running
+                // turn or ask for the event, so the daemon sends it none.
+                ChatEvent::MessageJoined { .. } => {}
                 ChatEvent::Done => {
                     self.clear_interactive_input();
                     self.begin_turn_close(None);

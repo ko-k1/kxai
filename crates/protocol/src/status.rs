@@ -215,6 +215,11 @@ pub const PROJECT_MCP_SERVERS: &str = "project_mcp_servers";
 /// client says `/plugins` needs a newer daemon and sends nothing.
 pub const EXTENSIONS: &str = "extensions";
 
+/// The daemon answers `session.steer`: a message sent into a running turn
+/// joins it at its next model call; without it a client holds the message
+/// and sends it as the next turn.
+pub const TURN_STEERING: &str = "turn_steering";
+
 /// The daemon sends heartbeats on an attach stream that asks for
 /// [`crate::EVENT_HEARTBEAT`] (I-092, D37); without it a client cannot tell
 /// a silent link from a quiet turn.

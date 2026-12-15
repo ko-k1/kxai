@@ -32,6 +32,13 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **A message can join a running turn**: a new typed RPC, `session.steer`, listed as
+  `turn_steering` in `daemon_status.features`, hands a message to a session's running turn, which
+  reads it at its next model call (after the current tool batch), or right after its answer and then
+  goes on to answer it; a running task the turn delegated still takes the message first. No turn
+  running is a `Conflict`, and none starts. An attachment that names `message_joined` gets
+  `MessageJoined` (`id`, `messages`, `by_client`) where the message joined. A joined message is kept
+  with the running turn's replay, so a retry or a daemon stopped mid-turn replays it.
 - **The TUI queues messages typed while a turn runs**: `Enter` on a running turn queues the message
   instead of refusing it, and each completed turn sends the oldest queued one as the next turn.
   Queued messages wait in muted rows between the busy row and the composer; `↑` on an empty composer

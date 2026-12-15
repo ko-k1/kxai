@@ -265,6 +265,9 @@ pub(super) async fn render_chat_event<W: std::io::Write>(
         // WHY not here: whether to show them depends on whose turn and whose
         // answer it was, which the REPL knows (`session.rs`).
         ChatAgentEvent::UserMessage { .. } | ChatAgentEvent::PromptResolved { .. } => {}
+        // WHY ignored: the CLI neither sends into a running turn nor asks
+        // for the event, so the daemon never sends it one.
+        ChatAgentEvent::MessageJoined { .. } => {}
         ChatAgentEvent::Error(error) => {
             return Err(CliError::OperationFailed(format!(
                 "chat turn failed: {error}"

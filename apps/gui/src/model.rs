@@ -670,6 +670,9 @@ impl Thread {
                 self.failed_turn = failed_turn;
             }
             ChatAgentEvent::Done => {}
+            // WHY ignored: this window neither sends into a running turn nor
+            // asks for the event, so the daemon never sends it one.
+            ChatAgentEvent::MessageJoined { .. } => {}
             // WHY only another client's: this window showed its own prompt
             // when it sent it.
             ChatAgentEvent::UserMessage {

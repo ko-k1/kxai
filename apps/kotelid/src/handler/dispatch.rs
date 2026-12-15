@@ -194,6 +194,7 @@ async fn answer(
         RpcMethod::ConversationDelete => conversation::delete(request, chat).await?,
         RpcMethod::ConversationPermissions => conversation::permissions(request, chat).await?,
         RpcMethod::SessionFork => conversation::fork(request, chat).await?,
+        RpcMethod::SessionSteer => conversation::steer(request, chat, client).await?,
         RpcMethod::WorkspaceOpen => workspace::open(request, state).await?,
         RpcMethod::WorkspaceCall => workspace::call(request, state).await?,
         RpcMethod::WorkspaceCommit => workspace::close(request, state, true).await?,

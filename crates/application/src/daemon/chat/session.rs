@@ -43,6 +43,14 @@ pub enum ChatSessionError {
     Detached,
     #[error("a turn is already running for this conversation; wait for it or interrupt it")]
     TurnInProgress,
+    /// A message sent into a running turn found none, or one ending: its
+    /// sender sends it as the next turn instead.
+    #[error("no turn is running for this session to take the message; send it as a turn")]
+    NoRunningTurn,
+    /// The request itself is malformed: the caller's mistake, which sending
+    /// it again cannot mend.
+    #[error("{0}")]
+    InvalidRequest(String),
     /// A message that would join a running task found it with no worker
     /// running (I-063 S2): validating, reviewed, or between attempts.
     #[error("{0}")]
@@ -80,6 +88,9 @@ pub(super) struct ChatSession {
     /// What an agent turn did so far, for a side question asked while it
     /// runs (I-094); `None` for other turns.
     progress: std::sync::Mutex<Option<koteli_core::chat::TurnProgress>>,
+    /// Where a message sent into an agent turn waits for its next model
+    /// call; `None` for other turns.
+    inbox: std::sync::Mutex<Option<koteli_core::chat::TurnInbox>>,
     /// Set when the daemon's stop, not a client, stops the turn, which then
     /// stores itself `interrupted` (I-092, D34).
     stopping_for_shutdown: std::sync::atomic::AtomicBool,
@@ -196,6 +207,7 @@ impl ChatSession {
             task: Mutex::new(None),
             stop: std::sync::Mutex::new(None),
             progress: std::sync::Mutex::new(None),
+            inbox: std::sync::Mutex::new(None),
             stopping_for_shutdown: std::sync::atomic::AtomicBool::new(false),
             announcer: None,
             started: Instant::now(),
@@ -229,6 +241,32 @@ impl ChatSession {
             .progress
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(progress);
+    }
+
+    /// Let a message sent into this agent turn join it.
+    pub(super) fn store_inbox(&self, inbox: koteli_core::chat::TurnInbox) {
+        *self
+            .inbox
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(inbox);
+    }
+
+    /// Hand `message` to this turn, which reads it at its next model call;
+    /// given back when the turn takes none (not an agent turn, not started,
+    /// or ending).
+    pub(super) fn steer(
+        &self,
+        message: koteli_core::chat::SteeredMessage,
+    ) -> Result<(), koteli_core::chat::SteeredMessage> {
+        match self
+            .inbox
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+        {
+            Some(inbox) => inbox.push(message),
+            None => Err(message),
+        }
     }
 
     /// This agent turn's request and completed tool batches so far; empty

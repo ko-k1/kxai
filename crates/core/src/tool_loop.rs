@@ -302,6 +302,17 @@ pub trait ToolLoopObserver: Send {
         Vec::new()
     }
 
+    /// Messages a human sent into the running turn, to join it now: before
+    /// each model call (`answered` false), and once the model answered
+    /// without tool calls (`answered` true), when any make the loop go on to
+    /// answer them.
+    ///
+    /// WHY apart from [`Self::take_user_messages`]: these are whole messages
+    /// (a request and its attachments), kept as the client sent them.
+    async fn take_joined_messages(&mut self, _answered: bool) -> Vec<ChatMessage> {
+        Vec::new()
+    }
+
     /// Called when the model answers without tool calls. Returned messages
     /// are added as user messages and the loop goes on; none ends it.
     async fn continue_after_answer(
@@ -341,6 +352,9 @@ pub async fn run_tool_loop(
         for message in observer.take_user_messages().await {
             conversation.messages.push(ChatMessage::user(message));
         }
+        conversation
+            .messages
+            .extend(observer.take_joined_messages(false).await);
 
         if let Some(window) = conversation
             .request_context
@@ -447,6 +461,13 @@ pub async fn run_tool_loop(
                 for message in follow_up {
                     conversation.messages.push(ChatMessage::user(message));
                 }
+                continue;
+            }
+            // WHY after the answer too: a message sent while the model wrote
+            // its answer would otherwise wait for a turn that never comes.
+            let joined = observer.take_joined_messages(true).await;
+            if !joined.is_empty() {
+                conversation.messages.extend(joined);
                 continue;
             }
             return Ok(ToolLoopOutcome {

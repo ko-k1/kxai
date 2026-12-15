@@ -175,6 +175,14 @@ pub enum ChatEvent {
         messages: Vec<ChatMessage>,
         by: String,
     },
+    /// A message sent into the running turn joined it here, before the
+    /// model call that reads it: `id` is the one its sender named it by,
+    /// `by` who sent it, as in [`ChatEvent::UserMessage`].
+    MessageJoined {
+        id: String,
+        messages: Vec<ChatMessage>,
+        by: String,
+    },
 }
 
 /// Longest live tail kept for the transcript.
@@ -455,6 +463,79 @@ impl TurnProgress {
     }
 }
 
+/// A message a human sent into a running turn: the request and its
+/// attachments as the client prepared them, the id the client named it by,
+/// and who sent it.
+#[derive(Debug, Clone)]
+pub struct SteeredMessage {
+    pub id: String,
+    pub messages: Vec<ChatMessage>,
+    pub by: String,
+}
+
+/// Messages sent into a running turn (steering): each joins the turn before
+/// its next model call, or after its answer, which then goes on to answer
+/// it. Open only while a turn runs, so a message is either joined or given
+/// back, never left with no turn to take it.
+///
+/// WHY a shared handle: the turn runs in its own loop, and the message
+/// arrives on another connection while it does.
+#[derive(Debug, Clone, Default)]
+pub struct TurnInbox(Arc<std::sync::Mutex<Inbox>>);
+
+#[derive(Debug, Default)]
+struct Inbox {
+    open: bool,
+    waiting: Vec<SteeredMessage>,
+}
+
+impl TurnInbox {
+    /// Hand `message` to the running turn. Given back when no turn runs, or
+    /// the running one has answered and is ending.
+    pub fn push(&self, message: SteeredMessage) -> Result<(), SteeredMessage> {
+        let mut inbox = self.lock();
+        if !inbox.open {
+            return Err(message);
+        }
+        inbox.waiting.push(message);
+        Ok(())
+    }
+
+    fn open(&self) {
+        let mut inbox = self.lock();
+        inbox.open = true;
+        inbox.waiting.clear();
+    }
+
+    fn take(&self) -> Vec<SteeredMessage> {
+        std::mem::take(&mut self.lock().waiting)
+    }
+
+    /// After an answer: what waits, or, with nothing waiting, close.
+    /// INVARIANT: one lock for both, so a message pushed meanwhile either
+    /// joins or is refused.
+    fn take_or_close(&self) -> Vec<SteeredMessage> {
+        let mut inbox = self.lock();
+        if inbox.waiting.is_empty() {
+            inbox.open = false;
+        }
+        std::mem::take(&mut inbox.waiting)
+    }
+
+    /// The turn ended: refuse from now on, and give back what never joined.
+    fn close(&self) -> Vec<SteeredMessage> {
+        let mut inbox = self.lock();
+        inbox.open = false;
+        std::mem::take(&mut inbox.waiting)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inbox> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 pub struct ConversationalAgent {
     backend: Arc<dyn ChatBackend>,
     tool_runtime: AgentToolRuntime,
@@ -467,6 +548,7 @@ pub struct ConversationalAgent {
     /// Whether the last turn ended because a [`TurnStop`] asked it to.
     stopped: bool,
     progress: TurnProgress,
+    inbox: TurnInbox,
     /// What the turn's tools spent on models of their own, counted in the
     /// turn's usage (I-091 S6).
     tool_spend: Option<Arc<crate::tool_loop::ToolSpend>>,
@@ -538,6 +620,7 @@ impl ConversationalAgent {
             stop: Arc::new(watch::channel(false).0),
             stopped: false,
             progress: TurnProgress::default(),
+            inbox: TurnInbox::default(),
             tool_spend: None,
         }
     }
@@ -557,6 +640,11 @@ impl ConversationalAgent {
     /// A handle that reads what this agent's running turn did so far (I-094).
     pub fn progress_handle(&self) -> TurnProgress {
         self.progress.clone()
+    }
+
+    /// A handle that sends messages into this agent's running turn.
+    pub fn inbox_handle(&self) -> TurnInbox {
+        self.inbox.clone()
     }
 
     /// Whether the last turn ended because its [`TurnStop`] asked it to.
@@ -660,7 +748,17 @@ impl ConversationalAgent {
     ) -> Result<(), ChatFailure> {
         self.stopped = false;
         self.progress.set(prepared.clone());
+        self.inbox.open();
         let result = self.run_transaction(turn_start, prepared, events).await;
+        // WHY told, not kept: its sender still holds each one and sends it
+        // as the next turn; the ending turn never read it.
+        let unjoined = self.inbox.close();
+        if !unjoined.is_empty() {
+            tracing::info!(
+                count = unjoined.len(),
+                "messages sent into the turn as it ended did not join it"
+            );
+        }
         // WHY emptied as the turn ends: the session's record holds the turn
         // from now on, and a side question must not read it twice.
         self.progress.set(Vec::new());
@@ -700,6 +798,8 @@ impl ConversationalAgent {
             streamed_reasoning: String::new(),
             thought_completed: false,
             run_tokens: 0,
+            inbox: self.inbox.clone(),
+            joined: Vec::new(),
         };
         let mut stalls = 0;
         let mut resumed = false;
@@ -786,6 +886,10 @@ impl ConversationalAgent {
             resumed = true;
         };
         self.config.allow_destructive = observer.allow_destructive;
+        // WHY with the request: a turn rolled back takes its joined messages
+        // with it, and its retry must replay them, not lose them.
+        let mut prepared = prepared;
+        prepared.append(&mut observer.joined);
         let outcome = match result {
             Ok(outcome) => outcome,
             Err(failure) => {
@@ -1012,6 +1116,9 @@ struct ChatLoopObserver {
     thought_completed: bool,
     /// Tokens the current tool-loop run reported so far.
     run_tokens: u64,
+    inbox: TurnInbox,
+    /// Every message that joined the turn, in order.
+    joined: Vec<ChatMessage>,
 }
 
 impl ChatLoopObserver {
@@ -1042,6 +1149,28 @@ impl ToolLoopObserver for ChatLoopObserver {
             .map(<[ChatMessage]>::to_vec)
             .unwrap_or_default();
         self.progress.set(turn);
+    }
+
+    async fn take_joined_messages(&mut self, answered: bool) -> Vec<ChatMessage> {
+        let steered = if answered {
+            self.inbox.take_or_close()
+        } else {
+            self.inbox.take()
+        };
+        let mut joined = Vec::new();
+        for message in steered {
+            let _ = self
+                .events
+                .send(ChatEvent::MessageJoined {
+                    id: message.id,
+                    messages: message.messages.clone(),
+                    by: message.by,
+                })
+                .await;
+            joined.extend(message.messages);
+        }
+        self.joined.extend(joined.iter().cloned());
+        joined
     }
 
     async fn before_model_turn(&mut self, turn: u32) -> Result<(), ChatFailure> {
@@ -1244,6 +1373,9 @@ impl ToolLoopObserver for ChatLoopObserver {
         let _ = self.events.send(ChatEvent::Token(message.into())).await;
     }
 }
+
+#[cfg(test)]
+mod steering_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1510,6 +1642,8 @@ mod tests {
             streamed_reasoning: String::new(),
             thought_completed: false,
             run_tokens: 0,
+            inbox: TurnInbox::default(),
+            joined: Vec::new(),
         };
         let call = ToolCall {
             id: "call-1".into(),
