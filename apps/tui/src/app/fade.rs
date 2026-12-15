@@ -76,6 +76,8 @@ pub struct PaneFades {
     pub notices: FadeLayer,
     /// The row that says the turn is running.
     pub busy: FadeLayer,
+    /// The messages queued above the composer.
+    pub queue: FadeLayer,
     /// A tool prompt: it only fades out, its own intro fades it in.
     pub prompt: FadeLayer,
     /// The Find and Transcript bars: they only fade out, their intro fades
@@ -84,23 +86,25 @@ pub struct PaneFades {
 }
 
 impl PaneFades {
-    fn layers(&self) -> [&FadeLayer; 6] {
+    fn layers(&self) -> [&FadeLayer; 7] {
         [
             &self.overlays,
             &self.lists,
             &self.notices,
             &self.busy,
+            &self.queue,
             &self.prompt,
             &self.bar,
         ]
     }
 
-    fn layers_mut(&mut self) -> [&mut FadeLayer; 6] {
+    fn layers_mut(&mut self) -> [&mut FadeLayer; 7] {
         [
             &mut self.overlays,
             &mut self.lists,
             &mut self.notices,
             &mut self.busy,
+            &mut self.queue,
             &mut self.prompt,
             &mut self.bar,
         ]

@@ -186,6 +186,63 @@ fn the_busy_row_fades_out_as_the_turn_ends() {
     assert_eq!(ended, settled(&mut chat));
 }
 
+/// The row of `buffer` that holds `needle`.
+fn row_of(buffer: &Buffer, needle: &str) -> Option<u16> {
+    (0..buffer.area.height).find(|&y| {
+        (0..buffer.area.width)
+            .map(|x| buffer[(x, y)].symbol())
+            .collect::<String>()
+            .contains(needle)
+    })
+}
+
+#[test]
+fn queued_messages_wait_between_the_busy_row_and_the_composer() {
+    let mut chat = talking();
+    chat.agent_busy = true;
+    for message in ["run the tests", "then fix them"] {
+        chat.input = message.into();
+        chat.queue_input();
+    }
+    let shown = settled(&mut chat);
+    let busy = row_of(&shown, "esc to interrupt").expect("the busy row");
+    let first = row_of(&shown, "queued  run the tests").expect("the oldest");
+    let newest = row_of(&shown, "queued  then fix them").expect("the newest");
+    assert_eq!(
+        (first, newest),
+        (busy + 1, busy + 2),
+        "in order, under the busy row"
+    );
+    assert!(row_has(&shown, "↑ edit"));
+    // Below it only the transcript's bottom gutter, then the composer's
+    // three rows.
+    assert_eq!(newest, AREA.height - 5, "right above the composer");
+}
+
+#[test]
+fn the_queued_strip_fades_in_and_out() {
+    let mut chat = talking();
+    chat.agent_busy = true;
+    let mut pane = ChatPaneRenderState::default();
+    draw(&mut chat, &mut pane, 1);
+    run(&mut pane, LAYER_FADE_IN.as_millis() as u64);
+    chat.input = "later".into();
+    chat.queue_input();
+    let opening = draw(&mut chat, &mut pane, 2);
+    assert!(pane.fades.queue.is_running(), "a new strip fades in");
+    assert_ne!(opening, settled(&mut chat));
+    run(&mut pane, LAYER_FADE_IN.as_millis() as u64);
+    assert_eq!(draw(&mut chat, &mut pane, 3), settled(&mut chat));
+
+    chat.take_next_queued();
+    draw(&mut chat, &mut pane, 4);
+    assert!(pane.fades.queue.is_running(), "the sent message fades out");
+    run(&mut pane, LAYER_FADE_OUT.as_millis() as u64);
+    let gone = draw(&mut chat, &mut pane, 5);
+    assert!(!row_has(&gone, "queued"));
+    assert_eq!(gone, settled(&mut chat));
+}
+
 #[test]
 fn a_prompt_fades_out_but_leaves_its_opening_to_its_intro() {
     let mut chat = talking();
