@@ -145,6 +145,16 @@ pub enum ChatAgentEvent {
         /// `http`, or `in-process`); it names no person.
         by_client: String,
     },
+    /// A message sent into the running turn (`session.steer`) joined it here,
+    /// before the model call that reads it. Sent only to attachments that
+    /// name [`EVENT_MESSAGE_JOINED`].
+    MessageJoined {
+        /// The sender's name for it, from `session.steer`.
+        id: String,
+        messages: Vec<ChatMessage>,
+        /// As [`ChatAgentEvent::UserMessage`]'s.
+        by_client: String,
+    },
     /// Something the daemon asks a human, in one typed shape (ADR-0015
     /// Decision 6). Sent only to attachments that name [`EVENT_PROMPT`];
     /// every other one gets the same prompt as
@@ -223,6 +233,9 @@ pub const EVENT_PROMPT: &str = "prompt";
 /// [`ChatAgentEvent::UserMessage`].
 pub const EVENT_USER_MESSAGE: &str = "user_message";
 /// The name that asks `chat_session.attach` for
+/// [`ChatAgentEvent::MessageJoined`].
+pub const EVENT_MESSAGE_JOINED: &str = "message_joined";
+/// The name that asks `chat_session.attach` for
 /// [`ChatAgentEvent::PromptResolved`].
 pub const EVENT_PROMPT_RESOLVED: &str = "prompt_resolved";
 /// Who [`ChatAgentEvent::PromptResolved`] names when unattended automation
@@ -238,6 +251,7 @@ impl ChatAgentEvent {
     pub fn opt_in_name(&self) -> Option<&'static str> {
         match self {
             Self::UserMessage { .. } => Some(EVENT_USER_MESSAGE),
+            Self::MessageJoined { .. } => Some(EVENT_MESSAGE_JOINED),
             Self::Prompt { .. } => Some(EVENT_PROMPT),
             Self::PromptResolved { .. } => Some(EVENT_PROMPT_RESOLVED),
             _ => None,

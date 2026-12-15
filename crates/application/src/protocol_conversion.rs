@@ -218,6 +218,11 @@ pub fn chat_agent_event_from_core(
             messages: messages.into_iter().map(chat_message_from_core).collect(),
             by_client: by,
         },
+        ChatEvent::MessageJoined { id, messages, by } => wire::ChatAgentEvent::MessageJoined {
+            id,
+            messages: messages.into_iter().map(chat_message_from_core).collect(),
+            by_client: by,
+        },
         ChatEvent::Error(failure) => wire::ChatAgentEvent::Error(chat_failure_from_core(failure)),
     };
     (wire_event, None)
@@ -348,6 +353,15 @@ pub fn chat_agent_event_to_core(event: wire::ChatAgentEvent) -> ClientAgentStep 
                 by_client,
             };
         }
+        wire::ChatAgentEvent::MessageJoined {
+            id,
+            messages,
+            by_client,
+        } => ChatEvent::MessageJoined {
+            id,
+            messages: messages.into_iter().map(chat_message_to_core).collect(),
+            by: by_client,
+        },
         wire::ChatAgentEvent::PromptResolved {
             id,
             name,
