@@ -10,6 +10,7 @@ use ratatui::{
 use crate::app::{App, SynchronizedOutputMode};
 use crate::event::{handle_key, handle_mouse, handle_paste};
 
+mod backdrop;
 mod schedule;
 #[cfg(test)]
 pub(crate) mod terminal_model;

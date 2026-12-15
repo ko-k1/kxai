@@ -97,14 +97,10 @@ const INTRO_FADE_SHARE: f64 = 1.0 / 3.0;
 /// The colour under the prompt, which its intro fades in from and its
 /// chosen button is tinted from.
 ///
-/// WHY the surface: the default theme leaves the background to the
-/// terminal, which has no colour to blend; the surface is the nearest the
-/// theme knows.
+/// WHY the surface last: on a transparent theme whose terminal did not say
+/// its colour, it is the nearest the theme knows.
 fn panel_under() -> ratatui::style::Color {
-    match theme().background {
-        ratatui::style::Color::Reset => theme().surface,
-        background => background,
-    }
+    crate::theme::ground().unwrap_or(theme().surface)
 }
 
 /// `line` cut to at most `max_width` terminal cells.

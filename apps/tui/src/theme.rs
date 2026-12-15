@@ -264,6 +264,28 @@ thread_local! {
     static ACTIVE_THEME_NAME: RefCell<String> = RefCell::new(DEFAULT_THEME_NAME.to_string());
     static THEME_REVISION: Cell<u64> = const { Cell::new(0) };
     static SHELL_THEME_COLORS: Cell<bool> = const { Cell::new(true) };
+    static BACKDROP: Cell<Option<Color>> = const { Cell::new(None) };
+}
+
+/// The colour the terminal reported behind a cell with no background of its
+/// own (OSC 11), or `None` when it did not say.
+pub fn backdrop() -> Option<Color> {
+    BACKDROP.get()
+}
+
+pub fn set_backdrop(color: Option<Color>) {
+    BACKDROP.set(color);
+}
+
+/// The colour a cell left on the theme's background shows: that background
+/// when the theme paints one, the terminal's own when the theme leaves it
+/// transparent and the terminal said which, else `None`.
+pub fn ground() -> Option<Color> {
+    match theme().background {
+        Color::Reset => backdrop(),
+        background @ Color::Rgb(..) => Some(background),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]

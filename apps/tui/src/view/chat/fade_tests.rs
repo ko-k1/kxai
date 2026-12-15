@@ -283,12 +283,20 @@ fn a_row_that_arrives_fades_in_with_its_panel_and_settles() {
         });
         draw(&mut chat, &mut pane, 0)
     };
+    // The terminal reported its background: the panel blends in from it.
+    crate::theme::set_backdrop(Some(ratatui::style::Color::Rgb(5, 5, 5)));
     let start = at(0);
     assert!(!row_has(&start, "a new prompt"), "it starts hidden");
     assert_ne!(start[(2, row)].bg, full[(2, row)].bg, "its panel too");
     let midway = at(60);
     assert_ne!(midway[(2, row)].bg, start[(2, row)].bg);
     assert_ne!(midway[(2, row)].bg, full[(2, row)].bg);
+    assert_eq!(at(motion::ENTRY_ARRIVAL.as_millis() as u64), full);
+    // It did not: the transparent cell gets no guessed colour, and the panel
+    // takes its own at the midpoint.
+    crate::theme::set_backdrop(None);
+    assert_eq!(at(10)[(2, row)].bg, start[(2, row)].bg, "still transparent");
+    assert_eq!(at(60)[(2, row)].bg, full[(2, row)].bg, "the panel's own");
     assert_eq!(at(motion::ENTRY_ARRIVAL.as_millis() as u64), full);
     let older = (0..row).find(|y| {
         (0..AREA.width)

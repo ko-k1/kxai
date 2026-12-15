@@ -3,6 +3,11 @@
 //! glyph fades into that background over the first half and the new one
 //! fades in from it over the second, since a cell shows one glyph at a time.
 //! A named palette colour cannot blend, so such a cell shows the end at once.
+//!
+//! A transparent cell (`Color::Reset`) blends with the colour the terminal
+//! reported behind it. A terminal that did not say gets no colour painted
+//! on such a cell: its background switches at the midpoint, and its glyph
+//! fades through the theme's surface, the nearest colour the theme knows.
 
 use ratatui::{
     Frame,
@@ -18,28 +23,34 @@ use crate::app::fade::{
 };
 use crate::theme::{blend, theme};
 
-/// The colours `Color::Reset` stands for while it blends: the theme's
-/// surface for a background, its text for a foreground.
+/// The colours `Color::Reset` stands for while it blends.
 #[derive(Clone, Copy)]
 pub(crate) struct Resets {
-    background: Color,
+    /// Behind a transparent cell: what the terminal reported, or `None`.
+    background: Option<Color>,
+    /// The theme's text, for a foreground left to the terminal.
     foreground: Color,
+    /// What a glyph on a transparent cell fades through when `background`
+    /// is unknown: the theme's surface.
+    faint: Color,
 }
 
 impl Resets {
     pub(crate) fn of_theme() -> Self {
         let colours = theme();
+        let painted = matches!(colours.background, Color::Rgb(..)).then_some(colours.background);
         Self {
-            background: colours.surface,
+            background: crate::theme::backdrop().or(painted),
             foreground: colours.text,
+            faint: colours.surface,
         }
     }
 }
 
-fn rgb(color: Color, reset: Color) -> Option<Color> {
+fn rgb(color: Color, reset: Option<Color>) -> Option<Color> {
     match color {
         Color::Rgb(..) => Some(color),
-        Color::Reset if matches!(reset, Color::Rgb(..)) => Some(reset),
+        Color::Reset => reset.filter(|reset| matches!(reset, Color::Rgb(..))),
         _ => None,
     }
 }
@@ -53,18 +64,46 @@ pub(crate) fn crossfade_cell(to: &mut Cell, from: &Cell, progress: f64, resets: 
         *to = from.clone();
         return;
     }
-    let (Some(from_bg), Some(to_bg), Some(from_fg), Some(to_fg)) = (
-        rgb(from.bg, resets.background),
-        rgb(to.bg, resets.background),
-        rgb(from.fg, resets.foreground),
-        rgb(to.fg, resets.foreground),
+    let (Some(from_fg), Some(to_fg)) = (
+        rgb(from.fg, Some(resets.foreground)),
+        rgb(to.fg, Some(resets.foreground)),
     ) else {
         return;
     };
-    let ground = blend(from_bg, to_bg, progress);
-    if from.bg != to.bg {
-        to.bg = ground;
+    let named = |color: Color| !matches!(color, Color::Rgb(..) | Color::Reset);
+    if named(from.bg) || named(to.bg) {
+        return;
     }
+    // The ground each glyph fades through: the old glyph its own, the new
+    // glyph its own, the two the same while the background can blend.
+    let (old_ground, new_ground) = match (
+        rgb(from.bg, resets.background),
+        rgb(to.bg, resets.background),
+    ) {
+        (Some(from_bg), Some(to_bg)) => {
+            let ground = blend(from_bg, to_bg, progress);
+            if from.bg != to.bg {
+                to.bg = ground;
+            }
+            (ground, ground)
+        }
+        (from_bg, to_bg) => {
+            // WHY no colour on a transparent cell: painting a guess draws
+            // a box the terminal's own background does not match.
+            let Some(faint) = rgb(resets.faint, None) else {
+                return;
+            };
+            if progress < 0.5 {
+                to.bg = from.bg;
+            }
+            (from_bg.unwrap_or(faint), to_bg.unwrap_or(faint))
+        }
+    };
+    let shown_ground = if progress < 0.5 {
+        old_ground
+    } else {
+        new_ground
+    };
     // WHY: a wide glyph or its trailing cell cannot swap alone without
     // breaking the row, so such a cell only blends its colours.
     let swappable = |cell: &Cell| cell.symbol().width() == 1;
@@ -75,19 +114,19 @@ pub(crate) fn crossfade_cell(to: &mut Cell, from: &Cell, progress: f64, resets: 
         return;
     }
     let blank = |cell: &Cell| cell.symbol() == " ";
-    let old_fading = |to: &mut Cell, share: f64| {
+    let old_fading = |to: &mut Cell, ground: Color, share: f64| {
         to.set_symbol(from.symbol());
         to.fg = blend(from_fg, ground, share);
         to.modifier = from.modifier;
     };
     if blank(from) {
-        to.fg = blend(ground, to_fg, progress);
+        to.fg = blend(shown_ground, to_fg, progress);
     } else if blank(to) {
-        old_fading(to, progress);
+        old_fading(to, shown_ground, progress);
     } else if progress < 0.5 {
-        old_fading(to, progress * 2.0);
+        old_fading(to, old_ground, progress * 2.0);
     } else {
-        to.fg = blend(ground, to_fg, progress * 2.0 - 1.0);
+        to.fg = blend(new_ground, to_fg, progress * 2.0 - 1.0);
     }
 }
 
@@ -239,9 +278,16 @@ mod tests {
     const DARK: Color = Color::Rgb(10, 10, 10);
     const PANEL: Color = Color::Rgb(90, 90, 90);
     const INK: Color = Color::Rgb(250, 250, 250);
+    const FAINT: Color = Color::Rgb(40, 40, 40);
     const RESETS: Resets = Resets {
-        background: DARK,
+        background: Some(DARK),
         foreground: INK,
+        faint: FAINT,
+    };
+    /// A terminal that did not say what is behind a transparent cell.
+    const UNKNOWN: Resets = Resets {
+        background: None,
+        ..RESETS
     };
 
     fn cell(symbol: &'static str, fg: Color, bg: Color) -> Cell {
@@ -286,6 +332,51 @@ mod tests {
     }
 
     #[test]
+    fn a_transparent_cell_is_never_painted_when_the_terminal_did_not_say() {
+        let crossfaded = |from: &Cell, to: &Cell, progress| {
+            let mut shown = to.clone();
+            crossfade_cell(&mut shown, from, progress, UNKNOWN);
+            shown
+        };
+        let clear = cell("a", INK, Color::Reset);
+        let other = cell("b", INK, Color::Reset);
+        for progress in [0.1, 0.4, 0.6, 0.9] {
+            assert_eq!(crossfaded(&clear, &other, progress).bg, Color::Reset);
+        }
+        let early = crossfaded(&clear, &other, 0.25);
+        assert_eq!(early.fg, blend(INK, FAINT, 0.5), "through the surface");
+
+        // A panel opening on a transparent cell: no colour until the
+        // midpoint, then the panel's own, its glyph rising out of it.
+        let panel = cell("p", INK, PANEL);
+        let opening = crossfaded(&clear, &panel, 0.25);
+        assert_eq!((opening.symbol(), opening.bg), ("a", Color::Reset));
+        let opened = crossfaded(&clear, &panel, 0.75);
+        assert_eq!((opened.symbol(), opened.bg), ("p", PANEL));
+        assert_eq!(opened.fg, blend(PANEL, INK, 0.5));
+        let closing = crossfaded(&panel, &clear, 0.25);
+        assert_eq!((closing.bg, closing.fg), (PANEL, blend(INK, PANEL, 0.5)));
+        assert_eq!(crossfaded(&panel, &clear, 0.75).bg, Color::Reset);
+    }
+
+    #[test]
+    fn a_transparent_cell_blends_with_what_the_terminal_reported() {
+        let clear = cell("a", INK, Color::Reset);
+        let panel = cell("p", INK, PANEL);
+        let opening = crossfaded(&clear, &panel, 0.25);
+        assert_eq!(opening.bg, blend(DARK, PANEL, 0.25));
+        assert_eq!(opening.fg, blend(INK, opening.bg, 0.5));
+        let other = cell("b", INK, Color::Reset);
+        let swapping = crossfaded(&clear, &other, 0.25);
+        assert_eq!(swapping.bg, Color::Reset, "transparent stays transparent");
+        assert_eq!(
+            swapping.fg,
+            blend(INK, DARK, 0.5),
+            "through the real colour"
+        );
+    }
+
+    #[test]
     fn a_glyph_over_a_blank_fades_over_the_whole_length() {
         let blank = cell(" ", INK, DARK);
         let text = cell("x", INK, DARK);
@@ -323,7 +414,7 @@ mod tests {
         assert_eq!(
             shown.bg,
             blend(PANEL, DARK, 0.5),
-            "Reset blends as the surface"
+            "Reset blends as the terminal's background"
         );
         let wide = cell("漢", INK, DARK);
         let shown = crossfaded(&text, &wide, 0.25);

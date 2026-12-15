@@ -49,6 +49,10 @@ name = "phase0"
 harness = false
 required-features = ["phase0-bench"]
 
+[target.'cfg(unix)'.dependencies]
+# The open flags for a timed read of the tty (runtime/backdrop.rs).
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",

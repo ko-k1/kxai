@@ -7,7 +7,7 @@ use std::ops::Range;
 use ratatui::{
     Frame,
     layout::Rect,
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
 };
 
 use crate::app::{ChatEntryRenderCache, ScrollAnchor};
@@ -207,12 +207,9 @@ pub(super) fn render_transcript(
     let current_style = Style::default().bg(current_bg).add_modifier(Modifier::BOLD);
     let copied_tint = mix_colors(theme().diff_add_bg, theme().success, 30);
     let failed_tint = mix_colors(theme().diff_remove_bg, theme().error, 30);
-    // WHY: the default theme leaves the background to the terminal, which
-    // has no colour to fade from; the surface is the nearest the theme knows.
-    let under = match theme().background {
-        Color::Reset => theme().surface,
-        background => background,
-    };
+    // WHY the surface last: on a transparent theme whose terminal did not
+    // say its colour, it is the nearest the theme knows.
+    let under = crate::theme::ground().unwrap_or(theme().surface);
     let current = search.and_then(|search| search.current);
 
     f.buffer_mut().set_style(area, Style::default());
