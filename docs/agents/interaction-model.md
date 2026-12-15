@@ -10,7 +10,7 @@ reading_order: 8
 # Interaction Model
 
 Status: **Current — daemon, CLI, TUI, GUI chat and task, TCP, and HTTP
-boundaries** as of 2026-12-07. GUI session persistence is Future.
+boundaries** as of 2026-12-15. GUI session persistence is Future.
 
 ## Design Principle
 
@@ -179,7 +179,7 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `model.list` | `provider?`, `refresh?` (default false) | `providers` sorted by name, each `provider`, `source` (`builtin`, `daemon`, `login`, `environment`), `default`, `models` (sorted ids), `origin` (`provider` when its own list was read, `known` when not), `error?` (why not, with no URL or key); `NotFound` naming `koteli-cli login` for a provider that is not usable ([models](../architecture/configuration.md#listing-models)) |
 | `chat_completion` / `chat_completion_stream` | conversation, backend | response / deltas |
 | `chat_session.start` | conversation | opaque session ID |
-| `chat_session.attach` | session ID, cursor, optional `events` (`user_message`, `prompt`, `prompt_resolved`, `heartbeat`; unknown names ignored) | replayed + live deltas; an agent turn opens with `UserMessage` (its messages and the sending connection's label, `client-<n>`), and a settled prompt is `PromptResolved` (answer, or none when it expired, and who: a label or `automation`); a prompt is the typed `Prompt` (`id`, `kind`: `tool_permission { tool }`, `merge_gate { task_id }`, or `worker_question { task_id }`, `title`, `details`, the `answers` that apply, `accepts_text`) for an attachment that names `prompt`, and the `ConfirmRequest` it always was for others; it is answered with `chat_agent.confirm`, text as `ask_agent`; an attachment that does not name one gets an empty delta at its cursor, so the sequence stays unbroken ([ADR-0015](../adr/0015-daemon-owned-conversations.md)) |
+| `chat_session.attach` | session ID, cursor, optional `events` (`user_message`, `message_joined`, `prompt`, `prompt_resolved`, `heartbeat`; unknown names ignored) | replayed + live deltas; an agent turn opens with `UserMessage` (its messages and the sending connection's label, `client-<n>`), a message sent into it with `session.steer` is `MessageJoined` (its `id`, `messages`, and sender's label) where it joined, and a settled prompt is `PromptResolved` (answer, or none when it expired, and who: a label or `automation`); a prompt is the typed `Prompt` (`id`, `kind`: `tool_permission { tool }`, `merge_gate { task_id }`, or `worker_question { task_id }`, `title`, `details`, the `answers` that apply, `accepts_text`) for an attachment that names `prompt`, and the `ConfirmRequest` it always was for others; it is answered with `chat_agent.confirm`, text as `ask_agent`; an attachment that does not name one gets an empty delta at its cursor, so the sequence stays unbroken ([ADR-0015](../adr/0015-daemon-owned-conversations.md)) |
 | `chat_session.get` | session ID | retained terminal state |
 | `chat_session.resolve` | conversation UUID | newest provider stream |
 | `chat_session.cancel` | conversation ID | `cancelled` |
@@ -208,12 +208,14 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `session.undo` | `session_id`, `run_id` of the turn to take back | as `chat_agent.undo` |
 | `session.import` | as `chat_agent.start`, the session as `session_id`; idempotent with a key | `run_id` of the turn |
 | `session.fork` | `session_id`, `title?` (absent or blank: the source's title, marked `(fork)`) | the new session's summary, by `session_id`; `NotFound` for an unknown session. The copy holds the source's conversation as stored (while a turn runs, the conversation before it, the turn going on), the context it was built on, and its model, profile, and effort; not "allow for this session", the unattended mode, undo marks, or outcome; its record notes `forked_from`. The client sends its first turn with `session.send` (I-094 S2, [ADR-0022](../adr/0022-side-questions-and-forks.md)) |
+| `session.steer` | `session_id`, `id` (the sender's name for the message), `messages` (the user's request and its attachments, user messages only) | `joined`: `turn` (it joins the running turn before its next model call, or after its answer, which then goes on to answer it; `message_joined` says when) or `task` (a running task the turn delegated took it first, as it takes a message `session.send` would have started a turn with: `joined_task` names it, or, for a control word, a notice says what happened); `Conflict` when no turn runs or the running one is ending, and no turn starts; `InvalidRequest` for an empty message or one not the user's. A joined message joins the running turn's stored replay, so a daemon stopped mid-turn replays it too |
 | `session.side_question` | `session_id`, `question`, `history?` (the same panel's earlier `{question, answer}`, oldest first) | `ChatCompletionDelta` frames naming the request as the answer is made, then `answer` and `token_usage`; `NotFound` for an unknown session. One model call on the session's model with its conversation as stored, a running turn's request and completed tool batches, the history, and the question, tool traffic as bracketed text and no tools offered; nothing is stored, nor bound to the session, so another client sees none of it (I-094 S3) |
 
 A daemon lists `session_methods` in `daemon_status.features` when it answers
 the `session.*` methods; a client uses them only then, and the names they
 replace otherwise. It lists `session_fork` when it answers `session.fork`,
-`side_questions` when it answers `session.side_question`, and
+`side_questions` when it answers `session.side_question`,
+`turn_steering` when it answers `session.steer`, and
 `project_mcp_servers` when it lists a project's servers and answers
 `mcp.approve` and `mcp.revoke`, and `extensions` when it answers
 `extension.list`; none has an
