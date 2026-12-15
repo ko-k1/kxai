@@ -18,7 +18,9 @@ use koteli_shared::error::{LLMError, ProviderErrorKind};
 use tokio::sync::{mpsc, oneshot};
 
 use super::{ChatSessionLedger, SharedDaemonEndpoint};
-use crate::model::chat::{AgentTurnResult, TurnInput, TurnLauncher, TurnRequest, TurnStream};
+use crate::model::chat::{
+    AgentTurnResult, SteerOutcome, TurnInput, TurnLauncher, TurnRequest, TurnStream,
+};
 
 const NOT_CONNECTED: &str = "Not connected to the daemon; reconnect to send";
 
@@ -132,6 +134,25 @@ impl TurnLauncher for DaemonTurnLauncher {
         true
     }
 
+    fn steer(
+        &self,
+        conversation_id: String,
+        id: String,
+        messages: Vec<ChatMessage>,
+    ) -> Option<oneshot::Receiver<SteerOutcome>> {
+        let (outcome_tx, outcome) = oneshot::channel();
+        let endpoint = self.endpoint.clone();
+        tokio::spawn(async move {
+            let params = koteli_protocol::SessionSteerParams {
+                session_id: conversation_id,
+                id,
+                messages: messages.into_iter().map(chat_message_from_core).collect(),
+            };
+            let _ = outcome_tx.send(steer_in_daemon(endpoint, params).await);
+        });
+        Some(outcome)
+    }
+
     fn launch(&self, request: TurnRequest) -> TurnStream {
         let (event_tx, events) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
         let (result_tx, result) = oneshot::channel();
@@ -188,6 +209,32 @@ fn agent_start_params(
         allow_destructive: request.config.allow_destructive,
         interactive_input: true,
         unattended: request.unattended,
+    }
+}
+
+/// Send `params` into its session's running turn; anything but the daemon
+/// taking it is [`SteerOutcome::Refused`], so the message waits for the next
+/// turn.
+async fn steer_in_daemon(
+    endpoint: SharedDaemonEndpoint,
+    params: koteli_protocol::SessionSteerParams,
+) -> SteerOutcome {
+    let Some(current) = endpoint.current() else {
+        return SteerOutcome::Refused;
+    };
+    let steered = match DaemonClient::connect_endpoint(current).await {
+        Ok(mut client) => client.session_steer(params).await,
+        Err(error) => Err(error),
+    };
+    match steered {
+        Ok(result) => match result.joined {
+            koteli_protocol::SteerJoined::Turn => SteerOutcome::Turn,
+            koteli_protocol::SteerJoined::Task => SteerOutcome::Task(result.joined_task),
+        },
+        Err(error) => {
+            tracing::debug!(%error, "the running turn did not take the message; it waits for the next");
+            SteerOutcome::Refused
+        }
     }
 }
 
@@ -360,15 +407,20 @@ async fn follow_agent_session(
     loop {
         let attached_at = relay.next_cursor;
         let (delta_tx, delta_rx) = mpsc::channel(CHAT_STREAM_CHANNEL_CAPACITY);
-        // WHY only this one: a prompt answered in another client closes here
-        // at once; the turn's messages this tab shows already.
-        // WHY the sender only when observing: this tab's own turn needs no
-        // name for its own message.
+        // WHY a settled prompt for both: one answered in another client
+        // closes here at once. WHY a turn's opening message only when
+        // observing: this tab shows its own already, and needs no name for
+        // it. WHY a joined message for both: it shows where in the turn it
+        // joined, whoever sent it.
         let events_wanted: &[&str] = match relay.follower {
-            Follower::Owner => &[koteli_protocol::EVENT_PROMPT_RESOLVED],
+            Follower::Owner => &[
+                koteli_protocol::EVENT_PROMPT_RESOLVED,
+                koteli_protocol::EVENT_MESSAGE_JOINED,
+            ],
             Follower::Observer { .. } => &[
                 koteli_protocol::EVENT_PROMPT_RESOLVED,
                 koteli_protocol::EVENT_USER_MESSAGE,
+                koteli_protocol::EVENT_MESSAGE_JOINED,
             ],
         };
         let attach = client.chat_session_attach_with_events(

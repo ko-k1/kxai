@@ -238,3 +238,103 @@ async fn a_compacting_tab_queues_and_sends_once_the_compaction_lands() {
     assert!(app.send_queued_messages());
     assert_eq!(app.chat_model().unwrap().queued_turn_prompt(), Some("one"));
 }
+
+/// Keeps every message sent into a turn; never answers, so each stays
+/// steering.
+#[derive(Default)]
+struct RecordsSteers(std::sync::Mutex<Vec<Vec<koteli_core::tool::ChatMessage>>>);
+
+impl crate::model::chat::TurnLauncher for RecordsSteers {
+    fn launch(&self, _request: crate::model::chat::TurnRequest) -> crate::model::chat::TurnStream {
+        let (_events_tx, events) = tokio::sync::mpsc::channel(1);
+        let (_result_tx, result) = tokio::sync::oneshot::channel();
+        crate::model::chat::TurnStream {
+            events,
+            result,
+            task: tokio::spawn(async {}),
+        }
+    }
+
+    fn steer(
+        &self,
+        _conversation_id: String,
+        _id: String,
+        messages: Vec<koteli_core::tool::ChatMessage>,
+    ) -> Option<tokio::sync::oneshot::Receiver<crate::model::chat::SteerOutcome>> {
+        self.0.lock().unwrap().push(messages);
+        let (answer, reply) = tokio::sync::oneshot::channel();
+        // WHY leaked: an answer never sent keeps the message steering.
+        std::mem::forget(answer);
+        Some(reply)
+    }
+}
+
+/// An app whose shown tab runs a turn on `launcher`.
+fn app_steering(home: &tempfile::TempDir, launcher: std::sync::Arc<RecordsSteers>) -> App {
+    let mut app = app(home);
+    let chat = app.chat_model_mut().unwrap();
+    *chat = ChatModel::with_launcher(
+        launcher,
+        Vec::new(),
+        koteli_core::chat::ChatConfig::default(),
+    );
+    chat.bind_conversation(Some(uuid::Uuid::now_v7()));
+    chat.agent_busy = true;
+    app
+}
+
+#[tokio::test]
+async fn enter_on_a_running_turn_sends_the_prepared_message_into_it() {
+    let home = tempfile::tempdir().unwrap();
+    let launcher = std::sync::Arc::new(RecordsSteers::default());
+    let mut app = app_steering(&home, launcher.clone());
+
+    type_text(&mut app, "  use the other file ");
+    press(&mut app, KeyCode::Enter);
+
+    let sent = launcher.0.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    assert!(
+        sent[0]
+            .iter()
+            .any(|message| message.is_direct_user_request()
+                && message.content == "use the other file"),
+        "{sent:?}"
+    );
+    let chat = app.chat_model().unwrap();
+    assert!(chat.queued_messages()[0].is_steering());
+    assert_eq!(chat.input, "", "the composer is free");
+}
+
+#[tokio::test]
+async fn a_compacting_tab_holds_the_message_instead_of_sending_it_into_a_turn() {
+    let home = tempfile::tempdir().unwrap();
+    let launcher = std::sync::Arc::new(RecordsSteers::default());
+    let mut app = app_steering(&home, launcher.clone());
+    let tab_id = app.chat_workspace().unwrap().focused_tab_id();
+    let (_compactor_tx, compactor_rx) = tokio::sync::oneshot::channel();
+    app.chat.pending_compactions.insert(
+        tab_id,
+        super::PendingCompaction {
+            session_id: uuid::Uuid::now_v7(),
+            raw_message_count: 0,
+            removed: Vec::new(),
+            kept: Vec::new(),
+            agent: "Ask".into(),
+            model: "test".into(),
+            queued_turn: None,
+            before_tokens: 0,
+            base_usage: 0,
+            base_telemetry: None,
+            rx: compactor_rx,
+            _task: crate::supervisor::OwnedTask::new(tokio::spawn(async {})),
+        },
+    );
+
+    type_text(&mut app, "after the compaction");
+    press(&mut app, KeyCode::Enter);
+
+    assert!(launcher.0.lock().unwrap().is_empty(), "nothing sent");
+    assert_eq!(queued(&app), ["after the compaction"]);
+    assert!(!app.chat_model().unwrap().queued_messages()[0].is_steering());
+}
