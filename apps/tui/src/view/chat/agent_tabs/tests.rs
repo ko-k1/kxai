@@ -305,7 +305,7 @@ fn a_chosen_agent_takes_the_transcripts_place() {
     let text = screen(&buffer);
 
     assert!(text.contains("> task: fix the parser"), "{text}");
-    assert!(text.contains("▶ Thought"), "{text}");
+    assert!(text.contains("▶  Thought"), "{text}");
     assert!(!text.contains("the chat's own reply"), "{text}");
     // The transcript's clicks land on the agent's rows.
     let view = fixture.render.agent_view_area.expect("the agent is drawn");
@@ -442,7 +442,7 @@ fn a_shown_agent_reads_as_the_chat_does() {
         // tool row, and its reply in markdown with a copyable code block.
         for row in [
             "> task: fix the parser",
-            "▶ Thought",
+            "▶  Thought",
             "Read src/parser.rs",
             "The parser is fixed:",
             "fn parse() -> Ast {}",

@@ -632,15 +632,29 @@ each plays once, ends within half a second, and draws fast frames only
 while it plays.
 The standard surfaces fade too, idle or not. Help, about, the pickers and
 session list, the preferences, the slash, `@`, and `Ctrl+R` lists, the
-toasts, the `/btw` panel, and the busy row fade in over 180 ms as they open
-and out over 140 ms as they close; a tool prompt and the Find and Transcript
+toasts, the `/btw` panel, and the busy row fade in over 120 ms as they open
+and out over 90 ms as they close; a tool prompt and the Find and Transcript
 bars fade out, their own intros fading them in. Switching screens or tabs,
 opening a session, sending the first prompt from the new-session page, and
 showing or hiding the sidebar or terminal pane cross-fade the last frame
-into the new one over 180 ms. A cell's background blends while its old
-glyph fades into it and the new one rises out of it, as a cell holds one
-glyph at a time. Typing in an open list never fades, and an unfocused terminal or a
-theme of named terminal colours shows each surface settled.
+into the new one over 120 ms, and a new transcript row fades in over
+140 ms. A cell's background blends while its old glyph fades into it and
+the new one rises out of it, as a cell holds one glyph at a time. Typing in
+an open list never fades, and an unfocused terminal or a theme of named
+terminal colours shows each surface settled.
+A theme that leaves the background to the terminal (`default`) keeps it
+transparent while fading. At startup the TUI asks the terminal for its
+background colour (OSC 11, fenced by a device attributes request and read
+from the tty itself, only from a terminal that answered the width probe)
+and fades a transparent cell's text through that colour. A terminal that
+does not say gets no colour painted on such a cell: its background switches
+at the fade's midpoint and its text fades through the theme's surface.
+Lists fade their rows as btop's process list does: in the slash, `@`, and
+`Ctrl+R` lists, the session, model, agent, theme, and login pickers, the
+Tasks table, and the sidebar's lists while it has focus, each row other than
+the chosen one recedes toward its background, by about 8% a row down to half
+six rows away. The chosen row keeps its colours, a scroll thumb keeps its
+own, and a picker whose lines wrap in a narrow window is left as drawn.
 Each line maps its text columns to the entry's plain text (its Text
 Projection). Dragging the mouse over the transcript selects that text, not
 screen cells: the selection stays on its text while the transcript scrolls,
@@ -735,7 +749,9 @@ foot, WezTerm with `enable_kitty_keyboard = true`): elsewhere they arrive as
 `Enter` and, in most terminals, `Ctrl+H`, so the TUI asks at startup and, in a terminal that
 answers without the protocol, says so once in a notice that names
 `Alt+Enter`. A terminal that answers neither startup query delays the first
-frame by up to two seconds. `Ctrl+R`
+frame by up to two seconds; the background query that follows goes only to a
+terminal that answered and ends at its device attributes reply, within a
+second. `Ctrl+R`
 searches the messages sent from this tab: a list above the composer shows the
 matches, the newest nearest it, with the query marked in each and the chosen
 one highlighted, while the composer shows the chosen message itself. With

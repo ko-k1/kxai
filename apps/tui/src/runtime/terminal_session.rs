@@ -107,6 +107,11 @@ pub(super) trait TerminalControl {
     /// Shift+Enter, Ctrl+Enter, and Ctrl+Backspace arrive apart from Enter
     /// and Ctrl+H; `None` when the terminal cannot be asked.
     fn keyboard_protocol(&mut self) -> io::Result<Option<bool>>;
+    /// The colour behind a cell with no background of its own, as 8-bit
+    /// channels; `None` when the terminal cannot be asked or does not say.
+    fn backdrop(&mut self) -> io::Result<Option<(u8, u8, u8)>> {
+        Ok(None)
+    }
 
     #[cfg(windows)]
     fn console_input_mode(&mut self) -> io::Result<u32> {
@@ -233,6 +238,16 @@ impl TerminalControl for SystemTerminalControl {
         crossterm::terminal::supports_keyboard_enhancement().map(Some)
     }
 
+    #[cfg(unix)]
+    fn backdrop(&mut self) -> io::Result<Option<(u8, u8, u8)>> {
+        if !io::stdout().is_terminal()
+            || std::env::var_os("TERM").is_some_and(|term| term == "dumb")
+        {
+            return Ok(None);
+        }
+        super::backdrop::query(super::backdrop::REPLY_TIMEOUT)
+    }
+
     #[cfg(windows)]
     fn console_input_mode(&mut self) -> io::Result<u32> {
         windows_console::input_mode()
@@ -297,6 +312,8 @@ pub(super) struct TerminalSession<C: TerminalControl> {
     mouse_wanted: bool,
     /// See `legacy_keys`; asked once at start, like the width profile.
     legacy_keys: bool,
+    /// The terminal answered the width probe, so it answers queries.
+    answers_queries: bool,
     #[cfg(windows)]
     next_console_health_check: Instant,
 }
@@ -310,12 +327,14 @@ impl<C: TerminalControl> TerminalSession<C> {
             synchronized_frame_open: false,
             mouse_wanted: true,
             legacy_keys: false,
+            answers_queries: false,
             #[cfg(windows)]
             next_console_health_check: Instant::now() + CONSOLE_HEALTH_CHECK_INTERVAL,
         };
         session.capture()?;
         session.detect_width_profile();
         session.detect_keyboard_protocol();
+        session.detect_backdrop();
         Ok(session)
     }
 
@@ -335,6 +354,26 @@ impl<C: TerminalControl> TerminalSession<C> {
         self.legacy_keys = answer == Some(false);
     }
 
+    /// Learn the colour behind a transparent cell, so fades on a theme that
+    /// leaves the background to the terminal blend with it. Asked once: a
+    /// terminal that does not say keeps fades from painting such a cell.
+    ///
+    /// WHY only a terminal that answered the width probe: one that answers
+    /// no query would hold startup for the whole wait, and keys typed during
+    /// it are read by the query and lost.
+    fn detect_backdrop(&mut self) {
+        if !self.answers_queries {
+            crate::theme::set_backdrop(None);
+            return;
+        }
+        let backdrop = self.control.backdrop().unwrap_or_else(|error| {
+            tracing::debug!(%error, "terminal background query failed");
+            None
+        });
+        tracing::debug!(?backdrop, "terminal background");
+        crate::theme::set_backdrop(backdrop.map(|(r, g, b)| ratatui::style::Color::Rgb(r, g, b)));
+    }
+
     /// Lay the transcript out with the widths this terminal draws (ADR-0011
     /// decision 9). Measured once: the terminal does not change under the
     /// process, so `suspend` and recapture keep the answer.
@@ -347,6 +386,7 @@ impl<C: TerminalControl> TerminalSession<C> {
             .and_then(TerminalWidthProfile::from_advance)
             .unwrap_or(TerminalWidthProfile::PerCodePoint);
         tracing::debug!(?measured, ?profile, "terminal width profile");
+        self.answers_queries = measured.is_some();
         crate::render::set_active_profile(profile);
     }
 
@@ -784,6 +824,9 @@ mod tests {
         /// terminal that speaks the kitty keyboard protocol.
         protocol: Option<Result<Option<bool>, io::ErrorKind>>,
         protocol_queries: usize,
+        /// What `backdrop` answers; unset, a terminal that does not say.
+        backdrop: Option<(u8, u8, u8)>,
+        backdrop_queries: usize,
     }
 
     struct RecordingControl {
@@ -903,6 +946,12 @@ mod tests {
                 None => Ok(Some(true)),
             }
         }
+
+        fn backdrop(&mut self) -> io::Result<Option<(u8, u8, u8)>> {
+            let mut state = self.state.borrow_mut();
+            state.backdrop_queries += 1;
+            Ok(state.backdrop)
+        }
     }
 
     fn setup_operations() -> Vec<Operation> {
@@ -948,6 +997,26 @@ mod tests {
         session.cleanup().unwrap();
         assert_eq!(state.borrow().measurements, 1);
         crate::render::active_profile()
+    }
+
+    #[test]
+    fn start_learns_the_backdrop_only_from_a_terminal_that_answers() {
+        use ratatui::style::Color;
+        let start = |advance: Option<Result<Option<u16>, io::ErrorKind>>| {
+            let (control, state) = RecordingControl::new();
+            state.borrow_mut().advance = advance;
+            state.borrow_mut().backdrop = Some((10, 12, 16));
+            crate::theme::set_backdrop(Some(Color::Rgb(1, 1, 1)));
+            let mut session = TerminalSession::start(control).unwrap();
+            session.cleanup().unwrap();
+            let queries = state.borrow().backdrop_queries;
+            (queries, crate::theme::backdrop())
+        };
+        assert_eq!(start(Some(Ok(Some(2)))), (1, Some(Color::Rgb(10, 12, 16))));
+        for silent in [Some(Ok(None)), Some(Err(io::ErrorKind::TimedOut))] {
+            assert_eq!(start(silent), (0, None), "never asked: {silent:?}");
+        }
+        crate::theme::set_backdrop(None);
     }
 
     #[test]

@@ -111,6 +111,19 @@ pub fn draw_task_list(f: &mut Frame, area: Rect, app: &App) {
     );
 
     f.render_widget(table, area);
+    // The table starts at its first row: below the border and the header.
+    let tasks = app.task.list.tasks.len();
+    if app.task.list.selected < tasks {
+        let inner = area.inner(ratatui::layout::Margin::new(1, 1));
+        let top = inner.y.saturating_add(1);
+        let rows = Rect {
+            y: top,
+            height: inner.bottom().saturating_sub(top).min(tasks as u16),
+            ..inner
+        };
+        let chosen = top.saturating_add(app.task.list.selected as u16);
+        crate::view::row_fade::fade_rows(f.buffer_mut(), rows, chosen);
+    }
 }
 
 #[cfg(test)]
@@ -132,6 +145,35 @@ mod tests {
                     + "\n"
             })
             .collect()
+    }
+
+    /// btop's process list: the rows recede with their distance from the
+    /// chosen task, which keeps its colours, and the header stays.
+    #[test]
+    fn the_rows_fade_around_the_chosen_task() {
+        let mut app = App::new_disconnected();
+        app.task.list.tasks = ["first", "second", "third", "fourth", "fifth"]
+            .map(|description| TaskSummary {
+                id: TaskId::new().to_string(),
+                description: description.into(),
+                kind: "implementer".into(),
+                state: "Running".into(),
+                ..Default::default()
+            })
+            .to_vec();
+        app.task.list.selected = 2;
+        let draw = || {
+            let mut terminal = Terminal::new(TestBackend::new(100, 10)).unwrap();
+            let frame = terminal
+                .draw(|f| draw_task_list(f, f.area(), &app))
+                .unwrap();
+            frame.buffer.clone()
+        };
+        let plain = crate::view::row_fade::without_row_fade(draw);
+        let shown = draw();
+        let receded =
+            crate::view::row_fade::assert_faded_around(&plain, &shown, "third", &["Description"]);
+        assert_eq!(receded, 4, "every other task");
     }
 
     /// F5: the kind and state are whole at 80 and 140 columns, and the

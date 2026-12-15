@@ -899,3 +899,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-15 | task | feat(tui): standard surfaces fade in and out, screens cross-fade, new rows fade in | used: drive-tui, improve-agents, plan-change, rules/clients, rules/docs, rules/git, rules/rust, verify-change | helped: drive-tui, verify-change | misled: - | changed: -
 - 2026-12-15 | review | approve change P89, applied by hand | used: - | helped: - | misled: - | changed: P89, drive-tui, live-check-delegation
 - 2026-12-15 | review | approve change P90, applied by hand | used: - | helped: - | misled: - | changed: P90, drive-tui
+- 2026-12-15 | task | feat(tui): shorter fades, OSC 11 backdrop for transparent-theme fades, btop row fade around list choices, thought arrow gap | used: drive-tui, improve-agents, plan-change, rules/clients, rules/docs, rules/git, rules/rust, verify-change | helped: drive-tui, verify-change | misled: - | changed: -

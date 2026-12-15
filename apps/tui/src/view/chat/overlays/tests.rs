@@ -236,7 +236,7 @@ use koteli_core::chat::{ChatBackend, ChatConfig, ChatResponse};
 use koteli_core::tool::{ChatMessage, ToolDef};
 use std::sync::Arc;
 
-struct NoopBackend;
+pub(super) struct NoopBackend;
 
 #[async_trait]
 impl ChatBackend for NoopBackend {
@@ -772,7 +772,11 @@ fn the_slash_popup_is_a_filled_list_right_above_the_composer() {
         }
         assert_eq!(buffer[(2, top)].fg, theme().accent, "the chosen command");
         assert!(buffer[(2, top)].modifier.contains(Modifier::BOLD));
-        assert_eq!(buffer[(2, top + 1)].fg, theme().text, "another name");
+        assert_eq!(
+            buffer[(2, top + 1)].fg,
+            crate::view::row_fade::faded(theme().text, theme().user_bg, 1),
+            "another name, a row from the choice, recedes a step"
+        );
         assert!(!buffer[(2, top + 1)].modifier.contains(Modifier::BOLD));
         // A thin thumb, with no track down the edge.
         let edge: Vec<&str> = (top..21).map(|y| buffer[(width - 1, y)].symbol()).collect();
@@ -940,7 +944,11 @@ fn the_chosen_mention_is_named_in_bold_accent() {
     assert_eq!(chosen.bg, tint, "one mention is chosen: {text}");
     assert_eq!(chosen.fg, theme().accent, "the chosen name: {text}");
     assert!(chosen.modifier.contains(Modifier::BOLD), "{text}");
-    assert_eq!(other.fg, theme().text, "another name stays plain: {text}");
+    assert_eq!(
+        other.fg,
+        crate::view::row_fade::faded(theme().text, other.bg, 1),
+        "another name stays plain, a row from the choice: {text}"
+    );
     assert!(!other.modifier.contains(Modifier::BOLD), "{text}");
 }
 
@@ -1135,13 +1143,18 @@ fn the_history_search_lists_its_matches_above_the_composer_newest_last() {
     );
     let other = rows[build].find("Cargo build").unwrap();
     let other = rows[build][..other].chars().count() as u16;
+    let away = build.abs_diff(test) as u16;
+    let bg = buffer[(other, build as u16)].bg;
     assert_eq!(
         (
             buffer[(other, build as u16)].fg,
             buffer[(other + 6, build as u16)].fg
         ),
-        (theme().accent, theme().muted_light),
-        "another entry keeps its muted text and accent match: {text}"
+        (
+            crate::view::row_fade::faded(theme().accent, bg, away),
+            crate::view::row_fade::faded(theme().muted_light, bg, away)
+        ),
+        "another entry keeps its muted text and accent match, receding: {text}"
     );
     assert_eq!(
         buffer[(39, build as u16)].bg,

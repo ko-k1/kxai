@@ -37,8 +37,14 @@ Highlights since 0.1.0:
   and out as they close, and a tool prompt and the Find and Transcript bars fade out. Switching
   screens or tabs, opening a session, sending the first prompt, and showing the sidebar or
   terminal pane cross-fade the old view into the new one, and each new row of a live turn fades
-  in. Fades last under a fifth of a second; typing in an open list never fades, and an unfocused
-  terminal shows each surface settled ([TUI](docs/agents/interaction-model.md#tui-koteli)).
+  in. Fades last at most 140 ms; typing in an open list never fades, and an unfocused terminal
+  shows each surface settled. On a theme that leaves the background to the terminal, fades blend
+  with the colour the terminal reports (OSC 11) and never paint a transparent cell
+  ([TUI](docs/agents/interaction-model.md#tui-koteli)).
+- **TUI lists fade their rows around the choice**, as btop's process list does: in the
+  suggestion lists, the pickers, the Tasks table, and a focused sidebar, each other row recedes
+  toward its background with its distance from the chosen one
+  ([TUI](docs/agents/interaction-model.md#tui-koteli)).
 - **The TUI shows a turn's moments with short motions**: a tool call that ends lights its heading
   green, or red when it failed, as its `✓` or `✗` settles into its colour; the footer closing a
   turn fades in; and a thought that folds shrinks so the rows below rise instead of jumping. A

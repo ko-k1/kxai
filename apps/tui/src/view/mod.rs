@@ -1,6 +1,7 @@
 pub mod chat;
 mod connection;
 pub(crate) mod fade;
+pub(crate) mod row_fade;
 pub mod status_bar;
 pub mod tasks;
 

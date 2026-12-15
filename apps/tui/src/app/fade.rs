@@ -13,12 +13,12 @@ use crate::model::Mode;
 use crate::model::chat::ChatTabId;
 
 /// A layer opening: its cells fade in from what was under them.
-pub const LAYER_FADE_IN: Duration = Duration::from_millis(180);
+pub const LAYER_FADE_IN: Duration = Duration::from_millis(120);
 /// A layer closing: the cells it last showed fade into what is under them
 /// now. Shorter than the fade in: what closes was already read.
-pub const LAYER_FADE_OUT: Duration = Duration::from_millis(140);
+pub const LAYER_FADE_OUT: Duration = Duration::from_millis(90);
 /// The last frame cross-fading into a new screen, tab, or session.
-pub const SCREEN_FADE: Duration = Duration::from_millis(180);
+pub const SCREEN_FADE: Duration = Duration::from_millis(120);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FadeDirection {
