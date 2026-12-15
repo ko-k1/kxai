@@ -238,6 +238,9 @@ impl ChatModel {
         self.pending_retry_allowed = true;
         self.retry_turn_synced = true;
         self.pending_input = None;
+        // WHY dropped with the draft: queued messages were meant for the
+        // session this tab leaves, and must never reach another one.
+        self.queued.clear();
         self.pending_turn = None;
         self.failed_turn = None;
         self.active_failed_turn = None;

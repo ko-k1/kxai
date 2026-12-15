@@ -219,6 +219,8 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     let agent_shown = app
         .chat_workspace()
         .is_some_and(|workspace| agent_shown(app, workspace.focused_tab_id()));
+    // A compaction holds the tab's next turn as a running turn does.
+    let compacting = app.focused_chat_is_compacting();
     let chat = match app.chat_model_mut() {
         Some(c) => c,
         None => return false,
@@ -340,7 +342,13 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
                 // Extract input and clear chat, then drop borrow
                 let (input_text, is_slash_cmd, mentions) = {
                     let input = chat.input.trim().to_string();
-                    if input.is_empty() || (chat.agent_busy && !is_slash) {
+                    if input.is_empty() {
+                        return false;
+                    }
+                    // WHY queued, not refused: the message waits for the
+                    // turn to end and is sent then; slash commands run now.
+                    if (chat.agent_busy || compacting) && !is_slash {
+                        chat.queue_input();
                         return false;
                     }
                     let is_slash = input.starts_with('/');
@@ -400,6 +408,12 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             false
         }
         KeyCode::Up => {
+            // WHY ahead of history: a queued message is newer than any sent
+            // one. Never while a `bash` call takes the line: the draft is
+            // hidden.
+            if chat.interactive_call_id.is_none() && chat.pull_last_queued() {
+                return false;
+            }
             let prev = chat.cursor;
             chat.cursor_up(input_width);
             if chat.cursor == prev {

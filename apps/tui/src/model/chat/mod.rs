@@ -12,6 +12,7 @@ mod login_pane;
 mod model_picker;
 mod moments;
 mod notifications;
+mod queue;
 mod session;
 mod side_panel;
 pub(crate) mod stored;
@@ -44,6 +45,7 @@ pub use self::model_picker::{
 };
 pub use self::moments::{ChatMoment, Moments, TurnMark};
 pub use self::notifications::ChatNotification;
+pub use self::queue::QueuedMessage;
 pub use self::side_panel::SidePanel;
 pub(crate) use self::turn_launch::{TurnInput, TurnLauncher, TurnRequest, TurnStream};
 pub use self::workspace::{ChatTabId, ChatWorkspace, PaneLayout, SpatialDirection};
@@ -140,6 +142,8 @@ pub struct ChatModel {
     event_rx: mpsc::Receiver<ChatEvent>,
     result_rx: tokio::sync::oneshot::Receiver<AgentTurnResult>,
     pending_input: Option<String>,
+    /// Messages typed while a turn ran, sent one per completed turn.
+    queued: std::collections::VecDeque<QueuedMessage>,
     pending_turn: Option<Vec<ChatMessage>>,
     failed_turn: Option<FailedTurn>,
     active_failed_turn: Option<FailedTurn>,
@@ -606,6 +610,7 @@ impl ChatModel {
             event_rx: rx,
             result_rx: done_rx,
             pending_input: None,
+            queued: std::collections::VecDeque::new(),
             pending_turn: None,
             failed_turn: None,
             active_failed_turn: None,
@@ -854,7 +859,12 @@ mod tests {
 
     use super::notifications::MAX_CHAT_NOTIFICATIONS;
 
-    struct NoopBackend;
+    pub(super) struct NoopBackend;
+
+    /// A chat with no backend behind it, for model tests.
+    pub(super) fn test_chat() -> ChatModel {
+        ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default())
+    }
 
     #[async_trait]
     impl ChatBackend for NoopBackend {

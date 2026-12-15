@@ -96,6 +96,9 @@ pub struct ChatWorkspaceState {
     /// Tabs whose stored conversation was read: once per tab is enough to
     /// catch up with a turn that ran while no TUI watched it.
     pub(super) stored_conversation_checked: std::collections::HashSet<ChatTabId>,
+    /// Tabs out of sight whose next queued message needs a compaction
+    /// first, which starts only once the tab is shown.
+    pub(super) queue_waits_for_view: std::collections::HashSet<ChatTabId>,
     /// What to tell the user once the terminal is restored after a quit.
     pub(super) quit_notice: Option<String>,
     /// The daemon's conversations as it last listed them (ADR-0015).

@@ -5,6 +5,7 @@ mod messages;
 mod motion;
 mod new_session;
 mod overlays;
+mod queue;
 mod search;
 mod selection;
 mod separators;
@@ -550,15 +551,21 @@ fn draw_chat_pane(
     let inner = msg_block.inner(chat_area);
     let transcript_outer_area = inner;
 
-    let (transcript_track_area, status_area) = if chat.agent_busy {
-        let parts = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Min(1), Constraint::Length(1)])
-            .split(transcript_outer_area);
-        (parts[0], Some(parts[1]))
-    } else {
-        (transcript_outer_area, None)
-    };
+    // The busy row, then the queued strip, sit at the transcript's foot,
+    // right above the composer.
+    let busy_height = u16::from(chat.agent_busy);
+    let queue_height = queue::queue_strip_height(chat);
+    let parts = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Min(1),
+            Constraint::Length(busy_height),
+            Constraint::Length(queue_height),
+        ])
+        .split(transcript_outer_area);
+    let transcript_track_area = parts[0];
+    let status_area = (busy_height > 0).then_some(parts[1]);
+    let queue_area = (queue_height > 0).then_some(parts[2]);
     let shown = agent_tabs::viewed_agent(chat, agents);
     pane_render.show_transcript_of(shown.map(|node| node.id.as_str()));
     let notice_area = match (shown, chat.viewed_agent.as_mut()) {
@@ -604,6 +611,19 @@ fn draw_chat_pane(
         |f| {
             if let Some(status_rect) = status_area {
                 render_busy_status(f, chat, status_rect);
+            }
+        },
+    );
+
+    fade_layer(
+        f,
+        &mut pane_render.fades.queue,
+        frame,
+        queue_area,
+        true,
+        |f| {
+            if let Some(queue_area) = queue_area {
+                queue::render_queue_strip(f, chat, queue_area);
             }
         },
     );

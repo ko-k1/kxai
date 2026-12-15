@@ -308,6 +308,9 @@ impl ChatModel {
             None => TurnMark::Completed,
             Some(_) => TurnMark::Failed,
         };
+        if mark == TurnMark::Failed {
+            self.return_queue_to_composer();
+        }
         self.record_turn_footer(outcome, log, !was_remote);
         self.moments.record(ChatMoment::TurnEnded {
             footer: self.entries.len().saturating_sub(1),

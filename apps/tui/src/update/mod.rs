@@ -68,6 +68,9 @@ pub fn poll_visible(app: &mut App, elapsed: Duration, animate: bool) -> bool {
             visible_changed |= tab.chat.poll_events();
         }
     }
+    // WHY right after: a turn that just closed hands over to the next
+    // queued message on the same frame.
+    visible_changed |= app.send_queued_messages();
 
     visible_changed |= stage_moments(app);
     visible_changed |= app.poll_sidebar();

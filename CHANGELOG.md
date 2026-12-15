@@ -32,6 +32,12 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **The TUI queues messages typed while a turn runs**: `Enter` on a running turn queues the message
+  instead of refusing it, and each completed turn sends the oldest queued one as the next turn.
+  Queued messages wait in muted rows between the busy row and the composer; `↑` on an empty composer
+  takes the newest back to edit, and `Enter` queues it again. A turn that fails or is interrupted
+  returns every queued message to the composer, ahead of the draft, so nothing runs unasked. A tab
+  out of sight sends its queue too, but one due an automatic compaction waits until it is shown.
 - **The TUI fades its standard surfaces**: help, about, the pickers, sessions, preferences, the
   slash, `@`, and `Ctrl+R` lists, toasts, the `/btw` panel, and the busy row fade in as they open
   and out as they close, and a tool prompt and the Find and Transcript bars fade out. Switching
