@@ -500,6 +500,10 @@ pub struct ChatPaneRenderState {
     /// update layer can jump back to the message on click.
     pub sticky_user_msg_area: Option<Rect>,
     pub sticky_user_msg_scroll_target: Option<usize>,
+    /// Where the last frame drew the jump-to-latest button, which shows on
+    /// the transcript's bottom row while it is scrolled back from its end; a
+    /// click there jumps to the end.
+    pub jump_latest_area: Option<Rect>,
     /// Last known mouse position, so a hovered toggle row can be underlined.
     pub hovered_position: Option<ratatui::layout::Position>,
     /// Where the last frame's viewport sat, so heights changing above it
@@ -698,6 +702,7 @@ impl Default for ChatPaneRenderState {
             pending_detail_viewport_adjustment: None,
             sticky_user_msg_area: None,
             sticky_user_msg_scroll_target: None,
+            jump_latest_area: None,
             hovered_position: None,
             scroll_anchor: None,
             highlight_pending: false,

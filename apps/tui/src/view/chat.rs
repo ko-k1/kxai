@@ -1,6 +1,7 @@
 mod agent_tabs;
 mod confirmation;
 mod entry_cache;
+mod jump_latest;
 mod messages;
 mod motion;
 mod new_session;
@@ -489,6 +490,7 @@ fn draw_chat_pane(
     pane_render.version_area = None;
     pane_render.agent_tabs.clear();
     pane_render.agent_view_area = None;
+    pane_render.jump_latest_area = None;
 
     if should_show_new_session_page(chat) {
         let show_slash = composer_focused && should_show_slash_pane(chat);
@@ -641,6 +643,32 @@ fn draw_chat_pane(
         },
     );
 
+    // WHY after the toasts: one long enough to reach the transcript's foot
+    // must not hide a button a click there still finds. The `/btw` panel,
+    // transcript mode (`G` goes to the end), and an overlay leave it out.
+    let jump_area = pane_render.jump_latest_area.filter(|_| {
+        chat.side_panel.is_none()
+            && pane_render.transcript_mode.is_none()
+            && !overlay_open(chat, is_focused)
+    });
+    pane_render.jump_latest_area = jump_area;
+    let jump_hovered = pane_render
+        .hovered_position
+        .zip(jump_area)
+        .is_some_and(|(position, area)| area.contains(position));
+    fade_layer(
+        f,
+        &mut pane_render.fades.jump,
+        frame,
+        jump_area,
+        true,
+        |f| {
+            if let Some(area) = jump_area {
+                jump_latest::render_jump_button(f, area, jump_hovered);
+            }
+        },
+    );
+
     let prompt_motion = PromptMotion {
         intro: pane_render.motion.prompt_intro,
         slide: pane_render.motion.choice_slide,
@@ -771,19 +799,24 @@ fn fade_overlays(
     (frame, area, is_focused): (u64, Rect, bool),
     sessions: &SessionCatalogView,
 ) {
-    let open = is_focused
+    let open = overlay_open(chat, is_focused);
+    let mut overlays = std::mem::take(&mut pane_render.fades.overlays);
+    fade_layer(f, &mut overlays, frame, open.then_some(area), true, |f| {
+        render_chat_overlays(f, chat, pane_render, sessions, area);
+    });
+    pane_render.fades.overlays = overlays;
+}
+
+/// Whether help, About, or a picker covers the focused pane.
+fn overlay_open(chat: &ChatModel, is_focused: bool) -> bool {
+    is_focused
         && (chat.show_help
             || chat.show_about
             || chat.show_agent_picker
             || chat.model_picker.is_some()
             || chat.login_pane.is_some()
             || chat.show_theme_picker
-            || chat.show_session_picker);
-    let mut overlays = std::mem::take(&mut pane_render.fades.overlays);
-    fade_layer(f, &mut overlays, frame, open.then_some(area), true, |f| {
-        render_chat_overlays(f, chat, pane_render, sessions, area);
-    });
-    pane_render.fades.overlays = overlays;
+            || chat.show_session_picker)
 }
 
 /// Where a chat pane's transcript goes, and how wide its entries are laid
@@ -962,6 +995,8 @@ fn draw_transcript(
         avail,
         width,
     };
+    pane_render.jump_latest_area =
+        jump_latest::button_area(transcript_content_area, scroll_pos < max_scroll);
 
     if has_scrollbar {
         pane_render.scrollbar_thumb = render_scrollbar(

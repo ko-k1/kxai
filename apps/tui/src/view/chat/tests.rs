@@ -627,9 +627,11 @@ fn scrolling_up_into_estimated_answers_moves_the_view_by_the_scrolled_rows() {
         // `chat.scroll` itself may move by more: an estimated answer that
         // rendered above the view changed the rows before it.
         let after = transcript_rows(&terminal, &chat, 60);
+        // WHY not the bottom row: the jump-to-latest button covers its end
+        // while the view is scrolled back; it is compared a step later.
         assert_eq!(
-            after[2..],
-            before[..before.len() - 2],
+            after[2..after.len() - 1],
+            before[..before.len() - 3],
             "rows already on screen must shift by the two scrolled rows alone"
         );
     }

@@ -28,6 +28,7 @@ pub(crate) struct HoverTargets {
 struct PaneHover {
     toggle: Option<ratatui::layout::Rect>,
     sticky: bool,
+    jump: bool,
     version: bool,
     copy: Option<(usize, u16)>,
     agent_tab: Option<ratatui::layout::Rect>,
@@ -53,6 +54,7 @@ pub(crate) fn hover_targets(app: &App) -> HoverTargets {
                         .map(|hit| hit.area)
                 }),
                 sticky: at(pane.sticky_user_msg_area),
+                jump: at(pane.jump_latest_area),
                 version: at(pane.version_area),
                 copy: pane
                     .hovered_position
@@ -232,6 +234,22 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
     let Some(target_tab) = target_tab else {
         return;
     };
+
+    // WHY before the fold rows and copy buttons: the button is drawn over
+    // the transcript's bottom row, so a press on it means the button.
+    let on_jump = app
+        .render
+        .chat_panes
+        .get(&target_tab)
+        .and_then(|render| render.jump_latest_area)
+        .is_some_and(|area| area.contains(pos));
+    if matches!(ev.kind, MouseEventKind::Down(MouseButton::Left)) && on_jump {
+        if let Some(chat) = super::shown_transcript_mut(app, target_tab) {
+            chat.jump_to_latest();
+        }
+        return;
+    }
+
     let (detail_entry, scrollbar_area) = app
         .render
         .chat_panes
@@ -688,6 +706,108 @@ mod tests {
         assert!(chat.auto_scroll, "the bottom follows new output again");
     }
 
+    /// Where the last frame drew the jump-to-latest button.
+    fn jump_button(app: &App, tab: ChatTabId) -> Option<Rect> {
+        app.render.chat_panes[&tab].jump_latest_area
+    }
+
+    fn press(app: &mut App, code: crossterm::event::KeyCode, modifiers: KeyModifiers) {
+        crate::update::chat::on_key(app, &crossterm::event::KeyEvent::new(code, modifiers));
+    }
+
+    #[test]
+    fn a_click_on_the_latest_button_goes_back_to_the_end_and_follows_again() {
+        let (mut app, tab, mut terminal, _) = scrolled_app("jump-latest-click", 60);
+        assert_eq!(jump_button(&app, tab), None, "at the end");
+        let transcript = app.render.chat_panes[&tab].transcript.area;
+        mouse(
+            &mut app,
+            MouseEventKind::ScrollUp,
+            transcript.x + 2,
+            transcript.y + 2,
+        );
+        draw(&mut terminal, &mut app);
+        let button = jump_button(&app, tab).expect("scrolled back");
+        let back = chat(&app, tab).scroll;
+        assert!(back < chat(&app, tab).max_scroll);
+
+        // The cell beside it is the transcript's.
+        mouse(
+            &mut app,
+            MouseEventKind::Down(MouseButton::Left),
+            button.x - 1,
+            button.y,
+        );
+        assert_eq!(chat(&app, tab).scroll, back);
+        assert!(!chat(&app, tab).auto_scroll);
+
+        mouse(
+            &mut app,
+            MouseEventKind::Down(MouseButton::Left),
+            button.right() - 1,
+            button.y,
+        );
+        let state = chat(&app, tab);
+        assert_eq!(state.scroll, state.max_scroll);
+        assert!(state.auto_scroll, "the end follows new output again");
+        draw(&mut terminal, &mut app);
+        assert_eq!(jump_button(&app, tab), None, "the button goes");
+    }
+
+    #[test]
+    fn ctrl_end_jumps_to_latest_and_a_plain_end_stays_in_the_composer() {
+        use crossterm::event::KeyCode;
+
+        let (mut app, tab, mut terminal, _) = scrolled_app("jump-latest-key", 60);
+        chat_mut(&mut app, tab).input = "a draft".into();
+        press(&mut app, KeyCode::PageUp, KeyModifiers::NONE);
+        draw(&mut terminal, &mut app);
+        let back = chat(&app, tab).scroll;
+        assert!(back < chat(&app, tab).max_scroll);
+
+        press(&mut app, KeyCode::End, KeyModifiers::NONE);
+        assert_eq!(chat(&app, tab).scroll, back, "End is the draft's");
+        assert_eq!(chat(&app, tab).cursor, "a draft".len());
+        assert!(!chat(&app, tab).auto_scroll);
+
+        press(&mut app, KeyCode::End, KeyModifiers::CONTROL);
+        let state = chat(&app, tab);
+        assert_eq!(state.scroll, state.max_scroll);
+        assert!(state.auto_scroll);
+        assert_eq!(state.input, "a draft", "the draft stays");
+    }
+
+    #[test]
+    fn ctrl_end_jumps_to_latest_with_the_find_bar_open() {
+        use crossterm::event::KeyCode;
+
+        let (mut app, tab, mut terminal, _) = scrolled_app("jump-latest-find", 60);
+        press(&mut app, KeyCode::Char('f'), KeyModifiers::CONTROL);
+        press(&mut app, KeyCode::Char('7'), KeyModifiers::NONE);
+        press(&mut app, KeyCode::PageUp, KeyModifiers::NONE);
+        draw(&mut terminal, &mut app);
+        assert!(chat(&app, tab).scroll < chat(&app, tab).max_scroll);
+        assert!(
+            jump_button(&app, tab).is_some(),
+            "the bar leaves the button"
+        );
+
+        press(&mut app, KeyCode::Home, KeyModifiers::NONE);
+        press(&mut app, KeyCode::End, KeyModifiers::NONE);
+        let search = app.render.chat_panes[&tab].search.as_ref().unwrap();
+        assert_eq!(search.cursor, 1, "a plain End is the query's");
+        assert!(chat(&app, tab).scroll < chat(&app, tab).max_scroll);
+
+        press(&mut app, KeyCode::End, KeyModifiers::CONTROL);
+        let state = chat(&app, tab);
+        assert_eq!(state.scroll, state.max_scroll);
+        assert!(state.auto_scroll);
+        assert!(
+            app.render.chat_panes[&tab].search.is_some(),
+            "the bar stays open"
+        );
+    }
+
     /// An 80x24 app whose chat's session has one worker with `steps`
     /// thinking steps, drawn once.
     fn agent_app(name: &str, steps: usize) -> (App, ChatTabId, AgentId, Terminal<TestBackend>) {
@@ -836,6 +956,50 @@ mod tests {
     }
 
     #[test]
+    fn the_latest_button_and_ctrl_end_move_a_shown_agent_and_leave_the_chats_alone() {
+        use crossterm::event::KeyCode;
+
+        let (mut app, tab, worker, mut terminal) = agent_app("agent-tab-jump", 60);
+        chat_mut(&mut app, tab).view_agent(Some(&worker.to_string()));
+        draw(&mut terminal, &mut app);
+        let scroll = chat(&app, tab).scroll;
+        let agent = |app: &App| {
+            let transcript = &chat(app, tab).viewed_agent.as_ref().unwrap().transcript;
+            (
+                transcript.scroll,
+                transcript.max_scroll,
+                transcript.auto_scroll,
+            )
+        };
+        assert_eq!(jump_button(&app, tab), None, "the agent is at its end");
+
+        press(&mut app, KeyCode::PageUp, KeyModifiers::NONE);
+        draw(&mut terminal, &mut app);
+        let button = jump_button(&app, tab).expect("the agent is scrolled back");
+        let area = app.render.chat_panes[&tab].agent_view_area.unwrap();
+        assert!(
+            area.contains(button.as_position()),
+            "{button:?} in {area:?}"
+        );
+        mouse(
+            &mut app,
+            MouseEventKind::Down(MouseButton::Left),
+            button.x,
+            button.y,
+        );
+        let (at, max, follows) = agent(&app);
+        assert!(at == max && follows, "{at} of {max}");
+        assert_eq!(chat(&app, tab).scroll, scroll, "the chat's stays");
+
+        press(&mut app, KeyCode::PageUp, KeyModifiers::NONE);
+        assert!(agent(&app).0 < max);
+        press(&mut app, KeyCode::End, KeyModifiers::CONTROL);
+        let (at, max, follows) = agent(&app);
+        assert!(at == max && follows, "{at} of {max}");
+        assert_eq!(chat(&app, tab).scroll, scroll, "the chat's stays");
+    }
+
+    #[test]
     fn the_sticky_prompt_and_the_scrollbar_of_an_agent_move_its_transcript() {
         let (mut app, tab, worker, mut terminal) = agent_app("agent-tab-scrollbar", 60);
         chat_mut(&mut app, tab).view_agent(Some(&worker.to_string()));
@@ -952,6 +1116,20 @@ mod tests {
         );
         let off = super::hover_targets(&app);
         mouse(&mut app, MouseEventKind::Moved, agent_tab.x, agent_tab.y);
+        assert_ne!(super::hover_targets(&app), off);
+    }
+
+    #[test]
+    fn a_pointer_resting_on_the_latest_button_is_a_hover_target() {
+        let (mut app, tab, mut terminal, _) = scrolled_app("jump-latest-hover", 60);
+        chat_mut(&mut app, tab).page_up();
+        draw(&mut terminal, &mut app);
+        let button = jump_button(&app, tab).expect("scrolled back");
+        mouse(&mut app, MouseEventKind::Moved, button.x - 2, button.y);
+        let off = super::hover_targets(&app);
+        mouse(&mut app, MouseEventKind::Moved, button.x - 1, button.y);
+        assert_eq!(super::hover_targets(&app), off, "still the transcript");
+        mouse(&mut app, MouseEventKind::Moved, button.x, button.y);
         assert_ne!(super::hover_targets(&app), off);
     }
 }

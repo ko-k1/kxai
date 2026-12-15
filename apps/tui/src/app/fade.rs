@@ -83,10 +83,12 @@ pub struct PaneFades {
     /// The Find and Transcript bars: they only fade out, their intro fades
     /// them in.
     pub bar: FadeLayer,
+    /// The jump-to-latest button on a scrolled-back transcript.
+    pub jump: FadeLayer,
 }
 
 impl PaneFades {
-    fn layers(&self) -> [&FadeLayer; 7] {
+    fn layers(&self) -> [&FadeLayer; 8] {
         [
             &self.overlays,
             &self.lists,
@@ -95,10 +97,11 @@ impl PaneFades {
             &self.queue,
             &self.prompt,
             &self.bar,
+            &self.jump,
         ]
     }
 
-    fn layers_mut(&mut self) -> [&mut FadeLayer; 7] {
+    fn layers_mut(&mut self) -> [&mut FadeLayer; 8] {
         [
             &mut self.overlays,
             &mut self.lists,
@@ -107,6 +110,7 @@ impl PaneFades {
             &mut self.queue,
             &mut self.prompt,
             &mut self.bar,
+            &mut self.jump,
         ]
     }
 

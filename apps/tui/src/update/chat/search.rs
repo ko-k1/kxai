@@ -35,6 +35,8 @@ pub(super) fn on_key(app: &mut App, key: &KeyEvent) -> Option<bool> {
     let search = pane.search.as_mut().filter(|search| !search.parked)?;
     match key.code {
         KeyCode::PageUp | KeyCode::PageDown => return None,
+        // Jump to latest; a plain End is the query's end.
+        KeyCode::End if control => return None,
         _ if super::is_control_c_key(key) => return None,
         // In transcript mode the matches stay for `n`/`N`.
         KeyCode::Esc if pane.transcript_mode.is_some() => search.parked = true,

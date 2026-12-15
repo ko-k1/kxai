@@ -244,6 +244,37 @@ fn the_queued_strip_fades_in_and_out() {
 }
 
 #[test]
+fn the_latest_button_fades_in_as_the_transcript_leaves_its_end_and_out_on_return() {
+    let mut chat = talking();
+    chat.entries.push(ChatEntry {
+        kind: ChatEntryKind::AssistantToken,
+        text: (0..40)
+            .map(|row| format!("- row {row}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        action: None,
+    });
+    let mut pane = ChatPaneRenderState::default();
+    draw(&mut chat, &mut pane, 1);
+    chat.page_up();
+    let opening = draw(&mut chat, &mut pane, 2);
+    assert!(pane.fades.jump.is_running(), "it fades in");
+    assert!(!row_has(&opening, "↓ latest"), "not at once");
+    run(&mut pane, LAYER_FADE_IN.as_millis() as u64);
+    let shown = draw(&mut chat, &mut pane, 3);
+    assert!(row_has(&shown, "↓ latest"));
+    assert_eq!(shown, settled(&mut chat));
+
+    chat.jump_to_latest();
+    draw(&mut chat, &mut pane, 4);
+    assert!(pane.fades.jump.is_running(), "it fades out");
+    run(&mut pane, LAYER_FADE_OUT.as_millis() as u64);
+    let gone = draw(&mut chat, &mut pane, 5);
+    assert!(!row_has(&gone, "↓ latest"));
+    assert_eq!(gone, settled(&mut chat));
+}
+
+#[test]
 fn a_prompt_fades_out_but_leaves_its_opening_to_its_intro() {
     let mut chat = talking();
     let mut pane = ChatPaneRenderState::default();

@@ -974,6 +974,14 @@ impl ChatModel {
         }
     }
 
+    /// Back to the newest row from anywhere, following new output again.
+    pub fn jump_to_latest(&mut self) {
+        // WHY both: `scroll` reads right before the next frame lays out, and
+        // `auto_scroll` keeps the end in view as output arrives.
+        self.scroll = self.max_scroll;
+        self.auto_scroll = true;
+    }
+
     pub fn history_up(&mut self) {
         if self.input_history.is_empty() {
             return;
