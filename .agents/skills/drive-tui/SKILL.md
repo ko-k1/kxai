@@ -7,7 +7,7 @@ metadata:
 
 # Drive the TUI in a pty
 
-Shows what the `koteli` TUI draws on a real terminal and how its colours move over real frames, on the `mock` provider, with nothing of the user's daemon, home, or clipboard touched. The CLI chat has [drive-cli-chat](../drive-cli-chat/SKILL.md); the Windows ConPTY suite is [run-terminal-acceptance](../run-terminal-acceptance/SKILL.md).
+Shows what the `koteli` TUI draws on a real terminal and how its colours move over real frames, with nothing of the user's daemon, home, or clipboard touched; a turn needs a stub model (see Gotchas). The CLI chat has [drive-cli-chat](../drive-cli-chat/SKILL.md); the Windows ConPTY suite is [run-terminal-acceptance](../run-terminal-acceptance/SKILL.md).
 
 1. Build both binaries and copy them out of the shared target dir: `cargo build -p kotelid -p koteli`, then copy `target/debug/kotelid` and `target/debug/koteli` into the job's tmp.
 2. Copy `assets/pty_tui.py` to the job's tmp and edit its walk (between `try:` and `finally:`): `send(keys, wait)`, `snapshot(label)`, `timeline(label, keys, {name: (row, col, "fg"|"bg")})`, and `timeline_found(label, keys, rgb)`.
@@ -16,6 +16,7 @@ Shows what the `koteli` TUI draws on a real terminal and how its colours move ov
 
 ## Gotchas
 
+- A scratch home has no model, so a turn only says `No model is set up`. To draw thoughts, tool calls, or a tool prompt, serve a streaming OpenAI-compatible stub, as live-check-delegation's `assets/stub_model.py` does, and start kotelid with `--llm-provider stub --llm-base-url http://127.0.0.1:<port> --llm-model stub --llm-api-key stub-key`. Reason: a turn-motion check found no turn to draw until a stub stood in.
 - Sample an animation over real frames before calling it done: view and update tests call `poll_visible` directly and miss the frame loop's other callers. Reason: a maintenance tick calls `poll_visible` with `animate = false` every 100 ms, and motions that ended on that flag passed every test but played for one frame live.
 - Probe colours as RGB the theme derives (`user_bg`, `search_current`): the default theme leaves `background` as `Reset`, which has no colour to compare or blend.
 - A cell's text sits in the shared row with a gutter, scroll bar, and tab bar; find a probe cell in the final screen (`timeline_found`) rather than guessing its row, since row 0 can hold the tab's title.
