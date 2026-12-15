@@ -5,6 +5,7 @@ pub(crate) use chat::{mcp_notices, memory_notices, skills_notices};
 mod chat_runtime;
 mod config;
 mod connection;
+pub(crate) mod fade;
 mod git_head;
 pub(crate) mod motion;
 mod project_context;

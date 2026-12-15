@@ -312,6 +312,9 @@ pub struct RenderState {
     pub preferences: RenderPreferences,
     pub preferences_generation: u64,
     pub thinking_wave_phase: f64,
+    /// Fades outside any one chat pane: the screen's cross-fade and the
+    /// preferences overlay.
+    pub fades: super::fade::Fades,
     pub chat_workspace: ChatWorkspaceRenderState,
     pub chat_panes: HashMap<ChatTabId, ChatPaneRenderState>,
     pub last_shell_output_generation: u64,
@@ -337,6 +340,7 @@ impl RenderState {
             preferences: preferences.render,
             preferences_generation: 0,
             thinking_wave_phase: 0.0,
+            fades: super::fade::Fades::default(),
             chat_workspace: ChatWorkspaceRenderState::default(),
             chat_panes: HashMap::new(),
             last_shell_output_generation: 0,
@@ -514,6 +518,8 @@ pub struct ChatPaneRenderState {
     pub transcript_mode: Option<TranscriptMode>,
     /// The one-shot motions playing over the transcript and its bars.
     pub motion: super::PaneMotion,
+    /// The pane's surfaces fading in as they open and out as they close.
+    pub fades: super::fade::PaneFades,
     /// The agent tabs the last frame drew on the composer's top row.
     pub agent_tabs: Vec<AgentTabHitArea>,
     /// Where the last frame drew an agent's transcript in the chat's place;
@@ -698,6 +704,7 @@ impl Default for ChatPaneRenderState {
             search: None,
             transcript_mode: None,
             motion: super::PaneMotion::default(),
+            fades: super::fade::PaneFades::default(),
             agent_tabs: Vec::new(),
             agent_view_area: None,
             entry_caches_of: None,

@@ -15,6 +15,7 @@ use crate::theme::*;
 
 use super::motion::{fade, fade_in_cells, fade_line, light_mark, tint_cells};
 use super::selection::selected_bytes;
+use crate::view::fade::fade_area_in;
 
 /// Start row of every entry, plus the total row count at the end.
 pub(super) fn entry_starts(heights: &[usize]) -> Vec<usize> {
@@ -161,6 +162,8 @@ pub(super) struct TurnMarks<'a> {
     /// A thought folding away: its body rows below its heading, which the
     /// layout counted into its height.
     pub(super) fold: Option<&'a crate::app::motion::ThoughtFold>,
+    /// Entries just added live, each fading in.
+    pub(super) arrivals: &'a [(usize, crate::app::Motion)],
 }
 
 /// Draw the rows `scroll..` of the transcript from the entries in view.
@@ -247,6 +250,12 @@ pub(super) fn render_transcript(
             .turn_settle
             .filter(|(entry, _)| *entry == idx)
             .map(|(_, motion)| motion);
+        let arriving = turn
+            .arrivals
+            .iter()
+            .rev()
+            .find(|(entry, _)| *entry == idx)
+            .map(|(_, motion)| *motion);
         for (index, line) in lines.iter().enumerate().take(end).skip(start) {
             f.buffer_mut().set_line(area.x, y, line, area.width);
             // A hovered toggle row brightens its text; its background stays.
@@ -290,6 +299,15 @@ pub(super) fn render_transcript(
                     area.width,
                     under,
                     settling.eased(),
+                );
+            }
+            // A row that just arrived fades in, its panel with it.
+            if let Some(arriving) = arriving {
+                fade_area_in(
+                    f.buffer_mut(),
+                    Rect::new(area.x, y, area.width, 1),
+                    theme().background,
+                    arriving.eased(),
                 );
             }
             // The cursor row spans the pane, under the selection and matches.

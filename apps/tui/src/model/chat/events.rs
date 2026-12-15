@@ -126,6 +126,7 @@ impl ChatModel {
             text: input.clone(),
             action: None,
         });
+        self.record_arrival();
         self.scroll_to_end();
         self.clear_input();
         self.input_history.push(input.clone());
@@ -811,7 +812,14 @@ impl ChatModel {
             text,
             action: None,
         });
+        self.record_arrival();
         self.scroll_to_end();
+    }
+
+    /// The entry just pushed arrived live, so its rows fade in.
+    fn record_arrival(&mut self) {
+        let entry = self.entries.len().saturating_sub(1);
+        self.moments.record(ChatMoment::EntryArrived { entry });
     }
 
     /// A thinking token: appended to the thought streaming in, or a new
@@ -836,6 +844,7 @@ impl ChatModel {
                 text,
                 action: None,
             });
+            self.record_arrival();
             self.scroll_to_end();
         }
     }
@@ -917,6 +926,7 @@ impl ChatModel {
             text: super::tool_call_entry_text(&name, &args),
             action: Some(action),
         });
+        self.record_arrival();
     }
 
     /// A running call's live output: the newest snapshot of its tail.

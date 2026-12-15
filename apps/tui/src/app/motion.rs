@@ -33,6 +33,12 @@ pub const CHOICE_SLIDE: Duration = Duration::from_millis(150);
 /// A finished thought folding its body away.
 pub const THOUGHT_FOLD: Duration = Duration::from_millis(250);
 
+/// A row just added to a live transcript (a sent prompt, an answer, a
+/// thought, a tool call) fading in.
+pub const ENTRY_ARRIVAL: Duration = Duration::from_millis(200);
+/// The most rows that can be arriving at once; older ones end first.
+pub const MAX_ARRIVALS: usize = 16;
+
 /// The most calls that can be landing at once; older ones end first.
 ///
 /// WHY a bound: every running landing tints a row each frame, and a turn
@@ -162,6 +168,9 @@ pub struct PaneMotion {
     pub choice_slide: Option<(usize, Motion)>,
     /// A finished thought is folding its body away.
     pub thought_fold: Option<ThoughtFold>,
+    /// Entries just added to the live transcript, each fading in, oldest
+    /// first, at most `MAX_ARRIVALS`.
+    pub arrivals: Vec<(usize, Motion)>,
 }
 
 impl PaneMotion {
@@ -179,6 +188,14 @@ impl PaneMotion {
             succeeded,
             motion: Motion::new(CALL_LANDING),
         });
+    }
+
+    /// Fade in entry `entry`, ending the oldest arrival past `MAX_ARRIVALS`.
+    pub fn arrive(&mut self, entry: usize) {
+        if self.arrivals.len() >= MAX_ARRIVALS {
+            self.arrivals.remove(0);
+        }
+        self.arrivals.push((entry, Motion::new(ENTRY_ARRIVAL)));
     }
 
     /// The landing of entry `entry`, if it still plays.
@@ -230,6 +247,7 @@ impl PaneMotion {
             self.copy_flash = None;
         }
         self.landings.retain(|landing| !ended(&landing.motion));
+        self.arrivals.retain(|(_, motion)| !ended(motion));
         if self
             .turn_settle
             .as_ref()
@@ -274,6 +292,7 @@ impl PaneMotion {
         .into_iter()
         .flatten()
         .chain(self.landings.iter().map(|landing| &landing.motion))
+        .chain(self.arrivals.iter().map(|(_, motion)| motion))
     }
 
     fn motions_mut(&mut self) -> impl Iterator<Item = &mut Motion> {
@@ -291,6 +310,7 @@ impl PaneMotion {
         .into_iter()
         .flatten()
         .chain(self.landings.iter_mut().map(|landing| &mut landing.motion))
+        .chain(self.arrivals.iter_mut().map(|(_, motion)| motion))
     }
 }
 

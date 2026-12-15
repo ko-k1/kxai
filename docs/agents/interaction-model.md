@@ -615,8 +615,9 @@ started after `/details` stays expanded while it runs and after it settles.
 The live tail is display-only and never enters the model's context, while the
 finished result remains the tool's complete output. Other tools keep their
 heading-only collapse. Panes narrower than 20 columns drop the indents.
-A turn moves as it runs, live only (a reopened session draws still): a
-tool call that ends lights its heading in its outcome's tint, green, or red
+A turn moves as it runs, live only (a reopened session draws still): each
+new row (a sent prompt, an answer, a thought, a tool call) fades in with its
+panel; a tool call that ends lights its heading in its outcome's tint, green, or red
 when it failed or was interrupted, which fades while its `✓` or `✗` settles
 from the text colour into its own; the footer closing a turn fades in; and
 a thought that folds as the answer starts shrinks instead of vanishing, so
@@ -629,6 +630,17 @@ on a soft tint of the accent in bold accent, as a list's chosen row does,
 and the tint slides to the answer a key chooses. Like the bars' motions,
 each plays once, ends within half a second, and draws fast frames only
 while it plays.
+The standard surfaces fade too, idle or not. Help, about, the pickers and
+session list, the preferences, the slash, `@`, and `Ctrl+R` lists, the
+toasts, the `/btw` panel, and the busy row fade in over 180 ms as they open
+and out over 140 ms as they close; a tool prompt and the Find and Transcript
+bars fade out, their own intros fading them in. Switching screens or tabs,
+opening a session, sending the first prompt from the new-session page, and
+showing or hiding the sidebar or terminal pane cross-fade the last frame
+into the new one over 180 ms. A cell's background blends while its old
+glyph fades into it and the new one rises out of it, as a cell holds one
+glyph at a time. Typing in an open list never fades, and an unfocused terminal or a
+theme of named terminal colours shows each surface settled.
 Each line maps its text columns to the entry's plain text (its Text
 Projection). Dragging the mouse over the transcript selects that text, not
 screen cells: the selection stays on its text while the transcript scrolls,

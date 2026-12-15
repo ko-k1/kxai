@@ -1,5 +1,6 @@
 pub mod chat;
 mod connection;
+pub(crate) mod fade;
 pub mod status_bar;
 pub mod tasks;
 
@@ -23,6 +24,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     if app.is_starting() {
         return;
     }
+    let frame = app.render.fades.begin_frame();
 
     let area = f.area();
     let theme = theme::theme();
@@ -41,8 +43,43 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 
     draw_body(f, chunks[0], app);
     self::status_bar::draw(f, chunks[1], app);
-    if app.overlay.preferences_open {
+    let mut preferences = std::mem::take(&mut app.render.fades.preferences);
+    let bound = app.overlay.preferences_open.then_some(chunks[0]);
+    self::fade::fade_layer(f, &mut preferences, frame, bound, true, |f| {
         self::status_bar::draw_preferences(f, chunks[0], app);
+    });
+    app.render.fades.preferences = preferences;
+
+    if frame == 0 {
+        // WHY: a frame kept from before the clock stopped would cross-fade
+        // into whatever changed meanwhile once it runs again.
+        app.render.fades.screen = Default::default();
+    } else {
+        let scene = scene_key(app);
+        self::fade::screen_fade(f.buffer_mut(), &mut app.render.fades.screen, scene);
+    }
+}
+
+/// What the screen shows, so a change of it cross-fades the frame.
+fn scene_key(app: &App) -> crate::app::fade::SceneKey {
+    let chat = app.chat_model();
+    let on_chat = app.mode == Mode::Chat;
+    let areas = &app.render.chat_workspace.ide_areas;
+    crate::app::fade::SceneKey {
+        mode: app.mode,
+        disconnected: !app.connection.connected && app.mode != Mode::Chat,
+        tab: app
+            .chat_workspace()
+            .map(|workspace| workspace.focused_tab_id()),
+        session: app
+            .chat_workspace()
+            .and_then(|workspace| workspace.focused_tab())
+            .and_then(|tab| tab.session_id),
+        agent: chat.and_then(|chat| chat.viewed_agent.as_ref().map(|agent| agent.id.clone())),
+        welcome: chat.is_some_and(self::chat::should_show_new_session_page),
+        // As drawn: a window too narrow for the sidebar hides it.
+        sidebar: on_chat && areas.sidebar.is_some(),
+        shell: on_chat && areas.terminal.is_some(),
     }
 }
 
