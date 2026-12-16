@@ -67,6 +67,7 @@ reference harnesses.
 |---|---|
 | `crates/agents/src/repository_tools.rs` | `grep_code` reads every path the repository lists, in sorted order, through the same ignore policy, with no count of files (`MAX_GREP_FILES` goes). It stops at `max_results` matches (default 30, unchanged; at most 200, as `search_files`) or once it has read 64 MiB (this repository is 17 MiB), and the result says which, with how many files it searched of how many and a hint to narrow `path_glob` or the pattern. It never answers "No matches" over files it did not read. A file over 1 MiB or unreadable is counted as not searched, the first five named; a file with a NUL byte in its first 8 KiB is binary and counted, never matched, as ripgrep and git treat it. It yields to the runtime every 64 files, so a turn stopped mid-search drops it there (the working tree's reads never yield). The description says it searches the whole project. |
 | `crates/agents/src/worker/tests.rs` | `worker_grep_code_reports_no_matches` asserts the new `No matches` text. |
+| `crates/protocol/src/tool_summary.rs` | Found in S1: the TUI and `koteli-cli chat` fold a finished `grep_code` to its count of non-empty lines, so its first line counted as a match ("No matches" read "1 match"); only `<path>:<line>: <text>` lines count. |
 | `apps/cli/tests/end_to_end/` (`fixture_model.rs`, a new `search.rs`, `main.rs`) | The fixture model's `GREP: <pattern>` makes a chat turn call `grep_code` and answer its result on one line after `COMMAND_PREFIX`; the new scenario asks it over a project of 1,200 files whose match only the last file of the sorted listing holds. |
 | `docs/agents/conversational-agent.md` | The `grep_code` row: the whole project, its bounds, and what its result says when it stops. |
 | `dev/gaps.md` | The "Code search in a turn" row: what is built, and Done once S2 shows P11. |
@@ -74,7 +75,8 @@ reference harnesses.
 
 ## Behavior and compatibility
 
-The tool's result text changes; the model reads it, no client parses it.
+The tool's result text changes; the model reads it, and the TUI and
+`koteli-cli chat` count its match lines for a finished call's summary.
 No wire, persisted, config, or CLI change. A search over a large project
 reads more files and takes longer: S1 times it on this repository and on a
 fixture of 20,000 files. The project's `.gitignore` is not read: the agent
@@ -143,3 +145,14 @@ is asked first.
   the same silent stop) is built nowhere, so it is left as found (deleting
   it is ask-first); no layer caps a tool result's size, hence the clamp; the
   agent policy does not read `.gitignore`.
+- 2026-12-16 — S1 done (T-428): `6610625c` (`grep_code`), `a6fc7f09` (the
+  clients' match count, found in S1), `6bdbae38` (docs). Unit and linked
+  tests each seen failing; timings 0.17 s (this repository) and 0.58 s
+  (20,000 files); P11 on LM Studio PASS in 135 s and 140,282 tokens with
+  11 model calls (baseline: 432 s, 375k, 22 calls, then FAIL), each search
+  naming its stop; gate green. Checkpoint for the user: whether
+  `grep_code` should skip what the project's `.gitignore` ignores, as
+  ripgrep does (needs the `ignore` crate in `koteli-agents` or a change to
+  the agent policy, both ask-first), and whether to delete the unused
+  `koteli_infrastructure::tools::GrepCode`. Next: S2 (P11 three times on
+  each model, P1–P10, the greenfield prompt), after the checkpoint.
