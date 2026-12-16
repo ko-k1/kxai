@@ -156,3 +156,15 @@ is asked first.
   the agent policy, both ask-first), and whether to delete the unused
   `koteli_infrastructure::tools::GrepCode`. Next: S2 (P11 three times on
   each model, P1–P10, the greenfield prompt), after the checkpoint.
+- 2026-12-16 — Checkpoint, the user: "yes to both, then start S2". S1b
+  (T-429) before S2: `grep_code` reads the project's `.gitignore` files
+  through the repository and skips what they ignore, each file's rules
+  under its own directory, a deeper file's before a shallower one's, as
+  ripgrep does (no `.git/info/exclude` or global excludes: the turn cannot
+  read `.git/`, and the user's git config is not the project's), counting
+  what it skipped in a note; the `ignore` crate joins `koteli-agents`, used
+  only to match lines in memory; `koteli_infrastructure::tools::GrepCode`
+  is deleted.
+- 2026-12-16 — S1b done (T-429): `a7d85a2d` (`.gitignore`), `a1f6de59`
+  (the unused adapter deleted), `95894c45` (docs). Unit tests and the
+  linked test each seen failing first; gate green. Next: S2.
