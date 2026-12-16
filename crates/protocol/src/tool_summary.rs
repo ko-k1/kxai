@@ -32,7 +32,14 @@ pub fn tool_success_summary(name: &str, output: &str) -> String {
             "line",
             "lines",
         ),
-        "grep_code" => count_summary(non_empty(), "match", "matches"),
+        "grep_code" => count_summary(
+            output
+                .lines()
+                .filter(|line| is_grep_match_line(line))
+                .count(),
+            "match",
+            "matches",
+        ),
         "search_files" => count_summary(
             output
                 .lines()
@@ -87,6 +94,20 @@ pub fn is_search_note_line(trimmed: &str) -> bool {
         || trimmed.starts_with("No ")
         || trimmed.starts_with("...")
         || trimmed.contains(" matches for ")
+}
+
+/// Whether a `grep_code` output line is a match, `<path>:<line>: <text>`,
+/// rather than the result's first line or a note about the search.
+///
+/// WHY by shape: the first line ("3 matches; searched all 40 files:") and
+/// the notes ("1 file not searched: binary.") are words about the search,
+/// and counting them made "No matches" fold to "1 match".
+fn is_grep_match_line(line: &str) -> bool {
+    line.match_indices(':').any(|(colon, _)| {
+        let rest = &line[colon + 1..];
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        digits > 0 && rest[digits..].starts_with(':')
+    })
 }
 
 fn first_line(output: &str) -> Option<&str> {
@@ -156,6 +177,21 @@ mod tests {
         let cases = [
             ("read_file", "fn a() {}\nfn b() {}\n", "2 lines"),
             ("grep_code", "src/a.rs:1: x\n\nsrc/b.rs:9: x\n", "2 matches"),
+            (
+                "grep_code",
+                "No matches; searched all 150 files.",
+                "0 matches",
+            ),
+            (
+                "grep_code",
+                "2 matches; searched 2 of 3 files:\nsrc/a.rs:1: x\nsrc/b.rs:9: x\n1 file not searched: binary.",
+                "2 matches",
+            ),
+            (
+                "grep_code",
+                "1 match, stopped at max_results, so more may follow; searched all 1 file, 0 not reached. Narrow path_glob or the pattern to see the rest:\nsrc/a.rs:12: x",
+                "1 match",
+            ),
             (
                 "search_files",
                 "src/a.rs\nsrc/b.rs\n... 3 more\n",
