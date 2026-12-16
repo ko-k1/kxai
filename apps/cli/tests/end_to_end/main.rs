@@ -23,6 +23,7 @@ mod loop_guards;
 mod mcp;
 mod model_path;
 mod project_checks;
+mod search;
 mod semantic_world;
 mod side_questions;
 mod skills;

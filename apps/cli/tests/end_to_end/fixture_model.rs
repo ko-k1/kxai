@@ -26,7 +26,9 @@
 //!   starting [`CHAT_COMMAND_PROMPT`] makes a chat turn that has `bash` run
 //!   `ls`, and its answer to the result is [`COMMAND_PREFIX`] and the
 //!   result, so a test reads from the reply whether it ran; one starting
-//!   [`RUN_PROMPT`] runs the command after it the same way;
+//!   [`RUN_PROMPT`] runs the command after it the same way, and one
+//!   starting [`GREP_PROMPT`] searches for the pattern after it with
+//!   `grep_code` and answers its result the same way;
 //! - a worker offered `write_file` writes each target its context shows,
 //!   rewritten by the scenario's [`WorkerEdit`]; shown only a directory
 //!   scope, it writes [`SCOPE_FILE`] in it from nothing. A change agent (its
@@ -157,6 +159,11 @@ pub const CHAT_COMMAND_PROMPT: &str = "list the project files";
 /// answer to the result is [`COMMAND_PREFIX`] and the result, as for
 /// [`CHAT_COMMAND_PROMPT`] (I-098 S4).
 pub const RUN_PROMPT: &str = "RUN:";
+
+/// `GREP: <pattern>`: a chat turn that has `grep_code` searches for
+/// `<pattern>`, and its answer to the result is [`COMMAND_PREFIX`] and the
+/// result on one line, as for [`RUN_PROMPT`] (I-099 S1).
+pub const GREP_PROMPT: &str = "GREP:";
 
 /// `REPEAT: <path>`: a chat turn writes [`CHAT_WRITE`] to `<path>`, then
 /// reads `<path>` with the same arguments on every later request, as a model
@@ -968,7 +975,9 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
     let commanded = messages.iter().any(|m| {
         role(m, "user") && {
             let text = text_of(m);
-            text.trim().starts_with(CHAT_COMMAND_PROMPT) || text.trim().starts_with(RUN_PROMPT)
+            text.trim().starts_with(CHAT_COMMAND_PROMPT)
+                || text.trim().starts_with(RUN_PROMPT)
+                || text.trim().starts_with(GREP_PROMPT)
         }
     });
     let command_result = messages
@@ -1170,6 +1179,18 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
                     calls: vec![("bash", json!({"command": command}))],
                 },
                 format!("chat runs {command:?}"),
+            );
+        }
+        if let Some(pattern) = prompt.trim().strip_prefix(GREP_PROMPT)
+            && tools.contains(&"grep_code")
+        {
+            let pattern = pattern.trim();
+            return (
+                Answer {
+                    content: String::new(),
+                    calls: vec![("grep_code", json!({"pattern": pattern}))],
+                },
+                format!("chat searches for {pattern:?}"),
             );
         }
         if prompt.trim().starts_with(CHAT_COMMAND_PROMPT) && tools.contains(&"bash") {
