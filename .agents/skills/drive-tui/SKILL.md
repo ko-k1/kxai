@@ -10,8 +10,8 @@ metadata:
 Shows what the `koteli` TUI draws on a real terminal and how its colours move over real frames, with nothing of the user's daemon, home, or clipboard touched; a turn needs a stub model (see Gotchas). The CLI chat has [drive-cli-chat](../drive-cli-chat/SKILL.md); the Windows ConPTY suite is [run-terminal-acceptance](../run-terminal-acceptance/SKILL.md).
 
 1. Build both binaries and copy them out of the shared target dir: `cargo build -p kotelid -p koteli`, then copy `target/debug/kotelid` and `target/debug/koteli` into the job's tmp.
-2. Copy `assets/pty_tui.py` to the job's tmp and edit its walk (between `try:` and `finally:`): `send(keys, wait)`, `snapshot(label)`, `timeline(label, keys, {name: (row, col, "fg"|"bg")})`, and `timeline_found(label, keys, rgb)`.
-3. Run `python3 -I pty_tui.py <kotelid> <koteli> <scratch-dir>`. It starts the daemon on OS-assigned ports with `HOME` at `<scratch-dir>/home`, refuses to go on unless that daemon's endpoint record names its port, opens an 80x24 pty for the TUI, runs the walk, and stops both by PID.
+2. Copy `assets/pty_tui.py` to the job's tmp and edit its walk (between `try:` and `finally:`): `send(keys, wait)`, `snapshot(label, first=14)`, `timeline(label, keys, {name: (row, col, "fg"|"bg")})`, and `timeline_found(label, keys, rgb)`.
+3. Run `python3 -I pty_tui.py <kotelid> <koteli> <scratch-dir> [kotelid args...]`, with absolute paths to both binaries (the daemon runs in `<scratch-dir>/home/workspace`) and a stub model's flags (see Gotchas) after `<scratch-dir>`. It starts the daemon on OS-assigned ports with `HOME` at `<scratch-dir>/home`, refuses to go on unless that daemon's endpoint record names its port, opens an 80x24 pty for the TUI, runs the walk, and stops both by PID.
 4. Verify: each snapshot shows the expected rows; each timeline runs over the motion's intended length (frames about 16 ms apart at 60 fps) and ends on the settled colour; `daemon exit: 0` and `record left: False` close the output.
 
 ## Gotchas
