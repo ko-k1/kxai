@@ -2554,7 +2554,8 @@ Highlights since 0.1.0:
   a worker's search read only the first 100 files of the project's sorted listing and answered
   "No matches found across 100 files" for files it never read, so in a larger project the model
   searched again with `bash` or answered from the wrong file. It now reads every file the agent
-  policy lets it read, stops at `max_results` (default 30, now at most 200) or after reading 64 MiB,
+  policy lets it read and the project's `.gitignore` files do not ignore, as ripgrep does, counting
+  what they ignore, stops at `max_results` (default 30, now at most 200) or after reading 64 MiB,
   and its first line says which, with the files it searched and those it did not reach; binary
   files and files over 1 MiB are counted, never matched. The TUI and `koteli-cli chat` count a
   search's matches without its first line, which made "No matches" read "1 match".
