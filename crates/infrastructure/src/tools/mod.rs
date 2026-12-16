@@ -3,7 +3,6 @@
 mod command_tool;
 mod edit_fs;
 mod file_ops;
-mod grep;
 mod ignore_policy;
 mod interactive;
 mod run_cmd;
@@ -17,7 +16,6 @@ mod write_fs;
 pub use command_tool::{CommandTool, CommandToolConfig, validate_command_tools};
 pub use edit_fs::EditFile;
 pub use file_ops::ReadFile;
-pub use grep::GrepCode;
 pub use ignore_policy::{
     AgentIgnoreError, AgentIgnorePolicy, AgentIgnoreRepository, DEFAULT_AGENTIGNORE, policy_text,
 };
