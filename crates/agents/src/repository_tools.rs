@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use koteli_core::audit::DecisionRecorder;
 use koteli_core::repository::{Repository, validate_workspace_path};
 use koteli_core::tool::{Tool, ToolConcurrency, ToolDef, ToolResult};
@@ -603,6 +604,82 @@ impl RepositoryGrepCode {
     }
 }
 
+/// The project's `.gitignore` files as `grep_code` applies them: each
+/// file's rules hold under its own directory, and a deeper file decides
+/// before a shallower one, as git and ripgrep read them.
+///
+/// WHY read through the repository: the search sees the project as the
+/// turn does, staged writes included, and never the host's files. It reads
+/// no `.git/info/exclude` and no global excludes: the turn cannot read
+/// `.git/`, and the user's git configuration is not the project's.
+struct GitIgnores {
+    /// Each `.gitignore`'s directory and its rules, deepest first.
+    layers: Vec<(PathBuf, Gitignore)>,
+    /// Each `.gitignore` whose rules could not be applied, with why.
+    unread: Vec<String>,
+}
+
+impl GitIgnores {
+    /// The rules of every `.gitignore` in `listing`, read from `repo`.
+    async fn load(repo: &dyn Repository, listing: &[PathBuf]) -> Self {
+        let mut layers = Vec::new();
+        let mut unread = Vec::new();
+        for path in listing
+            .iter()
+            .filter(|path| path.file_name() == Some(std::ffi::OsStr::new(".gitignore")))
+        {
+            let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+            let text = match repo.read_file(path).await {
+                Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                Err(error) => {
+                    unread.push(format!("{} ({error})", path.display()));
+                    continue;
+                }
+            };
+            // WHY `.` for the project's root: the matcher strips its root
+            // from each path, and `.` tells it to strip nothing.
+            let root = if dir.as_os_str().is_empty() {
+                PathBuf::from(".")
+            } else {
+                dir.clone()
+            };
+            let mut builder = GitignoreBuilder::new(&root);
+            for line in text.lines() {
+                // WHY skipped: git ignores a pattern it cannot parse.
+                if let Err(error) = builder.add_line(None, line) {
+                    tracing::debug!(path = %path.display(), %error, "grep_code skips a .gitignore pattern");
+                }
+            }
+            match builder.build() {
+                Ok(gitignore) => layers.push((dir, gitignore)),
+                Err(error) => unread.push(format!("{} ({error})", path.display())),
+            }
+        }
+        layers.sort_by_key(|(dir, _)| std::cmp::Reverse(dir.components().count()));
+        Self { layers, unread }
+    }
+
+    /// Whether the `.gitignore` files ignore `path`, a file.
+    fn ignores(&self, path: &Path) -> bool {
+        for (dir, gitignore) in &self.layers {
+            // INVARIANT: a layer sees only paths under its directory, by
+            // whole components: its matcher strips its root as bytes, so
+            // `src` would also strip `srcfoo/`.
+            if !path.starts_with(dir) {
+                continue;
+            }
+            let found = gitignore.matched_path_or_any_parents(path, false);
+            if found.is_ignore() {
+                return true;
+            }
+            if found.is_whitelist() {
+                return false;
+            }
+        }
+        false
+    }
+}
+
 /// Why a `grep_code` search ended before it had read every file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GrepStop {
@@ -614,8 +691,13 @@ enum GrepStop {
 /// notes are written.
 #[derive(Debug, Default)]
 struct GrepTally {
-    /// Files the repository listed for the search (after `path_glob`).
+    /// Files the repository listed for the search (after `path_glob`), less
+    /// those the project's `.gitignore` files ignore.
     listed: usize,
+    /// Files the project's `.gitignore` files ignore, never read.
+    git_ignored: usize,
+    /// Each `.gitignore` whose rules could not be applied, with why.
+    unread_ignores: Vec<String>,
     /// Files read and matched line by line.
     searched: usize,
     /// Files never opened because the search stopped first.
@@ -685,10 +767,17 @@ impl GrepTally {
         }
     }
 
-    /// The notes after the matches: binary files counted, and files that
-    /// could not be searched named up to [`MAX_NAMED_UNSEARCHED`].
+    /// The notes after the matches: files `.gitignore` ignores and binary
+    /// files counted, files that could not be searched named up to
+    /// [`MAX_NAMED_UNSEARCHED`], and any `.gitignore` not applied.
     fn notes(&self) -> Vec<String> {
         let mut notes = Vec::new();
+        if self.git_ignored > 0 {
+            notes.push(format!(
+                "{} not searched: ignored by .gitignore.",
+                file_count(self.git_ignored)
+            ));
+        }
         if self.binary > 0 {
             notes.push(format!("{} not searched: binary.", file_count(self.binary)));
         }
@@ -712,6 +801,11 @@ impl GrepTally {
                     file_count(self.unsearched.len())
                 )
             });
+        }
+        for unread in &self.unread_ignores {
+            notes.push(format!(
+                "Rules not applied from {unread}: what it ignores was searched."
+            ));
         }
         notes
     }
@@ -764,6 +858,9 @@ impl Tool for RepositoryGrepCode {
                 return ToolResult::Error(format!("grep_code failed to enumerate files: {e}"));
             }
         };
+        // WHY from the whole listing: a `.gitignore` applies whatever
+        // `path_glob` narrows the search to.
+        let ignores = GitIgnores::load(self.repo.as_ref(), &scope).await;
         let mut paths: Vec<_> = if let Some(filter) = path_filter {
             let matcher = match globset::Glob::new(filter) {
                 Ok(g) => g.compile_matcher(),
@@ -778,10 +875,14 @@ impl Tool for RepositoryGrepCode {
         // WHY sorted: which files a stopped search reached, and which it
         // names, must not depend on the order a repository lists them in.
         paths.sort();
+        let before = paths.len();
+        paths.retain(|path| !ignores.ignores(path));
 
         let mut results = Vec::new();
         let mut tally = GrepTally {
             listed: paths.len(),
+            git_ignored: before - paths.len(),
+            unread_ignores: ignores.unread,
             ..GrepTally::default()
         };
         let mut bytes_read = 0usize;
@@ -2476,6 +2577,97 @@ mod tests {
         );
         assert!(message.ends_with("; and 3 more."), "{message}");
         assert!(!message.contains("data/big5.txt"));
+    }
+
+    /// Write each `(path, content)` into a new test repository.
+    async fn repository_of(files: &[(&str, &str)]) -> Arc<TestRepository> {
+        let repo = Arc::new(TestRepository::new());
+        for (path, content) in files {
+            repo.write_file(Path::new(path), content.as_bytes())
+                .await
+                .unwrap();
+        }
+        repo
+    }
+
+    /// I-099 S1b: what the project's `.gitignore` ignores is never read and
+    /// is counted.
+    #[tokio::test]
+    async fn grep_skips_what_gitignore_ignores() {
+        let repo = repository_of(&[
+            (".gitignore", "dist/\n*.log\n"),
+            ("dist/out.js", "needle\n"),
+            ("app.log", "needle\n"),
+            ("src/a.rs", "// needle\n"),
+        ])
+        .await;
+
+        let message = grep_text(
+            &RepositoryGrepCode::new(repo.clone()),
+            serde_json::json!({ "pattern": "needle" }),
+        )
+        .await;
+
+        assert_eq!(
+            message,
+            "1 match; searched all 2 files:\nsrc/a.rs:1: // needle\n2 files not searched: ignored by .gitignore."
+        );
+        // `.gitignore` read once for its rules, then searched with `src/a.rs`.
+        assert_eq!(repo.reads(), 3);
+    }
+
+    /// A deeper `.gitignore` decides under its own directory before the
+    /// project's, and nowhere else: not beside it, and not in a directory
+    /// whose name only starts with its directory's.
+    #[tokio::test]
+    async fn grep_applies_a_deeper_gitignore_first_and_only_under_it() {
+        let repo = repository_of(&[
+            (".gitignore", "*.log\n"),
+            ("other.log", "needle\n"),
+            ("src/.gitignore", "!keep.log\n"),
+            ("src/keep.log", "needle\n"),
+            ("src/drop.log", "needle\n"),
+            ("srcfoo/keep.log", "needle\n"),
+            ("docs/.gitignore", "draft.md\n"),
+            ("docs/draft.md", "needle\n"),
+            ("draft.md", "needle\n"),
+        ])
+        .await;
+
+        let message = grep_text(
+            &RepositoryGrepCode::new(repo),
+            serde_json::json!({ "pattern": "needle" }),
+        )
+        .await;
+
+        assert_eq!(
+            message,
+            "2 matches; searched all 5 files:\ndraft.md:1: needle\nsrc/keep.log:1: needle\n4 files not searched: ignored by .gitignore."
+        );
+    }
+
+    /// A `.gitignore` the search cannot read is named, and what it would
+    /// have ignored is searched.
+    #[tokio::test]
+    async fn grep_names_a_gitignore_it_could_not_apply() {
+        let repo = Arc::new(TestRepository::with_refused_prefix("locked"));
+        repo.put_unreadable("locked/.gitignore", b"*.rs\n");
+        repo.write_file(Path::new("a.rs"), b"needle\n")
+            .await
+            .unwrap();
+
+        let message = grep_text(
+            &RepositoryGrepCode::new(repo),
+            serde_json::json!({ "pattern": "needle" }),
+        )
+        .await;
+
+        assert!(message.starts_with("1 match;"), "{message}");
+        assert!(message.contains("a.rs:1: needle"), "{message}");
+        assert!(
+            message.contains("Rules not applied from locked/.gitignore ("),
+            "{message}"
+        );
     }
 
     /// A search dropped after its first poll has read only its first files,
