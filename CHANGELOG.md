@@ -2550,6 +2550,14 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **`grep_code` searches the whole project and says where it stopped**: a turn's, an agent's, or
+  a worker's search read only the first 100 files of the project's sorted listing and answered
+  "No matches found across 100 files" for files it never read, so in a larger project the model
+  searched again with `bash` or answered from the wrong file. It now reads every file the agent
+  policy lets it read, stops at `max_results` (default 30, now at most 200) or after reading 64 MiB,
+  and its first line says which, with the files it searched and those it did not reach; binary
+  files and files over 1 MiB are counted, never matched. The TUI and `koteli-cli chat` count a
+  search's matches without its first line, which made "No matches" read "1 match".
 - **A turn stopped while its change agents ran kept nothing they wrote**: the stop rolled back every agent's writes, even an agent that had finished, though `ask` said it kept what the turn changed; the `agent` call now stays in the conversation with a result naming each agent's changed files, and those files are committed (I-091 S5).
 - **An agent near its context window could fail instead of answering**: it was told to answer one request late, and the reads it asked for in between ran, so on a small window its next request could pass the window and fail the call; its tool calls are now refused from the response that reached the warning (I-091 S5).
 - **A `change` call whose `parts` came as a string drew as its raw arguments**: the TUI heading read "Agent" and `koteli-cli chat` printed the JSON; both now name the parts' files, as the daemon reads them (I-091 S5).
