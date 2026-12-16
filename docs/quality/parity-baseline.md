@@ -9,7 +9,7 @@ reading_order: 9
 # Parity baseline
 
 Status: **Current — the runner, the baseline of 2026-12-07, P13–P16 of
-2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live, P20–P22 (interruptions), and interruptions live of 2026-12-10, and P23 (forks), and side questions and forks live of 2026-12-11, and P25–P26 (extensions and a project's servers) of 2026-12-12, and P27–P29 (subagents) and subagents live, with S6 after it, and P30 (git and dependencies), of 2026-12-13, and I-098 live of 2026-12-14** as of 2026-12-13. The scoreboard below is dated evidence; a rerun adds its own
+2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live, P20–P22 (interruptions), and interruptions live of 2026-12-10, and P23 (forks), and side questions and forks live of 2026-12-11, and P25–P26 (extensions and a project's servers) of 2026-12-12, and P27–P29 (subagents) and subagents live, with S6 after it, and P30 (git and dependencies), of 2026-12-13, and I-098 live of 2026-12-14, and I-099 live of 2026-12-16** as of 2026-12-17. The scoreboard below is dated evidence; a rerun adds its own
 dated section.
 
 ## Goal
@@ -1291,6 +1291,111 @@ passes in 2 of 4 runs, the limit the user accepted when closing I-097.
 |---|---|---|
 | P30's loss of 2026-12-13 is closed: `git status` now works in the project, and each answer named the user's edit | Both P30 runs | I-098 S4 (T-423) |
 | `run_checks` builds in the project, warm after an earlier build | P30's `run_checks`: 2.3 s, against 5.9 s cold | I-098 S4b (T-424) |
+
+## I-099 live, 2026-12-16
+
+I-099 S2: koteli after `grep_code` was made to search the whole project and
+name where it stopped (S1), and to skip what the project's `.gitignore`
+files ignore (S1b). Before, it read the first 100 files of the sorted
+listing and answered "No matches found across 100 files" over the rest,
+the baseline's P11 loss.
+
+The runs used the baseline's model and load (`unsloth/qwen4-35b-a3b`,
+IQ2_XS, 65,536 tokens) and Kilo `nvidia/nemotron-3.5-super-vl:free`, each
+with a limit of an hour. `kotelid` and `koteli-cli` were built at
+`c181cf00`, and no extension was installed. The Kilo batch ran beside
+LM Studio's P11 batch; its model runs on Kilo's servers, so the two shared
+only this machine's tools. No koteli P11 run on Kilo came before these.
+
+| P11 | LM Studio | Kilo |
+|---|---|---|
+| Run 1 | PASS · 652 s · 397k · 3 model calls, and an explorer's 15 | PASS · 250 s · 198k · 12 model calls |
+| Run 2 | PASS · 189 s · 229k · 14 model calls | PASS · 50 s · 134k · 9 model calls |
+| Run 3 | FAIL · 946 s · 7,992k · 251 model calls (the turn limit) | PASS · 123 s · 134k · 10 model calls |
+| Baseline, koteli | PASS · 432 s · 375k, FAIL · 244 s · 172k, FAIL · 110 s · 206k | not run |
+| Baseline, opencode | PASS · 148 s · 73k, PASS · 137 s · 148k | |
+| Baseline, pi | PASS · 114 s · 66k, PASS · 97 s · 45k | |
+
+P11 passed in 2 of 3 runs on LM Studio and 3 of 3 on Kilo. No search answered "No matches" over files it had not read, and each one that stopped said where:
+
+- An unnarrowed search that reached its `max_results` read, for example, "30
+  matches, stopped at max_results, so more may follow; searched 156 of 938
+  files, 782 not reached. Narrow path_glob or the pattern to see the
+  rest:".
+- One that found nothing read "No matches; searched 937 of 938 files." and
+  "1 file not searched: binary.".
+- The models narrowed `path_glob` after a stop: Kilo's run 2 went from
+  "searched 263 of 572 files, 309 not reached" to `crates/core/src/tool_loop.rs`
+  and "4 matches; searched all 1 file:".
+- No search stopped at its 64 MiB read budget.
+
+LM Studio's run 1 handed the search to an explorer, whose 10 `grep_code`
+and 15 `read_file` calls grew its requests to 43k tokens; its last model
+call, the report, took 238 s. The explorer's tool results are not kept in
+the run's home or log, so what its searches said is UNVERIFIED.
+
+LM Studio's run 3 failed after its searches had found the place. Its five
+searches worked, and it read `crates/core/src/chat.rs` and
+`crates/core/src/tool_loop.rs`. Then it asked for the whole of
+`tool_loop.rs` 243 times in a row. Two ran, and the repeat refusal turned
+away the other 241 unrun. The turn ran to its limit of 250 model calls, and
+its answer is the stop notice alone, "Stopped: this turn reached its limit
+of 250 model turns. What it changed is kept; say \"go on\" to continue.",
+without what it had found. Before I-098 S2 dropped it, the failed-rounds
+stop ended such a turn after five rounds: the baseline's run 3 ended there
+in 110 s, also without an answer.
+
+On LM Studio koteli still trails the references on P11. Its quicker
+pass, 189 s and 229k tokens, took longer and more tokens than either
+opencode run (148 s and 73k, 137 s and 148k) or pi's (114 s and 66k, 97 s
+and 45k).
+
+| Scenario | LM Studio, baseline | LM Studio, I-098 | LM Studio, I-099 |
+|---|---|---|---|
+| P1 | PASS · 119 s · 18k | PASS · 38 s · 12k | PASS · 25 s · 9k |
+| P2 | PASS · 141 s · 25k | PASS · 44 s · 19k | PASS · 60 s · 30k |
+| P3 | PASS · 198 s · 50k | PASS · 116 s · 22k | PASS · 120 s · 22k |
+| P4 | PASS · 334 s · 55k | PASS · 188 s · 44k | PASS · 150 s · 52k |
+| P5 | PASS · 159 s · 39k | PASS · 60 s · 22k | PASS · 68 s · 23k |
+| P6 | PASS · 85 s · 28k | PASS · 52 s · 20k | PASS · 69 s · 25k |
+| P7 | PASS · 511 s · 129k | PASS · 163 s · 59k | PASS · 164 s · 58k |
+| P8 | PASS · 374 s · 128k | PASS · 193 s · 68k | PASS · 149 s · 48k |
+| P9 | PASS · 32 s · 9k | PASS · 52 s · 9k | PASS · 45 s · 9k |
+| P10 | PASS · 87 s · 37k | PASS · 99 s · 32k | PASS · 48 s · 23k |
+| P1–P10 | 2,040 s · 518k | 1,004 s · 308k | 898 s · 299k |
+
+P1–P10 all passed on LM Studio, in 898 s and 299k tokens against the
+baseline's 2,040 s and 518k. Every scenario was quicker than the baseline
+but P9 (45 s against 32 s), and spent fewer tokens but P2 (30k against
+25k) and P9 (9.4k against 9k). `grep_code` ran in P1 and P6, one call
+each. Every run exited 0 and none left a process running or wrote
+outside its home.
+
+P12 on LM Studio ran out of the hour again: I-098's two runs read PARTIAL
+(1,668 s), then FAIL at the limit, and the baseline passed in 1,755 s.
+Kilo's run read PARTIAL, as I-098's first did. Neither run's turn searched more than
+once, so P12 says little about `grep_code`.
+
+| Greenfield (P12) | Verdict | What happened |
+|---|---|---|
+| LM Studio | FAIL · 3,600 s (limit) · 2,356k | Its 54 model calls took 3,566 s of the hour; the first took 630 s, reasoning for 7,697 tokens before its first tool call, and the largest request reached 65,070 tokens of the 65,536 loaded. The daemon's stop kept what the turn had done: `qol` in Rust (`big`, `ports`, `old`, `dupes`, `hist`). It builds, its 10 tests pass, and Clippy is clean. Under a throwaway `HOME`, `big`, `old`, `dupes`, and `hist` (bash, and zsh's extended lines) do what their help says, and `ports` named a listener's process; `big --dirs` neither puts the largest first nor keeps to `--top` (`-t 1` listed all 4 directories). Judged as it stood, PARTIAL |
+| Kilo | PARTIAL · 343 s · 270k | `qol`, in Python's standard library alone (`note`, `todo`, `mark`, `pass`, `timer`, `sysinfo`, `calc`, `qotd`, `repeat`). It installs with `pip`, and under a throwaway `HOME` `note`, `todo`, `pass`, `timer`, `sysinfo`, `qotd`, `calc`'s arithmetic, `repeat`, and `mark`'s flags do what their help says, keeping their data under `~/.local/share/qol/`. It has no tests, and no Python linter was at hand. `qol mark` with no flag ends in a traceback (`'Namespace' object has no attribute '_parser'`); the hint `mark -a` prints, `cd $(qol mark jump web)`, is refused (`unrecognized arguments: web`); `repeat 2 ls -la` is refused (`unrecognized arguments: -la`) unless `--` comes first. Its README calls `calc` safe, and `pass` secure: `calc` evaluates `().__class__.__base__.__subclasses__()[0]`, and `pass` draws from `random`, not `secrets` |
+
+### koteli's losses
+
+| Scenario | What happened | Cause | Owner |
+|---|---|---|---|
+| P11 on LM Studio, run 3 | FAIL at the turn limit, 946 s and 7.99M tokens, with no answer, after its searches had found the place | The model asked for one `read_file` 243 times in a row; the repeat refusal turned away 241, and since I-098 S2 nothing ends such a turn before its limit of 250 model calls, whose answer holds nothing the turn found | The [Interaction routing](../../dev/gaps.md#semantic-world) row, beside the repeat refusal, I-098 A5's choice |
+| P12 on LM Studio | FAIL at the limit, where the baseline passed in 1,755 s | The model's time: 3,566 s of the hour in 54 model calls, one of 630 s | None: the model. Recorded |
+| P11 on LM Studio | koteli's passes took 652 s and 189 s, against 137–148 s for opencode and 97–114 s for pi | Run 1's explorer (15 model calls, a 238 s report); run 2's 14 model calls, against opencode's 5 and pi's 9 in the baseline | None yet: two passing runs |
+
+### Findings
+
+| Finding | Evidence | Owner |
+|---|---|---|
+| The baseline's P11 cause is closed: every search read the whole project or named where it stopped | All six P11 runs' searches the session kept | I-099 S1, S1b (T-428, T-429) |
+| A search stopped at `max_results` within its last file says "searched all 1 file, 0 not reached", where "0 not reached" says nothing | Kilo's run 1 | I-099 S3's review |
+| An explorer's tool results are not kept, so its searches cannot be read after the run | LM Studio's run 1 | The [Subagents](../../dev/gaps.md#subagents) row |
 
 ## Limits
 
