@@ -18,7 +18,9 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-428: I-099 S1 — `grep_code` searches the whole project and names its stops
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `crates/agents` (`repository_tools.rs`, `worker/tests.rs`), `apps/cli/tests/end_to_end/` (`fixture_model.rs`, a new `search.rs`, `main.rs`), `docs/agents/conversational-agent.md`, `dev/gaps.md`, `CHANGELOG.md`, dev and plan records
+- **Desc**: S1 of [I-099](../.agents/plans/2026-12-16-i099-search-the-whole-project.md): `RepositoryGrepCode`, which every turn, explorer, and worker builds, reads every file its repository lists instead of the first 100 of the sorted listing, stops at `max_results` or a read budget, and says which and what it did not search. Acceptance: on the fixture model, linked: a turn's `grep_code` over a project of 1,200 files finds a match that only the last file of the sorted listing holds, where the 100-file cap does not; unit tests: a search stopped at `max_results` or its read budget names the stop and the files left, no match reads `No matches` over every file the turn may read, hidden paths and generated trees are never read, oversized files are counted; timings on this repository and a 20,000-file fixture recorded; one P11 run on LM Studio.
 
 ## Completed
 
