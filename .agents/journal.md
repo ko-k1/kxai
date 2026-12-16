@@ -906,3 +906,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-16 | task | feat(tui): a scrolled-back transcript shows a jump-to-latest button | used: drive-tui, improve-agents, plan-change, rules/architecture, rules/clients, rules/docs, rules/git, rules/rust, verify-change | helped: drive-tui, rules/clients, verify-change | misled: - | changed: P91
 - 2026-12-16 | curate | curation: no suggestions in the evidence (no lessons; no skill or rule misled, due for promotion, or idle past retirement; no overlaps); nothing proposed | used: - | helped: - | misled: - | changed: -
 - 2026-12-16 | review | approve change P91, applied by hand | used: - | helped: - | misled: - | changed: P91, drive-tui
+- 2026-12-16 | task | docs(dev): propose I-099, a search reads the whole project | used: rules/docs, rules/git, select-work | helped: select-work | misled: - | changed: -
