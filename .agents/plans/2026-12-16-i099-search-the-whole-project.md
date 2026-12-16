@@ -168,3 +168,9 @@ is asked first.
 - 2026-12-16 — S1b done (T-429): `a7d85a2d` (`.gitignore`), `a1f6de59`
   (the unused adapter deleted), `95894c45` (docs). Unit tests and the
   linked test each seen failing first; gate green. Next: S2.
+- 2026-12-17 — S2 done (T-430), [I-099 live](../../docs/quality/parity-baseline.md#i-099-live-2026-12-16):
+  P11 2 of 3 on LM Studio (the failure: a turn repeating one refused
+  `read_file` to the 250-call limit, its searches done), 3 of 3 on Kilo;
+  no search answered "No matches" over unread files; P1–P10 all PASS,
+  898 s against the baseline's 2,040 s; P12 FAIL (limit) on LM Studio,
+  PARTIAL on Kilo. Exit criteria met but the review: next, S3.
