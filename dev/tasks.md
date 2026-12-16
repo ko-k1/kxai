@@ -18,7 +18,10 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-430: I-099 S2 — P11 live on LM Studio and Kilo, P1–P10, the greenfield prompt
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: none in code; `docs/quality/parity-baseline.md` (a new section), `dev/gaps.md`, dev and plan records
+- **Desc**: S2 of [I-099](../.agents/plans/2026-12-16-i099-search-the-whole-project.md): koteli after S1 and S1b, live. Acceptance: P11 three times on LM Studio `unsloth/qwen4-35b-a3b` (65,536) and on Kilo `nvidia/nemotron-3.5-super-vl:free`, recorded in the parity page with outcome, calls, tokens, time, and any search that stopped at a bound, against the baseline's koteli, opencode, and pi; P1–P10 once on LM Studio against the baseline; the greenfield prompt (P12) on both models by its rubric.
+- **Plan** (under the Initiative's approval): (1) Build `kotelid` and `koteli-cli` at S1b's head and copy them out of the target. (2) In parallel, P11 three times on each model (`scripts/parity/run.py --harness koteli`, and `--harness koteli-kilo --no-load`): P11 only reads, so the batches do not contend for the machine. (3) Then, one after another, P1–P10 and P12 on LM Studio, and P12 on Kilo. (4) Read each P11 run's `grep_code` results for the stop lines; judge P12 by hand with its rubric; record all in the parity page and the gaps row.
 
 ## Completed
 
