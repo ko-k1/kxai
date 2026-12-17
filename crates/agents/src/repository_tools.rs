@@ -18,8 +18,33 @@ use serde_json::{Value, json};
 
 const MAX_REPOSITORY_TOOL_FILE_BYTES: usize = 1024 * 1024;
 const MAX_SEARCH_RESULTS: usize = 200;
-const MAX_GREP_FILES: usize = 100;
+const DEFAULT_GREP_RESULTS: usize = 30;
+/// The most matches one `grep_code` call returns, whatever `max_results`
+/// asks: no layer above the tool caps a result's size, and 200 lines of at
+/// most [`MAX_GREP_LINE_CHARS`] each keep the request bounded, as
+/// `search_files` keeps its listing to [`MAX_SEARCH_RESULTS`].
+const MAX_GREP_RESULTS: usize = MAX_SEARCH_RESULTS;
 const MAX_GREP_LINE_CHARS: usize = 500;
+/// How much `grep_code` reads before it stops and says so.
+///
+/// WHY bytes and not a count of files: a count stopped the search at the
+/// first 100 files of the sorted listing and the model was told "No
+/// matches" for files it never read (P11, I-089 S3). A budget of bytes
+/// bounds the work whatever the files' number, and this repository (about
+/// 1,200 files, 17 MiB) is read whole under it.
+const GREP_READ_BUDGET_BYTES: usize = 64 * 1024 * 1024;
+/// How many files `grep_code` reads between yields to the runtime.
+///
+/// WHY: a working tree's reads complete without yielding, so a search
+/// would otherwise run to its end in one poll, and a turn stopped meanwhile
+/// could drop it only once it had read everything.
+const GREP_YIELD_EVERY: usize = 64;
+/// A file whose first bytes hold a NUL is binary, as git and ripgrep
+/// decide, and is counted, never matched line by line.
+const BINARY_SNIFF_BYTES: usize = 8 * 1024;
+/// How many files a `grep_code` result names among those it could not
+/// search; the rest are counted.
+const MAX_NAMED_UNSEARCHED: usize = 5;
 
 pub fn code_repository_tools(
     repo: Arc<dyn Repository>,
@@ -560,13 +585,135 @@ impl Tool for RepositorySearchFiles {
     }
 }
 
+/// Repository-backed `grep_code`: a regular expression matched line by line
+/// in every file the repository lists, in sorted order, until it has
+/// returned `max_results` matches or read [`GREP_READ_BUDGET_BYTES`]; its
+/// result says which stop it reached and how many files it did not search.
 pub struct RepositoryGrepCode {
     repo: Arc<dyn Repository>,
+    read_budget: usize,
 }
 
 impl RepositoryGrepCode {
     pub fn new(repo: Arc<dyn Repository>) -> Self {
-        Self { repo }
+        Self {
+            repo,
+            read_budget: GREP_READ_BUDGET_BYTES,
+        }
+    }
+}
+
+/// Why a `grep_code` search ended before it had read every file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GrepStop {
+    MaxResults,
+    ReadBudget,
+}
+
+/// What one `grep_code` search saw, from which its result's first line and
+/// notes are written.
+#[derive(Debug, Default)]
+struct GrepTally {
+    /// Files the repository listed for the search (after `path_glob`).
+    listed: usize,
+    /// Files read and matched line by line.
+    searched: usize,
+    /// Files never opened because the search stopped first.
+    not_reached: usize,
+    /// Files skipped as binary.
+    binary: usize,
+    /// Files opened but not searched, each with its reason.
+    unsearched: Vec<String>,
+    stop: Option<GrepStop>,
+}
+
+/// `bytes` in the largest whole unit: `64 MiB`, `1 KiB`, `600 bytes`.
+fn size_text(bytes: usize) -> String {
+    const KIB: usize = 1024;
+    const MIB: usize = 1024 * KIB;
+    if bytes >= MIB && bytes.is_multiple_of(MIB) {
+        format!("{} MiB", bytes / MIB)
+    } else if bytes >= KIB && bytes.is_multiple_of(KIB) {
+        format!("{} KiB", bytes / KIB)
+    } else {
+        format!("{bytes} bytes")
+    }
+}
+
+fn file_count(count: usize) -> String {
+    if count == 1 {
+        "1 file".to_string()
+    } else {
+        format!("{count} files")
+    }
+}
+
+impl GrepTally {
+    /// The result's first line.
+    ///
+    /// INVARIANT: it says "No matches" only together with how many files
+    /// were searched, and names a stop whenever files were not reached, so
+    /// the model is never told a file it did not read holds no match.
+    fn headline(&self, matches: usize, read_budget: usize) -> String {
+        let searched = if self.searched == self.listed {
+            format!("searched all {}", file_count(self.listed))
+        } else {
+            format!("searched {} of {}", self.searched, file_count(self.listed))
+        };
+        let found = if matches == 0 {
+            "No matches".to_string()
+        } else if matches == 1 {
+            "1 match".to_string()
+        } else {
+            format!("{matches} matches")
+        };
+        match self.stop {
+            None => format!(
+                "{found}; {searched}{}",
+                if matches == 0 { "." } else { ":" }
+            ),
+            Some(GrepStop::MaxResults) => format!(
+                "{found}, stopped at max_results, so more may follow; {searched}, {} not reached. Narrow path_glob or the pattern to see the rest:",
+                self.not_reached
+            ),
+            Some(GrepStop::ReadBudget) => format!(
+                "{found}; stopped after reading {}, {searched}, {} not reached. Narrow path_glob to search them{}",
+                size_text(read_budget),
+                self.not_reached,
+                if matches == 0 { "." } else { ":" }
+            ),
+        }
+    }
+
+    /// The notes after the matches: binary files counted, and files that
+    /// could not be searched named up to [`MAX_NAMED_UNSEARCHED`].
+    fn notes(&self) -> Vec<String> {
+        let mut notes = Vec::new();
+        if self.binary > 0 {
+            notes.push(format!("{} not searched: binary.", file_count(self.binary)));
+        }
+        if !self.unsearched.is_empty() {
+            let named = self
+                .unsearched
+                .iter()
+                .take(MAX_NAMED_UNSEARCHED)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("; ");
+            let more = self.unsearched.len().saturating_sub(MAX_NAMED_UNSEARCHED);
+            notes.push(if more > 0 {
+                format!(
+                    "{} not searched: {named}; and {more} more.",
+                    file_count(self.unsearched.len())
+                )
+            } else {
+                format!(
+                    "{} not searched: {named}.",
+                    file_count(self.unsearched.len())
+                )
+            });
+        }
+        notes
     }
 }
 
@@ -579,13 +726,13 @@ impl Tool for RepositoryGrepCode {
     fn def(&self) -> ToolDef {
         ToolDef {
             name: "grep_code".into(),
-            description: "Search file contents for a regex pattern. Returns matching lines with file paths and line numbers.".into(),
+            description: "Search the contents of every file in the project for a regex pattern. Returns matching lines with file paths and line numbers, at most max_results, and says when it stopped before reading every file; narrow path_glob to search part of the project.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "pattern": { "type": "string", "description": "Regex pattern to search" },
                     "path_glob": { "type": "string", "description": "Optional file glob filter (e.g. '*.rs')" },
-                    "max_results": { "type": "integer", "description": "Maximum results to return", "default": 30 }
+                    "max_results": { "type": "integer", "description": "Maximum results to return (at most 200)", "default": DEFAULT_GREP_RESULTS }
                 },
                 "required": ["pattern"]
             }),
@@ -598,10 +745,13 @@ impl Tool for RepositoryGrepCode {
             Some(p) => p,
             None => return ToolResult::Error("missing 'pattern' argument".into()),
         };
-        let max_results = args
-            .get("max_results")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(30) as usize;
+        let max_results = args.get("max_results").and_then(|v| v.as_u64()).map_or(
+            DEFAULT_GREP_RESULTS,
+            |asked| {
+                usize::try_from(asked)
+                    .map_or(MAX_GREP_RESULTS, |asked| asked.clamp(1, MAX_GREP_RESULTS))
+            },
+        );
         let path_filter = args.get("path_glob").and_then(|v| v.as_str());
         let re = match regex::Regex::new(pattern_str) {
             Ok(re) => re,
@@ -614,7 +764,7 @@ impl Tool for RepositoryGrepCode {
                 return ToolResult::Error(format!("grep_code failed to enumerate files: {e}"));
             }
         };
-        let paths: Vec<_> = if let Some(filter) = path_filter {
+        let mut paths: Vec<_> = if let Some(filter) = path_filter {
             let matcher = match globset::Glob::new(filter) {
                 Ok(g) => g.compile_matcher(),
                 Err(e) => {
@@ -625,62 +775,81 @@ impl Tool for RepositoryGrepCode {
         } else {
             scope
         };
+        // WHY sorted: which files a stopped search reached, and which it
+        // names, must not depend on the order a repository lists them in.
+        paths.sort();
 
         let mut results = Vec::new();
-        let mut skipped = Vec::new();
-        let mut files_scanned = 0;
+        let mut tally = GrepTally {
+            listed: paths.len(),
+            ..GrepTally::default()
+        };
+        let mut bytes_read = 0usize;
+        let mut opened = 0usize;
 
-        for path in paths.iter().take(MAX_GREP_FILES) {
-            match self.repo.read_file(path).await {
-                Ok(data) if data.len() <= MAX_REPOSITORY_TOOL_FILE_BYTES => {
-                    files_scanned += 1;
-                    let content = String::from_utf8_lossy(&data);
-                    for (line_number, line) in content.lines().enumerate() {
-                        if re.is_match(line) {
-                            results.push(format!(
-                                "{}:{}: {}",
-                                path.display(),
-                                line_number + 1,
-                                truncate_chars(line.trim(), MAX_GREP_LINE_CHARS)
-                            ));
-                            if results.len() >= max_results {
-                                break;
-                            }
-                        }
-                    }
-                }
-                Ok(_) => {
-                    skipped.push(format!(
-                        "{} (exceeds {}-byte limit)",
-                        path.display(),
-                        MAX_REPOSITORY_TOOL_FILE_BYTES
-                    ));
-                }
-                Err(e) => {
-                    skipped.push(format!("{} ({})", path.display(), e));
-                }
-            }
+        for path in &paths {
             if results.len() >= max_results {
+                tally.stop = Some(GrepStop::MaxResults);
                 break;
             }
+            if bytes_read >= self.read_budget {
+                tally.stop = Some(GrepStop::ReadBudget);
+                break;
+            }
+            if opened > 0 && opened.is_multiple_of(GREP_YIELD_EVERY) {
+                tokio::task::yield_now().await;
+            }
+            opened += 1;
+            let data = match self.repo.read_file(path).await {
+                Ok(data) => data,
+                Err(e) => {
+                    tally.unsearched.push(format!("{} ({e})", path.display()));
+                    continue;
+                }
+            };
+            bytes_read = bytes_read.saturating_add(data.len());
+            if data.len() > MAX_REPOSITORY_TOOL_FILE_BYTES {
+                tally.unsearched.push(format!(
+                    "{} (over the {MAX_REPOSITORY_TOOL_FILE_BYTES}-byte limit)",
+                    path.display()
+                ));
+                continue;
+            }
+            if data[..data.len().min(BINARY_SNIFF_BYTES)].contains(&0) {
+                tally.binary += 1;
+                continue;
+            }
+            tally.searched += 1;
+            let content = String::from_utf8_lossy(&data);
+            for (line_number, line) in content.lines().enumerate() {
+                if re.is_match(line) {
+                    results.push(format!(
+                        "{}:{}: {}",
+                        path.display(),
+                        line_number + 1,
+                        truncate_chars(line.trim(), MAX_GREP_LINE_CHARS)
+                    ));
+                    if results.len() >= max_results {
+                        break;
+                    }
+                }
+            }
         }
+        // WHY after the loop too: the last file listed can fill
+        // `max_results` part way through, and its later lines were not read.
+        if tally.stop.is_none() && results.len() >= max_results {
+            tally.stop = Some(GrepStop::MaxResults);
+        }
+        tally.not_reached = paths.len() - opened;
 
-        let mut output = if results.is_empty() {
-            format!("No matches found across {files_scanned} files.")
-        } else {
-            format!(
-                "{} matches across {files_scanned} files:\n{}",
-                results.len(),
-                results.join("\n")
-            )
-        };
-
-        if !skipped.is_empty() {
-            output.push_str(&format!(
-                "\n{} files skipped: {}",
-                skipped.len(),
-                skipped.join("; ")
-            ));
+        let mut output = tally.headline(results.len(), self.read_budget);
+        if !results.is_empty() {
+            output.push('\n');
+            output.push_str(&results.join("\n"));
+        }
+        for note in tally.notes() {
+            output.push('\n');
+            output.push_str(&note);
         }
 
         ToolResult::Text(output)
@@ -2113,7 +2282,7 @@ mod tests {
         let ToolResult::Text(message) = result else {
             panic!("expected bounded grep text result");
         };
-        assert!(message.contains("50 matches across"));
+        assert!(message.starts_with("50 matches, stopped at max_results"));
         assert_eq!(
             message
                 .lines()
@@ -2122,5 +2291,215 @@ mod tests {
             50
         );
         assert!(!message.contains(&"x".repeat(501)));
+    }
+
+    /// The text of a `grep_code` call over `repo`, or a panic naming what it
+    /// returned instead.
+    async fn grep_text(tool: &RepositoryGrepCode, args: serde_json::Value) -> String {
+        match tool.call(args).await {
+            ToolResult::Text(message) => message,
+            other => panic!("expected grep text, got {other:?}"),
+        }
+    }
+
+    /// `count` files `src/f0000.rs`… each holding `content(index)`.
+    async fn numbered_files(
+        count: usize,
+        content: impl Fn(usize) -> String,
+    ) -> Arc<TestRepository> {
+        let repo = Arc::new(TestRepository::new());
+        for index in 0..count {
+            repo.write_file(
+                Path::new(&format!("src/f{index:04}.rs")),
+                content(index).as_bytes(),
+            )
+            .await
+            .unwrap();
+        }
+        repo
+    }
+
+    /// I-099 S1: a match only the last file of a 1,200-file listing holds is
+    /// found, where the first 100 files were all the search read before.
+    #[tokio::test]
+    async fn grep_finds_a_match_only_the_last_of_many_files_holds() {
+        let repo = numbered_files(1200, |index| {
+            if index == 1199 {
+                "fn needle_only_here() {}\n".to_string()
+            } else {
+                "fn other() {}\n".to_string()
+            }
+        })
+        .await;
+
+        let message = grep_text(
+            &RepositoryGrepCode::new(repo),
+            serde_json::json!({ "pattern": "needle_only_here" }),
+        )
+        .await;
+
+        assert!(
+            message.starts_with("1 match; searched all 1200 files:"),
+            "{message}"
+        );
+        assert!(message.contains("src/f1199.rs:1: fn needle_only_here() {}"));
+    }
+
+    /// No match over a listing larger than the old cap names every file it
+    /// searched, never a count of files it stopped at.
+    #[tokio::test]
+    async fn grep_with_no_match_says_it_searched_every_file() {
+        let repo = numbered_files(150, |_| "fn other() {}\n".to_string()).await;
+
+        let message = grep_text(
+            &RepositoryGrepCode::new(repo.clone()),
+            serde_json::json!({ "pattern": "absent" }),
+        )
+        .await;
+
+        assert_eq!(message, "No matches; searched all 150 files.");
+        assert_eq!(repo.reads(), 150);
+    }
+
+    /// A search that fills `max_results` stops there and says so, with the
+    /// files it did not reach.
+    #[tokio::test]
+    async fn grep_names_its_stop_at_max_results() {
+        let repo = numbered_files(50, |index| format!("needle {index}\n")).await;
+
+        let message = grep_text(
+            &RepositoryGrepCode::new(repo.clone()),
+            serde_json::json!({ "pattern": "needle", "max_results": 10 }),
+        )
+        .await;
+
+        assert!(
+            message.starts_with(
+                "10 matches, stopped at max_results, so more may follow; searched 10 of 50 files, 40 not reached."
+            ),
+            "{message}"
+        );
+        assert_eq!(
+            message
+                .lines()
+                .filter(|line| line.contains(": needle"))
+                .count(),
+            10
+        );
+        assert_eq!(repo.reads(), 10);
+    }
+
+    /// A search that reads its budget stops there, and a pattern it has not
+    /// found yet reads as no match in the files searched, with the rest
+    /// named as not reached, never as "No matches" over them.
+    #[tokio::test]
+    async fn grep_names_its_stop_at_the_read_budget() {
+        let repo = numbered_files(10, |index| {
+            let line = if index == 9 { "needle" } else { "other" };
+            format!("{line} {}\n", "x".repeat(600))
+        })
+        .await;
+        let tool = RepositoryGrepCode {
+            repo: repo.clone(),
+            read_budget: 1024,
+        };
+
+        let message = grep_text(&tool, serde_json::json!({ "pattern": "needle" })).await;
+
+        assert_eq!(
+            message,
+            "No matches; stopped after reading 1 KiB, searched 2 of 10 files, 8 not reached. Narrow path_glob to search them."
+        );
+        assert_eq!(repo.reads(), 2);
+    }
+
+    /// `max_results` above the cap returns at most 200 matches.
+    #[tokio::test]
+    async fn grep_returns_at_most_200_matches() {
+        let repo = numbered_files(1, |_| "needle\n".repeat(300)).await;
+
+        let message = grep_text(
+            &RepositoryGrepCode::new(repo),
+            serde_json::json!({ "pattern": "needle", "max_results": 1000 }),
+        )
+        .await;
+
+        assert_eq!(
+            message
+                .lines()
+                .filter(|line| line.contains(": needle"))
+                .count(),
+            200
+        );
+        assert!(
+            message.starts_with("200 matches, stopped at max_results"),
+            "{message}"
+        );
+    }
+
+    /// A binary file is counted and never matched, and many files over the
+    /// size limit are counted with only the first five named.
+    #[tokio::test]
+    async fn grep_counts_binary_and_oversized_files() {
+        let repo = Arc::new(TestRepository::new());
+        repo.write_file(Path::new("assets/logo.png"), b"\x89PNG\0needle")
+            .await
+            .unwrap();
+        let oversized = "needle\n".repeat(160_000);
+        for index in 0..8 {
+            repo.write_file(
+                Path::new(&format!("data/big{index}.txt")),
+                oversized.as_bytes(),
+            )
+            .await
+            .unwrap();
+        }
+        repo.write_file(Path::new("src/lib.rs"), b"// needle\n")
+            .await
+            .unwrap();
+
+        let message = grep_text(
+            &RepositoryGrepCode::new(repo),
+            serde_json::json!({ "pattern": "needle" }),
+        )
+        .await;
+
+        assert!(
+            message.starts_with("1 match; searched 1 of 10 files:"),
+            "{message}"
+        );
+        assert!(message.contains("src/lib.rs:1: // needle"));
+        assert!(!message.contains("assets/logo.png:"));
+        assert!(message.contains("1 file not searched: binary."));
+        assert!(
+            message.contains("8 files not searched: data/big0.txt (over the 1048576-byte limit);")
+        );
+        assert!(message.ends_with("; and 3 more."), "{message}");
+        assert!(!message.contains("data/big5.txt"));
+    }
+
+    /// A search dropped after its first poll has read only its first files,
+    /// so a turn stopped mid-search does not wait for the whole project.
+    #[test]
+    fn grep_dropped_after_its_first_poll_stops_reading() {
+        use std::future::Future;
+        use std::task::{Context, Poll, Waker};
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let repo = runtime.block_on(numbered_files(200, |_| "fn other() {}\n".to_string()));
+        let tool = RepositoryGrepCode::new(repo.clone());
+        let _entered = runtime.enter();
+        let mut search = std::pin::pin!(tool.call(serde_json::json!({ "pattern": "absent" })));
+        let mut context = Context::from_waker(Waker::noop());
+
+        let first = search.as_mut().poll(&mut context);
+
+        assert!(
+            matches!(first, Poll::Pending),
+            "the search ran to its end in one poll"
+        );
+        assert_eq!(repo.reads(), 64);
     }
 }

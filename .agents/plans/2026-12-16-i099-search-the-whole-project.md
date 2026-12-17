@@ -1,6 +1,6 @@
 # I-099: a search reads the whole project
 
-Status: draft — 2026-12-16 (proposed in [`dev/now.md`](../../dev/now.md); nothing agreed yet)
+Status: in progress — 2026-12-16 (approved by the user; S1, T-428)
 
 ## Goal
 
@@ -65,18 +65,28 @@ reference harnesses.
 
 | File | Change and why |
 |---|---|
-| `crates/agents/src/repository_tools.rs` | `grep_code` reads every path the repository lists, through the same ignore policy, with no count of files. It stops at `max_results` matches (default 30, unchanged) or at a read budget set from S1's timing, and the result says which, with how many files it searched of how many and a hint to narrow `path_glob` or the pattern. It never answers "No matches" over files it did not read. Files over 1 MiB are counted as skipped, the first few named, so a large project cannot flood the result. |
-| `apps/cli/tests/end_to_end/` (a new file beside `in_place.rs`, on `fixture_model.rs`) | A turn's `grep_code` on a project of more than 100 files finds a match in the last file of the sorted listing. |
+| `crates/agents/src/repository_tools.rs` | `grep_code` reads every path the repository lists, in sorted order, through the same ignore policy, with no count of files (`MAX_GREP_FILES` goes). It stops at `max_results` matches (default 30, unchanged; at most 200, as `search_files`) or once it has read 64 MiB (this repository is 17 MiB), and the result says which, with how many files it searched of how many and a hint to narrow `path_glob` or the pattern. It never answers "No matches" over files it did not read. A file over 1 MiB or unreadable is counted as not searched, the first five named; a file with a NUL byte in its first 8 KiB is binary and counted, never matched, as ripgrep and git treat it. It yields to the runtime every 64 files, so a turn stopped mid-search drops it there (the working tree's reads never yield). The description says it searches the whole project. |
+| `crates/agents/src/worker/tests.rs` | `worker_grep_code_reports_no_matches` asserts the new `No matches` text. |
+| `crates/protocol/src/tool_summary.rs` | Found in S1: the TUI and `koteli-cli chat` fold a finished `grep_code` to its count of non-empty lines, so its first line counted as a match ("No matches" read "1 match"); only `<path>:<line>: <text>` lines count. |
+| `apps/cli/tests/end_to_end/` (`fixture_model.rs`, a new `search.rs`, `main.rs`) | The fixture model's `GREP: <pattern>` makes a chat turn call `grep_code` and answer its result on one line after `COMMAND_PREFIX`; the new scenario asks it over a project of 1,200 files whose match only the last file of the sorted listing holds. |
 | `docs/agents/conversational-agent.md` | The `grep_code` row: the whole project, its bounds, and what its result says when it stops. |
 | `dev/gaps.md` | The "Code search in a turn" row: what is built, and Done once S2 shows P11. |
 | `CHANGELOG.md` | An `[Unreleased]` entry. |
 
 ## Behavior and compatibility
 
-The tool's result text changes; the model reads it, no client parses it.
+The tool's result text changes; the model reads it, and the TUI and
+`koteli-cli chat` count its match lines for a finished call's summary.
 No wire, persisted, config, or CLI change. A search over a large project
 reads more files and takes longer: S1 times it on this repository and on a
-fixture of 20,000 files and sets the read budget from that.
+fixture of 20,000 files. The project's `.gitignore` is not read: the agent
+policy (its defaults skip `target/`, `node_modules/`, `.claude/`,
+`__pycache__/`, `.direnv/`, and secrets) decides what is searched, where
+ripgrep also skips what git ignores. Reading `.gitignore` in `koteli-agents`
+needs the `ignore` crate there or a change to the access policy, both
+ask-first, so it is raised at S1's checkpoint. On the old pipeline
+(`run_coding_task = true`) a worker's overlay records each file it reads, so
+a worker's search now records every file it searched.
 
 ## Tests
 
@@ -87,7 +97,10 @@ fixture of 20,000 files and sets the read budget from that.
 | No match reads `No matches in <m> files`, `m` every file it may read | unit | `m` counted / `m` capped at 100 |
 | A path the agent policy hides, `.git/`, and generated trees are never read | unit, through the ignore-policy repository | not read / read with the policy removed |
 | Many oversized files are counted, not each listed | unit | bounded / one line per file |
-| A turn stopped mid-search ends the search | unit or linked | ends / runs on |
+| A binary file is counted, never matched | unit | counted / a match in it |
+| `max_results` above 200 returns at most 200 | unit | 200 / more |
+| A search dropped after its first poll has read only its first files | unit | reads stop / every file read |
+| Tests pinning the old text: `repository_grep_tool_bounds_matches_and_line_length` (`50 matches across`), `worker_grep_code_reports_no_matches` (`No matches found`) | unit | migrated to the new text |
 
 Each check is seen failing once against a build without the change.
 
@@ -125,3 +138,21 @@ is asked first.
   None; the one Design row (the session task list) deferred by the user; no
   row Not Yet Documented; this Partial row taken under override 2 (with 1).
   Next: the user approves, changes, or drops it.
+- 2026-12-16 — Approved by the user ("approve I-099, start S1"); S1 is
+  T-428. Exploration: every turn, explorer, and worker builds `grep_code`
+  from `koteli_agents::code_repository_tools_recorded`; the
+  `koteli_infrastructure::tools::GrepCode` adapter (a 10,000-file cap with
+  the same silent stop) is built nowhere, so it is left as found (deleting
+  it is ask-first); no layer caps a tool result's size, hence the clamp; the
+  agent policy does not read `.gitignore`.
+- 2026-12-16 — S1 done (T-428): `6610625c` (`grep_code`), `a6fc7f09` (the
+  clients' match count, found in S1), `6bdbae38` (docs). Unit and linked
+  tests each seen failing; timings 0.17 s (this repository) and 0.58 s
+  (20,000 files); P11 on LM Studio PASS in 135 s and 140,282 tokens with
+  11 model calls (baseline: 432 s, 375k, 22 calls, then FAIL), each search
+  naming its stop; gate green. Checkpoint for the user: whether
+  `grep_code` should skip what the project's `.gitignore` ignores, as
+  ripgrep does (needs the `ignore` crate in `koteli-agents` or a change to
+  the agent policy, both ask-first), and whether to delete the unused
+  `koteli_infrastructure::tools::GrepCode`. Next: S2 (P11 three times on
+  each model, P1–P10, the greenfield prompt), after the checkpoint.

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
 use koteli_core::repository::{Repository, content_hash, validate_workspace_path};
@@ -16,6 +17,9 @@ pub struct TestRepository {
     /// Paths under this prefix are refused as the filesystem adapter
     /// refuses a link component: `PathRefused`.
     refused_prefix: Option<PathBuf>,
+    /// How many times `read_file` was called, so a test can tell how far a
+    /// tool read before it stopped.
+    reads: AtomicUsize,
 }
 
 impl TestRepository {
@@ -30,6 +34,11 @@ impl TestRepository {
             refused_prefix: Some(prefix.into()),
             ..Self::default()
         }
+    }
+
+    /// How many times `read_file` was called.
+    pub fn reads(&self) -> usize {
+        self.reads.load(Ordering::SeqCst)
     }
 
     fn refuse(&self, path: &Path) -> Result<(), RepoError> {
@@ -49,6 +58,7 @@ impl TestRepository {
 #[async_trait]
 impl Repository for TestRepository {
     async fn read_file(&self, path: &Path) -> Result<Vec<u8>, RepoError> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
         let path = validate_workspace_path(path)?;
         self.refuse(&path)?;
         self.files

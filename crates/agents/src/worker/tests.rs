@@ -1013,7 +1013,7 @@ async fn worker_grep_code_reports_no_matches() {
         matches!(
             &record.event,
             Event::AgentNodeToolCall { tool, result, .. }
-                if tool == "grep_code" && result.contains("No matches found")
+                if tool == "grep_code" && result.starts_with("No matches; searched all")
         )
     }));
 }
