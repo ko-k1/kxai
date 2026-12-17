@@ -2557,7 +2557,8 @@ Highlights since 0.1.0:
   policy lets it read and the project's `.gitignore` files do not ignore, as ripgrep does, counting
   what they ignore, stops at `max_results` (default 30, now at most 200) or after reading 64 MiB,
   and its first line says which, with the files it searched and those it did not reach; binary
-  files and files over 1 MiB are counted, never matched. The TUI and `koteli-cli chat` count a
+  files are counted and files over 1 MiB named, never matched, and a file over 1 MiB is not read,
+  so a large file neither fills memory nor stops the search before the code. The TUI and `koteli-cli chat` count a
   search's matches without its first line, which made "No matches" read "1 match".
 - **A turn stopped while its change agents ran kept nothing they wrote**: the stop rolled back every agent's writes, even an agent that had finished, though `ask` said it kept what the turn changed; the `agent` call now stays in the conversation with a result naming each agent's changed files, and those files are committed (I-091 S5).
 - **An agent near its context window could fail instead of answering**: it was told to answer one request late, and the reads it asked for in between ran, so on a small window its next request could pass the window and fail the call; its tool calls are now refused from the response that reached the warning (I-091 S5).

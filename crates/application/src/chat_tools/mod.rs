@@ -1170,6 +1170,43 @@ mod tests {
         );
     }
 
+    /// I-099 S3: a chat turn's `grep_code` over a real working tree never
+    /// reads a file over its size limit, so a large file that sorts first
+    /// neither holds its bytes in memory nor spends the read budget, and the
+    /// search reaches the code after it.
+    #[tokio::test]
+    async fn a_turns_search_skips_an_oversized_file_unread() {
+        let root = tempfile::tempdir().unwrap();
+        let big = std::fs::File::create(root.path().join("a.bin")).unwrap();
+        big.set_len(64 * 1024 * 1024 + 1).unwrap();
+        std::fs::create_dir(root.path().join("src")).unwrap();
+        std::fs::write(root.path().join("src/b.rs"), "// needle\n").unwrap();
+        let runtime = runtime_with(
+            &root,
+            ToolPermissions {
+                read: true,
+                write: false,
+                bash: false,
+                web: false,
+            },
+            AgentShellMode::Host,
+        );
+        let grep = runtime
+            .iter()
+            .find(|tool| tool.def().name == "grep_code")
+            .expect("a read-only turn has grep_code");
+
+        let result = grep.call(serde_json::json!({ "pattern": "needle" })).await;
+
+        let koteli_core::tool::ToolResult::Text(text) = result else {
+            panic!("expected text, got {result:?}");
+        };
+        assert_eq!(
+            text,
+            "1 match; searched 1 of 2 files:\nsrc/b.rs:1: // needle\n1 file not searched: a.bin (over the 1048576-byte limit)."
+        );
+    }
+
     #[tokio::test]
     async fn a_chat_write_of_a_definition_changed_since_the_turn_read_it_is_refused() {
         use koteli_infrastructure::repository::InMemoryRepository;

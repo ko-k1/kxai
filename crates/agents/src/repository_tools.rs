@@ -935,6 +935,24 @@ impl Tool for RepositoryGrepCode {
                 tokio::task::yield_now().await;
             }
             opened += 1;
+            // WHY asked before reading: a file over the limit is never
+            // searched, and reading it whole to learn that held all of it in
+            // memory and spent the read budget, so one large file sorting
+            // early stopped the search before the rest (I-099 S3).
+            match self.repo.file_len(path).await {
+                Ok(Some(len)) if len > MAX_REPOSITORY_TOOL_FILE_BYTES as u64 => {
+                    tally.unsearched.push(format!(
+                        "{} (over the {MAX_REPOSITORY_TOOL_FILE_BYTES}-byte limit)",
+                        path.display()
+                    ));
+                    continue;
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    tally.unsearched.push(format!("{} ({e})", path.display()));
+                    continue;
+                }
+            }
             let data = match self.repo.read_file(path).await {
                 Ok(data) => data,
                 Err(e) => {
@@ -2678,6 +2696,57 @@ mod tests {
             message,
             "2 matches; searched all 5 files:\ndraft.md:1: needle\nsrc/keep.log:1: needle\n4 files not searched: ignored by .gitignore."
         );
+    }
+
+    /// I-099 S3: a file over the size limit is never read, so it holds no
+    /// memory and spends none of the read budget: a search reaches the
+    /// files after it.
+    #[tokio::test]
+    async fn grep_never_reads_a_file_over_the_limit() {
+        let repo = Arc::new(TestRepository::new());
+        repo.write_file(Path::new("a.bin"), &vec![b'x'; 5 * 1024 * 1024])
+            .await
+            .unwrap();
+        repo.write_file(Path::new("src/b.rs"), b"// needle\n")
+            .await
+            .unwrap();
+        let grep = RepositoryGrepCode {
+            repo: repo.clone(),
+            read_budget: 4 * 1024 * 1024,
+        };
+
+        let message = grep_text(&grep, serde_json::json!({ "pattern": "needle" })).await;
+
+        assert_eq!(
+            message,
+            "1 match; searched 1 of 2 files:\nsrc/b.rs:1: // needle\n1 file not searched: a.bin (over the 1048576-byte limit)."
+        );
+        assert_eq!(repo.reads(), 1, "only src/b.rs is read");
+    }
+
+    /// A repository that cannot tell a size has an oversized file read and
+    /// then skipped, as before I-099 S3.
+    #[tokio::test]
+    async fn grep_reads_to_learn_a_size_its_repository_cannot_tell() {
+        let repo = Arc::new(TestRepository::hiding_sizes());
+        repo.write_file(Path::new("a.bin"), &vec![b'x'; 2 * 1024 * 1024])
+            .await
+            .unwrap();
+        repo.write_file(Path::new("src/b.rs"), b"// needle\n")
+            .await
+            .unwrap();
+
+        let message = grep_text(
+            &RepositoryGrepCode::new(repo.clone()),
+            serde_json::json!({ "pattern": "needle" }),
+        )
+        .await;
+
+        assert_eq!(
+            message,
+            "1 match; searched 1 of 2 files:\nsrc/b.rs:1: // needle\n1 file not searched: a.bin (over the 1048576-byte limit)."
+        );
+        assert_eq!(repo.reads(), 2);
     }
 
     /// I-099 S3: a search stopped at `max_results` inside the last file it

@@ -20,6 +20,9 @@ pub struct TestRepository {
     /// How many times `read_file` was called, so a test can tell how far a
     /// tool read before it stopped.
     reads: AtomicUsize,
+    /// Answer `file_len` with `None`, as a repository that cannot tell a
+    /// size without reading the file.
+    hides_sizes: bool,
 }
 
 impl TestRepository {
@@ -32,6 +35,14 @@ impl TestRepository {
     pub fn with_refused_prefix(prefix: impl Into<PathBuf>) -> Self {
         Self {
             refused_prefix: Some(prefix.into()),
+            ..Self::default()
+        }
+    }
+
+    /// A repository that cannot tell a file's size without reading it.
+    pub fn hiding_sizes() -> Self {
+        Self {
+            hides_sizes: true,
             ..Self::default()
         }
     }
@@ -75,6 +86,20 @@ impl Repository for TestRepository {
             .map_err(|error| RepoError::LockPoisoned(error.to_string()))?
             .get(&path)
             .cloned()
+            .ok_or(RepoError::FileNotFound(path))
+    }
+
+    async fn file_len(&self, path: &Path) -> Result<Option<u64>, RepoError> {
+        let path = validate_workspace_path(path)?;
+        self.refuse(&path)?;
+        if self.hides_sizes {
+            return Ok(None);
+        }
+        self.files
+            .read()
+            .map_err(|error| RepoError::LockPoisoned(error.to_string()))?
+            .get(&path)
+            .map(|content| Some(content.len() as u64))
             .ok_or(RepoError::FileNotFound(path))
     }
 
