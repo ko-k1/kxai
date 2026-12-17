@@ -1,6 +1,6 @@
 # I-100: a turn at its limit answers with what it found
 
-Status: draft — 2026-12-17 (proposed in `dev/now.md`, awaiting the user)
+Status: in progress — 2026-12-17 (approved by the user with S2; S1, T-432)
 
 ## Goal
 
@@ -109,3 +109,42 @@ is the evidence that a looping turn answers.
   now" message), the conversational agent's continuation limits, I-098
   A5, the parity page's I-099 findings, and the references above. Next:
   the user's approval, and their choice on S2.
+- 2026-12-17 — Approved by the user with S2 ("approve I-100 with S2, start
+  S1"). S1 (T-432) plan, under the approval:
+  - The last call keeps its tools declared and asks for no tool call:
+    `LlmRequestContext::text_only`, copied by `prepare_conversation` to
+    the provider request's `Conversation::text_only` (as
+    `reasoning_effort` is), sent as `tool_choice: "none"` (OpenAI-
+    compatible), `{"type": "none"}` (Anthropic), and
+    `function_calling_config.mode = "NONE"` (Gemini). WHY not omitting
+    the tools: the side question's comment records that a request with no
+    tools cannot carry tool calls on every provider, and a declared tool
+    list keeps the request's prefix, so LM Studio's prompt cache holds.
+    Neither type is on the wire or persisted: the protocol's mirror has
+    its own fields, and the core chat `Conversation` is not serialized.
+  - Probed live before building (four direct requests per provider):
+    LM Studio `qwen4-35b-a3b` and Kilo nemotron accept a request whose
+    history holds a tool call with `tool_choice: "none"`, and answer in
+    text; told to call a tool, both called it under `auto` and made no
+    call under `none`, where nemotron wrote the call as text
+    (`<function_calls><invoke name="read_file">…`), which a turn would
+    show as text. The model loaded for the probe was unloaded.
+  - `ToolLoopConfig::with_final_answer(prompt)`: on the last allowed call
+    the request carries `text_only` and the prompt as a last user message
+    that is never added to the conversation; the outcome is the answer,
+    then `max_turn_message` (skipped when empty), `hit_turn_limit` true;
+    a call in that answer is not run and is dropped from the kept message.
+  - The chat turn sets it; agents set it with their "answer now" text and
+    an empty `max_turn_message`, since their report adds its own stop line.
+  - Tests, each seen failing first: the flag reaching the provider
+    request; each adapter's body; the loop's last request, outcome, and
+    dropped call; the chat turn's and an explorer's answer at the limit;
+    the linked `loop_guards.rs` tests migrated (the last call reads
+    nothing and the fixture answers a `tool_choice: "none"` request in
+    text, so 248 reads, 246 refused), seen failing with the option unset.
+- 2026-12-17 — S1 done (T-432); the record is in the task. One change
+  from the plan: the last call sends a copy of the conversation's context
+  with `text_only` set, not the context itself, after a test showed a
+  failed last call left the flag set on it. A message joined during the
+  last call is given back when the turn closes its inbox, as at the limit
+  before. Next: S2, a run of refused repeats brings the last call forward.
