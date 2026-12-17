@@ -59,6 +59,7 @@ impl SamplingWorkerBackend {
                 max_tokens: self.max_tokens,
                 tools: tools.to_vec(),
                 reasoning_effort: None,
+                text_only: false,
             },
             request_context,
         )

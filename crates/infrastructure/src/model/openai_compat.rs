@@ -200,6 +200,8 @@ impl OpenAiCompatibleBackend {
             // reasoning model there accepts.
             reasoning_effort: super::requested_effort(conversation.reasoning_effort)
                 .map(|level| level.as_str()),
+            // WHY with the tools still declared: see `Conversation::text_only`.
+            tool_choice: (conversation.text_only && tools.is_some()).then_some("none"),
             tools,
             stream,
             // WHY: without it a stream carries no usage, and every streamed
@@ -237,6 +239,8 @@ struct ChatRequest {
     reasoning_effort: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tools: Option<Vec<OpenAiToolDef>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool_choice: Option<&'static str>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     stream: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1398,6 +1402,28 @@ mod usage_tests {
         head.lines()
             .filter_map(|line| line.split_once(':'))
             .find_map(|(key, value)| key.trim().eq_ignore_ascii_case(name).then(|| value.trim()))
+    }
+
+    /// I-100 S1: a turn's last allowed call keeps its tools declared and
+    /// asks for no tool call.
+    #[test]
+    fn a_text_only_request_declares_its_tools_and_asks_for_no_call() {
+        let backend = zen_backend(&"127.0.0.1:1".parse().unwrap(), "openai");
+        let mut conversation = Conversation::new(None, vec![crate::model::Message::user("hi")], 0);
+        conversation.tools = vec![koteli_core::model::ToolDef {
+            name: "read_file".into(),
+            description: "reads".into(),
+            input_schema: serde_json::json!({"type": "object"}),
+            is_destructive: false,
+        }];
+        let auto = serde_json::to_value(backend.chat_request(&conversation, false)).unwrap();
+        conversation.text_only = true;
+
+        let text_only = serde_json::to_value(backend.chat_request(&conversation, false)).unwrap();
+
+        assert!(auto.get("tool_choice").is_none(), "{auto}");
+        assert_eq!(text_only["tool_choice"], "none", "{text_only}");
+        assert_eq!(text_only["tools"], auto["tools"], "the tools stay declared");
     }
 
     #[test]

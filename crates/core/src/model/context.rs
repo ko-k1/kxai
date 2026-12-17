@@ -37,6 +37,9 @@ pub fn prepare_conversation(
     if request.reasoning_effort.is_some() {
         conversation.reasoning_effort = request.reasoning_effort;
     }
+    if request.text_only {
+        conversation.text_only = true;
+    }
 
     let manifest = build_manifest(&conversation, request);
     (conversation, manifest)
@@ -264,6 +267,7 @@ mod tests {
                 is_destructive: false,
             }],
             reasoning_effort: None,
+            text_only: false,
         }
     }
 
@@ -285,6 +289,26 @@ mod tests {
 
         assert_eq!(unset.reasoning_effort, None);
         assert_eq!(high.reasoning_effort, Some(ReasoningEffort::High));
+    }
+
+    /// I-100 S1: a turn's last allowed call asks the provider for text.
+    #[test]
+    fn the_request_text_only_reaches_the_provider_conversation() {
+        let (unset, _) = prepare_conversation(
+            conversation(vec![ChatMessage::user("one")]),
+            &LlmRequestContext::default(),
+        );
+        let (set, _) = prepare_conversation(
+            conversation(vec![ChatMessage::user("one")]),
+            &LlmRequestContext {
+                text_only: true,
+                ..LlmRequestContext::default()
+            },
+        );
+
+        assert!(!unset.text_only);
+        assert!(set.text_only);
+        assert_eq!(set.tools.len(), 1, "the tools stay declared");
     }
 
     #[test]

@@ -181,6 +181,10 @@ impl GeminiBackend {
         };
         let thinking_config = super::requested_effort(conversation.reasoning_effort)
             .map(|level| thinking_config(&self.model, level));
+        // WHY with the tools still declared: see `Conversation::text_only`.
+        let tool_config = (conversation.text_only && tools.is_some()).then_some(GeminiToolConfig {
+            function_calling_config: GeminiFunctionCallingConfig { mode: "NONE" },
+        });
         Ok(GeminiRequest {
             contents,
             system_instruction,
@@ -190,6 +194,7 @@ impl GeminiBackend {
                 thinking_config,
             },
             tools,
+            tool_config,
         })
     }
 }
@@ -203,6 +208,19 @@ struct GeminiRequest {
     generation_config: GeminiGenerationConfig,
     #[serde(skip_serializing_if = "Option::is_none")]
     tools: Option<Vec<GeminiToolDecl>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool_config: Option<GeminiToolConfig>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GeminiToolConfig {
+    function_calling_config: GeminiFunctionCallingConfig,
+}
+
+#[derive(Serialize)]
+struct GeminiFunctionCallingConfig {
+    mode: &'static str,
 }
 
 #[derive(Serialize)]
@@ -755,6 +773,42 @@ mod usage_tests {
         assert_eq!(body["systemInstruction"]["parts"][0]["text"], "system");
         assert_eq!(body["contents"][0]["role"], "user");
         assert!(body.get("generation_config").is_none());
+    }
+
+    /// I-100 S1: a turn's last allowed call keeps its tools declared and
+    /// asks for no function call.
+    #[test]
+    fn a_text_only_request_declares_its_tools_and_asks_for_no_call() {
+        let backend = GeminiBackend::new(GeminiConfig {
+            base_url: "http://localhost".into(),
+            api_key: "test".into(),
+            model: "gemini-3-pro-preview".into(),
+            max_tokens: 4000,
+            temperature: None,
+        })
+        .unwrap();
+        let body = |text_only| {
+            let mut conversation =
+                Conversation::new(None, vec![crate::model::Message::user("hi")], 0);
+            conversation.tools = vec![koteli_core::model::ToolDef {
+                name: "read_file".into(),
+                description: "reads".into(),
+                input_schema: serde_json::json!({"type": "object"}),
+                is_destructive: false,
+            }];
+            conversation.text_only = text_only;
+            serde_json::to_value(backend.request(conversation).unwrap()).unwrap()
+        };
+
+        let (auto, text_only) = (body(false), body(true));
+
+        assert!(auto.get("toolConfig").is_none(), "{auto}");
+        assert_eq!(
+            text_only["toolConfig"],
+            serde_json::json!({"functionCallingConfig": {"mode": "NONE"}}),
+            "{text_only}"
+        );
+        assert_eq!(text_only["tools"], auto["tools"], "the tools stay declared");
     }
 
     fn body_with_effort(model: &str, effort: Option<ReasoningEffort>) -> serde_json::Value {
