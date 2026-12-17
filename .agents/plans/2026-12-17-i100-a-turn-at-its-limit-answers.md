@@ -172,3 +172,8 @@ is the evidence that a looping turn answers.
 - 2026-12-17 — S2 done (T-433), as planned; the record is in the task.
   Next: S3, live (P11 three times on LM Studio and Kilo, P1–P10 once on
   LM Studio).
+- 2026-12-17 — S3 done (T-434): P11 3 of 3 on LM Studio and on Kilo, none
+  reaching a stop; P1–P10 passed on LM Studio in 859 s. Added within the
+  slice, as no live run looped: a turn told to repeat one read, which
+  answered after three refusals on both providers. Next: S4, the review
+  of the Initiative's whole implementation.
