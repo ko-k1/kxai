@@ -157,6 +157,23 @@ impl Repository for WorkingTreeRepository {
         })
     }
 
+    async fn file_len(&self, path: &Path) -> Result<Option<u64>, RepoError> {
+        let path = validate_workspace_path(path)?;
+        let full = self.resolve(&path)?;
+        match std::fs::metadata(&full) {
+            Ok(metadata) if metadata.is_dir() => Err(RepoError::InvalidPath {
+                path,
+                reason: "path is a directory, not a file; use search_files to list its contents"
+                    .into(),
+            }),
+            Ok(metadata) => Ok(Some(metadata.len())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Err(RepoError::FileNotFound(path))
+            }
+            Err(error) => Err(io_error("file_len", &full, error)),
+        }
+    }
+
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
         let path = validate_workspace_path(path)?;
         let full = self.resolve(&path)?;
@@ -477,6 +494,30 @@ mod tests {
             changes,
             reasoning: "test".into(),
         }
+    }
+
+    /// I-099 S3: a file's size is told from its metadata, so a search can
+    /// skip a file too large to search without reading it; a missing file
+    /// and a directory are refused as `read_file` refuses them.
+    #[tokio::test]
+    async fn a_file_size_is_told_from_its_metadata() {
+        let (dir, repository) = repo();
+        let big = std::fs::File::create(dir.path().join("big.bin")).unwrap();
+        big.set_len(3 * 1024 * 1024).unwrap();
+        std::fs::create_dir(dir.path().join("src")).unwrap();
+
+        assert_eq!(
+            repository.file_len(Path::new("big.bin")).await.unwrap(),
+            Some(3 * 1024 * 1024)
+        );
+        assert!(matches!(
+            repository.file_len(Path::new("missing.txt")).await,
+            Err(RepoError::FileNotFound(path)) if path == Path::new("missing.txt")
+        ));
+        assert!(matches!(
+            repository.file_len(Path::new("src")).await,
+            Err(RepoError::InvalidPath { .. })
+        ));
     }
 
     #[tokio::test]

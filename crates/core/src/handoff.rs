@@ -165,6 +165,9 @@ impl Repository for HandoffRepository {
     async fn read_file(&self, path: &Path) -> Result<Vec<u8>, RepoError> {
         self.inner.read_file(path).await
     }
+    async fn file_len(&self, path: &Path) -> Result<Option<u64>, RepoError> {
+        self.inner.file_len(path).await
+    }
 
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
         self.check_write(path, Action::Write).await?;
@@ -234,6 +237,9 @@ mod tests {
                 .cloned()
                 .ok_or_else(|| RepoError::FileNotFound(path.to_path_buf()))
         }
+        async fn file_len(&self, path: &Path) -> Result<Option<u64>, RepoError> {
+            Ok(self.0.lock().unwrap().get(path).map(|c| c.len() as u64))
+        }
         async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
             self.0
                 .lock()
@@ -274,6 +280,16 @@ mod tests {
             ),
             ledger,
         )
+    }
+
+    /// I-099 S3: a size passes through, as a read does.
+    #[tokio::test]
+    async fn a_size_is_told_through_the_handoff_repository() {
+        let (repository, _ledger) = repository();
+        let path = Path::new("src/a.rs");
+        repository.inner.write_file(path, b"abc").await.unwrap();
+
+        assert_eq!(repository.file_len(path).await.unwrap(), Some(3));
     }
 
     #[tokio::test]

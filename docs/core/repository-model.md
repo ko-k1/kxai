@@ -9,7 +9,7 @@ reading_order: 6
 
 # Repository Model
 
-Status: **Current** as of 2026-12-07. `kotelid` recovers a commit a crash
+Status: **Current** as of 2026-12-17. `kotelid` recovers a commit a crash
 interrupted at its next start ([design](#recovering-an-interrupted-commit-design),
 I-013 S2), including one by a chat turn rooted in a subdirectory, which
 stages at the project root ([design](#commits-staged-outside-the-project-root-design),
@@ -31,6 +31,8 @@ pub trait Repository: Send + Sync {
     async fn snapshot(&self, scope: &[PathBuf]) -> Result<RepoSnapshot, RepoError>;
     // A snapshot of no files; defaults to the whole-project snapshot.
     async fn empty_snapshot(&self) -> Result<RepoSnapshot, RepoError>;
+    // A file's size told without reading it; defaults to `None`, unknown.
+    async fn file_len(&self, path: &Path) -> Result<Option<u64>, RepoError>;
     async fn propose_change(&self, proposal: ChangeProposal) -> Result<(), RepoError>;
     async fn commit(&self, proposal_id: ProposalId) -> Result<CommitId, RepoError>;
     async fn rollback(&self, snapshot: RepoSnapshot) -> Result<(), RepoError>;
@@ -46,6 +48,17 @@ pub trait Repository: Send + Sync {
 
 There is no repository `delete_file`, `apply`, or `list_files` method. Deletion
 is represented by a `FileChange` in a proposal.
+
+`file_len` lets a reader skip a file too large for it without reading the
+file: `grep_code` names a file over 1 MiB unread, so it holds none of it in
+memory and spends none of its read budget (I-099 S3). It refuses what
+`read_file` refuses: the agent policy refuses a hidden file's size and the
+capability check one the agent may not read. The working tree and the
+filesystem store tell it from the file's metadata; the in-memory store, a
+staged base, and a worker's overlay from the content they would serve, a
+staged or pinned version first, without recording a read; the other
+wrappers pass it through. A repository that cannot tell answers `None`,
+and the reader reads the file as before.
 
 ## Logical path contract
 

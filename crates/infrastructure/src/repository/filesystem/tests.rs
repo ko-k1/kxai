@@ -446,6 +446,25 @@ async fn cap_enforcer_allows_read_write_with_proper_cap() {
     assert_eq!(content, b"allowed");
 }
 
+/// I-099 S3: the store tells a file's size from its metadata, and refuses a
+/// missing file as `read_file` does.
+#[tokio::test]
+async fn a_file_size_is_told_from_its_metadata() {
+    let (_dir, repo) = test_repo();
+    repo.write_file(&PathBuf::from("src/a.rs"), b"12345")
+        .await
+        .unwrap();
+
+    assert_eq!(
+        repo.file_len(&PathBuf::from("src/a.rs")).await.unwrap(),
+        Some(5)
+    );
+    assert!(matches!(
+        repo.file_len(&PathBuf::from("src/missing.txt")).await,
+        Err(RepoError::FileNotFound(path)) if path == std::path::Path::new("src/missing.txt")
+    ));
+}
+
 #[tokio::test]
 async fn reading_a_missing_file_reports_file_not_found() {
     // WHY: workers tell a target they may create apart from a broken read by
