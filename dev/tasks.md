@@ -18,7 +18,10 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-434: I-100 S3 — live: P11 on LM Studio and Kilo, P1–P10 on LM Studio
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: none in code; `docs/quality/parity-baseline.md` (a new section), `dev/gaps.md`, dev and plan records
+- **Desc**: S3 of [I-100](../.agents/plans/2026-12-17-i100-a-turn-at-its-limit-answers.md): S1 and S2 live. Acceptance: P11 three times on LM Studio `unsloth/qwen4-35b-a3b` (65,536) and on Kilo `nvidia/nemotron-3.5-super-vl:free`, P1–P10 once on LM Studio, recorded in the parity page with outcome, calls, tokens, time, and each run that reached its limit or stopped repeating and what it answered; against I-099 S2 (P11 2 of 3 on LM Studio, 3 of 3 on Kilo; P1–P10 898 s).
+- **Plan** (under the Initiative's approval): (1) Build `kotelid` and `koteli-cli` at S2's head and copy them out of the target. (2) In parallel, P11 three times on each model (`scripts/parity/run.py --harness koteli`, and `--harness koteli-kilo --no-load` with the Kilo gateway and model). (3) Then P1–P10 once on LM Studio. (4) Read each run's daemon log for a last call asking for text (`the last allowed model call`, the stop lines), and record all in the parity page and the gaps row. (5) Cleanup: only the user's daemon left, no model loaded, no Kilo key in kept files.
 
 ## Completed
 
