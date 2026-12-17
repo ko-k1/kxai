@@ -349,10 +349,12 @@ async fn chat_completes_after_turn_limit_continuation() {
     let backend = Arc::new(ContinuationBackend::new());
     let agent_backend: Arc<dyn ChatBackend> = backend.clone();
     let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(EchoTool)];
+    // WHY two continuations: the answer comes in the second chunk, before
+    // the last allowed call, which asks for text (I-100 S1).
     let config = ChatConfig {
         allow_destructive: true,
         max_turns: 1,
-        max_turn_continuations: 1,
+        max_turn_continuations: 2,
         ..ChatConfig::default()
     };
     let mut agent = ConversationalAgent::new(agent_backend, tools, config);
@@ -1154,23 +1156,52 @@ async fn a_chat_turn_whose_calls_keep_failing_runs_to_its_turn_limit() {
 }
 
 /// Calls `count` on every request: with arguments that differ each time,
-/// or always the same ones.
+/// or always the same ones. Asked for text, as a turn's last allowed call
+/// asks (I-100 S1), it answers [`ENDLESS_ANSWER`] and keeps what it was told.
 struct EndlessCallsBackend {
     requests: AtomicUsize,
     same_arguments: bool,
+    told: Arc<Mutex<Option<String>>>,
 }
+
+/// What [`EndlessCallsBackend`] answers when asked for text.
+const ENDLESS_ANSWER: &str = "counted three times; the count is not done";
 
 impl EndlessCallsBackend {
     fn new(same_arguments: bool) -> Self {
         Self {
             requests: AtomicUsize::new(0),
             same_arguments,
+            told: Arc::new(Mutex::new(None)),
         }
     }
 }
 
 #[async_trait]
 impl ChatBackend for EndlessCallsBackend {
+    async fn chat_with_context(
+        &self,
+        messages: &[ChatMessage],
+        system_prompt: Option<&str>,
+        tools: &[ToolDef],
+        request_context: &LlmRequestContext,
+    ) -> Result<ChatResponse, ChatFailure> {
+        if !request_context.text_only {
+            return self.chat(messages, system_prompt, tools).await;
+        }
+        self.requests.fetch_add(1, Ordering::SeqCst);
+        *self.told.lock().unwrap() = messages.last().map(|m| m.content.clone());
+        Ok(ChatResponse {
+            content: ENDLESS_ANSWER.into(),
+            reasoning: String::new(),
+            reasoning_signature: None,
+            provider_state: None,
+            tool_calls: Vec::new(),
+            token_usage: 0,
+            telemetry: None,
+        })
+    }
+
     async fn chat(
         &self,
         _messages: &[ChatMessage],
@@ -1255,13 +1286,48 @@ async fn a_turn_at_the_turn_limit_keeps_its_work_and_ends_naming_the_limit() {
 
     assert!(turn.ended_ok, "{}", turn.text);
     assert!(turn.done);
-    assert_eq!(turn.ran, 4);
+    // WHY 3 of 4: the last allowed call asks for text (I-100 S1).
+    assert_eq!(turn.ran, 3);
     assert_eq!(turn.transaction.commits.load(Ordering::SeqCst), 1);
     assert_eq!(turn.transaction.rollbacks.load(Ordering::SeqCst), 0);
     assert!(
         turn.text.contains("limit of 4 model turns") && turn.text.contains("go on"),
         "{}",
         turn.text
+    );
+}
+
+/// I-100 S1: live, a model that repeated one refused call 243 times ended
+/// its turn with the limit's message alone. The last allowed call asks for
+/// text and tells the model why, and the turn answers with what the model
+/// said, then the limit's message.
+#[tokio::test]
+async fn a_turn_at_its_limit_answers_with_what_it_found() {
+    let config = ChatConfig {
+        allow_destructive: true,
+        max_turns: 2,
+        max_turn_continuations: 1,
+        ..ChatConfig::default()
+    };
+    let backend = EndlessCallsBackend::new(false);
+    let told = backend.told.clone();
+
+    let turn = endless_turn(backend, config).await;
+
+    assert!(turn.ended_ok, "{}", turn.text);
+    assert_eq!(turn.ran, 3);
+    assert!(
+        turn.text.ends_with(&format!(
+            "{ENDLESS_ANSWER}\n\nStopped: this turn reached its limit of 4 model turns. \
+             What it changed is kept; say \"go on\" to continue."
+        )),
+        "{}",
+        turn.text
+    );
+    let told = told.lock().unwrap().clone().unwrap_or_default();
+    assert!(
+        told.contains("limit of 4 model calls") && told.contains("no tool will run"),
+        "{told}"
     );
 }
 

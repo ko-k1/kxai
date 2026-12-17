@@ -810,11 +810,12 @@ impl ConversationalAgent {
                 .with_max_continuations(self.config.max_turn_continuations)
                 .with_context_warning_percent(self.config.auto_compact_threshold)
                 .with_max_identical_calls(MAX_IDENTICAL_TOOL_CALLS);
-            config.max_turn_message = turn_limit_message(
-                self.config
-                    .max_turns
-                    .saturating_mul(self.config.max_turn_continuations.saturating_add(1)),
-            );
+            let limit = self
+                .config
+                .max_turns
+                .saturating_mul(self.config.max_turn_continuations.saturating_add(1));
+            config.max_turn_message = turn_limit_message(limit);
+            config = config.with_final_answer(final_answer_prompt(limit));
             if resumed {
                 config = config.resumed();
             }
@@ -1081,6 +1082,15 @@ fn with_kept_note(mut failure: ChatFailure) -> ChatFailure {
 
 /// The answer of a chat turn stopped by its turn limit of `limit` model
 /// turns: what happened to its work, and how to go on.
+/// What a turn's last allowed model call is told (I-100 S1).
+fn final_answer_prompt(limit: u32) -> String {
+    format!(
+        "This turn has reached its limit of {limit} model calls, so this is its last reply \
+         and no tool will run. Answer the user now, in text, from what the turn found: what \
+         you did, what you found, and what is left undone."
+    )
+}
+
 fn turn_limit_message(limit: u32) -> String {
     format!(
         "Stopped: this turn reached its limit of {limit} model turns. What it changed is \
