@@ -1,7 +1,7 @@
 ---
 title: Now
 description: The single active development Initiative and its slice queue, or None.
-last_updated: 2026-12-16
+last_updated: 2026-12-17
 ---
 
 # Now
@@ -35,7 +35,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | On the fixture model, linked: a turn's `grep_code` over a project of 1,200 files finds a match that only the last file of the sorted listing holds, where the 100-file cap does not; unit tests: a search stopped at `max_results` or its read budget names the stop and the files left, no match reads `No matches in <m> files` with `m` every file the turn may read, hidden paths and generated trees are never read, oversized files are counted; timings on this repository and a 20,000-file fixture recorded; one P11 run on LM Studio. | T-428 | done |
 | S1b | Unit tests: a file a `.gitignore` ignores (at the root or deeper, a deeper `!` rule re-including one) is never searched, and the result counts it in a note; linked: a `build/` the project's `.gitignore` ignores holds the pattern and is never named; `koteli_infrastructure::tools::GrepCode` deleted, the workspace builds, and the gate is green. | T-429 | done |
-| S2 | Live: P11 three times on LM Studio `qwen4-35b-a3b` and on Kilo nemotron, recorded in the parity page with outcome, calls, tokens, time, and any search that stopped at a bound, against the baseline's koteli, opencode, and pi; P1–P10 once on LM Studio against the baseline; the greenfield prompt by its rubric. | to create | pending |
+| S2 | Live: P11 three times on LM Studio `qwen4-35b-a3b` and on Kilo nemotron, recorded in the parity page with outcome, calls, tokens, time, and any search that stopped at a bound, against the baseline's koteli, opencode, and pi; P1–P10 once on LM Studio against the baseline; the greenfield prompt by its rubric. | T-430 | done |
 | S3 | review-change over the Initiative's whole implementation (the diff from before S1 to S2's merge); each verified finding fixed with a test seen failing first or deferred by the user, recorded in its task. | to create | pending |
 
 ## Last closed
