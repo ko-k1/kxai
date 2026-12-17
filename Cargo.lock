@@ -3643,6 +3643,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "globset",
+ "ignore",
  "koteli-core",
  "koteli-shared",
  "regex",

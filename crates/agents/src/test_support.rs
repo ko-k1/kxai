@@ -36,6 +36,15 @@ impl TestRepository {
         }
     }
 
+    /// Store `content` at `path` past the refusal, as a file that exists
+    /// behind a link: listed by `glob`, refused by `read_file`.
+    pub fn put_unreadable(&self, path: impl Into<PathBuf>, content: &[u8]) {
+        self.files
+            .write()
+            .expect("test repository lock")
+            .insert(path.into(), content.to_vec());
+    }
+
     /// How many times `read_file` was called.
     pub fn reads(&self) -> usize {
         self.reads.load(Ordering::SeqCst)

@@ -1,8 +1,8 @@
 //! A default chat turn's `grep_code` over the whole project, linked (I-099
-//! S1): the search reads every file the agent policy lets the turn read,
-//! not the first 100 of the sorted listing, finds a match only the last of
-//! them holds, and reads none of the paths the policy hides
-//! ([testing strategy]).
+//! S1, S1b): the search reads every file the agent policy lets the turn
+//! read, not the first 100 of the sorted listing, finds a match only the
+//! last of them holds, and reads none of the paths the policy hides or the
+//! project's `.gitignore` ignores ([testing strategy]).
 //!
 //! [testing strategy]: ../../../../docs/quality/testing-strategy.md#linked-tests
 
@@ -16,7 +16,8 @@ const NEEDLE: &str = "NEEDLE_ONLY_HERE";
 
 /// I-099 S1: a project of 1,200 files whose one match sorts last is
 /// searched whole; `.env`, `target/`, `node_modules/`, and `.git/` hold the
-/// same text and are never named.
+/// same text and are never named. S1b: neither is `build/`, which the
+/// project's `.gitignore` ignores.
 #[test]
 fn a_turns_search_reads_the_whole_project_and_no_hidden_path() {
     let scenario = Scenario::start(append_marker);
@@ -35,7 +36,9 @@ fn a_turns_search_reads_the_whole_project_and_no_hidden_path() {
         format!("const {NEEDLE}: u8 = 1;\n"),
     )
     .unwrap();
+    std::fs::write(project.join(".gitignore"), "build/\n").unwrap();
     for hidden in [
+        "build/out.js",
         ".env",
         "target/debug/build.rs",
         "node_modules/pkg/index.js",
@@ -59,7 +62,13 @@ fn a_turns_search_reads_the_whole_project_and_no_hidden_path() {
         "the one match, in the last file, after every file was searched\n{searched}\ndaemon log:\n{}",
         scenario.daemon_log()
     );
-    for hidden in [".env", "target/", "node_modules/", ".git/"] {
+    assert!(
+        searched
+            .stdout
+            .contains("1 file not searched: ignored by .gitignore."),
+        "the ignored build output is counted\n{searched}"
+    );
+    for hidden in ["build/", ".env", "target/", "node_modules/", ".git/"] {
         assert!(
             !searched.stdout.contains(hidden),
             "{hidden} is hidden from the turn and never searched\n{searched}"
