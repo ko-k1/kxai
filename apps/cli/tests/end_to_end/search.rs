@@ -17,7 +17,7 @@ const NEEDLE: &str = "NEEDLE_ONLY_HERE";
 /// I-099 S1: a project of 1,200 files whose one match sorts last is
 /// searched whole; `.env`, `target/`, `node_modules/`, and `.git/` hold the
 /// same text and are never named. S1b: neither is `build/`, which the
-/// project's `.gitignore` ignores.
+/// project's `.gitignore` ignores, though a `!` rule names a file in it.
 #[test]
 fn a_turns_search_reads_the_whole_project_and_no_hidden_path() {
     let scenario = Scenario::start(append_marker);
@@ -36,7 +36,9 @@ fn a_turns_search_reads_the_whole_project_and_no_hidden_path() {
         format!("const {NEEDLE}: u8 = 1;\n"),
     )
     .unwrap();
-    std::fs::write(project.join(".gitignore"), "build/\n").unwrap();
+    // WHY the `!` rule: git never re-includes a file under a directory it
+    // excludes, and neither may the search (I-099 S3).
+    std::fs::write(project.join(".gitignore"), "build/\n!build/out.js\n").unwrap();
     for hidden in [
         "build/out.js",
         ".env",

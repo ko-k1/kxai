@@ -1,5 +1,6 @@
 //! Repository-backed tools used by code workers.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -660,23 +661,50 @@ impl GitIgnores {
     }
 
     /// Whether the `.gitignore` files ignore `path`, a file.
-    fn ignores(&self, path: &Path) -> bool {
-        for (dir, gitignore) in &self.layers {
-            // INVARIANT: a layer sees only paths under its directory, by
-            // whole components: its matcher strips its root as bytes, so
-            // `src` would also strip `srcfoo/`.
-            if !path.starts_with(dir) {
-                continue;
-            }
-            let found = gitignore.matched_path_or_any_parents(path, false);
-            if found.is_ignore() {
+    ///
+    /// WHY its directories first, from the top: git and ripgrep never
+    /// enter a directory a `.gitignore` excludes, so no `!` rule, in the
+    /// same file or in a `.gitignore` inside it, re-includes what is under
+    /// it. `excluded` remembers each directory's answer across calls.
+    fn ignores(&self, path: &Path, excluded: &mut HashMap<PathBuf, bool>) -> bool {
+        let mut dir = PathBuf::new();
+        for component in path.parent().into_iter().flat_map(Path::components) {
+            dir.push(component);
+            let ignored = match excluded.get(&dir) {
+                Some(ignored) => *ignored,
+                None => {
+                    let ignored = self.decides(&dir, true) == Some(true);
+                    excluded.insert(dir.clone(), ignored);
+                    ignored
+                }
+            };
+            if ignored {
                 return true;
             }
+        }
+        self.decides(path, false) == Some(true)
+    }
+
+    /// What the deepest `.gitignore` with a rule for `path` says of it:
+    /// `Some(true)` ignored, `Some(false)` re-included, `None` no rule.
+    fn decides(&self, path: &Path, is_dir: bool) -> Option<bool> {
+        for (dir, gitignore) in &self.layers {
+            // INVARIANT: a layer sees only paths strictly under its
+            // directory, by whole components: its matcher strips its root
+            // as bytes, so `src` would also strip `srcfoo/`, and a
+            // directory's own entry is its parent's to decide.
+            if path == dir || !path.starts_with(dir) {
+                continue;
+            }
+            let found = gitignore.matched(path, is_dir);
+            if found.is_ignore() {
+                return Some(true);
+            }
             if found.is_whitelist() {
-                return false;
+                return Some(false);
             }
         }
-        false
+        None
     }
 }
 
@@ -876,7 +904,8 @@ impl Tool for RepositoryGrepCode {
         // names, must not depend on the order a repository lists them in.
         paths.sort();
         let before = paths.len();
-        paths.retain(|path| !ignores.ignores(path));
+        let mut excluded = HashMap::new();
+        paths.retain(|path| !ignores.ignores(path, &mut excluded));
 
         let mut results = Vec::new();
         let mut tally = GrepTally {
@@ -2643,6 +2672,40 @@ mod tests {
         assert_eq!(
             message,
             "2 matches; searched all 5 files:\ndraft.md:1: needle\nsrc/keep.log:1: needle\n4 files not searched: ignored by .gitignore."
+        );
+    }
+
+    /// I-099 S3: as git and ripgrep, nothing under a directory a
+    /// `.gitignore` excludes is searched, whatever a `!` rule says, in the
+    /// same file or in a `.gitignore` inside it; a `!` rule still re-includes
+    /// a file whose directory is not excluded.
+    #[tokio::test]
+    async fn grep_never_re_includes_a_file_under_an_excluded_directory() {
+        let repo = repository_of(&[
+            (
+                ".gitignore",
+                "dist/\n!dist/keep.js\nbuild/\nvendor/\nout/*\n!out/keep/\n",
+            ),
+            ("dist/keep.js", "needle\n"),
+            ("build/.gitignore", "!keep.txt\n"),
+            ("build/keep.txt", "needle\n"),
+            ("vendor/pkg/.gitignore", "!*.c\n"),
+            ("vendor/pkg/x.c", "needle\n"),
+            ("out/drop.txt", "needle\n"),
+            ("out/keep/a.txt", "needle\n"),
+            ("src/a.rs", "// needle\n"),
+        ])
+        .await;
+
+        let message = grep_text(
+            &RepositoryGrepCode::new(repo),
+            serde_json::json!({ "pattern": "needle" }),
+        )
+        .await;
+
+        assert_eq!(
+            message,
+            "2 matches; searched all 3 files:\nout/keep/a.txt:1: needle\nsrc/a.rs:1: // needle\n6 files not searched: ignored by .gitignore."
         );
     }
 
