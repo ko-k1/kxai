@@ -782,6 +782,11 @@ impl GrepTally {
                 "{found}; {searched}{}",
                 if matches == 0 { "." } else { ":" }
             ),
+            // WHY no count at 0: the stop fell in the last file listed, and
+            // "0 not reached" says nothing the stop does not.
+            Some(GrepStop::MaxResults) if self.not_reached == 0 => format!(
+                "{found}, stopped at max_results, so more may follow; {searched}. Narrow path_glob or the pattern to see the rest:"
+            ),
             Some(GrepStop::MaxResults) => format!(
                 "{found}, stopped at max_results, so more may follow; {searched}, {} not reached. Narrow path_glob or the pattern to see the rest:",
                 self.not_reached
@@ -2672,6 +2677,24 @@ mod tests {
         assert_eq!(
             message,
             "2 matches; searched all 5 files:\ndraft.md:1: needle\nsrc/keep.log:1: needle\n4 files not searched: ignored by .gitignore."
+        );
+    }
+
+    /// I-099 S3: a search stopped at `max_results` inside the last file it
+    /// listed says so without counting "0 not reached" (Kilo's P11 run 1).
+    #[tokio::test]
+    async fn grep_stopped_in_its_last_file_names_no_unreached_count() {
+        let repo = repository_of(&[("a.rs", "needle\nneedle\nneedle\n")]).await;
+
+        let message = grep_text(
+            &RepositoryGrepCode::new(repo),
+            serde_json::json!({ "pattern": "needle", "max_results": 2 }),
+        )
+        .await;
+
+        assert_eq!(
+            message,
+            "2 matches, stopped at max_results, so more may follow; searched all 1 file. Narrow path_glob or the pattern to see the rest:\na.rs:1: needle\na.rs:2: needle"
         );
     }
 

@@ -189,7 +189,7 @@ mod tests {
             ),
             (
                 "grep_code",
-                "1 match, stopped at max_results, so more may follow; searched all 1 file, 0 not reached. Narrow path_glob or the pattern to see the rest:\nsrc/a.rs:12: x",
+                "1 match, stopped at max_results, so more may follow; searched all 1 file. Narrow path_glob or the pattern to see the rest:\nsrc/a.rs:12: x",
                 "1 match",
             ),
             (
