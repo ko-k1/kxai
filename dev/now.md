@@ -1,7 +1,7 @@
 ---
 title: Now
 description: The single active development Initiative and its slice queue, or None.
-last_updated: 2026-12-14
+last_updated: 2026-12-16
 ---
 
 # Now
@@ -15,7 +15,27 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-099
+- **Status**: proposed (2026-12-16)
+- **Outcome**: **A search reads the whole project**: a turn's `grep_code` searches every file the turn may read, not the first 100 of the sorted listing, and when it stops at its match limit or its read budget its result says so, with the files it did not search; it never answers "No matches" over files it did not read. P11 (a question about this repository, 1,178 files) then passes on LM Studio and Kilo, as it does on the reference harnesses. [Plan](../.agents/plans/2026-12-16-i099-search-the-whole-project.md).
+- **Why now**: no higher class is actionable: the one Design row, the [session task list](gaps.md#session-task-list), has its build deferred by the user (2026-12-08), and no row is Not Yet Documented. A Partial row waits for an [override](../docs/quality/agent-development-flow.md#overrides), and override 2 applies, with 1 beside it: [Code search in a turn](gaps.md#daemon-kotelid) is a verified defect on the default turn's path (turns, explorers, and workers all build `grep_code` from `RepositoryGrepCode`) that makes content search wrong in any project of more than 100 files, its result telling the model "No matches found across 100 files" for files it never read. P11 is the one scenario where koteli has lost to every reference harness since the [baseline](../docs/quality/parity-baseline.md): 22 model calls and 375k tokens against opencode's 5 and 73k, then FAIL, the model answering from the wrong file after "No matches" for names it had just read. opencode, Kilo, Claude Code, and pi search with ripgrep over the whole tree, pi and opencode naming a truncation; Codex runs `rg` in its shell. The user's comparison at about 3,000 commits (2,872 now) will search real projects. The other Partial rows either have their missing parts deferred in [release scope](gaps.md#release-scope) or belong to systems I-098 took off the default path. The alternative is to start the consistency and polish Initiatives the [release milestones](../docs/operations/release.md#release-milestones) name next in the reset phase.
+- **Source gaps**: [Code search in a turn (`grep_code`)](gaps.md#daemon-kotelid) (Partial). Owning page: the [conversational agent](../docs/agents/conversational-agent.md#built-in-tool-contracts)'s tool contracts. Read: the [parity baseline](../docs/quality/parity-baseline.md)'s P11 records.
+- **Scope**: S1, `grep_code` over the whole project with its stops named, its tests, a linked test on the fixture model, the tool contract, the gaps row; S2, P11 live on both models; S3, the review.
+- **Non-goals**: a new dependency (ripgrep or the `grep` crates), asked first if S1's timing calls for one; new arguments or a ranked order of results, unless S2 shows them the cause of koteli's extra calls; `search_files` and `read_file`; the repeated-call guard, which stays with the [Interaction routing](gaps.md#semantic-world) row unless S2 shows the loop without the cap; the GUI.
+- **First Vertical Slice**: S1.
+- **Dependencies**: none to build first, and none on the ask-first list (the change is a tool's result text; no wire, persisted, config, or CLI change). LM Studio with `qwen4-35b-a3b` at 65536 and the Kilo gateway for S1's smoke run and S2.
+- **Verification**: unit tests and a linked test on the fixture model, each seen failing first, timings on this repository and a 20,000-file fixture, and the gate (S1); live runs judged by outcome with the greenfield prompt (S2); review-change over the whole implementation (S3).
+- **Feedback checkpoint**: after S1, the user asks this repository a question with `koteli-cli ask` and reads what `grep_code` returned (the stop line, the files searched); S2 then runs as planned, or the bounds change first.
+- **Exit criteria**: S1–S3 done: koteli passes P11 in at least 2 of 3 runs on LM Studio and on Kilo, each failure's cause named; no run's search answers "No matches" over files it did not read; P1–P10 on LM Studio no worse than the baseline; each verified review finding fixed or deferred by the user; or each blocker named and deferred by the user.
+- **Deferred**: output modes and context lines, a ranked order, and a guard for two calls taken in turns, each until S2's evidence asks for it.
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | On the fixture model, linked: a turn's `grep_code` over a project of 1,200 files finds a match that only the last file of the sorted listing holds, where the 100-file cap does not; unit tests: a search stopped at `max_results` or its read budget names the stop and the files left, no match reads `No matches in <m> files` with `m` every file the turn may read, hidden paths and generated trees are never read, oversized files are counted; timings on this repository and a 20,000-file fixture recorded; one P11 run on LM Studio. | to create | pending |
+| S2 | Live: P11 three times on LM Studio `qwen4-35b-a3b` and on Kilo nemotron, recorded in the parity page with outcome, calls, tokens, time, and any search that stopped at a bound, against the baseline's koteli, opencode, and pi; P1–P10 once on LM Studio against the baseline; the greenfield prompt by its rubric. | to create | pending |
+| S3 | review-change over the Initiative's whole implementation (the diff from before S1 to S2's merge); each verified finding fixed with a test seen failing first or deferred by the user, recorded in its task. | to create | pending |
 
 ## Last closed
 
