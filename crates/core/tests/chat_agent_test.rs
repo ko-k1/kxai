@@ -1369,8 +1369,11 @@ async fn a_chat_turn_refuses_a_repeated_call_and_keeps_its_work() {
         turn.text
     );
     let told = told.lock().unwrap().clone().unwrap_or_default();
+    // WHY its start: the stop comes at the third refusal, before any call
+    // after it, which the prompt once said the model had made (I-100 S4).
     assert!(
-        told.contains("refused 3 times in a row") && told.contains("no tool will run"),
+        told.starts_with("One tool call of this turn was refused 3 times in a row as a repeat")
+            && told.contains("no tool will run"),
         "{told}"
     );
 }
