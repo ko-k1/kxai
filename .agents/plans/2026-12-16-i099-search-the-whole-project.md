@@ -1,6 +1,6 @@
 # I-099: a search reads the whole project
 
-Status: in progress — 2026-12-16 (approved by the user; S1, T-428)
+Status: complete — 2026-12-17 (S1–S3 done, T-428 to T-431; I-099 closed)
 
 ## Goal
 
@@ -174,3 +174,34 @@ is asked first.
   no search answered "No matches" over unread files; P1–P10 all PASS,
   898 s against the baseline's 2,040 s; P12 FAIL (limit) on LM Studio,
   PARTIAL on Kilo. Exit criteria met but the review: next, S3.
+
+- 2026-12-17 — S3 (T-431) review: two findings fixed (`e5709a6e`, a `!`
+  rule never re-includes a file under an excluded directory, as git and
+  rg; `620b55f0`, no "0 not reached"); one asked of the user: a file over
+  1 MiB is read whole before it is skipped (2 GiB peak for a 2 GiB file),
+  and its bytes stop the search at the read budget. Proposed fix: a
+  provided `Repository::file_len` (default unknown), told by the working
+  tree from its metadata and forwarded by the agent policy, the capability
+  enforcer, the workspace overlay, and the entity check, so `grep_code`
+  skips a file over the limit unread and outside the budget.
+- 2026-12-17 — The user, on finding 1: "Fix in S3". Plan (T-431):
+  `Repository::file_len(path) -> Result<Option<u64>>`, a provided method
+  answering `None` (unknown) by default, as `empty_snapshot` falls back.
+  Told without reading by `WorkingTreeRepository` and `FilesystemRepository`
+  (metadata) and `InMemoryRepository`; answered from staged and pinned
+  content by `WorkspaceRepository` and `StagedBase`; refused where
+  `read_file` would be by `AgentIgnoreRepository` (the policy) and
+  `CapabilityEnforcer` (read capability); passed through by
+  `HandoffRepository`, `PinningRepository`, `LedgerRepository`, and
+  `EntityCheckedRepository`, each on a production path (chat turn, worker,
+  agent scope, validation). `grep_code` asks it before reading: a file over
+  1 MiB is named unread and outside the read budget; an unknown size is
+  read as before. Tests, each seen failing first: `grep_code` never reads
+  an oversized file and reaches the files after it; a repository that
+  cannot tell sizes still works; each store's and wrapper's answer; the
+  default chat turn's tools over a real working tree (a 65 MiB file sorted
+  first does not stop the search). Not a wire or persisted change: an
+  added trait method with a default, so no implementor breaks.
+- 2026-12-17 — S3 done (T-431): `e5709a6e`, `620b55f0`, `facdf258`,
+  `dcb4a95a`; gate green. I-099 closed on its exit criteria under the
+  user's "continue". This plan is complete.

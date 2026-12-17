@@ -1,5 +1,6 @@
 //! Repository-backed tools used by code workers.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -660,23 +661,50 @@ impl GitIgnores {
     }
 
     /// Whether the `.gitignore` files ignore `path`, a file.
-    fn ignores(&self, path: &Path) -> bool {
-        for (dir, gitignore) in &self.layers {
-            // INVARIANT: a layer sees only paths under its directory, by
-            // whole components: its matcher strips its root as bytes, so
-            // `src` would also strip `srcfoo/`.
-            if !path.starts_with(dir) {
-                continue;
-            }
-            let found = gitignore.matched_path_or_any_parents(path, false);
-            if found.is_ignore() {
+    ///
+    /// WHY its directories first, from the top: git and ripgrep never
+    /// enter a directory a `.gitignore` excludes, so no `!` rule, in the
+    /// same file or in a `.gitignore` inside it, re-includes what is under
+    /// it. `excluded` remembers each directory's answer across calls.
+    fn ignores(&self, path: &Path, excluded: &mut HashMap<PathBuf, bool>) -> bool {
+        let mut dir = PathBuf::new();
+        for component in path.parent().into_iter().flat_map(Path::components) {
+            dir.push(component);
+            let ignored = match excluded.get(&dir) {
+                Some(ignored) => *ignored,
+                None => {
+                    let ignored = self.decides(&dir, true) == Some(true);
+                    excluded.insert(dir.clone(), ignored);
+                    ignored
+                }
+            };
+            if ignored {
                 return true;
             }
+        }
+        self.decides(path, false) == Some(true)
+    }
+
+    /// What the deepest `.gitignore` with a rule for `path` says of it:
+    /// `Some(true)` ignored, `Some(false)` re-included, `None` no rule.
+    fn decides(&self, path: &Path, is_dir: bool) -> Option<bool> {
+        for (dir, gitignore) in &self.layers {
+            // INVARIANT: a layer sees only paths strictly under its
+            // directory, by whole components: its matcher strips its root
+            // as bytes, so `src` would also strip `srcfoo/`, and a
+            // directory's own entry is its parent's to decide.
+            if path == dir || !path.starts_with(dir) {
+                continue;
+            }
+            let found = gitignore.matched(path, is_dir);
+            if found.is_ignore() {
+                return Some(true);
+            }
             if found.is_whitelist() {
-                return false;
+                return Some(false);
             }
         }
-        false
+        None
     }
 }
 
@@ -753,6 +781,11 @@ impl GrepTally {
             None => format!(
                 "{found}; {searched}{}",
                 if matches == 0 { "." } else { ":" }
+            ),
+            // WHY no count at 0: the stop fell in the last file listed, and
+            // "0 not reached" says nothing the stop does not.
+            Some(GrepStop::MaxResults) if self.not_reached == 0 => format!(
+                "{found}, stopped at max_results, so more may follow; {searched}. Narrow path_glob or the pattern to see the rest:"
             ),
             Some(GrepStop::MaxResults) => format!(
                 "{found}, stopped at max_results, so more may follow; {searched}, {} not reached. Narrow path_glob or the pattern to see the rest:",
@@ -876,7 +909,8 @@ impl Tool for RepositoryGrepCode {
         // names, must not depend on the order a repository lists them in.
         paths.sort();
         let before = paths.len();
-        paths.retain(|path| !ignores.ignores(path));
+        let mut excluded = HashMap::new();
+        paths.retain(|path| !ignores.ignores(path, &mut excluded));
 
         let mut results = Vec::new();
         let mut tally = GrepTally {
@@ -901,6 +935,24 @@ impl Tool for RepositoryGrepCode {
                 tokio::task::yield_now().await;
             }
             opened += 1;
+            // WHY asked before reading: a file over the limit is never
+            // searched, and reading it whole to learn that held all of it in
+            // memory and spent the read budget, so one large file sorting
+            // early stopped the search before the rest (I-099 S3).
+            match self.repo.file_len(path).await {
+                Ok(Some(len)) if len > MAX_REPOSITORY_TOOL_FILE_BYTES as u64 => {
+                    tally.unsearched.push(format!(
+                        "{} (over the {MAX_REPOSITORY_TOOL_FILE_BYTES}-byte limit)",
+                        path.display()
+                    ));
+                    continue;
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    tally.unsearched.push(format!("{} ({e})", path.display()));
+                    continue;
+                }
+            }
             let data = match self.repo.read_file(path).await {
                 Ok(data) => data,
                 Err(e) => {
@@ -2643,6 +2695,109 @@ mod tests {
         assert_eq!(
             message,
             "2 matches; searched all 5 files:\ndraft.md:1: needle\nsrc/keep.log:1: needle\n4 files not searched: ignored by .gitignore."
+        );
+    }
+
+    /// I-099 S3: a file over the size limit is never read, so it holds no
+    /// memory and spends none of the read budget: a search reaches the
+    /// files after it.
+    #[tokio::test]
+    async fn grep_never_reads_a_file_over_the_limit() {
+        let repo = Arc::new(TestRepository::new());
+        repo.write_file(Path::new("a.bin"), &vec![b'x'; 5 * 1024 * 1024])
+            .await
+            .unwrap();
+        repo.write_file(Path::new("src/b.rs"), b"// needle\n")
+            .await
+            .unwrap();
+        let grep = RepositoryGrepCode {
+            repo: repo.clone(),
+            read_budget: 4 * 1024 * 1024,
+        };
+
+        let message = grep_text(&grep, serde_json::json!({ "pattern": "needle" })).await;
+
+        assert_eq!(
+            message,
+            "1 match; searched 1 of 2 files:\nsrc/b.rs:1: // needle\n1 file not searched: a.bin (over the 1048576-byte limit)."
+        );
+        assert_eq!(repo.reads(), 1, "only src/b.rs is read");
+    }
+
+    /// A repository that cannot tell a size has an oversized file read and
+    /// then skipped, as before I-099 S3.
+    #[tokio::test]
+    async fn grep_reads_to_learn_a_size_its_repository_cannot_tell() {
+        let repo = Arc::new(TestRepository::hiding_sizes());
+        repo.write_file(Path::new("a.bin"), &vec![b'x'; 2 * 1024 * 1024])
+            .await
+            .unwrap();
+        repo.write_file(Path::new("src/b.rs"), b"// needle\n")
+            .await
+            .unwrap();
+
+        let message = grep_text(
+            &RepositoryGrepCode::new(repo.clone()),
+            serde_json::json!({ "pattern": "needle" }),
+        )
+        .await;
+
+        assert_eq!(
+            message,
+            "1 match; searched 1 of 2 files:\nsrc/b.rs:1: // needle\n1 file not searched: a.bin (over the 1048576-byte limit)."
+        );
+        assert_eq!(repo.reads(), 2);
+    }
+
+    /// I-099 S3: a search stopped at `max_results` inside the last file it
+    /// listed says so without counting "0 not reached" (Kilo's P11 run 1).
+    #[tokio::test]
+    async fn grep_stopped_in_its_last_file_names_no_unreached_count() {
+        let repo = repository_of(&[("a.rs", "needle\nneedle\nneedle\n")]).await;
+
+        let message = grep_text(
+            &RepositoryGrepCode::new(repo),
+            serde_json::json!({ "pattern": "needle", "max_results": 2 }),
+        )
+        .await;
+
+        assert_eq!(
+            message,
+            "2 matches, stopped at max_results, so more may follow; searched all 1 file. Narrow path_glob or the pattern to see the rest:\na.rs:1: needle\na.rs:2: needle"
+        );
+    }
+
+    /// I-099 S3: as git and ripgrep, nothing under a directory a
+    /// `.gitignore` excludes is searched, whatever a `!` rule says, in the
+    /// same file or in a `.gitignore` inside it; a `!` rule still re-includes
+    /// a file whose directory is not excluded.
+    #[tokio::test]
+    async fn grep_never_re_includes_a_file_under_an_excluded_directory() {
+        let repo = repository_of(&[
+            (
+                ".gitignore",
+                "dist/\n!dist/keep.js\nbuild/\nvendor/\nout/*\n!out/keep/\n",
+            ),
+            ("dist/keep.js", "needle\n"),
+            ("build/.gitignore", "!keep.txt\n"),
+            ("build/keep.txt", "needle\n"),
+            ("vendor/pkg/.gitignore", "!*.c\n"),
+            ("vendor/pkg/x.c", "needle\n"),
+            ("out/drop.txt", "needle\n"),
+            ("out/keep/a.txt", "needle\n"),
+            ("src/a.rs", "// needle\n"),
+        ])
+        .await;
+
+        let message = grep_text(
+            &RepositoryGrepCode::new(repo),
+            serde_json::json!({ "pattern": "needle" }),
+        )
+        .await;
+
+        assert_eq!(
+            message,
+            "2 matches; searched all 3 files:\nout/keep/a.txt:1: needle\nsrc/a.rs:1: // needle\n6 files not searched: ignored by .gitignore."
         );
     }
 

@@ -149,6 +149,11 @@ impl Repository for CapabilityEnforcer {
         self.inner.read_file(path).await
     }
 
+    async fn file_len(&self, path: &Path) -> Result<Option<u64>, RepoError> {
+        self.check_capability(path, Action::Read).await?;
+        self.inner.file_len(path).await
+    }
+
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
         self.check_capability(path, Action::Write).await?;
         self.inner.write_file(path, content).await
@@ -281,6 +286,36 @@ mod tests {
             }],
         )
         .with_signed_grant(grant, node, task_for_check.unwrap_or(task))
+    }
+
+    /// I-099 S3: a size is told only where the agent may read, and refused
+    /// elsewhere as the read is.
+    #[tokio::test]
+    async fn a_size_needs_the_read_capability() {
+        let inner = Arc::new(InMemoryRepository::new());
+        inner
+            .write_file(Path::new("src/lib.rs"), b"pub fn a() {}")
+            .await
+            .unwrap();
+        inner
+            .write_file(Path::new("secret/key.txt"), b"k")
+            .await
+            .unwrap();
+        let enforcer = signed_enforcer(inner, |_| {}, None);
+
+        assert_eq!(
+            enforcer.file_len(Path::new("src/lib.rs")).await.unwrap(),
+            Some(13)
+        );
+        let read = enforcer
+            .read_file(Path::new("secret/key.txt"))
+            .await
+            .unwrap_err();
+        let size = enforcer
+            .file_len(Path::new("secret/key.txt"))
+            .await
+            .unwrap_err();
+        assert_eq!(size.to_string(), read.to_string());
     }
 
     #[tokio::test]

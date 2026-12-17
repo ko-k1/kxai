@@ -208,6 +208,9 @@ impl Repository for LedgerRepository {
     async fn read_file(&self, path: &Path) -> Result<Vec<u8>, RepoError> {
         self.inner.read_file(path).await
     }
+    async fn file_len(&self, path: &Path) -> Result<Option<u64>, RepoError> {
+        self.inner.file_len(path).await
+    }
 
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
         {
@@ -336,6 +339,9 @@ mod tests {
                 .cloned()
                 .ok_or_else(|| RepoError::FileNotFound(path.to_path_buf()))
         }
+        async fn file_len(&self, path: &Path) -> Result<Option<u64>, RepoError> {
+            Ok(self.0.lock().unwrap().get(path).map(|c| c.len() as u64))
+        }
         async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
             self.0
                 .lock()
@@ -390,6 +396,22 @@ mod tests {
         assert_eq!(undo.untaken, ["second", "first"]);
         assert!(undo.ran_command);
         assert!(undo.inverse.is_empty());
+    }
+
+    /// I-099 S3: a size passes through, as a read does.
+    #[tokio::test]
+    async fn a_size_is_told_through_the_ledger_repository() {
+        let files = Arc::new(Files::default());
+        files
+            .write_file(Path::new("a.txt"), b"hello")
+            .await
+            .unwrap();
+        let repository = LedgerRepository::new(files, Arc::new(TurnLedger::new()));
+
+        assert_eq!(
+            repository.file_len(Path::new("a.txt")).await.unwrap(),
+            Some(5)
+        );
     }
 
     #[tokio::test]

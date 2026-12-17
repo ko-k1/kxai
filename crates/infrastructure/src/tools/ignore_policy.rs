@@ -190,6 +190,11 @@ impl Repository for AgentIgnoreRepository {
         self.inner.read_file(path).await
     }
 
+    async fn file_len(&self, path: &Path) -> Result<Option<u64>, RepoError> {
+        self.policy.require(path, false)?;
+        self.inner.file_len(path).await
+    }
+
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
         self.policy.require(path, false)?;
         self.inner.write_file(path, content).await
@@ -392,6 +397,29 @@ mod tests {
         ] {
             assert!(policy.allows(Path::new(path), false), "{path}");
         }
+    }
+
+    /// I-099 S3: a size is told only for a file the policy lets the agent
+    /// read; a hidden file's is refused as its read is.
+    #[tokio::test]
+    async fn a_hidden_file_size_is_refused_as_its_read_is() {
+        use crate::repository::WorkingTreeRepository;
+
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("src")).unwrap();
+        std::fs::write(root.path().join(".env"), b"SECRET=1").unwrap();
+        std::fs::write(root.path().join("src/a.rs"), b"fn a() {}").unwrap();
+        let base = Arc::new(WorkingTreeRepository::new(root.path().to_path_buf()));
+        let policy = Arc::new(AgentIgnorePolicy::load(root.path()).unwrap());
+        let repository = AgentIgnoreRepository::new(base, policy);
+
+        assert_eq!(
+            repository.file_len(Path::new("src/a.rs")).await.unwrap(),
+            Some(9)
+        );
+        let read = repository.read_file(Path::new(".env")).await.unwrap_err();
+        let size = repository.file_len(Path::new(".env")).await.unwrap_err();
+        assert_eq!(size.to_string(), read.to_string());
     }
 
     #[tokio::test]

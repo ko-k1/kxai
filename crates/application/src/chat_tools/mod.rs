@@ -969,6 +969,13 @@ impl Repository for EntityCheckedRepository {
         self.workspace.read_file(path).await
     }
 
+    async fn file_len(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<Option<u64>, koteli_shared::error::RepoError> {
+        self.workspace.file_len(path).await
+    }
+
     async fn write_file(
         &self,
         path: &std::path::Path,
@@ -1137,6 +1144,68 @@ fn web_tools(enabled: bool, cache_dir: Option<&Path>) -> Vec<Arc<dyn Tool>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// I-099 S3: a size passes through the entity check, as a read does.
+    #[tokio::test]
+    async fn a_size_is_told_through_the_entity_checked_repository() {
+        use koteli_infrastructure::repository::InMemoryRepository;
+        use koteli_infrastructure::world_store::FileWorldStore;
+        let home = tempfile::tempdir().unwrap();
+        let live = Arc::new(InMemoryRepository::new());
+        live.write_file(Path::new("notes.md"), b"old")
+            .await
+            .unwrap();
+        let store = Arc::new(FileWorldStore::new(home.path().join("runtime")));
+        let world = crate::world::WorldService::new(store.clone(), store, live.clone());
+        let checked = EntityCheckedRepository {
+            workspace: Arc::new(WorkspaceRepository::new(live.clone())),
+            live,
+            conflicts: Arc::new(world),
+            prefix: PathBuf::new(),
+        };
+
+        assert_eq!(
+            checked.file_len(Path::new("notes.md")).await.unwrap(),
+            Some(3)
+        );
+    }
+
+    /// I-099 S3: a chat turn's `grep_code` over a real working tree never
+    /// reads a file over its size limit, so a large file that sorts first
+    /// neither holds its bytes in memory nor spends the read budget, and the
+    /// search reaches the code after it.
+    #[tokio::test]
+    async fn a_turns_search_skips_an_oversized_file_unread() {
+        let root = tempfile::tempdir().unwrap();
+        let big = std::fs::File::create(root.path().join("a.bin")).unwrap();
+        big.set_len(64 * 1024 * 1024 + 1).unwrap();
+        std::fs::create_dir(root.path().join("src")).unwrap();
+        std::fs::write(root.path().join("src/b.rs"), "// needle\n").unwrap();
+        let runtime = runtime_with(
+            &root,
+            ToolPermissions {
+                read: true,
+                write: false,
+                bash: false,
+                web: false,
+            },
+            AgentShellMode::Host,
+        );
+        let grep = runtime
+            .iter()
+            .find(|tool| tool.def().name == "grep_code")
+            .expect("a read-only turn has grep_code");
+
+        let result = grep.call(serde_json::json!({ "pattern": "needle" })).await;
+
+        let koteli_core::tool::ToolResult::Text(text) = result else {
+            panic!("expected text, got {result:?}");
+        };
+        assert_eq!(
+            text,
+            "1 match; searched 1 of 2 files:\nsrc/b.rs:1: // needle\n1 file not searched: a.bin (over the 1048576-byte limit)."
+        );
+    }
 
     #[tokio::test]
     async fn a_chat_write_of_a_definition_changed_since_the_turn_read_it_is_refused() {

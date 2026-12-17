@@ -71,6 +71,15 @@ impl Repository for InMemoryRepository {
             .ok_or(RepoError::FileNotFound(path))
     }
 
+    async fn file_len(&self, path: &Path) -> Result<Option<u64>, RepoError> {
+        let path = validate_workspace_path(path)?;
+        let files = self.files.read().map_err(poisoned("file_len"))?;
+        files
+            .get(&path)
+            .map(|content| Some(content.len() as u64))
+            .ok_or(RepoError::FileNotFound(path))
+    }
+
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
         let path = validate_workspace_path(path)?;
         let mut files = self.files.write().map_err(poisoned("write_file"))?;
@@ -310,6 +319,103 @@ mod staged_base_tests {
             new_content: content.to_vec(),
             change_type,
         }
+    }
+
+    /// I-099 S3: a worker's overlay tells a staged file's size, a pinned
+    /// version's, a deleted file's as missing, and the base's for the rest,
+    /// without reading any of them.
+    #[tokio::test]
+    async fn a_workspace_overlay_tells_staged_pinned_and_base_sizes() {
+        use koteli_core::repository::WorkspaceRepository;
+
+        let project = Arc::new(InMemoryRepository::new());
+        for (path, content) in [
+            ("src/base.rs", "base"),
+            ("src/edit.rs", "old"),
+            ("src/gone.rs", "gone"),
+            ("src/pinned.rs", "current version"),
+        ] {
+            project
+                .write_file(Path::new(path), content.as_bytes())
+                .await
+                .unwrap();
+        }
+        let overlay = WorkspaceRepository::new(project.clone());
+        overlay
+            .write_file(Path::new("src/edit.rs"), b"staged edit")
+            .await
+            .unwrap();
+        overlay.delete_file(Path::new("src/gone.rs")).await.unwrap();
+        assert!(
+            overlay
+                .pin(1, Path::new("src/pinned.rs"), Some(Arc::from(&b"old"[..])))
+                .unwrap()
+        );
+
+        assert_eq!(
+            overlay.file_len(Path::new("src/base.rs")).await.unwrap(),
+            Some(4)
+        );
+        assert_eq!(
+            overlay.file_len(Path::new("src/edit.rs")).await.unwrap(),
+            Some(11)
+        );
+        assert_eq!(
+            overlay.file_len(Path::new("src/pinned.rs")).await.unwrap(),
+            Some(3)
+        );
+        assert!(matches!(
+            overlay.file_len(Path::new("src/gone.rs")).await,
+            Err(RepoError::FileNotFound(_))
+        ));
+    }
+
+    /// I-099 S3: the in-memory store tells a file's size, and a staged base
+    /// tells a staged file's, a deleted one's as missing, and the project's
+    /// for the rest.
+    #[tokio::test]
+    async fn sizes_are_told_from_staged_and_stored_content() {
+        let project = Arc::new(InMemoryRepository::new());
+        project
+            .write_file(Path::new("src/defs.rs"), b"old defs")
+            .await
+            .unwrap();
+        project
+            .write_file(Path::new("src/gone.rs"), b"to delete")
+            .await
+            .unwrap();
+        project
+            .write_file(Path::new("src/user.rs"), b"user")
+            .await
+            .unwrap();
+        let base = StagedBase::new(
+            project.clone(),
+            &[
+                change("src/defs.rs", b"new defs!", ChangeType::Modify),
+                change("src/gone.rs", b"", ChangeType::Delete),
+            ],
+        );
+
+        assert_eq!(
+            project.file_len(Path::new("src/defs.rs")).await.unwrap(),
+            Some(8)
+        );
+        assert!(matches!(
+            project.file_len(Path::new("src/none.rs")).await,
+            Err(RepoError::FileNotFound(_))
+        ));
+        assert_eq!(
+            base.file_len(Path::new("src/defs.rs")).await.unwrap(),
+            Some(9)
+        );
+        assert_eq!(
+            base.file_len(Path::new("src/user.rs")).await.unwrap(),
+            Some(4)
+        );
+        assert!(matches!(
+            base.file_len(Path::new("src/gone.rs")).await,
+            Err(RepoError::FileNotFound(_))
+        ));
     }
 
     /// A step that waits for others reads their staged files over the

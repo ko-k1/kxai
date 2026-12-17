@@ -58,6 +58,22 @@ impl Repository for FilesystemRepository {
         })
     }
 
+    async fn file_len(&self, path: &Path) -> Result<Option<u64>, RepoError> {
+        let _guard = self.mutation_lock.read().await;
+        let resolved = self.resolve(path)?;
+        match tokio::fs::metadata(&resolved).await {
+            Ok(metadata) if metadata.is_dir() => Err(RepoError::InvalidPath {
+                path: path.to_path_buf(),
+                reason: "path is a directory, not a file".into(),
+            }),
+            Ok(metadata) => Ok(Some(metadata.len())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Err(RepoError::FileNotFound(path.to_path_buf()))
+            }
+            Err(error) => Err(io_error("reading repository file size", path, error)),
+        }
+    }
+
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
         let _guard = self.mutation_lock.write().await;
         let resolved = self.resolve(path)?;

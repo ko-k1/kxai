@@ -241,6 +241,9 @@ impl Repository for PinningRepository {
     async fn read_file(&self, path: &Path) -> Result<Vec<u8>, RepoError> {
         self.inner.read_file(path).await
     }
+    async fn file_len(&self, path: &Path) -> Result<Option<u64>, RepoError> {
+        self.inner.file_len(path).await
+    }
 
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
         self.inner.write_file(path, content).await
@@ -407,6 +410,9 @@ mod tests {
                 .cloned()
                 .ok_or_else(|| RepoError::FileNotFound(path.to_path_buf()))
         }
+        async fn file_len(&self, path: &Path) -> Result<Option<u64>, RepoError> {
+            Ok(self.files.lock().unwrap().get(path).map(|c| c.len() as u64))
+        }
         async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
             self.files
                 .lock()
@@ -543,6 +549,18 @@ mod tests {
             .into_iter()
             .map(|path| path.to_string_lossy().into_owned())
             .collect()
+    }
+
+    /// I-099 S3: a size passes through, as a read does.
+    #[tokio::test]
+    async fn a_size_is_told_through_the_pinning_repository() {
+        let pinning =
+            PinningRepository::new(Files::with(&[("src/a.rs", "abcd")]), PinRegistry::new());
+
+        assert_eq!(
+            pinning.file_len(Path::new("src/a.rs")).await.unwrap(),
+            Some(4)
+        );
     }
 
     #[tokio::test]

@@ -24,6 +24,17 @@ pub trait Repository: Send + Sync {
     async fn empty_snapshot(&self) -> Result<RepoSnapshot, RepoError> {
         self.snapshot(&[]).await
     }
+    /// The size in bytes of the file at `path`, when the repository can tell
+    /// it without reading the file; `None` when it cannot.
+    ///
+    /// WHY: a search skips a file too large to search, and must not read
+    /// gigabytes into memory to learn that (I-099 S3). It refuses what
+    /// `read_file` refuses, so a size is never told for a file the caller
+    /// could not read. Implementations that cannot tell answer `None`, and
+    /// the caller reads the file as before.
+    async fn file_len(&self, _path: &Path) -> Result<Option<u64>, RepoError> {
+        Ok(None)
+    }
     async fn propose_change(&self, proposal: ChangeProposal) -> Result<(), RepoError>;
     async fn commit(&self, proposal_id: ProposalId) -> Result<CommitId, RepoError>;
     async fn rollback(&self, snapshot: RepoSnapshot) -> Result<(), RepoError>;
@@ -772,6 +783,35 @@ impl Repository for WorkspaceRepository {
         self.read(path, true).await
     }
 
+    /// The size of what [`Self::read_file`] would serve: a staged file's,
+    /// a pinned version's, or the base's. WHY not a read: telling a size
+    /// records no read and serves no pin, so a search that skips a file
+    /// leaves the worker's record of what it saw unchanged.
+    async fn file_len(&self, path: &Path) -> Result<Option<u64>, RepoError> {
+        let path = validate_workspace_path(path)?;
+        if self
+            .tombstones
+            .read()
+            .map_err(workspace_lock("size tombstone"))?
+            .contains(&path)
+        {
+            return Err(RepoError::FileNotFound(path));
+        }
+        if let Some(content) = self
+            .files
+            .read()
+            .map_err(workspace_lock("size"))?
+            .get(&path)
+        {
+            return Ok(Some(content.len() as u64));
+        }
+        match self.pinned(&path)? {
+            Some(Some(pinned)) => Ok(Some(pinned.len() as u64)),
+            Some(None) => Err(RepoError::FileNotFound(path)),
+            None => self.base.file_len(&path).await,
+        }
+    }
+
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
         let path = validate_workspace_path(path)?;
         self.remember_original(&path).await?;
@@ -1047,6 +1087,14 @@ impl Repository for StagedBase {
             Some(Some(content)) => Ok(content.clone()),
             Some(None) => Err(RepoError::FileNotFound(path.to_path_buf())),
             None => self.base.read_file(path).await,
+        }
+    }
+
+    async fn file_len(&self, path: &Path) -> Result<Option<u64>, RepoError> {
+        match self.staged(path) {
+            Some(Some(content)) => Ok(Some(content.len() as u64)),
+            Some(None) => Err(RepoError::FileNotFound(path.to_path_buf())),
+            None => self.base.file_len(path).await,
         }
     }
 

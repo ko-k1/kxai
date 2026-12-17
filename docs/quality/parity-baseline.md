@@ -1394,7 +1394,7 @@ once, so P12 says little about `grep_code`.
 | Finding | Evidence | Owner |
 |---|---|---|
 | The baseline's P11 cause is closed: every search read the whole project or named where it stopped | All six P11 runs' searches the session kept | I-099 S1, S1b (T-428, T-429) |
-| A search stopped at `max_results` within its last file says "searched all 1 file, 0 not reached", where "0 not reached" says nothing | Kilo's run 1 | I-099 S3's review |
+| A search stopped at `max_results` within its last file says "searched all 1 file, 0 not reached", where "0 not reached" says nothing | Kilo's run 1 | I-099 S3, fixed (T-431) |
 | An explorer's tool results are not kept, so its searches cannot be read after the run | LM Studio's run 1 | The [Subagents](../../dev/gaps.md#subagents) row |
 
 ## Limits
