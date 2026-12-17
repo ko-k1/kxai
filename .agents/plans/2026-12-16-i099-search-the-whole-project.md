@@ -174,3 +174,13 @@ is asked first.
   no search answered "No matches" over unread files; P1–P10 all PASS,
   898 s against the baseline's 2,040 s; P12 FAIL (limit) on LM Studio,
   PARTIAL on Kilo. Exit criteria met but the review: next, S3.
+
+- 2026-12-17 — S3 (T-431) review: two findings fixed (`e5709a6e`, a `!`
+  rule never re-includes a file under an excluded directory, as git and
+  rg; `620b55f0`, no "0 not reached"); one asked of the user: a file over
+  1 MiB is read whole before it is skipped (2 GiB peak for a 2 GiB file),
+  and its bytes stop the search at the read budget. Proposed fix: a
+  provided `Repository::file_len` (default unknown), told by the working
+  tree from its metadata and forwarded by the agent policy, the capability
+  enforcer, the workspace overlay, and the entity check, so `grep_code`
+  skips a file over the limit unread and outside the budget.

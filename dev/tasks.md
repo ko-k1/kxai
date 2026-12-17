@@ -18,7 +18,10 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-431: I-099 S3 — review of the Initiative's whole implementation
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: review of `8694c0fb..feat/i099-s2-live`; fixes only where a finding is verified, each with a test seen failing first
+- **Desc**: S3 of [I-099](../.agents/plans/2026-12-16-i099-search-the-whole-project.md): review-change over the diff from before S1 to S2's head (`grep_code` searching the whole project and naming its stops, its `.gitignore` reading, the client summary's count, the deleted infrastructure adapter, the docs). Acceptance: each verified finding fixed with a test seen failing first, or deferred by the user, recorded here; the Initiative then closes on its exit criteria.
+- **Findings** (2026-12-17): (1) `grep_code` reads a file whole before checking it against the 1 MiB limit (`WorkingTreeRepository::read_file` is `std::fs::read`; the port has no size): one unnarrowed search over a project holding a 2 GiB file raised peak memory from 17 MiB to 2,068 MiB in 1.9 s (a probe in `chat_tools`, reverted), and the read counts against the 64 MiB budget, so a large file sorting early stops the search before the rest ("No matches; stopped after reading 4 MiB, searched 0 of 2 files, 1 not reached" with a 5 MiB file and a 4 MiB budget). Before I-099 only the first 100 files were read; the fix needs the `Repository` port to tell a file's size: asked of the user. (2) A `!` rule re-included a file under a directory a `.gitignore` excludes, where git (`check-ignore`) and rg keep it ignored (`dist/` then `!dist/keep.js`; `build/` with `!keep.txt` in `build/.gitignore`; `vendor/` with `!*.c` in `vendor/pkg/.gitignore`): fixed in `e5709a6e`, a unit test and the linked test (`!build/out.js`) each seen failing first, 5 sabotages caught. (3) "searched all 1 file, 0 not reached" (S2): fixed in `620b55f0`, its test seen failing first. Checked and sound: the client summary counts only `<path>:<line>:` lines; the fixture's `GREP:` drives the real tool; the changelog claims what ships; no unbounded channel, dropped error, or secret in the diff.
 
 ## Completed
 
