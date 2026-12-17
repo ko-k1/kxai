@@ -1,0 +1,85 @@
+# I-101: the clients and the docs agree after the reset
+
+Status: proposed — 2026-12-17
+
+## Goal
+
+A name, an option, or a message for the same thing reads the same in
+`koteli-cli` (its chat and `ask`), the TUI (`koteli`), and the GUI
+(`koteli-gui`), or differs on purpose with the reason written; and the
+docs state the behavior that ships, each page's Status line included.
+This is the consistency and polish work the
+[release milestones](../../docs/operations/release.md#release-milestones)
+name for the reset phase, before the user's comparison at about 3,000
+commits.
+
+## Evidence
+
+- I-048, the last consistency pass, closed on 2026-11-24
+  ([audit](2026-11-24-consistency-audit.md)). The agentic core reset
+  (I-087 to I-100, 2026-12-06 to 2026-12-17) then changed what a turn does
+  and added side questions, forks, `/undo`, skills, extensions, and
+  subagents client by client, and I-098 took the router, the compiled
+  context, and the old pipeline off the default path.
+- Slash commands, read from each client's table on 2026-12-17:
+  - the TUI's `SLASH_COMMANDS` (`apps/tui/src/model/chat/input.rs:150`)
+    has 37, the reset's among them (`/btw`, `/fork`, `/undo`, `/skills`,
+    `/mcp`, `/memory`, `/plugins`, `/compact`, `/stop`);
+  - the GUI's (`apps/gui/src/model.rs:49`) has 9 (`/agent`, `/graph`,
+    `/help`, `/model`, `/new`, `/retry`, `/stop`, `/tasks`,
+    `/unattended`), none of the reset's;
+  - `koteli-cli chat`'s (`apps/cli/src/commands/chat/session.rs:29`) has
+    10 (`/btw`, `/exit`, `/fork`, `/help`, `/mcp`, `/memory`, `/plugins`,
+    `/skills`, `/thinking`, `/undo`), with no `/stop`, `/new`, `/retry`,
+    or model choice;
+  - one action, two names: showing the model's thinking is `/thinking` in
+    `koteli-cli chat` and `/details` in the TUI (which takes `/thinking` as
+    an alias); choosing a model is `/model` in the GUI and `/models` in the
+    TUI (which takes `/model`).
+- Whether each difference is on purpose is what S1 decides: `koteli-cli`
+  is meant to stay simple, with few controls (the user, 2026-12-04), and
+  the reset left the GUI out of its scope.
+
+## Method
+
+As I-048 S1: evidence from the code, the CLI's help, and the clients
+driven against a scratch home (drive-cli-chat, drive-tui; the GUI from its
+model and its docs, a guarded screen capture where it runs), each finding
+with `file:line` or a command's output, a proposed fix, and its
+compatibility cost. Where clients disagree on a name, the audit gives the
+name opencode and Claude Code use, read from their docs.
+
+Areas:
+
+- (a) Names and options: slash commands, keys, `koteli-cli` flags, and
+  config keys across the three clients.
+- (b) Messages for the same event: a turn stopped, at its limit, repeating,
+  interrupted, or failed; a question asked and answered; a write kept or
+  undone; the daemon away; a side question and a fork.
+- (c) Exit codes and `--output json`.
+- (d) Docs against the code: each Current or Partial page's claims about
+  what a client shows or accepts, and each page for a system off the
+  default path, with its Status line.
+
+## Scope
+
+- In: the audit (S1); the fixes the user picks from it (S2 onward,
+  grouped into slices at the checkpoint); `docs/` pages and
+  `scripts/check_docs.py` surfaces where a check can hold a list to the
+  code; the review.
+- Out: deleting any system I-098 took off the default path, or any file
+  (the user's separate decision; the audit lists their pages either way);
+  wire, JSON, or persisted renames (a renamed flag or key keeps its old
+  name as an alias); features a client lacks by design, unless the user
+  picks one; the web dashboard; the Windows-only terminal acceptance.
+
+## Approvals needed
+
+- This Initiative.
+- At the checkpoint, each picked item; a renamed `koteli-cli` flag, slash
+  command, or config key is on the ask-first list and keeps an alias.
+
+## Progress log
+
+- 2026-12-17 — proposed (select-work after I-100 closed, I-100's stack
+  #752–#755 still open).
