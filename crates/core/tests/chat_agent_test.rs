@@ -1159,7 +1159,7 @@ async fn a_chat_turn_whose_calls_keep_failing_runs_to_its_turn_limit() {
 /// or always the same ones. Asked for text, as a turn's last allowed call
 /// asks (I-100 S1), it answers [`ENDLESS_ANSWER`] and keeps what it was told.
 struct EndlessCallsBackend {
-    requests: AtomicUsize,
+    requests: Arc<AtomicUsize>,
     same_arguments: bool,
     told: Arc<Mutex<Option<String>>>,
 }
@@ -1170,10 +1170,15 @@ const ENDLESS_ANSWER: &str = "counted three times; the count is not done";
 impl EndlessCallsBackend {
     fn new(same_arguments: bool) -> Self {
         Self {
-            requests: AtomicUsize::new(0),
+            requests: Arc::new(AtomicUsize::new(0)),
             same_arguments,
             told: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// How many requests the backend answers, read after the turn.
+    fn requests_seen(&self) -> Arc<AtomicUsize> {
+        self.requests.clone()
     }
 }
 
@@ -1332,28 +1337,41 @@ async fn a_turn_at_its_limit_answers_with_what_it_found() {
 }
 
 /// I-087 S5 (F1, D9): a chat turn refuses a third identical call and every
-/// later one; a model that keeps repeating goes on to the turn limit, which
-/// keeps the work (I-098 A5).
+/// later one, and keeps its work. I-100 S2: live, a model asked for one
+/// refused call 241 more times before the turn limit stopped it; after
+/// three refusals in a row the turn's next call is its last, asking for
+/// text, and the turn answers with it.
 #[tokio::test]
 async fn a_chat_turn_refuses_a_repeated_call_and_keeps_its_work() {
     let config = ChatConfig {
         allow_destructive: true,
         ..ChatConfig::default()
     };
+    let backend = EndlessCallsBackend::new(true);
+    let (requests, told) = (backend.requests_seen(), backend.told.clone());
 
-    let turn = endless_turn(EndlessCallsBackend::new(true), config).await;
+    let turn = endless_turn(backend, config).await;
 
     assert!(turn.ended_ok, "{}", turn.text);
     assert!(turn.done);
-    // WHY `ran` and not the text: each refusal is a tool result the model
-    // reads; two of the 250 calls ran.
+    // WHY 2 ran of 6 requests: two identical calls run, three are refused,
+    // and the sixth request asks for text.
     assert_eq!(turn.ran, 2);
+    assert_eq!(requests.load(Ordering::SeqCst), 6);
     assert_eq!(turn.transaction.commits.load(Ordering::SeqCst), 1);
     assert_eq!(turn.transaction.rollbacks.load(Ordering::SeqCst), 0);
     assert!(
-        turn.text.contains("reached its limit of 250 model turns"),
+        turn.text.ends_with(&format!(
+            "{ENDLESS_ANSWER}\n\nStopped: this turn kept repeating one tool call, refused 3 \
+             times in a row. What it changed is kept; say \"go on\" to continue."
+        )),
         "{}",
         turn.text
+    );
+    let told = told.lock().unwrap().clone().unwrap_or_default();
+    assert!(
+        told.contains("refused 3 times in a row") && told.contains("no tool will run"),
+        "{told}"
     );
 }
 
