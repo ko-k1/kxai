@@ -289,3 +289,44 @@ async fn a_turn_that_kept_its_work_keeps_the_messages_that_joined_it() {
         "kept with the completed tool round"
     );
 }
+
+/// I-100 S4: a message sent while a model repeats one refused call joins
+/// the next call, which may still run tools: after three refusals the
+/// turn would end on a call asking for text, but a human's message is new
+/// input, perhaps the correction, so the turn goes on to act on it.
+#[tokio::test]
+async fn a_message_sent_while_a_model_repeats_itself_is_acted_on() {
+    let mut script: Vec<Step> = (0..4)
+        .map(|_| Step {
+            answer: probe_call(),
+            steer: None,
+        })
+        .collect();
+    script.push(Step {
+        answer: probe_call(),
+        steer: Some("use the other file"),
+    });
+    script.push(Step {
+        answer: answer("done with the other file"),
+        steer: None,
+    });
+
+    let (agent, result, seen, events) = run(script).await;
+
+    result.unwrap();
+    assert_eq!(seen.len(), 6);
+    assert_eq!(
+        texts(&seen[5]).last().unwrap(),
+        &("User".to_string(), "use the other file".to_string()),
+        "the call it joins is not the last call, told to answer"
+    );
+    assert_eq!(joined_ids(&events), ["id-use the other file"]);
+    assert_eq!(
+        texts(&agent.conversation.messages).last().unwrap(),
+        &(
+            "Assistant".to_string(),
+            "done with the other file".to_string()
+        ),
+        "no stop line"
+    );
+}
