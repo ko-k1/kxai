@@ -176,3 +176,20 @@ Areas:
     address, node id, public key, fingerprint; never its token) and
     nothing when there is none, as `remote list` does. Test: both cases.
   - Docs: the interaction model's passages for these, and `CHANGELOG.md`.
+- 2026-12-18 — S3 done (T-438), PR #759, built as planned except:
+  - M3: the TUI kept a connect failure's reason in `status_message` but
+    drew it only while connected, so the planned helper alone would have
+    shown nothing (seen driving it in a pty against a daemon refusing its
+    token). `ConnectionState` now keeps the refusal, and the disconnected
+    screen and the notice of a message sent name it.
+  - M4: `world entity`'s all-empty case is not built: a daemon gives every
+    tracked file a `file:` entity and refuses an untracked one (seen live),
+    so the line could never show; `(none)` stays under its parts.
+  - M2: a peer's refusal in `peers.rs` keeps its own sentence, which also
+    covers a daemon with coding tasks and no project on disk
+    (`repository_mode = "memory"`), where the shared one would be wrong.
+    Five linked tests that found `No tasks.` on a default daemon to show
+    that no task was made now read the JSON's empty list.
+  - The work was built in one tree and pushed once as a WIP commit
+    (`feat/i101-s3-messages`); the PR's branch holds it as one commit per
+    concern on `origin/dev`, PR #758 having merged.
