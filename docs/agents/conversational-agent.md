@@ -959,7 +959,9 @@ saying it stopped at "one call refused 3 times in a row". Live, a model
 asked for one refused `read_file` 241 more times, 946 s and 7.99M tokens,
 before the limit stopped it. Only a refused repeat counts: any other
 call, one that runs, an unknown tool, or one refused for another reason,
-starts the count again, so a turn whose calls keep failing otherwise goes
+starts the count again, and so does a message the user sends into the
+turn (S4), which may correct the very call the model repeats, so the
+call it joins can still run tools. A turn whose calls keep failing otherwise goes
 on to its turn limit, as do its agents (50 model turns each): until
 I-098 S2 (A5) five rounds in a row whose calls all failed stopped it with
 the last error as its answer, which ended three parity runs with no

@@ -1103,12 +1103,13 @@ fn final_answer_prompt(limit: u32) -> String {
 }
 
 /// What a turn's last call is told when refused repeats brought it
-/// forward (I-100 S2).
+/// forward (I-100 S2). WHY "was refused": the stop comes at the last
+/// refusal, before any call after it (S4).
 fn repeat_answer_prompt(refused: u32) -> String {
     format!(
-        "This turn asked for one tool call again after it was refused {refused} times in a \
-         row, so this is its last reply and no tool will run. Answer the user now, in text, \
-         from what the turn found: what you did, what you found, and what is left undone."
+        "One tool call of this turn was refused {refused} times in a row as a repeat, so this \
+         is its last reply and no tool will run. Answer the user now, in text, from what the \
+         turn found: what you did, what you found, and what is left undone."
     )
 }
 

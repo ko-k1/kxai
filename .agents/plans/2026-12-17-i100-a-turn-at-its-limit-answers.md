@@ -1,6 +1,6 @@
 # I-100: a turn at its limit answers with what it found
 
-Status: in progress — 2026-12-17 (approved by the user with S2; S1, T-432)
+Status: complete — 2026-12-17 (S1–S4 done, T-432 to T-435; I-100 closed)
 
 ## Goal
 
@@ -177,3 +177,7 @@ is the evidence that a looping turn answers.
   slice, as no live run looped: a turn told to repeat one read, which
   answered after three refusals on both providers. Next: S4, the review
   of the Initiative's whole implementation.
+- 2026-12-17 — S4 done (T-435): the review fixed two findings (a message
+  the user sends into the turn starts the refused count again; the repeat
+  prompt says what happened), each with tests seen failing first. The
+  exit criteria are evidenced; I-100 closed.

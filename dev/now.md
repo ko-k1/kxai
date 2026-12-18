@@ -15,30 +15,30 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-100
-- **Status**: approved (2026-12-17, the user: "approve I-100 with S2, start S1")
-- **Outcome**: **A turn at its limit answers with what it found**: the last model call a chat turn may make, and an agent's, is sent with no tools and asks the model to answer from what the turn found, so a turn that runs to its limit, as a model repeating one call does, ends with an answer and a one-line stop note, not the stop note alone. This is what I-098 A5 approved ("a looping turn ends at its turn limit or budget with what it found") and opencode v2 does ("On the final step, OpenCode removes tools and asks the model to summarize in text"). As the user chose (S2), a run of refused repeats reaches that last call early.
-- **Why now**: no higher class is actionable: the one Design row, the [session task list](gaps.md#session-task-list), has its build deferred by the user (2026-12-08), and no row is Not Yet Documented. A Partial row waits for an [override](../docs/quality/agent-development-flow.md#overrides), and override 2 applies: a verified defect on the default turn's path. In I-099 two LM Studio P11 runs went to the 250-call limit with no answer: S2's run 3 asked for one `read_file` 243 times in a row (946 s, 7.99M tokens, 241 refused, its answer the stop note alone), and S1's smoke run 2 alternated two searches (9.34M tokens); the baseline's P11 run 3, P12 run 2, and I-091's P27 ended with no answer under the stop A5 dropped. The [parity page](../docs/quality/parity-baseline.md) routes this finding to the Interaction routing row. References, read 2026-12-17: opencode v2 removes tools on an agent's last `steps` call and asks for a text summary (its docs; the "MAXIMUM STEPS REACHED … Respond with text only" prompt is in the 2.4.6 binary), its v1 asked after 3 identical calls (`doom_loop`), which v2 dropped; Claude Code in auto mode stops after "its actions were refused many times in a row", and its `--max-turns` ends with an error; the Codex 0.174 and pi 1.8 installs hold neither. koteli's agents are already told to answer two calls before their limit, but keep their tools, so a looping model calls through to the limit. The alternative is the consistency and polish Initiatives the [release milestones](../docs/operations/release.md#release-milestones) name next in the reset phase (the TUI offers 30 slash commands, `koteli-cli chat` 8, the GUI 8), at 2,889 commits of about 3,000.
-- **Source gaps**: [Interaction routing](gaps.md#semantic-world) (Partial), where the parity page's finding lives. Owning page: the [conversational agent](../docs/agents/conversational-agent.md#events-and-continuation-limits)'s continuation limits. Read: I-098's [A5](../.agents/plans/2026-12-13-process-audit.md); the [parity baseline](../docs/quality/parity-baseline.md)'s I-099 live section. Plan: [I-100](../.agents/plans/2026-12-17-i100-a-turn-at-its-limit-answers.md).
-- **Scope**: S1, the last allowed call without tools for a chat turn and for an agent (`explore`, `change`), with its prompt, the stop note after the answer, its tests and a linked test on the fixture model, the continuation-limits contract, the gaps row; S2, chosen by the user, a run of refused repeats brings the last call forward; S3, live; S4, the review.
-- **Non-goals**: new limits or limit values (50 calls, 4 continuations, an agent's 50); a guard for two calls taken in turns (the last call answers for it too; its cost waits for evidence); a worker's loop (`run_coding_task`, off by default), whose limit still fails its attempt; `MAX_IDENTICAL_TOOL_CALLS`; any client change beyond the answer's text.
-- **First Vertical Slice**: S1.
-- **Dependencies**: none to build first. On the ask-first list: a new `ToolLoopConfig` option in `koteli-core`, an addition no caller has to take up, asked with this proposal. LM Studio with `qwen4-35b-a3b` at 65536 and the Kilo gateway for S3.
-- **Verification**: unit tests on the loop (the last request holds no tools and the prompt; the answer is the model's text and the stop note; a model that still answers with a call gets the stop note alone), each seen failing first; a linked test where the fixture model repeats one call to a small limit and the turn answers with the fixture's text; each provider adapter's request with no tools after tool calls, checked against what it sends (S1); live P11 three times on LM Studio and Kilo and P1–P10 once on LM Studio (S3); review-change over the whole change (S4).
-- **Feedback checkpoint**: after S1, the user reads the linked test's printed answer for a looping turn; S2 and S3 then run as planned, or the prompt or the note changes first. S2 was chosen at approval. Recorded 2026-12-17: after S1's report showed what `ask` prints at the limit, the user: "continue", the prompt and the note kept.
-- **Exit criteria**: S1–S4 done: a turn or agent that reaches its limit answers with the model's text and the stop note, seen on the fixture model; live, P11 no worse than I-099 S2 (2 of 3 on LM Studio, 3 of 3 on Kilo), any run that reaches its limit answering with what it found, and P1–P10 on LM Studio no worse; each verified review finding fixed or deferred by the user.
-- **Deferred**: a guard for two calls taken in turns; making the limits configurable.
-
-## Queue
-
-| Slice | Observable acceptance | Task | State |
-|---|---|---|---|
-| S1 | Unit: on a turn's and an agent's last allowed model call the request carries no tools and the answer prompt, the outcome is the model's text followed by the stop note, and a model that answers with a call anyway leaves the stop note alone; linked, on the fixture model: a turn whose model repeats one `read_file` to a small limit answers with the fixture's text; each provider adapter sends a request with no tools after tool calls that its API accepts, or keeps them declared with no tool choice. | T-432 | done |
-| S2 | Chosen by the user at approval: unit and linked, after N refused repeats in a row the next model call is the last, with no tools, and the turn answers; a repeat that is not refused (the call changed) resets the count. | T-433 | done |
-| S3 | Live: P11 three times on LM Studio `qwen4-35b-a3b` and on Kilo nemotron, P1–P10 once on LM Studio, recorded in the parity page with outcome, calls, tokens, time, and each run that reached its limit and what it answered. | T-434 | done |
-| S4 | review-change over the Initiative's whole implementation; each verified finding fixed with a test seen failing first or deferred by the user, recorded in its task. | to create | pending |
+None
 
 ## Last closed
+
+I-100 (a turn at its limit answers with what it found) closed 2026-12-17
+under the user's "continue" on its exit criteria, after its review Slice:
+S1 (T-432) made a turn's last allowed model call, and an agent's, ask for
+text (its tools still declared, `tool_choice` none on the OpenAI-compatible,
+Anthropic, and Gemini adapters) with a prompt naming the limit, the answer
+then followed by the stop notice; S2 (T-433), chosen by the user, brought
+that last call forward after three calls in a row refused as repeats, with
+its own stop line (`Stopped: this turn kept repeating one tool call,
+refused 3 times in a row.`) and an agent's report naming it; S3 (T-434),
+live, saw P11 pass 3 of 3 on LM Studio `qwen4-35b-a3b` (I-099: 2 of 3) and
+3 of 3 on Kilo nemotron, none reaching a stop, P1–P10 pass in 859 s
+(I-099: 898 s), and a turn told to repeat one read answer after three
+refusals on both providers, its last call running no tool; S4 (T-435)
+reviewed the whole change and fixed what it found: a message the user
+sends into the turn starts the refused count again, so a correction is
+acted on rather than meeting a call that runs no tool, and the repeat
+prompt no longer says the model asked again after three refusals. Left: a
+guard for two calls taken in turns, and configurable limits, until a run
+asks for them; a natural loop reaching the 250-call limit live was not
+seen; P11 on LM Studio still trails opencode and pi in time and tokens.
 
 I-099 (a search reads the whole project) closed 2026-12-17 under the
 user's "continue" on its exit criteria, after its review Slice: S1

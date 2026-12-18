@@ -414,9 +414,15 @@ pub async fn run_tool_loop(
         for message in observer.take_user_messages().await {
             conversation.messages.push(ChatMessage::user(message));
         }
-        conversation
-            .messages
-            .extend(observer.take_joined_messages(false).await);
+        let joined = observer.take_joined_messages(false).await;
+        if !joined.is_empty() {
+            // WHY (I-100 S4): a message the user sent into the turn is new
+            // input, maybe a correction of the very call the model repeats,
+            // so the call it joins may run tools; the count starts again.
+            refused_repeats = 0;
+            stop_repeating = false;
+        }
+        conversation.messages.extend(joined);
 
         if let Some(window) = conversation
             .request_context
@@ -578,6 +584,9 @@ pub async fn run_tool_loop(
             // its answer would otherwise wait for a turn that never comes.
             let joined = observer.take_joined_messages(true).await;
             if !joined.is_empty() {
+                // WHY: as before a model call, the user's message is new
+                // input (I-100 S4).
+                refused_repeats = 0;
                 conversation.messages.extend(joined);
                 continue;
             }
@@ -1593,6 +1602,10 @@ mod tests {
     struct Shown {
         tokens: String,
         closing: Option<String>,
+        /// A message a human sends into the run, joining at the model call
+        /// of this index: before it, or after its answer when `true`.
+        join: Option<(u32, bool, String)>,
+        turn: u32,
     }
 
     #[async_trait]
@@ -1604,6 +1617,23 @@ mod tests {
         async fn on_max_turns(&mut self, message: &str) {
             self.closing = Some(message.to_owned());
         }
+
+        async fn before_model_turn(&mut self, turn: u32) -> Result<(), ChatFailure> {
+            self.turn = turn;
+            Ok(())
+        }
+
+        async fn take_joined_messages(&mut self, answered: bool) -> Vec<ChatMessage> {
+            match self.join.take() {
+                Some((at, after, message)) if after == answered && at == self.turn => {
+                    vec![ChatMessage::user(message)]
+                }
+                other => {
+                    self.join = other;
+                    Vec::new()
+                }
+            }
+        }
     }
 
     /// Runs `responses` with a counting `search` tool under `config`.
@@ -1611,12 +1641,20 @@ mod tests {
         responses: Vec<ChatResponse>,
         config: ToolLoopConfig,
     ) -> (ToolLoopOutcome, usize, Conversation, Vec<Asked>, Shown) {
+        run_recorded_with(responses, config, Shown::default()).await
+    }
+
+    /// [`run_recorded`], shown to `shown`.
+    async fn run_recorded_with(
+        responses: Vec<ChatResponse>,
+        config: ToolLoopConfig,
+        mut shown: Shown,
+    ) -> (ToolLoopOutcome, usize, Conversation, Vec<Asked>, Shown) {
         let backend = RecordingBackend::new(responses);
         let ran = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(CountingTool(ran.clone()))];
         let mut conversation = Conversation::new(None);
         conversation.messages.push(ChatMessage::user("go"));
-        let mut shown = Shown::default();
         let outcome = run_tool_loop(&backend, &tools, &mut conversation, config, &mut shown)
             .await
             .unwrap();
@@ -1733,6 +1771,60 @@ mod tests {
         assert!(!outcome.hit_turn_limit);
         assert_eq!(outcome.turns, 6);
         assert_eq!(shown.closing.as_deref(), Some("\n\nStopped repeating."));
+    }
+
+    /// I-100 S4: a message the user sends while a model repeats itself is
+    /// new input, so it starts the refused count again: the call it joins
+    /// may still run tools, and the user's correction is acted on.
+    #[tokio::test]
+    async fn a_message_that_joins_starts_the_refused_count_again() {
+        let mut responses: Vec<ChatResponse> = (1..=5)
+            .map(|n| response("", vec![search(&format!("c{n}"), "x")]))
+            .collect();
+        responses.push(response("", vec![search("c6", "y")]));
+        responses.push(response("y was searched", vec![]));
+        let shown = Shown {
+            join: Some((5, false, "search y instead".into())),
+            ..Shown::default()
+        };
+
+        let (outcome, ran, _, asked, _) = run_recorded_with(responses, guarded(50), shown).await;
+
+        assert_eq!(
+            asked[5],
+            Asked {
+                tools: 1,
+                text_only: false,
+                last: "search y instead".into()
+            }
+        );
+        assert_eq!(ran, 3);
+        assert_eq!(outcome.final_content, "y was searched");
+        assert!(!outcome.stopped_repeating);
+    }
+
+    /// I-100 S4: the same for a message that joins after an answer with no
+    /// tool calls, which makes the run go on.
+    #[tokio::test]
+    async fn a_message_that_joins_after_an_answer_starts_the_refused_count_again() {
+        let mut responses: Vec<ChatResponse> = (1..=4)
+            .map(|n| response("", vec![search(&format!("c{n}"), "x")]))
+            .collect();
+        responses.push(response("x again?", vec![]));
+        responses.push(response("", vec![search("c6", "x")]));
+        responses.push(response("x was searched twice", vec![]));
+        let shown = Shown {
+            join: Some((4, true, "yes, once more".into())),
+            ..Shown::default()
+        };
+
+        let (outcome, ran, _, asked, _) = run_recorded_with(responses, guarded(50), shown).await;
+
+        assert_eq!(ran, 2);
+        assert_eq!(asked.len(), 7);
+        assert!(asked.iter().all(|asked| !asked.text_only), "{asked:?}");
+        assert_eq!(outcome.final_content, "x was searched twice");
+        assert!(!outcome.stopped_repeating);
     }
 
     /// I-100 S2: a call that is not refused as a repeat, because it changed,

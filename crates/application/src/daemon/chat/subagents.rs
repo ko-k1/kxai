@@ -308,9 +308,8 @@ impl AgentTool {
             .with_repeat_stop(
                 refused,
                 format!(
-                    "This is your last reply: you asked for one call again after it was \
-                     refused {refused} times in a row, and no tool will run. Answer now with \
-                     {}.",
+                    "This is your last reply: one call of yours was refused {refused} times in \
+                     a row as a repeat, and no tool will run. Answer now with {}.",
                     what_to_answer(agent)
                 ),
                 "",
@@ -1153,8 +1152,12 @@ mod tests {
     }
 
     /// A model that reads `src/a.rs` on every request until one asks for
-    /// text, then answers with how many results it saw.
-    struct RereadsOneFile;
+    /// text, then answers with how many results it saw; it keeps what that
+    /// request told it last.
+    #[derive(Default)]
+    struct RereadsOneFile {
+        told: std::sync::Mutex<String>,
+    }
 
     #[async_trait]
     impl ChatBackend for RereadsOneFile {
@@ -1179,6 +1182,12 @@ mod tests {
                 .filter(|message| message.role == koteli_core::tool::ChatRole::Tool)
                 .count();
             let text_only = request_context.text_only;
+            if text_only {
+                *self.told.lock().unwrap() = messages
+                    .last()
+                    .map(|message| message.content.clone())
+                    .unwrap_or_default();
+            }
             Ok(ChatResponse {
                 content: if text_only {
                     format!("src/a.rs holds the count; {results} results")
@@ -1208,8 +1217,9 @@ mod tests {
     /// says why it stopped.
     #[tokio::test]
     async fn an_explorer_that_rereads_one_file_answers_after_three_refusals() {
+        let backend = Arc::new(RereadsOneFile::default());
         let tool = AgentTool {
-            backend: Arc::new(RereadsOneFile),
+            backend: backend.clone(),
             explore: Some(vec![Arc::new(LongFiles) as Arc<dyn Tool>]),
             change: None,
             at_once: Arc::new(Semaphore::new(1)),
@@ -1234,6 +1244,14 @@ mod tests {
             answer,
             "src/a.rs holds the count; 5 results\n\n(The explorer stopped at one call refused 3 \
              times in a row.)"
+        );
+        let told = backend.told.lock().unwrap().clone();
+        assert!(
+            told.starts_with(
+                "This is your last reply: one call of yours was refused 3 times in a row as a \
+                 repeat, and no tool will run."
+            ),
+            "{told}"
         );
     }
 
