@@ -3144,6 +3144,28 @@ mod tests {
         }
     }
 
+    /// N5 (I-101): `/models`, the TUI's name for it, chooses the model as
+    /// `/model` does, and completes the same way.
+    #[test]
+    fn models_chooses_and_completes_as_model_does() {
+        assert_eq!(
+            parse_slash_command("/models"),
+            Some(SlashCommand::Model(None))
+        );
+        assert_eq!(
+            parse_slash_command("/models groq/llama-70b"),
+            Some(SlashCommand::Model(Some("groq/llama-70b".into())))
+        );
+        let mut model = connected();
+        reduce(&mut model, Action::ModelsLoaded(Ok(listed_models())));
+        let suggested: Vec<_> = model
+            .command_suggestions("/models groq 70")
+            .into_iter()
+            .map(|suggestion| suggestion.input)
+            .collect();
+        assert_eq!(suggested, ["/model groq/llama-70b"]);
+    }
+
     /// I-082 S8c: a connection asks for the models; `/model` completes from
     /// them by every word, and the chosen one answers the session's turns.
     #[test]
