@@ -97,3 +97,31 @@ Areas:
   opencode's and Claude Code's names, from their docs and the installed
   binaries, for each name the clients disagree on. Written to
   `.agents/plans/2026-12-17-i101-consistency-audit.md`; no code changes.
+- 2026-12-17 — S1 done (T-436): the audit, picked by the user ("take the
+  recommendations, start S2"); the queue split into S2 (`koteli-cli chat`),
+  S3 (messages and output), S4 (docs), S5 (the review).
+- 2026-12-18 — S2 (T-437) built N1, N3, N4, N6, N7, N8 with three
+  departures from the picks, each for a reason found while building: (a)
+  N3's `chat --model <provider/model>` is not built: LM Studio, OpenRouter,
+  and Kilo name models with a slash (`openai/gpt-oss-20b`), so splitting
+  `--model` at its slash would send `chat --model openai/gpt-oss-20b` to
+  the `openai` provider, a break for the user to decide; (b) N8's `Ctrl+J`
+  is not taken in the TUI, where it moves the focus to the pane below
+  (`Ctrl+H/J/K/L`); the GUI already had it, so the GUI takes `Alt+Enter`
+  instead and `Alt+Enter` adds a line in all three; (c) N1's Ctrl+C at a
+  prompt in the input box's terminal needs one Enter after the stop: that
+  answer is read by the terminal's own line reading, which cannot be
+  called off, and left running it would take the box's first keys.
+  The live checks (a slow stub model, in a pty and against a scratch
+  daemon) found three more, fixed here with tests seen failing first: the
+  stop's line now says what the daemon kept, for a turn stopped before any
+  tool call completed is dropped (I-092 D33) and the first line claimed it
+  was kept; a resumed chat finishes its `cancel_turn` request before it
+  goes on, for one dropped mid-request left its answer on the control
+  connection and the next request failed ("response ID mismatch", then
+  exit 1); and `chat --resume` flushes its `> ` prompt, which waited in
+  std's buffer until the next line (older than this Initiative). For S3:
+  `ask`'s Ctrl+C says "keeping what it changed" whatever the daemon kept,
+  for it exits before the turn's end arrives, and an `ask` whose turn
+  another client stops exits 1 with `daemon chat error: Invalid response:
+  chat session interrupted`.
