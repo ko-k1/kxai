@@ -193,3 +193,9 @@ Areas:
   - The work was built in one tree and pushed once as a WIP commit
     (`feat/i101-s3-messages`); the PR's branch holds it as one commit per
     concern on `origin/dev`, PR #758 having merged.
+- 2026-12-18 — S4 done (T-439), PR #760: D1–D4 and the four differences
+  written as on purpose. The `check_docs.py` surfaces hold each client's
+  commands to its own section, as the TUI's were; the GUI's found
+  `/unattended` written only with its argument inside the backticks, and its
+  list also gained `/model`. The five Status lines keep their labels and
+  dates, since how much is built did not move. S5, the review, is next.

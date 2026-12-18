@@ -9,7 +9,8 @@ reading_order: 6
 
 # Scheduler
 
-Status: **Current** as of 2026-11-24.
+Status: **Current — runs only with `[subagents] run_coding_task = true`
+(I-098 S5): a daemon without it builds no scheduler** as of 2026-11-24.
 
 The scheduler is a deterministic, in-memory queue owned by the runtime. It is
 not a distributed planner and does not estimate semantic complexity or cost.

@@ -463,14 +463,37 @@ def tui_slash_commands(source: str) -> list[str]:
     return unique(commands + alias_names)
 
 
-def in_tui_section(text: str, item: str) -> bool:
-    """`item` in backticks under the page's `## TUI` heading, before the next `## ` heading."""
-    start = re.search(r"^## TUI\b.*$", text, re.MULTILINE)
+def const_block(source: str, name: str) -> str:
+    """The items of the `const` slice `name`, from its first line to the `];` that closes it in column 0."""
+    start = re.search(rf"^pub(?:\([a-z]+\))? const {name}\b[^\n]*$", source, re.MULTILINE)
     if not start:
-        return False
-    end = re.search(r"^## ", text[start.end() :], re.MULTILINE)
-    body = text[start.end() : start.end() + end.start()] if end else text[start.end() :]
-    return f"`{item}`" in body
+        return ""
+    end = re.search(r"^\];", source[start.end() :], re.MULTILINE)
+    return source[start.end() : start.end() + end.start()] if end else ""
+
+
+def cli_chat_slash_commands(source: str) -> list[str]:
+    """The commands `koteli-cli chat` lists, completes, and runs, as its `COMMANDS` declares them."""
+    return unique(re.findall(r'SlashCommand::new\(\s*"(/[a-z][a-z-]*)"', const_block(source, "COMMANDS")))
+
+
+def gui_slash_commands(source: str) -> list[str]:
+    """The commands the GUI's composer suggests and `/help` lists, as its `SLASH_COMMANDS` declares them."""
+    return unique(re.findall(r'^\s*name: "(/[a-z][a-z-]*)"', const_block(source, "SLASH_COMMANDS"), re.MULTILINE))
+
+
+def in_section(heading: str) -> Callable[[str, str], bool]:
+    """`item` in backticks under the page's `## <heading>` heading, before the next `## ` heading."""
+
+    def named(text: str, item: str) -> bool:
+        start = re.search(rf"^## {re.escape(heading)}\b.*$", text, re.MULTILINE)
+        if not start:
+            return False
+        end = re.search(r"^## ", text[start.end() :], re.MULTILINE)
+        body = text[start.end() : start.end() + end.start()] if end else text[start.end() :]
+        return f"`{item}`" in body
+
+    return named
 
 
 def metric_names(source: str) -> list[str]:
@@ -542,7 +565,24 @@ SURFACES = (
         "apps/tui/src/model/chat/input.rs",
         "docs/agents/interaction-model.md",
         tui_slash_commands,
-        in_tui_section,
+        in_section("TUI"),
+    ),
+    # WHY each client's own section (I-101 D4): the three clients share some
+    # commands and not others, so a name in another client's section says
+    # nothing of this one.
+    Surface(
+        "koteli-cli chat slash command",
+        "apps/cli/src/commands/chat/render.rs",
+        "docs/agents/interaction-model.md",
+        cli_chat_slash_commands,
+        in_section("CLI"),
+    ),
+    Surface(
+        "GUI slash command",
+        "apps/gui/src/model.rs",
+        "docs/agents/interaction-model.md",
+        gui_slash_commands,
+        in_section("GUI"),
     ),
     Surface("event", "crates/shared/src/event.rs", "docs/core/event-system.md", enum_variants("Event"), in_backticks),
     Surface(

@@ -10,7 +10,9 @@ reading_order: 7
 # Cost-Aware Model Router
 
 Status: **Partial — router design with a Current complexity score, tier
-routing, and routing by cost** as of 2026-11-19. Each delegated task's plan carries a rule-based complexity
+routing, and routing by cost for delegated tasks, which run only with
+`[subagents] run_coding_task = true` (I-098 S5); on a default daemon only a
+profile's `fallback` chain applies, to chat turns** as of 2026-11-19. Each delegated task's plan carries a rule-based complexity
 score and the tier it selects, optional `fast`, `balanced`, and
 `powerful` profiles run tasks of that tier, and a spend budget too small
 for the routed model routes an attempt down to a cheaper declared one

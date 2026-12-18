@@ -1001,7 +1001,9 @@ and never starts a turn; a running task the turn delegated takes it first
 
 A chat turn that ends before its answer keeps the work it completed (I-092
 S2, [ADR-0017](../adr/0017-interrupted-work-resumes.md) Decision 6): one the
-user interrupts (Alt+i in the TUI, Stop or Esc in the GUI, Ctrl+C or `--timeout` in `ask`),
+user interrupts (in the TUI `Esc` twice or `/stop` in the chat view, or
+Alt+i on the graph view's root card; Stop or `Esc` in the GUI; Ctrl+C in
+`koteli-cli chat`; Ctrl+C or `--timeout` in `ask`),
 one whose provider is still down after the three cooldowns below, and one
 that fails for any other reason. The model call or tool call it waits on is
 dropped, as before. When it had completed a tool call, its request and every
