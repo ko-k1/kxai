@@ -58,6 +58,9 @@ pub struct DaemonClient {
     extensions: bool,
     /// The daemon answers `session.steer`.
     turn_steering: bool,
+    /// Whether the daemon runs coding tasks; `None` from one that does not
+    /// say (I-101 M2).
+    coding_tasks: Option<bool>,
 }
 
 impl DaemonClient {
@@ -148,6 +151,7 @@ impl DaemonClient {
                 project_mcp_servers: false,
                 extensions: false,
                 turn_steering: false,
+                coding_tasks: None,
             };
             let status = client.daemon_status().await?;
             client.session_methods = status
@@ -178,12 +182,20 @@ impl DaemonClient {
                 .features
                 .iter()
                 .any(|feature| feature == koteli_protocol::TURN_STEERING);
+            client.coding_tasks = status.coding_tasks;
             Ok(client)
         };
 
         tokio::time::timeout(DAEMON_HANDSHAKE_TIMEOUT, connect)
             .await
             .map_err(|_| ClientError::DaemonNotFound(format!("{authority}: handshake timed out")))?
+    }
+
+    /// Whether the daemon runs coding tasks, and with them tasks, agents,
+    /// and the world (`[subagents] run_coding_task`); `None` when it does
+    /// not say, as a daemon older than I-101 does.
+    pub fn runs_coding_tasks(&self) -> Option<bool> {
+        self.coding_tasks
     }
 
     /// Complete endpoint used by requests, chat, and subscriptions.
@@ -1683,6 +1695,29 @@ mod tests {
             }
         });
         (endpoint, seen_rx)
+    }
+
+    /// I-101 M2: a client keeps whether its daemon runs coding tasks; an
+    /// older daemon, which does not say, reads as not saying.
+    #[tokio::test]
+    async fn a_client_keeps_whether_its_daemon_runs_coding_tasks() {
+        for said in [Some(false), Some(true), None] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
+            tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let request = receive_request(&mut stream).await;
+                let mut status = status_result();
+                if let Some(said) = said {
+                    status["coding_tasks"] = serde_json::json!(said);
+                }
+                connection::send_frame(&mut stream, &ResponseEnvelope::ok(request.id, status))
+                    .await
+                    .unwrap();
+            });
+            let client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
+            assert_eq!(client.runs_coding_tasks(), said);
+        }
     }
 
     /// A daemon that lists `turn_steering` is asked by `session.steer`, and

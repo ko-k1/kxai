@@ -37,6 +37,12 @@ pub fn prompt_settled_text(
 /// The state a client shows while it has no daemon connection.
 pub const NOT_CONNECTED: &str = "Not connected to the daemon";
 
+/// Why a daemon keeps no tasks, agents, or world, and how to turn them on:
+/// its refusals and `koteli-cli`'s lists say it alike (I-101 M2).
+pub const NO_CODING_TASKS: &str = "this daemon runs no coding tasks, so it keeps no tasks, \
+     agents, or world: start it with `[subagents] run_coding_task = true` in koteli.toml \
+     to run them";
+
 /// What `/memory` lists when nothing was taught, in the style of every empty
 /// list: `No <things>.` and its hint (I-101 M4).
 pub const NO_TAUGHT_MEMORY: &str =

@@ -91,6 +91,39 @@ fn write_and_run(scenario: &Scenario) {
     assert_eq!(ran.code, Some(0), "{ran}");
 }
 
+/// What `status` says of coding tasks (I-101 M2).
+fn status_coding_tasks(scenario: &Scenario) -> serde_json::Value {
+    let status = scenario.cli(&["--output", "json", "status"], READ_DEADLINE);
+    assert_eq!(status.code, Some(0), "{status}");
+    status.json()["coding_tasks"].clone()
+}
+
+/// I-101 M2: each list of the old pipeline says why a daemon without coding
+/// tasks shows none, exits 0, and keeps its JSON.
+fn lists_say_why_they_are_empty(scenario: &Scenario) {
+    for args in [
+        &["task", "list"][..],
+        &["task", "stats"],
+        &["agent", "list"],
+        &["world", "status"],
+    ] {
+        let listed = scenario.cli(args, READ_DEADLINE);
+        assert_eq!(listed.code, Some(0), "{listed}");
+        assert!(
+            listed
+                .stdout
+                .starts_with("This daemon runs no coding tasks")
+                && listed
+                    .stdout
+                    .contains("`[subagents] run_coding_task = true`"),
+            "{listed}"
+        );
+    }
+    let json = scenario.cli(&["--output", "json", "task", "list"], READ_DEADLINE);
+    assert_eq!(json.code, Some(0), "{json}");
+    assert_eq!(json.json(), serde_json::json!([]), "{json}");
+}
+
 /// The node id `status` shows, if any.
 fn status_node(scenario: &Scenario) -> Option<String> {
     let status = scenario.cli(&["--output", "json", "status"], READ_DEADLINE);
@@ -126,6 +159,8 @@ fn a_default_daemon_runs_no_task_runtime_keeps_no_world_and_makes_no_node_key() 
         entity.code != Some(0) && entity.stderr.contains("run_coding_task = true"),
         "a default daemon answered from a world\n{entity}"
     );
+    assert_eq!(status_coding_tasks(&scenario), false);
+    lists_say_why_they_are_empty(&scenario);
 }
 
 #[test]
@@ -182,6 +217,7 @@ fn a_daemon_that_ran_coding_tasks_leaves_their_records_untouched_once_off() {
         .to_owned();
     let node = status_node(&scenario).expect("a node at start");
     assert!(scenario.daemon_log().contains(RUNTIME_STARTS));
+    assert_eq!(status_coding_tasks(&scenario), true);
 
     let mut before = BTreeMap::new();
     scenario.restart_daemon_gracefully_with(|home| {
@@ -223,4 +259,6 @@ fn a_daemon_that_ran_coding_tasks_leaves_their_records_untouched_once_off() {
         entity.code != Some(0) && entity.stderr.contains("run_coding_task = true"),
         "a default daemon answered from the world\n{entity}"
     );
+    assert_eq!(status_coding_tasks(&scenario), false);
+    lists_say_why_they_are_empty(&scenario);
 }

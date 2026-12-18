@@ -13,9 +13,12 @@ use crate::harness::{Scenario, UTIL_RS};
 const BROKEN_UTIL_RS: &str = "pub fn helper(x: u32) -> u32 { \"x\" }\n";
 
 fn assert_no_task(scenario: &Scenario) {
-    let tasks = scenario.cli(&["task", "list"], READ_DEADLINE);
-    assert!(
-        tasks.stdout.contains("No tasks."),
+    // WHY the JSON: its empty list is the same on any daemon, where the
+    // text of one without coding tasks says why it has none (I-101 M2).
+    let tasks = scenario.cli(&["--output", "json", "task", "list"], READ_DEADLINE);
+    assert_eq!(
+        tasks.json(),
+        serde_json::json!([]),
         "checking the project made a task\n{tasks}"
     );
 }

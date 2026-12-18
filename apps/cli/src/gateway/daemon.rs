@@ -365,6 +365,10 @@ impl TaskGateway for DaemonGateway {
         Ok(self.client.list_tasks().await?)
     }
 
+    fn runs_coding_tasks(&self) -> Option<bool> {
+        self.client.runs_coding_tasks()
+    }
+
     async fn get_task(&mut self, task_id: &TaskId) -> CliResult<TaskSummary> {
         Ok(self.client.get_task(task_id).await?)
     }
@@ -390,6 +394,10 @@ impl TaskGateway for DaemonGateway {
 impl AgentGateway for DaemonGateway {
     async fn list_agents(&mut self) -> CliResult<Vec<String>> {
         Ok(self.client.list_agents().await?)
+    }
+
+    fn runs_coding_tasks(&self) -> Option<bool> {
+        self.client.runs_coding_tasks()
     }
 
     async fn kill_agent(&mut self, agent_id: &AgentId) -> CliResult<()> {
@@ -514,6 +522,10 @@ impl super::WaitsGateway for DaemonGateway {
 impl super::WorldGateway for DaemonGateway {
     async fn world_status(&mut self) -> CliResult<koteli_protocol::WorldStatusResult> {
         Ok(self.client.world_status().await?)
+    }
+
+    fn runs_coding_tasks(&self) -> Option<bool> {
+        self.client.runs_coding_tasks()
     }
 
     async fn world_entity(
