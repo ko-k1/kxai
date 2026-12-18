@@ -1562,10 +1562,28 @@ mod tests {
                 ))
                 .await;
             assert_eq!(created.is_ok(), coding, "coding {coding}: {created:?}");
+            // I-101 M2: a daemon without coding tasks says so, in the
+            // sentence its clients print for the lists it keeps empty.
+            if let Err(error) = created {
+                assert!(
+                    error
+                        .to_string()
+                        .contains(koteli_protocol::wording::NO_CODING_TASKS),
+                    "{error}"
+                );
+                let world = application.world_entity("src/lib.rs").await.unwrap_err();
+                assert!(
+                    world
+                        .to_string()
+                        .contains(koteli_protocol::wording::NO_CODING_TASKS),
+                    "{world}"
+                );
+            }
 
             let status = application.status().await.unwrap();
             assert_eq!(status.llm_provider.as_deref(), Some("mock"));
             assert_eq!(status.total_tasks, usize::from(coding));
+            assert_eq!(status.coding_tasks, Some(coding), "coding {coding}");
             let serialized = serde_json::to_string(&status).unwrap();
             assert!(!serialized.contains("status-must-not-leak-this-secret"));
 

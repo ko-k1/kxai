@@ -31,9 +31,9 @@ pub struct DaemonStatusSettings {
     pub prices: Arc<koteli_core::usage::PriceTable>,
 }
 
-/// Why a daemon answers no world request (I-098 S5).
-const NO_WORLD: &str = "this daemon keeps no world: a daemon keeps one under its home \
-    only with `[subagents] run_coding_task = true`";
+/// Why a daemon answers no world request (I-098 S5), in the words its
+/// clients use for the lists it keeps empty (I-101 M2).
+const NO_WORLD: &str = koteli_protocol::wording::NO_CODING_TASKS;
 
 pub struct DaemonApplication {
     /// The task runtime, built only under `[subagents] run_coding_task =
@@ -743,9 +743,7 @@ impl DaemonApplication {
     ) -> Result<koteli_shared::id::TaskId, DaemonApplicationError> {
         let task = super::build_task(request)?;
         let runtime = self.runtime.as_ref().ok_or_else(|| {
-            DaemonApplicationError::InvalidInput(
-                "this daemon runs no tasks: set [subagents] run_coding_task = true".into(),
-            )
+            DaemonApplicationError::InvalidInput(koteli_protocol::wording::NO_CODING_TASKS.into())
         })?;
         runtime
             .submit_task(task)
@@ -833,6 +831,10 @@ impl DaemonApplication {
                 koteli_protocol::PROJECT_MCP_SERVERS.to_owned(),
                 koteli_protocol::EXTENSIONS.to_owned(),
             ],
+            // WHY the runtime: it is built only under `[subagents]
+            // run_coding_task = true`, and the tasks, agents, and world a
+            // client lists come from it (I-098 S5, I-101 M2).
+            coding_tasks: Some(self.runtime.is_some()),
         })
     }
 

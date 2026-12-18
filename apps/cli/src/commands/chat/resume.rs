@@ -423,7 +423,7 @@ async fn undo_own_turn(
             own_turns.pop();
             super::render::undo_line(&result)
         }
-        Err(error) => format!("Undo refused ({error}); nothing was undone."),
+        Err(error) => super::render::undo_refused_line(&error),
     }
 }
 

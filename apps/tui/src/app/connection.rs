@@ -41,6 +41,7 @@ impl App {
         self.adopt_default_agent();
         self.refresh_chat_runtime();
         self.connection.connected = true;
+        self.connection.refused = None;
         self.connection.status_message = status_message;
         self.mode = if return_to_chat {
             Mode::Chat
@@ -150,6 +151,7 @@ impl App {
                 self.connection.result_rx = None;
                 self.connection.task = None;
                 self.connection.initial = false;
+                self.connection.refused = None;
                 self.connection.status_message =
                     "Daemon connection task stopped unexpectedly".into();
                 return;
@@ -161,10 +163,13 @@ impl App {
         match result {
             Ok((daemon, tasks)) => self.apply_daemon_connection(daemon, tasks),
             Err(error) => {
-                self.connection.status_message = koteli_protocol::daemon_not_reachable(
-                    self.connection.remote.as_deref(),
-                    &error.to_string(),
-                )
+                let message = error.connect_failure(self.connection.remote.as_deref());
+                // WHY kept apart: a client its daemon refused needs a token,
+                // not a started daemon or a retry, and the views say so
+                // (I-101 M3).
+                self.connection.refused =
+                    matches!(error, ClientError::Refused { .. }).then(|| message.clone());
+                self.connection.status_message = message;
             }
         }
     }
@@ -348,6 +353,58 @@ mod tests {
         let chat = app.chat_model().unwrap();
         assert!(chat.effective_auto_compact());
         assert_eq!(chat.effective_auto_compact_threshold(), 51);
+    }
+
+    /// Poll `app` until its connection attempt has settled.
+    async fn settle(app: &mut App) {
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while app.is_connecting() {
+                app.poll_connection();
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    /// I-101 M3: a daemon that answered and refused this client is kept as
+    /// refusing it, in the sentence every client shows; any other outcome
+    /// clears it.
+    #[tokio::test]
+    async fn a_refusal_is_kept_until_another_outcome() {
+        let refused = || ClientError::Refused {
+            authority: "127.0.0.1:42137".into(),
+            reason: "invalid daemon token".into(),
+        };
+        let sentence = koteli_protocol::wording::daemon_refused(
+            None,
+            "127.0.0.1:42137",
+            "invalid daemon token",
+        );
+        let mut app = App::new_disconnected();
+
+        app.start_user_connection(future::ready(Err::<(DaemonHandle, Vec<TaskSummary>), _>(
+            refused(),
+        )));
+        settle(&mut app).await;
+        assert_eq!(app.connection.refused.as_deref(), Some(sentence.as_str()));
+
+        app.start_user_connection(future::ready(Err::<(DaemonHandle, Vec<TaskSummary>), _>(
+            ClientError::ConnectionClosed,
+        )));
+        settle(&mut app).await;
+        assert_eq!(app.connection.refused, None);
+
+        app.start_user_connection(future::ready(Err::<(DaemonHandle, Vec<TaskSummary>), _>(
+            refused(),
+        )));
+        settle(&mut app).await;
+        let agent = app.chat_model().unwrap().current_agent;
+        app.apply_daemon_connection(
+            DaemonHandle::with_test_limits(agent.profile_name(), Some(4096), false, 90),
+            Vec::new(),
+        );
+        assert_eq!(app.connection.refused, None);
     }
 
     #[tokio::test]

@@ -91,3 +91,12 @@ Code's and opencode's docs use the words the same way.
 - Keep, each with its reason written in the interaction model (S4): N2
   (the TUI stops a turn on `Esc` twice) and N9 (the GUI has none of the
   reset's commands; building them is not picked).
+
+2026-12-18, the user: "skip both, close S2 and start S3": N3's `chat
+--model <provider/model>` and N8's `Ctrl+J` in the TUI are not built; S4
+writes both as on purpose.
+
+Corrections found in S3 (T-438): N5's GUI already took `/models`
+(`apps/gui/src/model.rs:133`, since `31177b6f`, 2026-12-01), so only a
+test was missing; M4's `(none)` style was never I-048's choice, as I-048
+dropped its M3 and kept the wording as it was.

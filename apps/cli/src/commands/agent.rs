@@ -140,6 +140,9 @@ async fn list_agents(gateway: &mut impl AgentGateway, output: OutputFormat) -> C
     if output == OutputFormat::Json {
         return format::render_json(&agents);
     }
+    if agents.is_empty() && gateway.runs_coding_tasks() == Some(false) {
+        return Ok(format::no_coding_tasks());
+    }
     if agents.is_empty() {
         return Ok("No agents.\n".into());
     }
@@ -272,6 +275,59 @@ mod tests {
     }
 
     struct FailingAgentGateway;
+
+    /// A daemon that lists no agent and says whether it runs coding tasks.
+    struct NoAgents(Option<bool>);
+
+    #[async_trait]
+    impl AgentGateway for NoAgents {
+        async fn list_agents(&mut self) -> CliResult<Vec<String>> {
+            Ok(Vec::new())
+        }
+
+        async fn kill_agent(&mut self, _: &AgentId) -> CliResult<()> {
+            unreachable!("the test lists agents only")
+        }
+
+        async fn inspect_agent(&mut self, _: &AgentId) -> CliResult<GraphNodeDetail> {
+            unreachable!("the test lists agents only")
+        }
+
+        async fn steer_agent(
+            &mut self,
+            _: &AgentId,
+            _: AgentSteer,
+        ) -> CliResult<koteli_protocol::AgentSteeredResult> {
+            unreachable!("the test lists agents only")
+        }
+
+        fn runs_coding_tasks(&self) -> Option<bool> {
+            self.0
+        }
+    }
+
+    /// I-101 M2: a daemon without coding tasks says why it lists no agent;
+    /// the JSON stays the empty list.
+    #[tokio::test]
+    async fn a_daemon_without_coding_tasks_says_why_it_lists_no_agent() {
+        let listed = list_agents(&mut NoAgents(Some(false)), OutputFormat::Text).await;
+        assert_eq!(
+            listed.unwrap(),
+            "This daemon runs no coding tasks, so it keeps no tasks, agents, or world: start it with `[subagents] run_coding_task = true` in koteli.toml to run them.\n"
+        );
+        for said in [Some(true), None] {
+            let listed = list_agents(&mut NoAgents(said), OutputFormat::Text).await;
+            assert_eq!(listed.unwrap(), "No agents.\n");
+        }
+        assert_eq!(
+            list_agents(&mut NoAgents(Some(false)), OutputFormat::Json)
+                .await
+                .unwrap(),
+            list_agents(&mut NoAgents(None), OutputFormat::Json)
+                .await
+                .unwrap()
+        );
+    }
 
     #[async_trait]
     impl AgentGateway for FakeAgentGateway {

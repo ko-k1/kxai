@@ -97,6 +97,14 @@ candidates keep the highest-precedence source. Current records hold `host`,
 They never hold the client token. Legacy host-less records still
 decode as loopback schema 0.
 
+A candidate that answers but refuses this client (no token in
+`~/.koteli/auth/<port>.token` for its port, or one it does not take) is
+named as refusing it, not as a daemon not found, unless a later candidate
+takes the client: ``a daemon answered at <host:port> but refused this
+client: <reason>; run koteli from the home that started it, or pair with it
+(`koteli-cli pair` there, then `koteli-cli remote add` here)``, the daemon's
+own reason kept (I-101 M3). `koteli-cli` exits `3`.
+
 #### Remote daemons
 
 `--daemon <name>` on `koteli-cli`, `koteli`, and `koteli-gui`, or
@@ -120,8 +128,11 @@ crosses a network in clear. `remote list` shows each remote's transport. A remot
 daemon does not share this machine's paths, so a turn's root is relative to
 its project: `ask` and `chat --resume` send `--root` as given (default `.`)
 and refuse an absolute one, the TUI sends `.`, and plain `koteli-cli chat`,
-which runs in this process, is refused with `--daemon`. A refused token, a
-full listener, or an unreachable daemon each says what to fix. `@` mentions and the branch label
+which runs in this process, is refused with `--daemon`. A refused token or a
+full listener reads ``remote daemon `<name>` at <host:port> refused this
+client: <reason>; a revoked or expired token needs a new one from
+`koteli-cli pair` on its machine, stored again with `koteli-cli remote add```,
+and an unreachable daemon says what to check. `@` mentions and the branch label
 in the TUI still read this machine's working directory.
 
 Seen live (I-047 S6, 2026-11-24): a client in its own network namespace
@@ -227,7 +238,7 @@ logged once by the daemon
 ([migration](../migrations/2026-12-session-namespace.md)).
 | `chat_agent.undo` | conversation, the turn's session ID | `reverted` paths, `delegated_kept`, `conversation_trimmed_to` (the stored conversation was cut to that many messages, absent when the daemon does not know where the turn began), `not_taken_back` (what the undo could not take back, each said once: a command's changes made without `git`, a file over the snapshots' 16 MiB cap, what its commands did to files `.gitignore` or the agent policy hides; absent when none, I-098 S7); `Conflict` while a turn runs, when a later turn must be undone first, or when a file changed since |
 | `workspace.open` / `workspace.call` / `workspace.commit` / `workspace.rollback` | workspace ops | receipts |
-| `daemon_status` | — | scheduler + event bus stats, and `default_agent` (`auto`, or the profile new sessions start with) |
+| `daemon_status` | — | scheduler + event bus stats, `default_agent` (`auto`, or the profile new sessions start with), and `coding_tasks` (whether it runs coding tasks, and with them tasks, agents, and the world: `[subagents] run_coding_task`; absent from a daemon before I-101, of which a client then says nothing) |
 | `client_token.issue` | `label` (1 to 64 of `A-Z a-z 0-9 . _ -`), `expires_in_secs?` (default 30 days, at most 365) | the whole `token`, shown once, its `summary`, and `remote?` (the TLS listener's `listen` and `tls_fingerprint`, when `[remote]` started one); `Conflict` when the label is taken; per-start token only ([client tokens](#client-tokens)) |
 | `client_token.list` | — | `tokens`: each one's `id`, `label`, `created_at_unix_ms`, `expires_at_unix_ms`, `last_used_at_unix_ms?` (to the minute: a use within a minute of the recorded one is not recorded), soonest to expire first; never a secret; per-start token only |
 | `client_token.revoke` | `label` | the `revoked` summary; its connections close; `NotFound` for an unknown label; per-start token only |
@@ -345,9 +356,13 @@ Output:
 
 With `--output json`, `task list`, `task status`, `task cost`, `task stats`,
 `agent`, and `status` print one JSON document (a list as one array), while
-`session list`, `audit`, `clients`, and `remote list` print one object
-per line (NDJSON), which a script can read as the list grows; `pair` and
-`remote add`/`remove` print one object. Every client words the same events
+`session list`, `audit`, `clients`, `remote list`, and `peer list` (never a
+peer's token) print one object per line (NDJSON), which a script can read
+as the list grows; `pair` and `remote add`/`remove` print one object. As
+text, a list with nothing in it prints one line, `No <things>.`, with a hint
+where one exists (``No client tokens. Issue one with `koteli-cli pair --name
+<name>`.``); a listing in parts (`world entity`) keeps `(none)` under an
+empty part's header (I-101 M4). Every client words the same events
 alike: a prompt settled elsewhere reads `<tool> allowed|answered|denied by
 <client or automation>` (or `the <tool> prompt expired unanswered; the call
 was denied`), and a daemon that cannot be reached reads ``daemon not
@@ -355,7 +370,10 @@ reachable: <why>; start `kotelid` and retry``, or, for a
 [remote daemon](#remote-daemons), ``remote daemon `<name>` not reachable:
 <why>; check that remote daemon `<name>` runs and that its tunnel, if any,
 is open``; while disconnected the TUI and GUI say `Not connected to the
-daemon`.
+daemon`. A daemon that answered and refused this client is named so
+instead ([endpoint discovery](#endpoint-discovery)): by `koteli-cli`, by the
+TUI on its disconnected screen and when a message is sent, and by the GUI
+under its status.
 
 `koteli-cli ask` runs one chat turn in the daemon, in a new session
 (stderr's first line is `conversation <id>`, kept for one migration release, and
@@ -422,7 +440,14 @@ and `audit` emit NDJSON. Interactive `chat` rejects JSON. Exits: `0` success,
 
 The task commands (`task list`, `status`, `cancel`, `retry`, `stats`) talk to the
 daemon serving the current directory (`DaemonGateway`) and exit `3` when none
-answers; `task stats` sums what `task list` holds
+answers. A daemon runs coding tasks, and keeps tasks, agents, and the world,
+only with `[subagents] run_coding_task = true`; on one without, `task list`,
+`task stats`, `agent list`, and `world status` print ``This daemon runs no
+coding tasks, so it keeps no tasks, agents, or world: start it with
+`[subagents] run_coding_task = true` in koteli.toml to run them.`` and exit
+`0`, their JSON unchanged, and the daemon refuses `world entity` and
+`world why` in the same words (I-101 M2). The help of `task`, `agent`,
+`trace`, `peer`, `grant`, `world`, and `memory` names the setting (I-101 N10); `task stats` sums what `task list` holds
 ([statistics over recorded tasks](../core/adaptive-orchestration.md#statistics-over-recorded-tasks-design)):
 modes, attempts and why they failed, split tasks and re-plans, parents that
 failed after a sub-task passed, time, and cost, as text or JSON. A task's plan
@@ -742,7 +767,13 @@ dropped messages in a compaction archive with method `undo`.
 `koteli-cli chat` has `/undo` too, with the same order: the turn's files are
 restored first, and only then does the turn leave the history the next
 request sends, so a refusal prints its reason and changes nothing; it says
-`Nothing to undo.` once every turn of the session is taken back.
+`Nothing to undo.` once every turn of the session is taken back. Both
+clients say what happened in the same words (`koteli_protocol::wording::undo`,
+I-101 M1): `Took back the last turn and restored <files>.` (or `; it changed
+no files.`), `Not taken back: <what>.`, `The coding task it delegated keeps
+its merged change.`, `Undo refused (<reason>); nothing was undone.` (or
+`; already restored <files>; the turn stays.`), and, from a daemon that
+cannot undo, `This daemon cannot undo file changes; nothing was undone.`
 The TUI composer is a filled panel in the colour of a sent prompt, with no
 frame or side bar: the agent and model sit on its last row, under the draft,
 the agent's name in its colour while the composer has focus and muted
@@ -982,7 +1013,8 @@ the discovered daemon, or to the [remote daemon](#remote-daemons)
 The status names a remote (`Connected · home (<host>:<port>)`). Without a
 connection it reads `Not connected · click to retry`, with the reason under it
 in the shared wording (``daemon not reachable: …; start `kotelid` and retry``,
-or the remote's advice), never as an error banner. Connected, the row under
+the remote's advice, or ``a daemon answered at <host:port> but refused this
+client: …``), never as an error banner. Connected, the row under
 it names the model new turns run on (`Model · provider/model`): the
 session's `/model` choice, else the daemon's; with neither, the daemon's
 setup line, as read at connect (I-088 S2).

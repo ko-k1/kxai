@@ -96,6 +96,9 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     let daemon_connected = app.connection.connected;
+    let refusal = (!daemon_connected)
+        .then(|| app.connection.refusal_sentence())
+        .flatten();
 
     if app.chat_model().is_none() {
         app.mode = Mode::TaskList;
@@ -358,9 +361,13 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
                     }
                     let is_slash = input.starts_with('/');
                     if !is_slash && !daemon_connected {
-                        chat.notify_warn(
-                            "Not connected to the daemon; reconnect to send (draft kept).",
-                        );
+                        // WHY the refusal when there is one: no reconnect
+                        // helps a client its daemon refused (I-101 M3).
+                        chat.notify_warn(match &refusal {
+                            Some(refusal) => format!("{refusal} Draft kept."),
+                            None => "Not connected to the daemon; reconnect to send (draft kept)."
+                                .into(),
+                        });
                         return false;
                     }
                     let input = if is_slash {

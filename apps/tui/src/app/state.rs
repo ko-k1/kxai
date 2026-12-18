@@ -26,6 +26,10 @@ use super::{chat, connection};
 pub struct ConnectionState {
     pub connected: bool,
     pub status_message: String,
+    /// What a daemon that answered and refused this client said at the
+    /// last connect, in the sentence every client shows (I-101 M3); `None`
+    /// after any other outcome.
+    pub refused: Option<String>,
     pub daemon: DaemonHandle,
     pub chat_daemon_endpoint: SharedDaemonEndpoint,
     pub manual_port: String,
@@ -44,6 +48,21 @@ pub struct ConnectionState {
 }
 
 impl ConnectionState {
+    /// The refusal kept from the last connect as a sentence to show:
+    /// capitalized and ended (I-101 M3).
+    pub fn refusal_sentence(&self) -> Option<String> {
+        self.refused.as_deref().map(|clause| {
+            let mut letters = clause.chars();
+            let first: String = letters
+                .next()
+                .map(char::to_uppercase)
+                .into_iter()
+                .flatten()
+                .collect();
+            format!("{first}{}.", letters.as_str())
+        })
+    }
+
     pub(super) fn disconnected() -> Self {
         Self {
             connected: false,
@@ -52,6 +71,7 @@ impl ConnectionState {
                 koteli_protocol::NOT_CONNECTED,
                 koteli_protocol::daemon_advice(None)
             ),
+            refused: None,
             daemon: DaemonHandle::disconnected(),
             chat_daemon_endpoint: SharedDaemonEndpoint::default(),
             login_dir: if cfg!(test) {

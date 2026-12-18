@@ -37,6 +37,17 @@ pub fn prompt_settled_text(
 /// The state a client shows while it has no daemon connection.
 pub const NOT_CONNECTED: &str = "Not connected to the daemon";
 
+/// Why a daemon keeps no tasks, agents, or world, and how to turn them on:
+/// its refusals and `koteli-cli`'s lists say it alike (I-101 M2).
+pub const NO_CODING_TASKS: &str = "this daemon runs no coding tasks, so it keeps no tasks, \
+     agents, or world: start it with `[subagents] run_coding_task = true` in koteli.toml \
+     to run them";
+
+/// What `/memory` lists when nothing was taught, in the style of every empty
+/// list: `No <things>.` and its hint (I-101 M4).
+pub const NO_TAUGHT_MEMORY: &str =
+    "No taught memory. Ask koteli to remember something, or edit ~/.koteli/MEMORY.md.";
+
 /// What to do about a daemon that cannot be reached: start the local one,
 /// or check the remote one `remote` names (ADR-0016).
 pub fn daemon_advice(remote: Option<&str>) -> String {
@@ -55,6 +66,69 @@ pub fn daemon_not_reachable(remote: Option<&str>, detail: &str) -> String {
         Some(name) => format!("remote daemon `{name}`"),
     };
     format!("{who} not reachable: {detail}; {}", daemon_advice(remote))
+}
+
+/// What `/undo` says once it is done or refused, so `koteli-cli chat` and the
+/// TUI word the same result alike (I-101 M1), in the verb the shared
+/// description uses ([`slash::UNDO`]).
+pub mod undo {
+    /// No turn to take back.
+    pub const NOTHING: &str = "Nothing to undo.";
+
+    /// After [`taken_back`] when the turn delegated a coding task: its merged
+    /// change is not undone (ADR-0006).
+    pub const DELEGATED_KEPT: &str = "The coding task it delegated keeps its merged change.";
+
+    /// A daemon too old to take a turn's files back.
+    pub const UNSUPPORTED: &str = "This daemon cannot undo file changes; nothing was undone.";
+
+    /// The turn the daemon took back, and the files it restored.
+    pub fn taken_back(reverted: &[String]) -> String {
+        if reverted.is_empty() {
+            "Took back the last turn; it changed no files.".to_owned()
+        } else {
+            format!(
+                "Took back the last turn and restored {}.",
+                reverted.join(", ")
+            )
+        }
+    }
+
+    /// A change no snapshot held, one line each (ADR-0025 Decision 3).
+    pub fn not_taken_back(note: &str) -> String {
+        format!("Not taken back: {note}.")
+    }
+
+    /// An undo refused, or one the daemon was not reached for (`reason`),
+    /// with the files it had restored before it stopped.
+    pub fn refused(reason: &str, restored: &[String]) -> String {
+        if restored.is_empty() {
+            format!("Undo refused ({reason}); nothing was undone.")
+        } else {
+            format!(
+                "Undo refused ({reason}); already restored {}; the turn stays.",
+                restored.join(", ")
+            )
+        }
+    }
+}
+
+/// A daemon that answered at `authority` but refused this client (`reason`,
+/// the daemon's), and how to get a token it takes: from the home that
+/// started it, or by pairing (I-101 M3). `remote` names a stored remote.
+pub fn daemon_refused(remote: Option<&str>, authority: &str, reason: &str) -> String {
+    match remote {
+        None => format!(
+            "a daemon answered at {authority} but refused this client: {reason}; run koteli \
+             from the home that started it, or pair with it (`koteli-cli pair` there, then \
+             `koteli-cli remote add` here)"
+        ),
+        Some(name) => format!(
+            "remote daemon `{name}` at {authority} refused this client: {reason}; a revoked \
+             or expired token needs a new one from `koteli-cli pair` on its machine, stored \
+             again with `koteli-cli remote add`"
+        ),
+    }
 }
 
 /// What each slash command more than one client has does, in the words

@@ -32,6 +32,17 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **A daemon says whether it runs coding tasks**: `daemon_status` gains an optional
+  `coding_tasks`, `false` without `[subagents] run_coding_task = true`. On such a daemon
+  `koteli-cli task list`, `task stats`, `agent list`, and `world status` say why they show nothing,
+  ``This daemon runs no coding tasks, so it keeps no tasks, agents, or world: start it with
+  `[subagents] run_coding_task = true` in koteli.toml to run them.``, and exit 0 with their JSON
+  unchanged, where before they printed `No tasks.`, `No agents.`, or `World v0: 0 entities
+  tracked`; the daemon refuses `world entity` and `world why` in the same words. A client says
+  nothing of a daemon that does not report it (I-101 S3, M2;
+  [CLI](docs/agents/interaction-model.md)).
+- **`koteli-cli --output json peer list`** prints one object per peer (name, address, node id,
+  public key, and fingerprint), never its token; before, it printed the text table (I-101 S3, J1).
 - **Ctrl+C stops a turn in `koteli-cli chat`**: while a turn runs, Ctrl+C asks the daemon to stop
   it, as `ask`'s Ctrl+C and the TUI's `Esc` twice do, and the chat says what was kept: a turn
   stopped after a tool call completed keeps its prompt and those calls (`Stopped. What this turn
@@ -1792,6 +1803,17 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **One set of `/undo` words**: `koteli-cli chat` and the TUI say what an undo took back, left, or
+  refused in the same sentences, from `koteli_protocol::wording::undo` (`Took back the last turn and
+  restored <files>.`, `Undo refused (<reason>); nothing was undone.`, `This daemon cannot undo file
+  changes; nothing was undone.`) (I-101 S3, M1).
+- **One empty-list style**: `session list`, `audit`, `clients`, `remote list`, and `memory list`
+  print `No <things>.`, with a hint where one exists (``No client tokens. Issue one with
+  `koteli-cli pair --name <name>`.``), as `task list` and `peer list` already did, instead of a
+  header over `(none)`; the empty `/memory` of `koteli-cli chat` and the TUI reads the same
+  (I-101 S3, M4).
+- **The help of the commands that need coding tasks says so**: `task`, `agent`, `trace`, `peer`,
+  `grant`, `world`, and `memory` name `[subagents] run_coding_task = true` (I-101 S3, N10).
 - **`koteli-cli chat` takes `--yes` (`-y`), as `ask` does**: `--allow-destructive` stays as its
   older name; `--api-key` warns on stderr that any process can read a command line and names
   `koteli-cli login <provider> --key -`; `--workers` and `--repo-path`, which only coding tasks use
@@ -2573,6 +2595,14 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A daemon that refuses a client is named as refusing it**: a client whose token a daemon does
+  not take (none for its port, or a stale or revoked one) was told that no daemon was found
+  (`daemon not reachable: daemon not found: no daemon endpoint was reachable; …: daemon error:
+  authentication required`), and the TUI told it to start `kotelid`. Every client now says
+  ``a daemon answered at <host:port> but refused this client: <reason>; run koteli from the home
+  that started it, or pair with it (`koteli-cli pair` there, then `koteli-cli remote add` here)``:
+  `koteli-cli` exiting 3, the TUI on its disconnected screen and when a message is sent, and the
+  GUI under its status; a remote's refusal names its address too (I-101 S3, M3).
 - **`koteli-cli chat --resume` shows its `> ` prompt**: the prompt waited in a buffer the chat
   never flushed, so it showed only once the next line was typed (I-101 S2).
 - **A turn that reaches its limit answers with what it found**: the last model call a chat turn

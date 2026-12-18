@@ -48,6 +48,11 @@ pub trait TaskGateway: Send {
     async fn retry_task(&mut self, task_id: &TaskId, fresh: bool) -> CliResult<Retry>;
     /// Answer the merge approval `task_id` waits on; whether it allowed it.
     async fn approve_task(&mut self, task_id: &TaskId, deny: bool) -> CliResult<bool>;
+    /// Whether the daemon runs coding tasks (`[subagents]
+    /// run_coding_task`); `None` when it does not say (I-101 M2).
+    fn runs_coding_tasks(&self) -> Option<bool> {
+        None
+    }
 }
 
 /// A retry's new task, and what it does with an interrupted attempt.
@@ -71,6 +76,11 @@ pub trait AgentGateway: Send {
         agent_id: &AgentId,
         steer: AgentSteer,
     ) -> CliResult<AgentSteeredResult>;
+    /// Whether the daemon runs coding tasks (`[subagents]
+    /// run_coding_task`); `None` when it does not say (I-101 M2).
+    fn runs_coding_tasks(&self) -> Option<bool> {
+        None
+    }
 }
 
 #[async_trait]
@@ -238,6 +248,11 @@ pub trait WorldGateway: Send {
         target: &str,
         depth: Option<usize>,
     ) -> CliResult<koteli_protocol::WorldWhyResult>;
+    /// Whether the daemon runs coding tasks (`[subagents]
+    /// run_coding_task`); `None` when it does not say (I-101 M2).
+    fn runs_coding_tasks(&self) -> Option<bool> {
+        None
+    }
 }
 
 /// Lists the models usable providers serve (I-082 S7).

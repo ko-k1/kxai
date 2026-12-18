@@ -22,9 +22,12 @@ fn read(scenario: &Scenario, path: &str) -> Option<String> {
 }
 
 fn assert_no_task(scenario: &Scenario) {
-    let tasks = scenario.cli(&["task", "list"], READ_DEADLINE);
-    assert!(
-        tasks.stdout.contains("No tasks."),
+    // WHY the JSON: its empty list is the same on any daemon, where the
+    // text of one without coding tasks says why it has none (I-101 M2).
+    let tasks = scenario.cli(&["--output", "json", "task", "list"], READ_DEADLINE);
+    assert_eq!(
+        tasks.json(),
+        serde_json::json!([]),
         "change agents started a task\n{tasks}"
     );
 }

@@ -741,7 +741,9 @@ impl ChatModel {
         if self.failed_turn.is_some() {
             return Err("The last turn failed. /retry it, or start a new prompt, before /undo.");
         }
-        let prompt_index = self.last_user_request_index().ok_or("Nothing to undo.")?;
+        let prompt_index = self
+            .last_user_request_index()
+            .ok_or(koteli_protocol::wording::undo::NOTHING)?;
         let session_ids = self
             .undoable_turns
             .iter()

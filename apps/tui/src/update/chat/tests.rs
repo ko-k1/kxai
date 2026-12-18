@@ -281,6 +281,44 @@ fn offline_enter_preserves_the_draft() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// I-101 M3: sending to a daemon that refused this TUI names the refusal
+/// and how to get a token, never "reconnect to send"; the draft stays.
+#[test]
+fn offline_enter_names_a_daemon_that_refused_this_client() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    let root = test_root("offline-refused");
+    let mut app = test_app(&root);
+    app.connection.connected = false;
+    app.connection.refused = Some(koteli_protocol::wording::daemon_refused(
+        None,
+        "127.0.0.1:42137",
+        "invalid daemon token",
+    ));
+    app.chat_model_mut().unwrap().input = "keep this question".into();
+    app.chat_model_mut().unwrap().cursor = "keep this question".len();
+
+    assert!(!on_key(
+        &mut app,
+        &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)
+    ));
+
+    let chat = app.chat_model().unwrap();
+    assert_eq!(chat.input, "keep this question");
+    assert!(chat.messages.is_empty());
+    let notice = &chat.notifications.last().unwrap().text;
+    assert!(
+        notice.starts_with(
+            "A daemon answered at 127.0.0.1:42137 but refused this client: invalid daemon \
+             token; run koteli from the home that started it"
+        ),
+        "{notice}"
+    );
+    assert!(notice.ends_with("Draft kept."), "{notice}");
+    assert!(!notice.contains("reconnect to send"), "{notice}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[test]
 fn arrow_keys_browse_input_history_without_scrolling_transcript() {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};

@@ -98,7 +98,7 @@ pub async fn handle_peer(command: PeerCommand, output: OutputFormat) -> CliResul
         }
         PeerCommand::List => {
             let file = store()?.load().map_err(CliError::InvalidInput)?;
-            write!(stdout, "{}", list_text(&file.peers)).map_err(CliError::internal)
+            print_list(&file.peers, output, &mut stdout)
         }
         PeerCommand::Task { name, task_id } => {
             use crate::gateway::PeerGateway;
@@ -217,6 +217,41 @@ fn checked_fingerprint(address: &str, fingerprint: Option<String>) -> CliResult<
         )));
     }
     Ok(fingerprint)
+}
+
+/// A paired peer as one `--output json` line: all but its token, as
+/// `remote list` keeps a remote's token out of its lines.
+#[derive(serde::Serialize)]
+struct PeerLine<'a> {
+    name: &'a str,
+    address: &'a str,
+    node_id: &'a str,
+    public_key: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fingerprint: Option<&'a str>,
+}
+
+/// `peer list` in `output`'s form: JSON prints one line per peer and
+/// nothing for none, as the other lists do (I-101 J1).
+fn print_list(peers: &[Peer], output: OutputFormat, out: &mut impl Write) -> CliResult<()> {
+    match output {
+        OutputFormat::Json => {
+            for peer in peers {
+                write_json_line(
+                    out,
+                    &PeerLine {
+                        name: &peer.name,
+                        address: &peer.address,
+                        node_id: &peer.node_id,
+                        public_key: &peer.public_key,
+                        fingerprint: peer.fingerprint.as_deref(),
+                    },
+                )?;
+            }
+            Ok(())
+        }
+        OutputFormat::Text => write!(out, "{}", list_text(peers)).map_err(CliError::internal),
+    }
 }
 
 fn list_text(peers: &[Peer]) -> String {
@@ -474,20 +509,42 @@ mod tests {
         assert!(checked_fingerprint("10.0.0.5:42139", Some("sha256:nothex".into())).is_err());
     }
 
-    #[test]
-    fn peers_list_without_their_tokens_and_a_run_names_the_peer_s_task() {
-        let peer = Peer {
+    fn peer_b() -> Peer {
+        Peer {
             name: "b".into(),
             address: "127.0.0.1:47550".into(),
             token: "koteli_ct_secret".into(),
             node_id: "node-b".into(),
             public_key: "ab".into(),
             fingerprint: None,
-        };
-        let text = list_text(&[peer]);
+        }
+    }
+
+    /// J1 (I-101): `--output json peer list` prints JSON lines, never a
+    /// peer's token, and nothing for no peers, as `remote list` does.
+    #[test]
+    fn peers_list_without_their_tokens_and_a_run_names_the_peer_s_task() {
+        let text = list_text(&[peer_b()]);
         assert_eq!(text, "b  127.0.0.1:47550  node-b\n");
         assert!(!text.contains("secret"));
         assert_eq!(list_text(&[]), "No peers.\n");
+        let mut json = Vec::new();
+        print_list(&[peer_b()], OutputFormat::Json, &mut json).unwrap();
+        let json = String::from_utf8(json).unwrap();
+        let line: serde_json::Value = serde_json::from_str(json.trim_end()).unwrap();
+        assert_eq!(
+            line,
+            serde_json::json!({
+                "name": "b",
+                "address": "127.0.0.1:47550",
+                "node_id": "node-b",
+                "public_key": "ab"
+            })
+        );
+        assert!(!json.contains("secret"), "{json}");
+        let mut none = Vec::new();
+        print_list(&[], OutputFormat::Json, &mut none).unwrap();
+        assert!(none.is_empty(), "{}", String::from_utf8_lossy(&none));
         let result = PeerTaskResult {
             task_id: Some("task-1".into()),
             succeeded: true,

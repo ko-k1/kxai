@@ -56,7 +56,8 @@ pub use subscription::*;
 pub use task::*;
 pub use task_stats::*;
 pub use wording::{
-    NOT_CONNECTED, PromptDecision, daemon_advice, daemon_not_reachable, prompt_settled_text,
+    NO_TAUGHT_MEMORY, NOT_CONNECTED, PromptDecision, daemon_advice, daemon_not_reachable,
+    prompt_settled_text,
 };
 pub use workspace::*;
 pub use world::*;

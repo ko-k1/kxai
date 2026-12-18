@@ -197,15 +197,17 @@ fn print_tokens(
                 write_json_line(output, token)?;
             }
         }
+        // WHY no header for none: an empty list says `No <things>.` and its
+        // hint, as every list does (I-101 M4).
+        OutputFormat::Text if tokens.is_empty() => {
+            writeln!(
+                output,
+                "No client tokens. Issue one with `koteli-cli pair --name <name>`."
+            )
+            .map_err(CliError::internal)?;
+        }
         OutputFormat::Text => {
             writeln!(output, "Client tokens:").map_err(CliError::internal)?;
-            if tokens.is_empty() {
-                writeln!(
-                    output,
-                    "  (none; issue one with `koteli-cli pair --name <name>`)"
-                )
-                .map_err(CliError::internal)?;
-            }
             for token in tokens {
                 let expiry = if token.expires_at_unix_ms <= now_ms {
                     format!("expired {}", timestamp(token.expires_at_unix_ms))
@@ -291,6 +293,14 @@ mod tests {
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
         assert_eq!(lines[1]["label"], "laptop");
+
+        // I-101 M4: an empty list says `No <things>.` and its hint.
+        let mut none = Vec::new();
+        print_tokens(&[], now, OutputFormat::Text, &mut none).unwrap();
+        assert_eq!(
+            String::from_utf8(none).unwrap(),
+            "No client tokens. Issue one with `koteli-cli pair --name <name>`.\n"
+        );
     }
 
     #[test]

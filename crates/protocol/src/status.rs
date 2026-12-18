@@ -191,6 +191,12 @@ pub struct DaemonStatusResult {
     /// listed, so an older daemon, which lists none, is spoken to as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub features: Vec<String>,
+    /// Whether this daemon runs coding tasks, and with them tasks, agents,
+    /// and the world (`[subagents] run_coding_task`, I-098 S5), so a client
+    /// can say why it lists none (I-101 M2). Absent from older daemons, of
+    /// which a client then says nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coding_tasks: Option<bool>,
 }
 
 /// The daemon answers the `session.*` methods
@@ -259,6 +265,29 @@ mod tests {
     #[test]
     fn ipv6_authority_is_bracketed_for_diagnostics() {
         assert_eq!(DaemonEndpoint::new("::1", 42137).authority(), "[::1]:42137");
+    }
+
+    /// I-101 M2: an older daemon's status says nothing of coding tasks, and
+    /// reads as not saying, never as running none.
+    #[test]
+    fn coding_tasks_reads_as_unknown_when_a_daemon_does_not_say() {
+        let base = serde_json::json!({
+            "running_tasks": 0,
+            "queued_tasks": 0,
+            "total_events": 0,
+            "uptime_secs": 0
+        });
+        let older: DaemonStatusResult = serde_json::from_value(base.clone()).unwrap();
+        assert_eq!(older.coding_tasks, None);
+        assert!(
+            !serde_json::to_string(&older)
+                .unwrap()
+                .contains("coding_tasks")
+        );
+        let mut off = base;
+        off["coding_tasks"] = serde_json::json!(false);
+        let off: DaemonStatusResult = serde_json::from_value(off).unwrap();
+        assert_eq!(off.coding_tasks, Some(false));
     }
 
     #[test]

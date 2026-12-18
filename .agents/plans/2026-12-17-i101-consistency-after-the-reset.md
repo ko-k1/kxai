@@ -125,3 +125,71 @@ Areas:
   for it exits before the turn's end arrives, and an `ask` whose turn
   another client stops exits 1 with `daemon chat error: Invalid response:
   chat session interrupted`.
+- 2026-12-18 — S2 done (T-437), PR #758: the user, "skip both, close S2
+  and start S3": `chat --model <provider/model>` and the TUI's `Ctrl+J`
+  are not built, and S4 writes both as on purpose beside N2 and N9.
+- 2026-12-18 — S3 starts (T-438), its plan under the Initiative's
+  approval, each behavior with a test seen failing first:
+  - N5: the GUI already takes `/models` (`apps/gui/src/model.rs:133`,
+    since `31177b6f`, 2026-12-01; the audit read only its command table
+    and an unrelated `input.rs` line). A GUI test pins `/models` with and
+    without a model, seen failing with the alias taken out.
+  - N10: the help lines of `task`, `agent`, `trace`, `world`, `memory`,
+    `peer`, and `grant` (`apps/cli/src/lib.rs`) name `[subagents]
+    run_coding_task = true`; a `koteli-cli --help` test.
+  - M1: `koteli_protocol::wording::undo` holds the `/undo` sentences in
+    the CLI's words, whose verb the shared description uses ("Took back
+    the last turn …"): the files restored, the delegated task's merged
+    change kept, each change not taken back, a refused undo, a daemon that
+    cannot undo. `koteli-cli chat` (`render.rs`, `session.rs`,
+    `resume.rs`) and the TUI (`app/chat/turn.rs`) use them; the TUI words
+    a daemon it cannot reach with `daemon_not_reachable`. Tests: the TUI's
+    `undo_notices` and the CLI's `undo_line` on the shared words.
+  - M2: one sentence in `koteli_protocol::wording` for a daemon that runs
+    no coding tasks; the daemon's refusals (`NO_WORLD` in
+    `daemon/application.rs`, a peer's task in `peers.rs`) use it. The
+    daemon's status gains an optional `coding_tasks` (`false` without the
+    task runtime, absent from older daemons, of which a client says
+    nothing); `DaemonClient` keeps it at connect; `task list`, `task
+    stats`, `agent list`, and `world status` print the sentence on such a
+    daemon and exit 0, their JSON unchanged. Compatibility: an additive
+    optional field, the compatibility rule's default; `--output json
+    status` gains it. Tests: the four renderers with a gateway answering
+    `false`, `true`, and nothing; the daemon's status with and without
+    the runtime; a status without the field reads as unknown.
+  - M3: a daemon that answers and refuses this client is a new
+    `ClientError::Refused` from connecting, and discovery returns it
+    instead of "no daemon endpoint was reachable"; one sentence in
+    `koteli_protocol::wording` names the address, the daemon's reason, and
+    how to get a token; `koteli-cli` (exit 3 kept), the TUI, and the GUI
+    show it through one `ClientError` helper. Tests: connecting to a
+    listener that refuses; the CLI's mapping and exit status.
+  - M4: one style: a list with nothing in it prints `No <things>.` and
+    its hint on one line, as `mcp list`, `skills list`, and `extension
+    list` print, and as Claude Code and opencode word an empty list; a
+    part of a listing of several parts keeps `(none)` under its header.
+    `session list`, `audit`, `clients`, `remote list`, `memory list` with
+    both parts empty, and `world entity` move to it. I-048 dropped its M3
+    ("empty-list wording stays as it is"), so the `(none)` style the audit
+    calls I-048's choice never was one. Tests: each renderer's empty case.
+  - J1: `--output json peer list` prints one JSON line per peer (name,
+    address, node id, public key, fingerprint; never its token) and
+    nothing when there is none, as `remote list` does. Test: both cases.
+  - Docs: the interaction model's passages for these, and `CHANGELOG.md`.
+- 2026-12-18 — S3 done (T-438), PR #759, built as planned except:
+  - M3: the TUI kept a connect failure's reason in `status_message` but
+    drew it only while connected, so the planned helper alone would have
+    shown nothing (seen driving it in a pty against a daemon refusing its
+    token). `ConnectionState` now keeps the refusal, and the disconnected
+    screen and the notice of a message sent name it.
+  - M4: `world entity`'s all-empty case is not built: a daemon gives every
+    tracked file a `file:` entity and refuses an untracked one (seen live),
+    so the line could never show; `(none)` stays under its parts.
+  - M2: a peer's refusal in `peers.rs` keeps its own sentence, which also
+    covers a daemon with coding tasks and no project on disk
+    (`repository_mode = "memory"`), where the shared one would be wrong.
+    Five linked tests that found `No tasks.` on a default daemon to show
+    that no task was made now read the JSON's empty list.
+  - The work was built in one tree and pushed once as a WIP commit
+    (`feat/i101-s3-messages`); the PR's branch holds it as one commit per
+    concern on `origin/dev`, PR #758 having merged.

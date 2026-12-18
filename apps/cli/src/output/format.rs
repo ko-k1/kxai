@@ -53,6 +53,21 @@ pub fn render_json(value: &impl Serialize) -> CliResult<String> {
         .map_err(CliError::internal)
 }
 
+/// What a list of tasks or agents, or the world's status, prints on a daemon
+/// that runs no coding tasks: the sentence the daemon refuses one with, as a
+/// line (I-101 M2).
+pub fn no_coding_tasks() -> String {
+    let sentence = koteli_protocol::wording::NO_CODING_TASKS;
+    let mut letters = sentence.chars();
+    let first: String = letters
+        .next()
+        .map(char::to_uppercase)
+        .into_iter()
+        .flatten()
+        .collect();
+    format!("{first}{}.\n", letters.as_str())
+}
+
 pub fn render_table(headers: &[&str], rows: &[Vec<String>]) -> String {
     if rows.is_empty() {
         return "No results.\n".to_owned();

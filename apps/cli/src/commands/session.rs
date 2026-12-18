@@ -80,11 +80,13 @@ fn print_sessions(
                 write_json_line(output, &line)?;
             }
         }
+        // WHY no header for none: an empty list says `No <things>.` and its
+        // hint, as every list does (I-101 M4).
+        OutputFormat::Text if listed.sessions.is_empty() => {
+            writeln!(output, "No sessions.").map_err(CliError::internal)?;
+        }
         OutputFormat::Text => {
             writeln!(output, "Sessions:").map_err(CliError::internal)?;
-            if listed.sessions.is_empty() {
-                writeln!(output, "  (none)").map_err(CliError::internal)?;
-            }
             for summary in &listed.sessions {
                 let state = match (&summary.awaiting, summary.last_outcome) {
                     (Some(prompt), _) => format!("awaiting you: {prompt}"),
@@ -223,6 +225,7 @@ mod tests {
         let mut text = Vec::new();
         let empty = SessionListResult::default();
         print_sessions(&empty, OutputFormat::Text, CalledAs::Session, &mut text).unwrap();
-        assert!(String::from_utf8(text).unwrap().contains("(none)"));
+        // I-101 M4: an empty list says `No <things>.`, as every list does.
+        assert_eq!(String::from_utf8(text).unwrap(), "No sessions.\n");
     }
 }

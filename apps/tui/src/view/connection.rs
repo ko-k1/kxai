@@ -3,7 +3,7 @@ use ratatui::{
     layout::Rect,
     style::{Modifier, Style},
     text::{Line, Span, Text},
-    widgets::{Block, BorderType, Borders, Paragraph},
+    widgets::{Block, BorderType, Borders, Paragraph, Wrap},
 };
 
 use crate::app::App;
@@ -39,8 +39,14 @@ pub(super) fn draw_disconnected(f: &mut Frame, area: Rect, app: &App) {
         ]),
         Line::from(""),
     ];
-    match app.connection.remote.as_deref() {
-        None => lines.extend([
+    // WHY first: a daemon that answered and refused this client runs, so
+    // starting one or waiting for a reconnect is wrong advice (I-101 M3).
+    let refusal = (!connecting)
+        .then(|| app.connection.refusal_sentence())
+        .flatten();
+    match (refusal, app.connection.remote.as_deref()) {
+        (Some(refusal), _) => lines.push(Line::from(refusal)),
+        (None, None) => lines.extend([
             Line::from("koteli can't reach kotelid."),
             Line::from("Start it in another terminal; reconnect is automatic."),
             Line::from(""),
@@ -49,7 +55,7 @@ pub(super) fn draw_disconnected(f: &mut Frame, area: Rect, app: &App) {
                 Span::styled("kotelid", Style::default().fg(theme().success)),
             ]),
         ]),
-        Some(name) => lines.extend([
+        (None, Some(name)) => lines.extend([
             Line::from(format!("koteli can't reach remote daemon `{name}`.")),
             Line::from(format!(
                 "{}; reconnect is automatic.",
@@ -86,7 +92,20 @@ pub(super) fn draw_disconnected(f: &mut Frame, area: Rect, app: &App) {
         );
 
     let width = area.width.min(64);
-    let height = area.height.min(12);
+    // WHY measured when refused: the daemon's reason and the advice wrap over
+    // several rows, and the keys must stay in the box. Word wrap leaves a
+    // few cells of each row empty, hence the narrower row and one spare.
+    let height = match (!connecting)
+        .then_some(app.connection.refused.as_deref())
+        .flatten()
+    {
+        Some(refusal) => {
+            let row = usize::from(width.saturating_sub(8).max(1));
+            let rows = refusal.chars().count().div_ceil(row) + 1;
+            area.height.min(8 + u16::try_from(rows).unwrap_or(u16::MAX))
+        }
+        None => area.height.min(12),
+    };
     let area = Rect::new(
         area.x + area.width.saturating_sub(width) / 2,
         area.y + area.height.saturating_sub(height) / 2,
@@ -94,7 +113,13 @@ pub(super) fn draw_disconnected(f: &mut Frame, area: Rect, app: &App) {
         height,
     );
     clear(f, area);
-    f.render_widget(Paragraph::new(text).block(block).centered(), area);
+    f.render_widget(
+        Paragraph::new(text)
+            .block(block)
+            .centered()
+            .wrap(Wrap { trim: true }),
+        area,
+    );
 }
 
 pub(super) fn draw_manual_connect(f: &mut Frame, area: Rect, app: &mut App) {
