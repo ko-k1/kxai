@@ -9,7 +9,6 @@ use koteli_protocol::{
     EVENT_USER_MESSAGE, SessionMessagesResult, SessionSendParams,
 };
 use koteli_shared::context::truncate_chars;
-use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 
 use crate::error::CliResult;
@@ -94,7 +93,10 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
     loop {
         if !prompted {
             print!("\n> ");
-            tokio::io::stdout().flush().await?;
+            // WHY std's flush: `print!` buffers in std's stdout, which a
+            // tokio flush leaves alone, so the prompt showed only after the
+            // next line was typed.
+            std::io::Write::flush(&mut std::io::stdout())?;
             prompted = true;
         }
         tokio::select! {
