@@ -18,7 +18,10 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-439: I-101 S4 — the docs state what ships
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `docs/agents/interaction-model.md`, `docs/agents/conversational-agent.md`, the Status lines of `docs/operations/model-router.md`, `docs/core/adaptive-orchestration.md`, `docs/core/task-system.md`, `docs/core/workflow.md`, and `docs/core/scheduler.md`, `scripts/check_docs.py` and its tests, dev and plan records
+- **Desc**: S4 of [I-101](../.agents/plans/2026-12-17-i101-consistency-after-the-reset.md), the [audit](../.agents/plans/2026-12-17-i101-consistency-audit.md)'s D1–D4 and the reasons for the differences the user kept: the five Status lines say what of their system runs on a default daemon; the `ask` exit status names the stops that exist; the stopped-turn list names the chat view's keys before the graph's `Alt+i`; `koteli-cli chat`'s commands are listed, and `check_docs.py` holds that list and the GUI's to the code; the TUI's `Esc` twice (N2), the GUI's missing commands (N9), `chat`'s `--provider` and `--model` beside `ask --model <provider/model>`, and the TUI's `Ctrl+J` are written as on purpose, with their reasons.
+- **Plan** (2026-12-18, under the Initiative's approval): `check_docs.py` first: `in_tui_section` becomes a check for any `## <client>` section, and two surfaces read `koteli-cli chat`'s `COMMANDS` (`apps/cli/src/commands/chat/render.rs`) and the GUI's `SLASH_COMMANDS` (`apps/gui/src/model.rs`), each command to be named in backticks in its client's section; unit tests seen failing first, and the real page failing for `koteli-cli chat`'s unnamed commands until its list is written. Then D1–D3 and the four reasons, each claim checked against the code. No product behavior changes, so no `CHANGELOG.md` entry; the checks are `check_docs.py`, `check_markdown_links.py`, and the scripts' unit tests.
 
 ## Completed
 
