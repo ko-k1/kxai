@@ -1824,9 +1824,10 @@ Highlights since 0.1.0:
   the GUI share is listed with the same words, from `koteli_protocol::wording::slash` (`/exit` is
   "Leave koteli" everywhere); `koteli-cli chat`'s `/help` and its input box read one table, which
   shows a command's argument (`/btw <question>`, `/fork [request]`); `/details`, the TUI's name,
-  runs `/thinking` in the CLI; and the CLI's `/fork`, both `/btw` usage lines, and `ask
-  --unattended`'s help follow the vocabulary of 2026-11-30: a session is the unit of work, a
-  conversation its messages (I-101 S2, N4, N6, N7).
+  runs `/thinking` in the CLI, and it and `/plugins` keep their names over a skill's, as every
+  chat command does, which `/skills` marks; and the CLI's `/fork`, both `/btw` usage lines, and
+  `ask --unattended`'s help follow the vocabulary of 2026-11-30: a session is the unit of work, a
+  conversation its messages (I-101 S2, S5, N4, N6, N7).
 - **The TUI's Find and Transcript bars sit on the composer's panel, not in boxes**: `Ctrl+F` and
   `Ctrl+O` swap the composer for a bar drawn like it, in the colour of a sent prompt with no
   frame: the query or the keys start where the draft does, the count or state stands at the

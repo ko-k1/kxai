@@ -343,6 +343,38 @@ fn confirmation_action(answer: &str) -> ChatConfirmationAction {
 
 #[cfg(test)]
 mod tests {
+    /// I-101 S5: no command the box lists, nor an alias a chat takes, runs a
+    /// skill of its name, and `/skills` says the command keeps the name.
+    #[test]
+    fn every_chat_command_keeps_its_name_over_a_skills() {
+        use crate::commands::skills::{CHAT_COMMANDS, render, skill_of};
+        let names = super::COMMANDS
+            .iter()
+            .map(|command| command.name)
+            .chain(["/details", "/quit"]);
+        for name in names {
+            assert_eq!(
+                skill_of(&format!("{name} now"), CHAT_COMMANDS),
+                None,
+                "{name}"
+            );
+            let skill = koteli_protocol::SkillSummary {
+                name: name[1..].into(),
+                scope: "user".into(),
+                folder: format!("/home/u/.agents/skills/{}", &name[1..]),
+                description: "A skill.".into(),
+                model_invocable: true,
+            };
+            let listing = koteli_protocol::SkillsListResult {
+                skills: vec![skill],
+                ..Default::default()
+            };
+            let shown = render(&listing, CHAT_COMMANDS);
+            let kept = format!("(the command {name} keeps the name)");
+            assert!(shown.contains(&kept), "{name}: {shown}");
+        }
+    }
+
     /// I-098 S7: `/undo` names each change it could not take back.
     #[test]
     fn the_undo_line_names_what_it_could_not_take_back() {
