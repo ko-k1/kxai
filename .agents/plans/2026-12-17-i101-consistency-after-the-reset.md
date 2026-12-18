@@ -1,6 +1,6 @@
 # I-101: the clients and the docs agree after the reset
 
-Status: proposed — 2026-12-17
+Status: approved — 2026-12-17 (the user: "approve I-101, start S1"; S1, T-436)
 
 ## Goal
 
@@ -83,3 +83,17 @@ Areas:
 
 - 2026-12-17 — proposed (select-work after I-100 closed, I-100's stack
   #752–#755 still open).
+- 2026-12-17 — approved ("approve I-101, start S1"). S1's plan (T-436),
+  under the Initiative's approval: (1) slash commands, keys, and their
+  descriptions, read from each client's tables and key handlers; (2)
+  `koteli-cli` flags from `--help` of each command, and the config keys
+  the docs name against the config's parser; (3) the strings each client
+  shows for the same event, read from their renderers, and the CLI's and
+  TUI's driven on the mock provider (drive-cli-chat, drive-tui) where a
+  string is built at run time; (4) exit codes and `--output json` from
+  `koteli-cli` run against a scratch home with and without a daemon; (5)
+  the docs: the interaction model's client sections against (1)–(4), and
+  each page for a system off the default path, with its Status line; (6)
+  opencode's and Claude Code's names, from their docs and the installed
+  binaries, for each name the clients disagree on. Written to
+  `.agents/plans/2026-12-17-i101-consistency-audit.md`; no code changes.

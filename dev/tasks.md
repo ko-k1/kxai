@@ -18,7 +18,10 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-436: I-101 S1 — the consistency audit after the reset
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: none in code; `.agents/plans/2026-12-17-i101-consistency-audit.md` (new), dev and plan records
+- **Desc**: S1 of [I-101](../.agents/plans/2026-12-17-i101-consistency-after-the-reset.md): an audit as I-048's over (a) names and options, (b) messages for the same event, (c) exit codes and `--output json`, (d) docs against the code, each finding with `file:line` or a command's output, a proposed fix, and its compatibility cost; where the clients disagree on a name, the one opencode and Claude Code use; then the user's pick for each.
+- **Progress** (2026-12-17): the audit is written ([audit](../.agents/plans/2026-12-17-i101-consistency-audit.md)): ten name and option items (N1–N10), four message items (M1–M4), one output bug (J1: `--output json peer list` prints text), four docs items (D1–D4), and a table of the same action in each client beside Claude Code and opencode. Waiting for the user's picks. Note: the audit's first `koteli-cli` pass ran from a scratch home with no endpoint record, so its calls fell back to `127.0.0.1:42137`, where the user's own daemon listens, and were refused with "authentication required"; about 36 such attempts reached it, reading nothing, and the runs against a scratch daemon followed with its endpoint recorded first.
 
 ## Completed
 
