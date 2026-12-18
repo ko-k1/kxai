@@ -15,7 +15,27 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-101
+- **Status**: proposed (2026-12-17)
+- **Outcome**: **The clients and the docs agree after the reset**: a name, an option, or a message for the same thing reads the same in `koteli-cli` (its chat and `ask`), the TUI, and the GUI, or differs on purpose with the reason written in the [interaction model](../docs/agents/interaction-model.md); and the docs state the behavior that ships, each page's Status line included. [Plan](../.agents/plans/2026-12-17-i101-consistency-after-the-reset.md).
+- **Why now**: no higher class is actionable: the one Design row, the [session task list](gaps.md#session-task-list), has its build deferred by the user (2026-12-08), and no row is Not Yet Documented. No Partial row has an override of kinds 1–3: the parity page's records since I-098 hold no open loss or finding on the product path (each is closed, the model's, or "None yet: all passed"). The user's instruction of 2026-12-06 (override 4, in force) puts the reset first, and the [release milestones](../docs/operations/release.md#release-milestones) name the consistency and polish Initiatives as the reset phase's remaining work, before the comparison at about 3,000 commits (2,899 on `origin/dev`). I-048, the last such pass, closed on 2026-11-24, before the reset changed what a turn does and added side questions, forks, `/undo`, skills, extensions, and subagents client by client. The clients have drifted since: the TUI has 37 slash commands, the reset's among them; the GUI 9, none of the reset's; `koteli-cli chat` 10, with no `/stop`, `/new`, or `/retry`; showing the model's thinking is `/thinking` in the CLI and `/details` in the TUI. The alternative, deleting what I-098 took off the default path (the router, the compiled context, the old pipeline), waits on the user's decision, "asked separately".
+- **Source gaps**: none: the client rows are Done; the work is the release milestones' reset phase ("names, options, and messages that agree across `koteli-cli`, the TUI, and the GUI; docs that state shipped behavior") and the pre-release's condition that the consistency and polish Initiatives are closed. Owning pages: the [interaction model](../docs/agents/interaction-model.md) and the [release page](../docs/operations/release.md). Read: I-048's [audit](../.agents/plans/2026-11-24-consistency-audit.md).
+- **Scope**: S1, an audit as I-048's: (a) names and options (slash commands, keys, flags, config keys), (b) messages for the same event, (c) exit codes and `--output json`, (d) docs against the code, each finding with its evidence, a proposed fix, and its compatibility cost, and where the clients disagree on a name, the one opencode and Claude Code use; then the fixes the user picks, grouped into slices at the checkpoint; the review.
+- **Non-goals**: deleting any system taken off the default path, or any file (the user's separate decision); wire, JSON, or persisted renames (a renamed flag, command, or key keeps its old name as an alias); features a client lacks by design unless the user picks one; the web dashboard; the Windows-only terminal acceptance.
+- **First Vertical Slice**: S1, the audit and the user's picks.
+- **Dependencies**: none to build first. On the ask-first list, decided at the checkpoint with each item's cost: a renamed `koteli-cli` flag, slash command, or config key, which keeps an alias.
+- **Verification**: S1 from the code, the CLI's help, and the clients driven against a scratch home (drive-cli-chat, drive-tui; the GUI from its model and docs, a guarded capture where it runs); each fix shown where it happens by a client test seen failing first, or by a `check_docs.py` surface failing before its fix, and the gate; review-change over the whole implementation.
+- **Feedback checkpoint**: after S1, the user reads the audit and picks each item: fix, keep with its reason, or defer; the picks become S2 onward, recorded here with the user's words.
+- **Exit criteria**: S1 done; every picked item fixed or deferred by the user; every difference left between the clients written as on purpose, with its reason, in the interaction model; each page for a system off the default path saying so in its Status line; the review done, each verified finding fixed or deferred by the user.
+- **Deferred**: deleting the systems I-098 took off the default path; the GUI gaining the reset's features beyond what the user picks.
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | The audit written to `.agents/plans/2026-12-17-i101-consistency-audit.md` over areas (a)–(d), each finding with `file:line` or a command's output, a proposed fix, and its compatibility cost; the user's pick for each recorded in it and at the checkpoint. | to create | pending |
+| S2 | The user's picks from S1, split into slices at the checkpoint (each added here with its acceptance): each fixed item shown where it happens, by a client test or a `check_docs.py` surface seen failing first; the gate green. | to create | pending |
+| S3 | review-change over the Initiative's whole implementation; each verified finding fixed with a test seen failing first or deferred by the user, recorded in its task. | to create | pending |
 
 ## Last closed
 
