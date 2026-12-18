@@ -305,7 +305,7 @@ Agent Management:
   koteli-cli agent steer <agent-id> approve <call-id> | deny <call-id> [--reason "<text>"]
 
 Interactive:
-  koteli-cli chat [--provider <name>] [--yes]
+  koteli-cli chat [--provider <name>] [--model <name>] [--yes]
   koteli-cli chat --resume <session-id> [--yes]
                                        # a session the running daemon keeps, shared with other clients
   koteli-cli session [list]            # the daemon's sessions, newest first (--output json: one per line)
@@ -423,8 +423,8 @@ nothing for 45 s on an attach that asked for them takes the link as
 dropped and reconnects the same way. Exit status: 0 when the turn
 completed and none of its tasks failed, 2 for an empty prompt or bad root,
 3 when no daemon answers, the timeout passes, or no model is set up, 5 when the turn failed or
-one of its tasks did. A turn the daemon stopped (its turn limit, a repeated
-call, calls that keep failing) completed: it exits 0, keeps what it wrote,
+one of its tasks did. A turn the daemon stopped (its turn limit, or one tool
+call it kept repeating, refused three times in a row) completed: it exits 0, keeps what it wrote,
 and its answer, on stdout, says why it stopped
 ([turn limits](conversational-agent.md#events-and-continuation-limits), I-087 S5);
 before I-087 S5 a turn that reached its turn limit failed with exit 1.
@@ -505,6 +505,11 @@ key on the command line, which any process on the machine can read, so chat
 says so on stderr and names `koteli-cli login <provider> --key -`;
 `--workers` and `--repo-path`, for coding tasks, which run only with
 `[subagents] run_coding_task = true`, are left out of its help.
+`--provider` and `--model` choose an in-process chat's model in two parts,
+where `ask --model` takes one `provider/model`, as `koteli-cli models` prints
+it: chat keeps them apart on purpose (I-101), because a model's own name may
+hold a slash (LM Studio's `openai/gpt-oss-20b`), and read as `provider/model`
+it would turn into another provider.
 
 An in-process and a resumed chat take the same commands, which `/help`
 lists and the input box completes as they are typed; a command the TUI or
@@ -834,8 +839,16 @@ foot, WezTerm with `enable_kitty_keyboard = true`): elsewhere they arrive as
 `Enter` and, in most terminals, `Ctrl+H`, so the TUI asks at startup and, in a terminal that
 answers without the protocol, says so once in a notice that names
 `Alt+Enter`. `Ctrl+J`, which adds a line in `koteli-cli chat` and the GUI,
-moves the focus to the pane below here, as `Ctrl+H/K/L` move it across the
-others. A terminal that answers neither startup query delays the first
+moves the focus to the pane below here, as `Ctrl+H/K/L` move it left, up, and
+right: the TUI keeps it so on purpose (I-101), since the four keys move the
+focus as one set and `Alt+Enter` adds a line in any terminal. A running turn
+stops on `/stop` or on `Esc` twice: the first press shows `■ esc to confirm`
+with two seconds counting down, and a second within them stops the turn. The
+GUI stops on one `Esc` and `koteli-cli chat` on Ctrl+C; the TUI keeps two
+presses on purpose (I-101 N2), because its `Esc` first closes what is open
+above the chat (the help pane, the mention picker, a slash command, which it
+trims to `/` and then clears, the side panel), and a press meant for one of
+those that lands after it closed only arms the stop. A terminal that answers neither startup query delays the first
 frame by up to two seconds; the background query that follows goes only to a
 terminal that answered and ends at its device attributes reply, within a
 second. `Ctrl+R`
@@ -1101,7 +1114,11 @@ setup line, as read at connect (I-088 S2).
   the composer while you type; `Up`/`Down` move the highlight, `Tab` completes
   it, and `Esc` first trims the command to `/` and then clears it instead of
   stopping a turn. `check_docs.py` fails while this list misses a command the
-  GUI's `SLASH_COMMANDS` declares (I-101 D4).
+  GUI's `SLASH_COMMANDS` declares (I-101 D4). The commands the reset gave the
+  TUI and `koteli-cli chat` (`/btw`, `/fork`, `/undo`, `/skills`, `/mcp`,
+  `/plugins`, `/memory`, and the TUI's `/compact`) are not here: the reset
+  (I-098) left the GUI out of its scope, and I-101 keeps that difference on
+  purpose (N9) until one of them is chosen to build.
 - **Tasks.** The task list and detail (cancel and retry; no form creates a
   task) and the manual connection dialog; the event log needs `--verbose`.
 - **Graph.** `/graph` opens the agent graph, drawn from the daemon's graph as

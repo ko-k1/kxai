@@ -9,7 +9,9 @@ reading_order: 3
 
 # Workflow
 
-Status: **Current — code-task validation and commit workflow** as of 2026-11-14.
+Status: **Current — code-task validation and commit workflow, which runs only
+with `[subagents] run_coding_task = true` (I-098 S5); a chat turn on a default
+daemon writes its files in place without it** as of 2026-11-14.
 
 ## Current execution path
 

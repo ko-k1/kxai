@@ -9,7 +9,8 @@ reading_order: 4
 
 # Task system
 
-Status: **Current** as of 2026-11-12.
+Status: **Current — runs only with `[subagents] run_coding_task = true`
+(I-098 S5); a daemon without it keeps no tasks and says so** as of 2026-11-12.
 
 This page describes the implemented single-process task lifecycle. Future
 distributed scheduling, semantic conflict analysis, and durable runtime state
