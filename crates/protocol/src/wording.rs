@@ -57,6 +57,51 @@ pub fn daemon_not_reachable(remote: Option<&str>, detail: &str) -> String {
     format!("{who} not reachable: {detail}; {}", daemon_advice(remote))
 }
 
+/// What `/undo` says once it is done or refused, so `koteli-cli chat` and the
+/// TUI word the same result alike (I-101 M1), in the verb the shared
+/// description uses ([`slash::UNDO`]).
+pub mod undo {
+    /// No turn to take back.
+    pub const NOTHING: &str = "Nothing to undo.";
+
+    /// After [`taken_back`] when the turn delegated a coding task: its merged
+    /// change is not undone (ADR-0006).
+    pub const DELEGATED_KEPT: &str = "The coding task it delegated keeps its merged change.";
+
+    /// A daemon too old to take a turn's files back.
+    pub const UNSUPPORTED: &str = "This daemon cannot undo file changes; nothing was undone.";
+
+    /// The turn the daemon took back, and the files it restored.
+    pub fn taken_back(reverted: &[String]) -> String {
+        if reverted.is_empty() {
+            "Took back the last turn; it changed no files.".to_owned()
+        } else {
+            format!(
+                "Took back the last turn and restored {}.",
+                reverted.join(", ")
+            )
+        }
+    }
+
+    /// A change no snapshot held, one line each (ADR-0025 Decision 3).
+    pub fn not_taken_back(note: &str) -> String {
+        format!("Not taken back: {note}.")
+    }
+
+    /// An undo refused, or one the daemon was not reached for (`reason`),
+    /// with the files it had restored before it stopped.
+    pub fn refused(reason: &str, restored: &[String]) -> String {
+        if restored.is_empty() {
+            format!("Undo refused ({reason}); nothing was undone.")
+        } else {
+            format!(
+                "Undo refused ({reason}); already restored {}; the turn stays.",
+                restored.join(", ")
+            )
+        }
+    }
+}
+
 /// What each slash command more than one client has does, in the words
 /// every client lists it with (I-101 N7): `koteli-cli chat`, the TUI, and
 /// the GUI each name a shared command alike.

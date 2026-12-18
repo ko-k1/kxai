@@ -362,7 +362,7 @@ async fn undo_last_turn(
     history: &mut Vec<ChatMessage>,
 ) -> String {
     let Some(turn) = turns.last() else {
-        return "Nothing to undo.".into();
+        return koteli_protocol::wording::undo::NOTHING.into();
     };
     let params = ChatAgentUndoParams {
         conversation_id: conversation_id.to_owned(),
@@ -370,7 +370,7 @@ async fn undo_last_turn(
     };
     let result = match gateway.undo_agent_turn(params).await {
         Ok(result) => result,
-        Err(error) => return format!("Undo refused ({error}); nothing was undone."),
+        Err(error) => return super::render::undo_refused_line(&error),
     };
     history.truncate(turn.history_len);
     turns.pop();
@@ -680,6 +680,7 @@ mod tests {
         /// The sessions it was asked to undo, in order.
         undos: Mutex<Vec<String>>,
         refuse_undo: bool,
+        unsupported_undo: bool,
     }
 
     impl RecordingGateway {
@@ -689,6 +690,7 @@ mod tests {
                 delivered: true,
                 undos: Mutex::new(Vec::new()),
                 refuse_undo: false,
+                unsupported_undo: false,
             }
         }
     }
@@ -740,6 +742,11 @@ mod tests {
                     "src/lib.rs changed since the turn".into(),
                 ));
             }
+            if self.unsupported_undo {
+                return Err(crate::error::CliError::Unsupported(
+                    "unknown method `chat_agent.undo`".into(),
+                ));
+            }
             self.undos.lock().unwrap().push(params.session_id.clone());
             Ok(koteli_protocol::ChatAgentUndoResult {
                 reverted: match params.session_id.as_str() {
@@ -781,7 +788,17 @@ mod tests {
         );
         assert_eq!((history.len(), turns.len()), (4, 2));
 
+        // I-101 M1: a daemon too old to undo is worded as the TUI words it.
         gateway.refuse_undo = false;
+        gateway.unsupported_undo = true;
+        let line = undo_last_turn(&gateway, "c", &mut turns, &mut history).await;
+        assert_eq!(
+            line,
+            "This daemon cannot undo file changes; nothing was undone."
+        );
+        assert_eq!((history.len(), turns.len()), (4, 2));
+
+        gateway.unsupported_undo = false;
         let line = undo_last_turn(&gateway, "c", &mut turns, &mut history).await;
         assert_eq!(line, "Took back the last turn and restored src/lib.rs.");
         assert_eq!(

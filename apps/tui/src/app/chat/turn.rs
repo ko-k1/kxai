@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::model::chat::AutoCompaction;
+use koteli_protocol::wording::undo;
 
 impl App {
     pub(in crate::app) fn mention_project_root(&self) -> std::path::PathBuf {
@@ -226,15 +227,20 @@ impl App {
             .chat_model()
             .and_then(|chat| chat.conversation_id().map(str::to_owned));
         let endpoint = self.connection.chat_daemon_endpoint.current();
+        let remote = self.connection.remote.clone();
         let (Some(conversation_id), Some(endpoint)) = (conversation_id, endpoint) else {
             if let Some(chat) = self.chat_model_mut() {
-                chat.notify_warn("Not connected to the daemon; nothing was undone.");
+                chat.notify_warn(format!(
+                    "{}; nothing was undone.",
+                    koteli_protocol::NOT_CONNECTED
+                ));
             }
             return;
         };
         let (tx, rx) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
-            let _ = tx.send(undo_in_daemon(endpoint, conversation_id, plan.session_ids).await);
+            let _ =
+                tx.send(undo_in_daemon(endpoint, remote, conversation_id, plan.session_ids).await);
         });
         self.chat.pending_undos.insert(
             tab_id,
@@ -337,23 +343,16 @@ enum UndoNotice {
 fn undo_notices(undone: Option<&koteli_protocol::ChatAgentUndoResult>) -> Vec<UndoNotice> {
     let Some(result) = undone else {
         return vec![UndoNotice::Warn(
-            "Removed the last turn. Its file changes, if any, were not undone: \
+            "Took back the last turn's messages; its file changes, if any, stay: \
              this TUI did not run it in this session."
                 .into(),
         )];
     };
-    let mut notices = vec![if result.reverted.is_empty() {
-        UndoNotice::Info("Removed the last turn; it left no file changes to undo.".into())
-    } else {
-        UndoNotice::Info(format!(
-            "Undid the last turn and restored {}.",
-            result.reverted.join(", ")
-        ))
-    }];
+    // WHY the shared words (I-101 M1): `koteli-cli chat` shows the same
+    // result in them.
+    let mut notices = vec![UndoNotice::Info(undo::taken_back(&result.reverted))];
     if result.delegated_kept {
-        notices.push(UndoNotice::Warn(
-            "The turn's delegated coding task merged its change; that stays.".into(),
-        ));
+        notices.push(UndoNotice::Warn(undo::DELEGATED_KEPT.into()));
     }
     // WHY named (ADR-0025 Decision 3, I-098 S7): a change no snapshot held
     // must not pass for undone.
@@ -361,21 +360,26 @@ fn undo_notices(undone: Option<&koteli_protocol::ChatAgentUndoResult>) -> Vec<Un
         result
             .not_taken_back
             .iter()
-            .map(|note| UndoNotice::Warn(format!("Not taken back: {note}."))),
+            .map(|note| UndoNotice::Warn(undo::not_taken_back(note))),
     );
     notices
 }
 
 /// Ask the daemon to take back `session_ids`, newest first, stopping at the
-/// first refusal.
+/// first refusal; `remote` names the daemon when it is a stored remote.
 async fn undo_in_daemon(
     endpoint: koteli_protocol::DaemonEndpoint,
+    remote: Option<String>,
     conversation_id: String,
     session_ids: Vec<String>,
 ) -> UndoReply {
     let mut client = koteli_client::DaemonClient::connect_endpoint(endpoint)
         .await
-        .map_err(|error| format!("Cannot reach the daemon; nothing was undone: {error}"))?;
+        .map_err(|error| {
+            let reason =
+                koteli_protocol::daemon_not_reachable(remote.as_deref(), &error.to_string());
+            undo::refused(&reason, &[])
+        })?;
     let mut total = koteli_protocol::ChatAgentUndoResult::default();
     for session_id in session_ids {
         match client
@@ -394,18 +398,8 @@ async fn undo_in_daemon(
             Err(koteli_client::ClientError::Daemon {
                 code: Some(koteli_protocol::ProtocolErrorCode::MethodNotFound),
                 ..
-            }) => return Err("This daemon cannot undo file changes; nothing was undone.".into()),
-            Err(error) => {
-                let restored = if total.reverted.is_empty() {
-                    "nothing was undone".to_string()
-                } else {
-                    format!(
-                        "already restored {}; the turn stays",
-                        total.reverted.join(", ")
-                    )
-                };
-                return Err(format!("Undo refused ({error}); {restored}."));
-            }
+            }) => return Err(undo::UNSUPPORTED.into()),
+            Err(error) => return Err(undo::refused(&error.to_string(), &total.reverted)),
         }
     }
     total.reverted.sort();
@@ -415,10 +409,11 @@ async fn undo_in_daemon(
 
 #[cfg(test)]
 mod undo_notice_tests {
-    use super::{UndoNotice, undo_notices};
+    use super::{UndoNotice, undo_in_daemon, undo_notices};
 
     /// I-098 S7: `/undo` warns of each change it could not take back,
-    /// after its restored files.
+    /// after its restored files; I-101 M1: in the words `koteli-cli chat`
+    /// uses for the same result.
     #[test]
     fn an_undo_warns_of_what_it_could_not_take_back() {
         let result = koteli_protocol::ChatAgentUndoResult {
@@ -429,17 +424,42 @@ mod undo_notice_tests {
         assert_eq!(
             undo_notices(Some(&result)),
             [
-                UndoNotice::Info("Undid the last turn and restored src/lib.rs.".into()),
+                UndoNotice::Info("Took back the last turn and restored src/lib.rs.".into()),
                 UndoNotice::Warn(
                     "Not taken back: what its commands changed, as git is not on the PATH.".into()
                 ),
             ]
         );
+        let delegated = koteli_protocol::ChatAgentUndoResult {
+            delegated_kept: true,
+            ..Default::default()
+        };
         assert_eq!(
-            undo_notices(Some(&koteli_protocol::ChatAgentUndoResult::default())),
-            [UndoNotice::Info(
-                "Removed the last turn; it left no file changes to undo.".into()
-            )]
+            undo_notices(Some(&delegated)),
+            [
+                UndoNotice::Info("Took back the last turn; it changed no files.".into()),
+                UndoNotice::Warn("The coding task it delegated keeps its merged change.".into()),
+            ]
         );
+    }
+
+    /// I-101 M1: an undo that cannot reach its daemon says so as every
+    /// client words an unreachable daemon, and that nothing was undone.
+    #[tokio::test]
+    async fn an_undo_that_cannot_reach_its_daemon_says_so_in_the_shared_words() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let endpoint = koteli_protocol::DaemonEndpoint::new("127.0.0.1", port);
+        let message = undo_in_daemon(endpoint, None, "c1".into(), vec!["s1".into()])
+            .await
+            .unwrap_err();
+        assert!(
+            message.starts_with("Undo refused (daemon not reachable: "),
+            "{message}"
+        );
+        assert!(message.ends_with("; nothing was undone."), "{message}");
     }
 }
