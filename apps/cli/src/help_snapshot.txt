@@ -3,8 +3,8 @@ Koteli AI orchestration CLI — chat is the default
 Usage: koteli-cli [OPTIONS] [COMMAND]
 
 Commands:
-  task       Watch and control agent-created tasks (list, status, cost, stats, cancel, retry)
-  agent      Manage agents (list, inspect, kill, steer)
+  task       Watch and control agent-created tasks: list, status, cost, stats, cancel, retry (with `[subagents] run_coding_task = true`)
+  agent      Manage agents: list, inspect, kill, steer (with `[subagents] run_coding_task = true`)
   chat       Interactive chat with conversational agent (default)
   ask        Ask the running daemon's chat for work in one turn, for scripts
   session    List the running daemon's sessions (resume one with `chat --resume`)
@@ -13,11 +13,11 @@ Commands:
   models     List the models your providers serve, as provider/model
   status     Show system status
   dashboard  Print a login link for the daemon's web dashboard
-  trace      Show a task's events, each with its time, until it ends
-  peer       Pair with peer daemons and ask them to run tasks
-  grant      Check a signed capability grant (KOTELI_GRANT)
-  world      Read the Semantic World: its version and the entities of a file
-  memory     Read the project memory: what finished tasks taught koteli
+  trace      Show a task's events, each with its time, until it ends (with `[subagents] run_coding_task = true`)
+  peer       Pair with peer daemons and ask them to run tasks, which they run with `[subagents] run_coding_task = true`
+  grant      Check a signed capability grant, KOTELI_GRANT (with `[subagents] run_coding_task = true`)
+  world      Read the Semantic World: its version and the entities of a file (with `[subagents] run_coding_task = true`)
+  memory     List what finished tasks taught koteli (with `[subagents] run_coding_task = true`), then what you taught it
   mcp        List the MCP servers the daemon runs, with their tools
   skills     List the skills (SKILL.md packages) a turn here finds
   extension  Install and list extensions: Claude Code plugin folders of skills and MCP servers

@@ -36,10 +36,10 @@ pub struct Cli {
 
 #[derive(clap::Subcommand)]
 pub enum Command {
-    /// Watch and control agent-created tasks (list, status, cost, stats, cancel, retry)
+    /// Watch and control agent-created tasks: list, status, cost, stats, cancel, retry (with `[subagents] run_coding_task = true`)
     Task(commands::task::TaskCommand),
 
-    /// Manage agents (list, inspect, kill, steer)
+    /// Manage agents: list, inspect, kill, steer (with `[subagents] run_coding_task = true`)
     Agent(commands::agent::AgentCommand),
 
     /// Interactive chat with conversational agent (default)
@@ -76,7 +76,7 @@ pub enum Command {
     /// Print a login link for the daemon's web dashboard
     Dashboard,
 
-    /// Show a task's events, each with its time, until it ends
+    /// Show a task's events, each with its time, until it ends (with `[subagents] run_coding_task = true`)
     Trace(commands::trace::TraceCommand),
 
     /// Removed: `trace` shows the same, each event with its time. Kept for
@@ -84,19 +84,19 @@ pub enum Command {
     #[command(hide = true)]
     Log(commands::trace::TraceCommand),
 
-    /// Pair with peer daemons and ask them to run tasks
+    /// Pair with peer daemons and ask them to run tasks, which they run with `[subagents] run_coding_task = true`
     #[command(subcommand)]
     Peer(commands::peer::PeerCommand),
 
-    /// Check a signed capability grant (KOTELI_GRANT)
+    /// Check a signed capability grant, KOTELI_GRANT (with `[subagents] run_coding_task = true`)
     #[command(subcommand)]
     Grant(commands::grant::GrantCommand),
 
-    /// Read the Semantic World: its version and the entities of a file
+    /// Read the Semantic World: its version and the entities of a file (with `[subagents] run_coding_task = true`)
     #[command(subcommand)]
     World(commands::world::WorldCommand),
 
-    /// Read the project memory: what finished tasks taught koteli
+    /// List what finished tasks taught koteli (with `[subagents] run_coding_task = true`), then what you taught it
     #[command(subcommand)]
     Memory(commands::memory::MemoryCommand),
 
@@ -398,6 +398,29 @@ mod tests {
 
         assert!(help.contains("The session's unattended mode"), "{help}");
         assert!(!help.contains("conversation's unattended"), "{help}");
+    }
+
+    /// N10 (I-101): a command for a system a default daemon does not run
+    /// says what turns it on; the default path's commands do not.
+    #[test]
+    fn help_names_the_setting_the_coding_task_commands_need() {
+        let help = Cli::command().render_help().to_string();
+        let line = |name: &str| {
+            help.lines()
+                .find(|line| line.trim_start().starts_with(&format!("{name} ")))
+                .unwrap_or_else(|| panic!("no `{name}` in {help}"))
+                .to_owned()
+        };
+        for name in ["task", "agent", "trace", "peer", "grant", "world", "memory"] {
+            let line = line(name);
+            assert!(
+                line.contains("`[subagents] run_coding_task = true`"),
+                "{line}"
+            );
+        }
+        for name in ["chat", "ask", "session", "mcp", "skills"] {
+            assert!(!line(name).contains("run_coding_task"), "{}", line(name));
+        }
     }
 
     #[test]
