@@ -294,15 +294,27 @@ impl AgentTool {
     }
 
     /// WHY no limit message: the agent's report adds its own stop line
-    /// after its answer, which its last allowed call asks for (I-100 S1).
+    /// after its answer, which its last call asks for, at its limit
+    /// (I-100 S1) or after refused repeats (S2).
     fn loop_config(&self, agent: &Agent) -> ToolLoopConfig {
+        let refused = koteli_core::chat::MAX_REFUSED_REPEATS;
         let mut config = ToolLoopConfig::new(self.max_turns)
             .with_max_identical_calls(koteli_core::chat::MAX_IDENTICAL_TOOL_CALLS)
             .with_final_answer(format!(
                 "This is your last reply: you have reached your turn limit, and no tool \
                  will run. Answer now with {}.",
                 what_to_answer(agent)
-            ));
+            ))
+            .with_repeat_stop(
+                refused,
+                format!(
+                    "This is your last reply: you asked for one call again after it was \
+                     refused {refused} times in a row, and no tool will run. Answer now with \
+                     {}.",
+                    what_to_answer(agent)
+                ),
+                "",
+            );
         config.max_turn_message = String::new();
         config
     }
@@ -338,7 +350,7 @@ impl AgentTool {
                 } else {
                     cut(answer, MAX_EXPLORE_ANSWER_BYTES)
                 };
-                if let Some(stopped) = observer.stopped(outcome.hit_turn_limit) {
+                if let Some(stopped) = observer.ended(&outcome) {
                     text.push_str(&format!(
                         "\n\n(The explorer stopped at {}.)",
                         stopped.reason()
@@ -462,8 +474,8 @@ impl AgentTool {
             .collect();
         match outcome {
             Ok(outcome) => Finished {
+                stopped: observer.ended(&outcome),
                 answer: Ok(outcome.final_content),
-                stopped: observer.stopped(outcome.hit_turn_limit),
                 changed,
                 outside: kept.paths(),
             },
@@ -745,14 +757,20 @@ enum WrapUp {
     Context,
     /// It neared, or reached, its turn limit.
     Turns,
+    /// It kept asking for one refused call (I-100 S2).
+    Repeats,
 }
 
 impl WrapUp {
-    fn reason(self) -> &'static str {
+    fn reason(self) -> String {
         match self {
-            WrapUp::Budget => "its token budget",
-            WrapUp::Context => "its context window",
-            WrapUp::Turns => "its turn limit",
+            WrapUp::Budget => "its token budget".into(),
+            WrapUp::Context => "its context window".into(),
+            WrapUp::Turns => "its turn limit".into(),
+            WrapUp::Repeats => format!(
+                "one call refused {} times in a row",
+                koteli_core::chat::MAX_REFUSED_REPEATS
+            ),
         }
     }
 }
@@ -781,6 +799,13 @@ impl AgentObserver {
             Some(wrap_up) if self.told => Some(wrap_up),
             _ => hit_turn_limit.then_some(WrapUp::Turns),
         }
+    }
+
+    /// What the agent's run ended at: what it was told to answer at, else
+    /// a run of refused repeats, else its turn limit.
+    fn ended(&self, outcome: &koteli_core::tool_loop::ToolLoopOutcome) -> Option<WrapUp> {
+        self.stopped(outcome.hit_turn_limit)
+            .or(outcome.stopped_repeating.then_some(WrapUp::Repeats))
     }
 
     /// Mark that the agent must answer now, keeping the first reason.
@@ -1124,6 +1149,91 @@ mod tests {
         assert_eq!(
             answer,
             "read 3 files; the count is in src/1.rs\n\n(The explorer stopped at its turn limit.)"
+        );
+    }
+
+    /// A model that reads `src/a.rs` on every request until one asks for
+    /// text, then answers with how many results it saw.
+    struct RereadsOneFile;
+
+    #[async_trait]
+    impl ChatBackend for RereadsOneFile {
+        async fn chat(
+            &self,
+            _messages: &[ChatMessage],
+            _system_prompt: Option<&str>,
+            _tools: &[ToolDef],
+        ) -> Result<ChatResponse, ChatFailure> {
+            Err(ChatFailure::invalid("asked without context"))
+        }
+
+        async fn chat_with_context(
+            &self,
+            messages: &[ChatMessage],
+            _system_prompt: Option<&str>,
+            _tools: &[ToolDef],
+            request_context: &koteli_core::chat::LlmRequestContext,
+        ) -> Result<ChatResponse, ChatFailure> {
+            let results = messages
+                .iter()
+                .filter(|message| message.role == koteli_core::tool::ChatRole::Tool)
+                .count();
+            let text_only = request_context.text_only;
+            Ok(ChatResponse {
+                content: if text_only {
+                    format!("src/a.rs holds the count; {results} results")
+                } else {
+                    String::new()
+                },
+                reasoning: String::new(),
+                reasoning_signature: None,
+                provider_state: None,
+                tool_calls: if text_only {
+                    Vec::new()
+                } else {
+                    vec![ToolCall {
+                        id: format!("call_{results}"),
+                        name: "read_file".into(),
+                        args: json!({"path": "src/a.rs"}),
+                    }]
+                },
+                token_usage: 1,
+                telemetry: None,
+            })
+        }
+    }
+
+    /// I-100 S2: an agent that asks for one refused read again and again
+    /// answers after three refusals, not at its turn limit, and its report
+    /// says why it stopped.
+    #[tokio::test]
+    async fn an_explorer_that_rereads_one_file_answers_after_three_refusals() {
+        let tool = AgentTool {
+            backend: Arc::new(RereadsOneFile),
+            explore: Some(vec![Arc::new(LongFiles) as Arc<dyn Tool>]),
+            change: None,
+            at_once: Arc::new(Semaphore::new(1)),
+            progress: ProgressSink::default(),
+            max_turns: 50,
+            context_window: None,
+            spend: Arc::new(ToolSpend::default()),
+            usage: ChatUsageTotals::default(),
+            model: "stub-model".into(),
+            running: RunningChanges::default(),
+        };
+
+        let result = tool
+            .call(json!({"kind": "explore", "prompt": "find the count"}))
+            .await;
+
+        let ToolResult::Text(answer) = result else {
+            panic!("the explorer failed: {result:?}");
+        };
+        // WHY 5 results: two reads ran and three were refused.
+        assert_eq!(
+            answer,
+            "src/a.rs holds the count; 5 results\n\n(The explorer stopped at one call refused 3 \
+             times in a row.)"
         );
     }
 

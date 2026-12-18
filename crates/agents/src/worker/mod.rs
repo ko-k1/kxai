@@ -206,6 +206,7 @@ impl AgentBehavior for CodeWorkerAgent {
                     token_usage: requested,
                     turns: 0,
                     hit_turn_limit: false,
+                    stopped_repeating: false,
                 })
             }
             other => other,

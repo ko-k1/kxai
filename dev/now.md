@@ -25,7 +25,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **First Vertical Slice**: S1.
 - **Dependencies**: none to build first. On the ask-first list: a new `ToolLoopConfig` option in `koteli-core`, an addition no caller has to take up, asked with this proposal. LM Studio with `qwen4-35b-a3b` at 65536 and the Kilo gateway for S3.
 - **Verification**: unit tests on the loop (the last request holds no tools and the prompt; the answer is the model's text and the stop note; a model that still answers with a call gets the stop note alone), each seen failing first; a linked test where the fixture model repeats one call to a small limit and the turn answers with the fixture's text; each provider adapter's request with no tools after tool calls, checked against what it sends (S1); live P11 three times on LM Studio and Kilo and P1–P10 once on LM Studio (S3); review-change over the whole change (S4).
-- **Feedback checkpoint**: after S1, the user reads the linked test's printed answer for a looping turn; S2 and S3 then run as planned, or the prompt or the note changes first. S2 was chosen at approval.
+- **Feedback checkpoint**: after S1, the user reads the linked test's printed answer for a looping turn; S2 and S3 then run as planned, or the prompt or the note changes first. S2 was chosen at approval. Recorded 2026-12-17: after S1's report showed what `ask` prints at the limit, the user: "continue", the prompt and the note kept.
 - **Exit criteria**: S1–S4 done: a turn or agent that reaches its limit answers with the model's text and the stop note, seen on the fixture model; live, P11 no worse than I-099 S2 (2 of 3 on LM Studio, 3 of 3 on Kilo), any run that reaches its limit answering with what it found, and P1–P10 on LM Studio no worse; each verified review finding fixed or deferred by the user.
 - **Deferred**: a guard for two calls taken in turns; making the limits configurable.
 
@@ -34,7 +34,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
 | S1 | Unit: on a turn's and an agent's last allowed model call the request carries no tools and the answer prompt, the outcome is the model's text followed by the stop note, and a model that answers with a call anyway leaves the stop note alone; linked, on the fixture model: a turn whose model repeats one `read_file` to a small limit answers with the fixture's text; each provider adapter sends a request with no tools after tool calls that its API accepts, or keeps them declared with no tool choice. | T-432 | done |
-| S2 | Chosen by the user at approval: unit and linked, after N refused repeats in a row the next model call is the last, with no tools, and the turn answers; a repeat that is not refused (the call changed) resets the count. | to create | pending |
+| S2 | Chosen by the user at approval: unit and linked, after N refused repeats in a row the next model call is the last, with no tools, and the turn answers; a repeat that is not refused (the call changed) resets the count. | T-433 | done |
 | S3 | Live: P11 three times on LM Studio `qwen4-35b-a3b` and on Kilo nemotron, P1–P10 once on LM Studio, recorded in the parity page with outcome, calls, tokens, time, and each run that reached its limit and what it answered. | to create | pending |
 | S4 | review-change over the Initiative's whole implementation; each verified finding fixed with a test seen failing first or deferred by the user, recorded in its task. | to create | pending |
 

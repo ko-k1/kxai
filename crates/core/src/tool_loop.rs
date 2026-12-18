@@ -47,6 +47,19 @@ pub struct ToolLoopConfig {
     /// model's text, then [`Self::max_turn_message`]. `None` makes the last
     /// call like any other.
     pub final_answer: Option<String>,
+    /// When a run of refused repeats makes the next model call the run's
+    /// last; `None` lets refused repeats go on to the turn limit.
+    pub repeat_stop: Option<RepeatStop>,
+}
+
+/// After `after` calls in a row refused as repeats, the next model call is
+/// the run's last: it asks for text, told `prompt`, and the run answers
+/// with the model's text, then `message` (left out when empty).
+#[derive(Debug, Clone)]
+pub struct RepeatStop {
+    pub after: u32,
+    pub prompt: String,
+    pub message: String,
 }
 
 /// Default for [`ToolLoopConfig::context_warning_percent`].
@@ -68,6 +81,7 @@ impl ToolLoopConfig {
             resumed: false,
             max_identical_calls: None,
             final_answer: None,
+            repeat_stop: None,
         }
     }
 
@@ -115,6 +129,27 @@ impl ToolLoopConfig {
     /// last step.
     pub fn with_final_answer(mut self, prompt: impl Into<String>) -> Self {
         self.final_answer = Some(prompt.into());
+        self
+    }
+
+    /// Make the model call after `after` refused repeats in a row the
+    /// run's last, told `prompt`, its answer followed by `message`.
+    ///
+    /// WHY (I-100 S2): live, a model asked for one refused `read_file` 241
+    /// more times, 946 s and 7.99M tokens, before the turn limit stopped
+    /// it. Only refused repeats count, so a turn whose calls fail for other
+    /// reasons still goes on to its limit (I-098 A5).
+    pub fn with_repeat_stop(
+        mut self,
+        after: u32,
+        prompt: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
+        self.repeat_stop = Some(RepeatStop {
+            after,
+            prompt: prompt.into(),
+            message: message.into(),
+        });
         self
     }
 
@@ -235,6 +270,9 @@ pub struct ToolLoopOutcome {
     pub token_usage: u64,
     pub turns: u32,
     pub hit_turn_limit: bool,
+    /// The run ended early on a model that kept repeating one refused call
+    /// ([`ToolLoopConfig::with_repeat_stop`]).
+    pub stopped_repeating: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -312,7 +350,8 @@ pub trait ToolLoopObserver: Send {
     ) {
     }
 
-    /// The loop's own closing message, at the turn limit.
+    /// The loop's own closing message, at the turn limit or when refused
+    /// repeats ended the run, shown after any answer to its last call.
     async fn on_max_turns(&mut self, _message: &str) {}
 
     /// Messages to add as user messages before the next model turn, such as
@@ -357,6 +396,10 @@ pub async fn run_tool_loop(
     let tool_defs: Vec<ToolDef> = tools.iter().map(|t| t.def()).collect();
     let mut accumulated_tokens = 0u64;
     let mut repeats = RepeatTally::default();
+    // Calls in a row refused as repeats, and whether they made the next
+    // model call the last (I-100 S2).
+    let mut refused_repeats = 0u32;
+    let mut stop_repeating = false;
     let total_turn_limit = config
         .max_turns
         .saturating_mul(config.max_continuations.saturating_add(1));
@@ -400,16 +443,24 @@ pub async fn run_tool_loop(
         // WHY the prompt only in this request: it is the loop's own
         // instruction, not something the user said, so the session's
         // history never holds it.
-        let last_call = config
-            .final_answer
-            .as_deref()
-            .filter(|_| turn.saturating_add(1) == total_turn_limit);
+        // The last call's prompt, the message after its answer, and whether
+        // a run of refused repeats brought it forward.
+        let last_call = match &config.repeat_stop {
+            Some(stop) if stop_repeating => {
+                Some((stop.prompt.as_str(), stop.message.as_str(), true))
+            }
+            _ => config
+                .final_answer
+                .as_deref()
+                .filter(|_| turn.saturating_add(1) == total_turn_limit)
+                .map(|prompt| (prompt, config.max_turn_message.as_str(), false)),
+        };
         // WHY copies: a failed last call leaves the conversation's own
         // context as it was, never asking a later run for text.
         let (told_to_answer, text_context);
         let (request_messages, request_context): (&[ChatMessage], &LlmRequestContext) =
             match last_call {
-                Some(prompt) => {
+                Some((prompt, _, _)) => {
                     let mut messages = conversation.messages.clone();
                     messages.push(ChatMessage::user(prompt));
                     told_to_answer = messages;
@@ -493,12 +544,17 @@ pub async fn run_tool_loop(
             }
         }
 
-        if last_call.is_some() {
+        if let Some((_, note, repeating)) = last_call {
+            let turns = if repeating {
+                turn.saturating_add(1)
+            } else {
+                total_turn_limit
+            };
             return Ok(answer_at_limit(
                 response,
-                &config.max_turn_message,
+                note,
                 accumulated_tokens,
-                total_turn_limit,
+                (turns, repeating),
                 conversation,
                 observer,
             )
@@ -530,6 +586,7 @@ pub async fn run_tool_loop(
                 token_usage: accumulated_tokens,
                 turns: turn + 1,
                 hit_turn_limit: false,
+                stopped_repeating: false,
             });
         }
 
@@ -553,6 +610,14 @@ pub async fn run_tool_loop(
                 run_batch(&mut batch, conversation, observer).await;
             }
             let repeated = repeats.note(call);
+            let refused_as_repeat = tool.is_some()
+                && config
+                    .max_identical_calls
+                    .is_some_and(|limit| repeated > limit);
+            refused_repeats = match refused_as_repeat {
+                true => refused_repeats.saturating_add(1),
+                false => 0,
+            };
             observer.on_tool_call(call).await;
             // WHY only a call that ran: its tool says how the result is read;
             // a refused call's answer is the loop's own, untrusted.
@@ -565,18 +630,12 @@ pub async fn run_tool_loop(
                 // WHY before the call is decided: a repeat is refused
                 // without a confirmation, as an unknown tool is; an unknown
                 // tool keeps its own error, which says more.
-                Some(_)
-                    if config
-                        .max_identical_calls
-                        .is_some_and(|limit| repeated > limit) =>
-                {
-                    ToolExecution::refused(ToolResult::Error(format!(
-                        "not run: the same `{}` call, with the same arguments, already ran {} \
+                Some(_) if refused_as_repeat => ToolExecution::refused(ToolResult::Error(format!(
+                    "not run: the same `{}` call, with the same arguments, already ran {} \
                          times in a row. Use its last result, change the call, or answer.",
-                        call.name,
-                        config.max_identical_calls.unwrap_or_default()
-                    )))
-                }
+                    call.name,
+                    config.max_identical_calls.unwrap_or_default()
+                ))),
                 Some(tool) => match decide_tool_call(tool.as_ref(), call, observer).await {
                     None if shared => {
                         batch.push((call, tool.clone()));
@@ -614,6 +673,10 @@ pub async fn run_tool_loop(
         for message in deferred_user_messages {
             conversation.messages.push(ChatMessage::user(message));
         }
+        stop_repeating = config
+            .repeat_stop
+            .as_ref()
+            .is_some_and(|stop| refused_repeats >= stop.after);
         observer.shorten_tool_results(conversation);
         // WHY after the round: an agent's calls ran inside it, and the
         // run's usage is what the turn reports and is charged.
@@ -658,10 +721,12 @@ pub async fn run_tool_loop(
         token_usage: accumulated_tokens,
         turns: total_turn_limit,
         hit_turn_limit: true,
+        stopped_repeating: false,
     })
 }
 
-/// Ends a run on the answer to its last allowed call: the answer, then
+/// Ends a run on the answer to its last call, at the turn limit or brought
+/// forward by refused repeats (`repeating`): the answer, then
 /// `note` (each left out when empty), kept as the run's last message and
 /// shown after the answer's own tokens.
 ///
@@ -671,7 +736,7 @@ async fn answer_at_limit(
     response: ChatResponse,
     note: &str,
     token_usage: u64,
-    turns: u32,
+    (turns, repeating): (u32, bool),
     conversation: &mut Conversation,
     observer: &mut dyn ToolLoopObserver,
 ) -> ToolLoopOutcome {
@@ -701,7 +766,8 @@ async fn answer_at_limit(
         final_content,
         token_usage,
         turns,
-        hit_turn_limit: true,
+        hit_turn_limit: !repeating,
+        stopped_repeating: repeating,
     }
 }
 
@@ -1625,6 +1691,68 @@ mod tests {
             !conversation.request_context.text_only,
             "the conversation's own context never asks for text"
         );
+    }
+
+    /// The guards a chat turn runs with: two identical calls, the limit's
+    /// last call, and a stop after three refused repeats.
+    fn guarded(max_turns: u32) -> ToolLoopConfig {
+        ToolLoopConfig::new(max_turns)
+            .with_max_identical_calls(2)
+            .with_final_answer("AT LIMIT")
+            .with_repeat_stop(3, "STOP REPEATING", "Stopped repeating.")
+    }
+
+    /// I-100 S2: live, a model asked for one refused `read_file` 241 more
+    /// times before the turn limit stopped it. After three refused repeats
+    /// in a row the next call is the last, asking for text.
+    #[tokio::test]
+    async fn three_refused_repeats_in_a_row_make_the_next_call_the_last() {
+        let mut responses: Vec<ChatResponse> = (1..=5)
+            .map(|n| response("", vec![search(&format!("c{n}"), "x")]))
+            .collect();
+        responses.push(response("x was searched twice", vec![]));
+
+        let (outcome, ran, _, asked, shown) = run_recorded(responses, guarded(50)).await;
+
+        assert_eq!(ran, 2);
+        assert_eq!(asked.len(), 6);
+        assert!(asked[..5].iter().all(|asked| !asked.text_only), "{asked:?}");
+        assert_eq!(
+            asked[5],
+            Asked {
+                tools: 1,
+                text_only: true,
+                last: "STOP REPEATING".into()
+            }
+        );
+        assert_eq!(
+            outcome.final_content,
+            "x was searched twice\n\nStopped repeating."
+        );
+        assert!(outcome.stopped_repeating);
+        assert!(!outcome.hit_turn_limit);
+        assert_eq!(outcome.turns, 6);
+        assert_eq!(shown.closing.as_deref(), Some("\n\nStopped repeating."));
+    }
+
+    /// I-100 S2: a call that is not refused as a repeat, because it changed,
+    /// starts the count again, so two refusals, a change, and two more
+    /// never stop the run.
+    #[tokio::test]
+    async fn a_changed_call_starts_the_refused_count_again() {
+        let mut responses: Vec<ChatResponse> = ["x", "x", "x", "x", "y", "x", "x", "x", "x"]
+            .iter()
+            .enumerate()
+            .map(|(n, query)| response("", vec![search(&format!("c{n}"), query)]))
+            .collect();
+        responses.push(response("done", vec![]));
+
+        let (outcome, ran, _, asked, _) = run_recorded(responses, guarded(50)).await;
+
+        assert_eq!(ran, 5);
+        assert!(asked.iter().all(|asked| !asked.text_only), "{asked:?}");
+        assert_eq!(outcome.final_content, "done");
+        assert!(!outcome.stopped_repeating);
     }
 
     /// I-100 S1: a last call that fails fails the run as any call does,

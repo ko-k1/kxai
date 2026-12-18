@@ -731,7 +731,8 @@ from what the explorer finds.
   its context window, or its turn limit. Live, an explorer with no such
   bound read for 23 minutes and 1.45M tokens. An agent that reads on to
   its limit anyway answers on its last allowed call, which asks for text,
-  as a turn's does (I-100 S1).
+  as a turn's does (I-100 S1), and one that keeps asking for a refused
+  call answers on the call after its third refusal (S2).
 - **Its tokens are the turn's**, for both kinds: each agent's model calls
   count in the turn's usage, so in the `done · <n> tokens` line clients
   show and the session's total, and in the daemon's chat usage under the
@@ -947,11 +948,22 @@ limit. A chat turn runs at most 2 calls in a row of one tool with the same
 arguments (`MAX_IDENTICAL_TOOL_CALLS`, I-087 S5): a third is not run, and no
 confirmation is asked for it; its result tells the model it repeated itself
 and to use the last result, change the call, or answer; an unknown tool
-keeps its own error. A turn whose calls keep failing, refused repeats
-included, goes on to its turn limit, as do its agents (50 model turns
-each): until I-098 S2 (A5) five rounds in a row whose calls all failed
-stopped it with the last error as its answer, which ended three parity runs
-with no answer, and no reference harness stops so. The turn limit ends the
+keeps its own error. After three calls in a row refused as repeats
+(`MAX_REFUSED_REPEATS`, so five identical calls, two of them run), the
+turn's next model call is its last (I-100 S2): it asks for text as the
+limit's last call does, told that the call was refused three times, and
+the turn answers with what the model wrote, then `Stopped: this turn kept
+repeating one tool call, refused 3 times in a row. What it changed is
+kept; say "go on" to continue.`; an agent does the same, its report
+saying it stopped at "one call refused 3 times in a row". Live, a model
+asked for one refused `read_file` 241 more times, 946 s and 7.99M tokens,
+before the limit stopped it. Only a refused repeat counts: any other
+call, one that runs, an unknown tool, or one refused for another reason,
+starts the count again, so a turn whose calls keep failing otherwise goes
+on to its turn limit, as do its agents (50 model turns each): until
+I-098 S2 (A5) five rounds in a row whose calls all failed stopped it with
+the last error as its answer, which ended three parity runs with no
+answer, and no reference harness stops so. The turn limit ends the
 turn as completed, with its writes kept. The last model call a turn may
 make (the 250th by default) asks for text (I-100 S1): its request still
 declares the turn's tools, so its history and cached prefix stay valid,

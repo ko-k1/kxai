@@ -53,10 +53,15 @@ pub enum ConfirmationAction {
 }
 
 /// Calls in a row of one tool with equal arguments a chat turn runs; each
-/// further one is refused, unrun, and the turn goes on to its turn limit
-/// (I-087 S5, D9; I-098 A5 dropped the stop after five failed rounds, which
-/// ended parity runs with no answer).
+/// further one is refused, unrun (I-087 S5, D9), and after
+/// [`MAX_REFUSED_REPEATS`] refusals the turn's next call is its last
+/// (I-100 S2). I-098 A5 dropped the stop after five failed rounds, which
+/// ended parity runs with no answer.
 pub const MAX_IDENTICAL_TOOL_CALLS: u32 = 2;
+
+/// Calls in a row refused as repeats after which a turn's next model call
+/// is its last, asking for text (I-100 S2).
+pub const MAX_REFUSED_REPEATS: u32 = 3;
 
 #[derive(Debug, Clone)]
 pub struct ChatConfig {
@@ -815,7 +820,13 @@ impl ConversationalAgent {
                 .max_turns
                 .saturating_mul(self.config.max_turn_continuations.saturating_add(1));
             config.max_turn_message = turn_limit_message(limit);
-            config = config.with_final_answer(final_answer_prompt(limit));
+            config = config
+                .with_final_answer(final_answer_prompt(limit))
+                .with_repeat_stop(
+                    MAX_REFUSED_REPEATS,
+                    repeat_answer_prompt(MAX_REFUSED_REPEATS),
+                    repeat_stop_message(MAX_REFUSED_REPEATS),
+                );
             if resumed {
                 config = config.resumed();
             }
@@ -1088,6 +1099,23 @@ fn final_answer_prompt(limit: u32) -> String {
         "This turn has reached its limit of {limit} model calls, so this is its last reply \
          and no tool will run. Answer the user now, in text, from what the turn found: what \
          you did, what you found, and what is left undone."
+    )
+}
+
+/// What a turn's last call is told when refused repeats brought it
+/// forward (I-100 S2).
+fn repeat_answer_prompt(refused: u32) -> String {
+    format!(
+        "This turn asked for one tool call again after it was refused {refused} times in a \
+         row, so this is its last reply and no tool will run. Answer the user now, in text, \
+         from what the turn found: what you did, what you found, and what is left undone."
+    )
+}
+
+fn repeat_stop_message(refused: u32) -> String {
+    format!(
+        "Stopped: this turn kept repeating one tool call, refused {refused} times in a row. \
+         What it changed is kept; say \"go on\" to continue."
     )
 }
 

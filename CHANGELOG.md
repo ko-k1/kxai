@@ -2554,7 +2554,9 @@ Highlights since 0.1.0:
   may make (the 250th by default), and an agent's, asks the model for text, its tools still
   declared but none callable (`tool_choice` none), so the turn answers with what the model wrote,
   then the limit's message; before, it answered with the limit's message alone, and live a model
-  that repeated one refused call 243 times answered nothing it had found (I-100 S1).
+  that repeated one refused call 243 times answered nothing it had found (I-100 S1). A model that
+  asks for one call again after it was refused three times in a row gets that last call at once,
+  so such a turn answers in a few calls instead of running to its limit (I-100 S2).
 - **`grep_code` searches the whole project and says where it stopped**: a turn's, an agent's, or
   a worker's search read only the first 100 files of the project's sorted listing and answered
   "No matches found across 100 files" for files it never read, so in a larger project the model

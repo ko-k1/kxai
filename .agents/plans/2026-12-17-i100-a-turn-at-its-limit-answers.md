@@ -148,3 +148,27 @@ is the evidence that a looping turn answers.
   failed last call left the flag set on it. A message joined during the
   last call is given back when the turn closes its inbox, as at the limit
   before. Next: S2, a run of refused repeats brings the last call forward.
+- 2026-12-17 — Feedback checkpoint: after S1's report showed what `ask`
+  prints at the limit, the user: "continue"; the prompt and note kept.
+  S2 (T-433) plan, under the approval:
+  - N = 3 (`MAX_REFUSED_REPEATS`): after 3 calls in a row refused as
+    repeats (so 5 identical calls, 2 run), the next model call is the last,
+    asking for text as S1's does. WHY 3: each refusal tells the model to
+    use the last result, change the call, or answer, and three in a row
+    show it is not; opencode v1 acted at 3 identical calls.
+  - Only a call refused as a repeat counts; any other call (one that runs,
+    an unknown tool, one refused for another reason) resets the count, so
+    a turn whose calls keep failing still runs to its limit, as A5 chose.
+  - `ToolLoopConfig::with_repeat_stop(after, prompt, message)`: its own
+    prompt and message, since "reached its limit" would be false;
+    `ToolLoopOutcome::stopped_repeating` for callers; an agent's report
+    says it stopped at "one call refused 3 times in a row".
+  - The chat turn and its agents set it; a worker does not.
+  - Tests, each seen failing first: the loop (3 refusals bring the last
+    call forward; a changed call resets the count); the chat turn's
+    repeated-call test migrated (it ran to 250, now 6 requests and the
+    answer); an explorer repeating one read; the linked `REPEAT:` test
+    migrated (write, 5 reads, 3 refused, the answer).
+- 2026-12-17 — S2 done (T-433), as planned; the record is in the task.
+  Next: S3, live (P11 three times on LM Studio and Kilo, P1–P10 once on
+  LM Studio).
