@@ -18,12 +18,17 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-436: I-101 S1 — the consistency audit after the reset
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: none in code; `.agents/plans/2026-12-17-i101-consistency-audit.md` (new), dev and plan records
-- **Desc**: S1 of [I-101](../.agents/plans/2026-12-17-i101-consistency-after-the-reset.md): an audit as I-048's over (a) names and options, (b) messages for the same event, (c) exit codes and `--output json`, (d) docs against the code, each finding with `file:line` or a command's output, a proposed fix, and its compatibility cost; where the clients disagree on a name, the one opencode and Claude Code use; then the user's pick for each.
-- **Progress** (2026-12-17): the audit is written ([audit](../.agents/plans/2026-12-17-i101-consistency-audit.md)): ten name and option items (N1–N10), four message items (M1–M4), one output bug (J1: `--output json peer list` prints text), four docs items (D1–D4), and a table of the same action in each client beside Claude Code and opencode. Waiting for the user's picks. Note: the audit's first `koteli-cli` pass ran from a scratch home with no endpoint record, so its calls fell back to `127.0.0.1:42137`, where the user's own daemon listens, and were refused with "authentication required"; about 36 such attempts reached it, reading nothing, and the runs against a scratch daemon followed with its endpoint recorded first.
+#### T-437: I-101 S2 — `koteli-cli chat` agrees with the other clients
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `apps/cli` (chat, `ask` help), `crates/protocol/src/wording.rs`, the TUI's and GUI's slash tables and input keys, their tests, `docs/agents/interaction-model.md`, `CHANGELOG.md`
+- **Desc**: S2 of [I-101](../.agents/plans/2026-12-17-i101-consistency-after-the-reset.md), the [audit](../.agents/plans/2026-12-17-i101-consistency-audit.md)'s N1, N3, N4, N6, N7, N8: `Ctrl+C` stops a running turn in `koteli-cli chat`; `chat` takes `--yes` and `--model <provider/model>`, warns on `--api-key`, hides `--workers` and `--repo-path`; `/details` runs `/thinking`; the vocabulary in three phrases; one description per shared slash command in all three clients; `Ctrl+J` and `Alt+Enter` add a line.
 
 ## Completed
+
+#### T-436: I-101 S1 — the consistency audit after the reset
+- **Status**: ✅ done | **Priority**: high | **Area**: none in code; `.agents/plans/2026-12-17-i101-consistency-audit.md` (new), dev and plan records
+- **Desc**: S1 of [I-101](../.agents/plans/2026-12-17-i101-consistency-after-the-reset.md): an audit as I-048's over (a) names and options, (b) messages for the same event, (c) exit codes and `--output json`, (d) docs against the code, each finding with `file:line` or a command's output, a proposed fix, and its compatibility cost; where the clients disagree on a name, the one opencode and Claude Code use; then the user's pick for each.
+- **Progress** (2026-12-17): the audit is written ([audit](../.agents/plans/2026-12-17-i101-consistency-audit.md)): ten name and option items (N1–N10), four message items (M1–M4), one output bug (J1: `--output json peer list` prints text), four docs items (D1–D4), and a table of the same action in each client beside Claude Code and opencode. Waiting for the user's picks. Note: the audit's first `koteli-cli` pass ran from a scratch home with no endpoint record, so its calls fell back to `127.0.0.1:42137`, where the user's own daemon listens, and were refused with "authentication required"; about 36 such attempts reached it, reading nothing, and the runs against a scratch daemon followed with its endpoint recorded first.
+- **Done** (2026-12-17): the user picked: "take the recommendations, start S2" (fix N1, N3–N8, N10, M1–M4, J1, D1–D4; keep N2 and N9 with their reasons), recorded in the audit and at the checkpoint; the queue now runs S2 (`koteli-cli chat`), S3 (messages and output), S4 (docs), S5 (the review).
 
 #### T-435: I-100 S4 — review the Initiative's whole implementation
 - **Status**: ✅ done | **Priority**: high | **Area**: what the review finds, within I-100's scope; dev and plan records
