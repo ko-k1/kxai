@@ -293,9 +293,18 @@ impl AgentTool {
         }
     }
 
-    fn loop_config(&self) -> ToolLoopConfig {
-        ToolLoopConfig::new(self.max_turns)
+    /// WHY no limit message: the agent's report adds its own stop line
+    /// after its answer, which its last allowed call asks for (I-100 S1).
+    fn loop_config(&self, agent: &Agent) -> ToolLoopConfig {
+        let mut config = ToolLoopConfig::new(self.max_turns)
             .with_max_identical_calls(koteli_core::chat::MAX_IDENTICAL_TOOL_CALLS)
+            .with_final_answer(format!(
+                "This is your last reply: you have reached your turn limit, and no tool \
+                 will run. Answer now with {}.",
+                what_to_answer(agent)
+            ));
+        config.max_turn_message = String::new();
+        config
     }
 
     /// Run one explorer on `prompt` and return its answer.
@@ -311,12 +320,13 @@ impl AgentTool {
         conversation
             .messages
             .push(ChatMessage::user(prompt.to_owned()));
+        let config = self.loop_config(&Agent::Explorer);
         let mut observer = self.observer(Agent::Explorer, Lines::new(progress));
         let outcome = run_tool_loop(
             self.backend.as_ref(),
             tools,
             &mut conversation,
-            self.loop_config(),
+            config,
             &mut observer,
         )
         .await;
@@ -433,11 +443,12 @@ impl AgentTool {
             },
             lines,
         );
+        let config = self.loop_config(&observer.agent);
         let outcome = run_tool_loop(
             self.backend.as_ref(),
             &tools,
             &mut conversation,
-            self.loop_config(),
+            config,
             &mut observer,
         )
         .await;
@@ -704,6 +715,14 @@ impl Lines {
     }
 }
 
+/// What `agent` answers with when it must answer now.
+fn what_to_answer(agent: &Agent) -> &'static str {
+    match agent {
+        Agent::Explorer => "what you found, and what you could not check",
+        Agent::Change { .. } => "what you changed, and what of your part is left undone",
+    }
+}
+
 /// Which agent a loop runs.
 enum Agent {
     Explorer,
@@ -771,10 +790,7 @@ impl AgentObserver {
 
     /// What the agent is told when it must answer now.
     fn answer_now(&self, reason: WrapUp) -> String {
-        let what = match self.agent {
-            Agent::Explorer => "what you found, and what you could not check",
-            Agent::Change { .. } => "what you changed, and what of your part is left undone",
-        };
+        let what = what_to_answer(&self.agent);
         format!(
             "Stop: you have reached {}. Answer now with {what}. Tool calls from here on are \
              not run.",
@@ -1022,6 +1038,93 @@ mod tests {
                 telemetry: None,
             })
         }
+    }
+
+    /// A model that reads one more file each request, whatever it is told,
+    /// until a request asks for text, as an agent's last allowed call does
+    /// (I-100 S1); it then answers with how many reads it saw.
+    struct ReadsUntilAskedForText;
+
+    #[async_trait]
+    impl ChatBackend for ReadsUntilAskedForText {
+        async fn chat(
+            &self,
+            _messages: &[ChatMessage],
+            _system_prompt: Option<&str>,
+            _tools: &[ToolDef],
+        ) -> Result<ChatResponse, ChatFailure> {
+            Err(ChatFailure::invalid("asked without context"))
+        }
+
+        async fn chat_with_context(
+            &self,
+            messages: &[ChatMessage],
+            _system_prompt: Option<&str>,
+            tools: &[ToolDef],
+            request_context: &koteli_core::chat::LlmRequestContext,
+        ) -> Result<ChatResponse, ChatFailure> {
+            let read = messages
+                .iter()
+                .filter(|message| message.role == koteli_core::tool::ChatRole::Tool)
+                .count();
+            let text_only = request_context.text_only && !tools.is_empty();
+            Ok(ChatResponse {
+                content: if text_only {
+                    format!("read {read} files; the count is in src/1.rs")
+                } else {
+                    String::new()
+                },
+                reasoning: String::new(),
+                reasoning_signature: None,
+                provider_state: None,
+                tool_calls: if text_only {
+                    Vec::new()
+                } else {
+                    vec![ToolCall {
+                        id: format!("call_{read}"),
+                        name: "read_file".into(),
+                        args: json!({"path": format!("src/{read}.rs")}),
+                    }]
+                },
+                token_usage: 1,
+                telemetry: None,
+            })
+        }
+    }
+
+    /// I-100 S1: an explorer that read on after it was told to answer
+    /// reached its limit with no answer; its last allowed call asks for
+    /// text, and its report is that answer and its own stop line.
+    #[tokio::test]
+    async fn an_explorer_at_its_turn_limit_answers_from_its_last_call() {
+        let tool = AgentTool {
+            backend: Arc::new(ReadsUntilAskedForText),
+            explore: Some(vec![Arc::new(LongFiles) as Arc<dyn Tool>]),
+            change: None,
+            at_once: Arc::new(Semaphore::new(1)),
+            progress: ProgressSink::default(),
+            max_turns: 4,
+            context_window: None,
+            spend: Arc::new(ToolSpend::default()),
+            usage: ChatUsageTotals::default(),
+            model: "stub-model".into(),
+            running: RunningChanges::default(),
+        };
+
+        let result = tool
+            .call(json!({"kind": "explore", "prompt": "find the count"}))
+            .await;
+
+        let ToolResult::Text(answer) = result else {
+            panic!("the explorer failed: {result:?}");
+        };
+        // WHY 3 results: two reads ran; told to answer two calls before its
+        // limit, the agent read on and was refused; its fourth call, the
+        // last, asked for text.
+        assert_eq!(
+            answer,
+            "read 3 files; the count is in src/1.rs\n\n(The explorer stopped at its turn limit.)"
+        );
     }
 
     /// A `read_file` whose every file is about 2,000 tokens long.

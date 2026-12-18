@@ -13,6 +13,7 @@ use koteli_shared::error::LLMError;
 
 use crate::chat::{
     ChatBackend, ChatFailure, ChatResponse, ChatRetryStatus, ChatStreamDelta, Conversation,
+    LlmRequestContext,
 };
 use crate::tool::{
     ChatMessage, ChatRole, Tool, ToolCall, ToolConcurrency, ToolDef, ToolOutputSink, ToolResult,
@@ -40,6 +41,12 @@ pub struct ToolLoopConfig {
     /// one is refused, unrun, with a result naming the repetition. `None`
     /// runs every call.
     pub max_identical_calls: Option<u32>,
+    /// What the last allowed model call is told: when set, that call asks
+    /// for text (its tools declared, none callable) with this prompt as a
+    /// last user message that is never kept, and the run's answer is the
+    /// model's text, then [`Self::max_turn_message`]. `None` makes the last
+    /// call like any other.
+    pub final_answer: Option<String>,
 }
 
 /// Default for [`ToolLoopConfig::context_warning_percent`].
@@ -60,6 +67,7 @@ impl ToolLoopConfig {
             tool_spend: None,
             resumed: false,
             max_identical_calls: None,
+            final_answer: None,
         }
     }
 
@@ -96,6 +104,17 @@ impl ToolLoopConfig {
     /// ends the turn first, as none ends a reference harness's.
     pub fn with_max_identical_calls(mut self, calls: u32) -> Self {
         self.max_identical_calls = Some(calls);
+        self
+    }
+
+    /// Make the last allowed model call answer in text, told `prompt`.
+    ///
+    /// WHY (I-100 S1): a run that reached its limit answered with the limit's
+    /// message alone; live, a model that repeated one refused call 243 times
+    /// answered nothing it had found. opencode does the same on an agent's
+    /// last step.
+    pub fn with_final_answer(mut self, prompt: impl Into<String>) -> Self {
+        self.final_answer = Some(prompt.into());
         self
     }
 
@@ -378,15 +397,39 @@ pub async fn run_tool_loop(
             }
         }
 
+        // WHY the prompt only in this request: it is the loop's own
+        // instruction, not something the user said, so the session's
+        // history never holds it.
+        let last_call = config
+            .final_answer
+            .as_deref()
+            .filter(|_| turn.saturating_add(1) == total_turn_limit);
+        // WHY copies: a failed last call leaves the conversation's own
+        // context as it was, never asking a later run for text.
+        let (told_to_answer, text_context);
+        let (request_messages, request_context): (&[ChatMessage], &LlmRequestContext) =
+            match last_call {
+                Some(prompt) => {
+                    let mut messages = conversation.messages.clone();
+                    messages.push(ChatMessage::user(prompt));
+                    told_to_answer = messages;
+                    text_context = LlmRequestContext {
+                        text_only: true,
+                        ..conversation.request_context.clone()
+                    };
+                    (&told_to_answer, &text_context)
+                }
+                None => (&conversation.messages, &conversation.request_context),
+            };
         let (response, streamed_content) = {
             let (stream_tx, mut stream_rx) =
                 tokio::sync::mpsc::channel(crate::chat::CHAT_STREAM_CHANNEL_CAPACITY);
             let mut streamed_content = String::new();
             let request = backend.chat_with_context_stream(
-                &conversation.messages,
+                request_messages,
                 conversation.system_prompt.as_deref(),
                 &tool_defs,
-                &conversation.request_context,
+                request_context,
                 stream_tx,
             );
             tokio::pin!(request);
@@ -448,6 +491,18 @@ pub async fn run_tool_loop(
             for token in response.content.split_inclusive(' ') {
                 observer.on_token(token).await;
             }
+        }
+
+        if last_call.is_some() {
+            return Ok(answer_at_limit(
+                response,
+                &config.max_turn_message,
+                accumulated_tokens,
+                total_turn_limit,
+                conversation,
+                observer,
+            )
+            .await);
         }
 
         if response.tool_calls.is_empty() {
@@ -604,6 +659,50 @@ pub async fn run_tool_loop(
         turns: total_turn_limit,
         hit_turn_limit: true,
     })
+}
+
+/// Ends a run on the answer to its last allowed call: the answer, then
+/// `note` (each left out when empty), kept as the run's last message and
+/// shown after the answer's own tokens.
+///
+/// WHY a call in it is not run: the run has no model call left to read its
+/// result, and a kept call with no result would break the next request.
+async fn answer_at_limit(
+    response: ChatResponse,
+    note: &str,
+    token_usage: u64,
+    turns: u32,
+    conversation: &mut Conversation,
+    observer: &mut dyn ToolLoopObserver,
+) -> ToolLoopOutcome {
+    if !response.tool_calls.is_empty() {
+        tracing::warn!(
+            calls = response.tool_calls.len(),
+            "the last allowed model call answered with tool calls; none is run"
+        );
+    }
+    let answer = response.content.trim_end();
+    let (final_content, closing) = match (answer.is_empty(), note.is_empty()) {
+        (true, _) => (note.to_owned(), note.to_owned()),
+        (false, true) => (answer.to_owned(), String::new()),
+        (false, false) => (format!("{answer}\n\n{note}"), format!("\n\n{note}")),
+    };
+    let mut message = ChatMessage::assistant(&final_content);
+    if response.tool_calls.is_empty() {
+        message.reasoning = response.reasoning;
+        message.reasoning_signature = response.reasoning_signature;
+        message.provider_state = response.provider_state;
+    }
+    conversation.messages.push(message);
+    if !closing.is_empty() {
+        observer.on_max_turns(&closing).await;
+    }
+    ToolLoopOutcome {
+        final_content,
+        token_usage,
+        turns,
+        hit_turn_limit: true,
+    }
 }
 
 async fn forward_stream_delta(
@@ -1363,6 +1462,244 @@ mod tests {
         .await;
 
         assert_eq!(ran, 3);
+    }
+
+    /// What one request carried: how many tools it declared, whether it
+    /// asked for text, and its last message.
+    #[derive(Debug, PartialEq)]
+    struct Asked {
+        tools: usize,
+        text_only: bool,
+        last: String,
+    }
+
+    /// Answers `responses` in order and records each request.
+    struct RecordingBackend {
+        responses: Mutex<VecDeque<ChatResponse>>,
+        asked: Mutex<Vec<Asked>>,
+    }
+
+    impl RecordingBackend {
+        fn new(responses: Vec<ChatResponse>) -> Self {
+            Self {
+                responses: Mutex::new(responses.into()),
+                asked: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl ChatBackend for RecordingBackend {
+        async fn chat(
+            &self,
+            _messages: &[ChatMessage],
+            _system_prompt: Option<&str>,
+            _tools: &[ToolDef],
+        ) -> Result<ChatResponse, ChatFailure> {
+            Err(ChatFailure::invalid("asked without context"))
+        }
+
+        async fn chat_with_context(
+            &self,
+            messages: &[ChatMessage],
+            _system_prompt: Option<&str>,
+            tools: &[ToolDef],
+            request_context: &LlmRequestContext,
+        ) -> Result<ChatResponse, ChatFailure> {
+            self.asked.lock().unwrap().push(Asked {
+                tools: tools.len(),
+                text_only: request_context.text_only,
+                last: messages
+                    .last()
+                    .map(|message| message.content.clone())
+                    .unwrap_or_default(),
+            });
+            self.responses
+                .lock()
+                .unwrap()
+                .pop_front()
+                .ok_or_else(|| ChatFailure::invalid("no scripted response"))
+        }
+    }
+
+    /// Records what the loop shows: each token and its closing message.
+    #[derive(Default)]
+    struct Shown {
+        tokens: String,
+        closing: Option<String>,
+    }
+
+    #[async_trait]
+    impl ToolLoopObserver for Shown {
+        async fn on_token(&mut self, token: &str) {
+            self.tokens.push_str(token);
+        }
+
+        async fn on_max_turns(&mut self, message: &str) {
+            self.closing = Some(message.to_owned());
+        }
+    }
+
+    /// Runs `responses` with a counting `search` tool under `config`.
+    async fn run_recorded(
+        responses: Vec<ChatResponse>,
+        config: ToolLoopConfig,
+    ) -> (ToolLoopOutcome, usize, Conversation, Vec<Asked>, Shown) {
+        let backend = RecordingBackend::new(responses);
+        let ran = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(CountingTool(ran.clone()))];
+        let mut conversation = Conversation::new(None);
+        conversation.messages.push(ChatMessage::user("go"));
+        let mut shown = Shown::default();
+        let outcome = run_tool_loop(&backend, &tools, &mut conversation, config, &mut shown)
+            .await
+            .unwrap();
+        let asked = std::mem::take(&mut *backend.asked.lock().unwrap());
+        (
+            outcome,
+            ran.load(std::sync::atomic::Ordering::SeqCst),
+            conversation,
+            asked,
+            shown,
+        )
+    }
+
+    /// I-100 S1: live, a model that repeated one refused call to the limit
+    /// answered only the limit's message. The last allowed call asks for
+    /// text, its tools still declared, and its answer comes before the
+    /// limit's message.
+    #[tokio::test]
+    async fn the_last_allowed_call_asks_for_text_and_its_answer_ends_the_run() {
+        let (outcome, ran, conversation, asked, shown) = run_recorded(
+            vec![
+                response("", vec![search("c1", "a")]),
+                response("", vec![search("c2", "b")]),
+                response("found it in a", vec![]),
+            ],
+            ToolLoopConfig::new(3).with_final_answer("ANSWER NOW"),
+        )
+        .await;
+
+        assert_eq!(ran, 2);
+        assert_eq!(
+            asked,
+            vec![
+                Asked {
+                    tools: 1,
+                    text_only: false,
+                    last: "go".into()
+                },
+                Asked {
+                    tools: 1,
+                    text_only: false,
+                    last: "search result".into()
+                },
+                Asked {
+                    tools: 1,
+                    text_only: true,
+                    last: "ANSWER NOW".into()
+                },
+            ]
+        );
+        assert_eq!(
+            outcome.final_content,
+            "found it in a\n\nReached maximum turn limit."
+        );
+        assert!(outcome.hit_turn_limit);
+        assert_eq!(outcome.turns, 3);
+        assert_eq!(shown.tokens, "found it in a");
+        assert_eq!(
+            shown.closing.as_deref(),
+            Some("\n\nReached maximum turn limit.")
+        );
+        let last = conversation.messages.last().unwrap();
+        assert_eq!(last.content, outcome.final_content);
+        assert!(
+            conversation
+                .messages
+                .iter()
+                .all(|message| message.content != "ANSWER NOW"),
+            "the prompt is never kept"
+        );
+        assert!(
+            !conversation.request_context.text_only,
+            "the conversation's own context never asks for text"
+        );
+    }
+
+    /// I-100 S1: a last call that fails fails the run as any call does,
+    /// and leaves the conversation's context asking no later run for text.
+    #[tokio::test]
+    async fn a_failed_last_call_leaves_the_conversation_asking_for_no_text() {
+        let backend = RecordingBackend::new(vec![response("", vec![search("c1", "a")])]);
+        let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(SearchTool)];
+        let mut conversation = Conversation::new(None);
+        conversation.messages.push(ChatMessage::user("go"));
+
+        let outcome = run_tool_loop(
+            &backend,
+            &tools,
+            &mut conversation,
+            ToolLoopConfig::new(2).with_final_answer("ANSWER NOW"),
+            &mut NoopToolLoopObserver,
+        )
+        .await;
+
+        assert!(outcome.is_err());
+        assert!(backend.asked.lock().unwrap()[1].text_only);
+        assert!(!conversation.request_context.text_only);
+    }
+
+    /// I-100 S1: a provider that answers the last call with a call anyway
+    /// has it not run; its text, if any, is kept without the call.
+    #[tokio::test]
+    async fn a_call_in_the_last_answer_is_not_run() {
+        let (outcome, ran, conversation, _, shown) = run_recorded(
+            vec![
+                response("", vec![search("c1", "a")]),
+                response("", vec![search("c2", "b")]),
+            ],
+            ToolLoopConfig::new(2).with_final_answer("ANSWER NOW"),
+        )
+        .await;
+        assert_eq!(ran, 1);
+        assert_eq!(outcome.final_content, "Reached maximum turn limit.");
+        assert_eq!(
+            shown.closing.as_deref(),
+            Some("Reached maximum turn limit.")
+        );
+        assert!(conversation.messages.last().unwrap().tool_calls.is_empty());
+
+        let (outcome, _, conversation, _, _) = run_recorded(
+            vec![
+                response("", vec![search("c1", "a")]),
+                response("partly", vec![search("c2", "b")]),
+            ],
+            ToolLoopConfig::new(2).with_final_answer("ANSWER NOW"),
+        )
+        .await;
+        assert_eq!(
+            outcome.final_content,
+            "partly\n\nReached maximum turn limit."
+        );
+        let last = conversation.messages.last().unwrap();
+        assert!(last.tool_calls.is_empty(), "{last:?}");
+        assert_eq!(last.content, outcome.final_content);
+    }
+
+    /// I-100 S1: an agent's report adds its own stop line, so an empty
+    /// limit message leaves the answer alone.
+    #[tokio::test]
+    async fn an_empty_limit_message_leaves_the_last_answer_alone() {
+        let mut config = ToolLoopConfig::new(1).with_final_answer("ANSWER NOW");
+        config.max_turn_message = String::new();
+
+        let (outcome, _, _, asked, _) =
+            run_recorded(vec![response("all I found", vec![])], config).await;
+
+        assert_eq!(outcome.final_content, "all I found");
+        assert!(outcome.hit_turn_limit);
+        assert!(asked[0].text_only);
     }
 
     #[tokio::test]

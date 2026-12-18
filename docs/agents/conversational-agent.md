@@ -8,7 +8,7 @@ reading_order: 4
 
 # Conversational Agent
 
-Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-12-15.
+Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-12-17.
 
 ## Current implementation
 
@@ -729,7 +729,9 @@ from what the explorer finds.
   response that reached the bound on are not run, so the reads of that
   round cannot take its next request past the window (I-091 S5). Its result then says what it stopped at: its token budget,
   its context window, or its turn limit. Live, an explorer with no such
-  bound read for 23 minutes and 1.45M tokens.
+  bound read for 23 minutes and 1.45M tokens. An agent that reads on to
+  its limit anyway answers on its last allowed call, which asks for text,
+  as a turn's does (I-100 S1).
 - **Its tokens are the turn's**, for both kinds: each agent's model calls
   count in the turn's usage, so in the `done · <n> tokens` line clients
   show and the session's total, and in the daemon's chat usage under the
@@ -950,9 +952,19 @@ included, goes on to its turn limit, as do its agents (50 model turns
 each): until I-098 S2 (A5) five rounds in a row whose calls all failed
 stopped it with the last error as its answer, which ended three parity runs
 with no answer, and no reference harness stops so. The turn limit ends the
-turn as completed, with its writes kept: a turn that reaches the final
-limit (250 model turns by default) answers `Stopped: this turn reached its limit of 250 model turns. What it
-changed is kept; say "go on" to continue.` Before I-087 S5 such a turn was
+turn as completed, with its writes kept. The last model call a turn may
+make (the 250th by default) asks for text (I-100 S1): its request still
+declares the turn's tools, so its history and cached prefix stay valid,
+but asks for no tool call (`tool_choice: "none"` on an OpenAI-compatible
+provider, `tool_choice: {"type": "none"}` on Anthropic,
+`toolConfig.functionCallingConfig.mode: "NONE"` on Gemini), and it ends
+with a prompt naming the limit, which only that request carries. The turn
+answers with what the model wrote, then `Stopped: this turn reached its
+limit of 250 model turns. What it changed is kept; say "go on" to
+continue.`; a tool call in that answer is not run. Live, a model that
+asked for one refused `read_file` 243 times answered only that message,
+without what it had found (I-099 S2); opencode ends an agent's last step
+the same way. Before I-087 S5 such a turn was
 rolled back and failed, and live a correct, checked fix was lost that way.
 A worker's tool loop has no repeat limit, and its turn limit still fails its
 attempt. Context capacity tracks separately via the optional model window and

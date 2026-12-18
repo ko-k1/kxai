@@ -39,7 +39,10 @@
 //!   path its prompt names, tries the tools it names, pauses on its first
 //!   request as a change agent does, and answers [`EXPLORED_PREFIX`] with
 //!   what it read and what was refused; one told [`EXPLORE_ON`] reads on
-//!   until told to answer, its requests reporting [`EXPLORER_ON_TOKENS`].
+//!   until told to answer, its requests reporting [`EXPLORER_ON_TOKENS`];
+//! - any request that asks for no tool call (`tool_choice: "none"`, a
+//!   turn's or an agent's last allowed call) answers [`LAST_ANSWER_PREFIX`]
+//!   and the number of tool results it carries (I-100 S1).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -174,6 +177,10 @@ pub const REPEAT_PROMPT: &str = "REPEAT:";
 /// reads `<path>` and `src/lib.rs` in turn on every later request, so no two
 /// calls in a row are equal and only the turn limit stops it (I-087 S5, F2).
 pub const LIMIT_PROMPT: &str = "LIMIT:";
+
+/// What the answer to a request that asks for no tool call starts with,
+/// before the number of tool results the request carries.
+pub const LAST_ANSWER_PREFIX: &str = "fixture's last answer, after tool results: ";
 
 /// What the answer to [`CHAT_COMMAND_PROMPT`]'s command result starts with.
 pub const COMMAND_PREFIX: &str = "command result: ";
@@ -918,6 +925,14 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
             .collect();
         let answer = format!("{SIDE_ANSWER_PREFIX}{}", carried.join(" | "));
         return (text(answer), "side question".into());
+    }
+
+    // WHY before every script: a turn's last allowed call asks for text
+    // whatever the turn's script would call next (I-100 S1).
+    if request["tool_choice"] == "none" {
+        let results = messages.iter().filter(|m| role(m, "tool")).count();
+        let answer = format!("{LAST_ANSWER_PREFIX}{results}");
+        return (text(answer), "answers without tools".into());
     }
 
     if messages

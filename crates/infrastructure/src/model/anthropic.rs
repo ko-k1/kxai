@@ -98,6 +98,10 @@ impl AnthropicBackend {
             self.max_tokens
         };
         let effort = super::requested_effort(conversation.reasoning_effort);
+        // WHY with the tools still declared: see `Conversation::text_only`;
+        // `none` is a choice the API allows while the model thinks.
+        let tool_choice = (conversation.text_only && !conversation.tools.is_empty())
+            .then_some(AnthropicToolChoice { r#type: "none" });
         AnthropicRequest {
             model: self.model.clone(),
             max_tokens,
@@ -124,6 +128,7 @@ impl AnthropicBackend {
                     })
                     .collect()
             }),
+            tool_choice,
             stream,
         }
     }
@@ -144,8 +149,15 @@ struct AnthropicRequest {
     output_config: Option<AnthropicOutputConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tools: Option<Vec<AnthropicToolDef>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool_choice: Option<AnthropicToolChoice>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     stream: bool,
+}
+
+#[derive(Serialize)]
+struct AnthropicToolChoice {
+    r#type: &'static str,
 }
 
 #[derive(Serialize)]
@@ -807,6 +819,42 @@ mod usage_tests {
         assert_eq!(usage.cache_write_tokens, Some(5));
         assert_eq!(usage.cached_input_tokens, Some(7));
         assert_eq!(usage.total_tokens, Some(19));
+    }
+
+    /// I-100 S1: a turn's last allowed call keeps its tools declared and
+    /// asks for no tool call.
+    #[test]
+    fn a_text_only_request_declares_its_tools_and_asks_for_no_call() {
+        let backend = AnthropicBackend::new(AnthropicConfig {
+            base_url: "http://localhost".into(),
+            api_key: "test".into(),
+            model: "claude-opus-5-5".into(),
+            max_tokens: 4000,
+            temperature: None,
+        })
+        .unwrap();
+        let body = |text_only| {
+            let mut conversation =
+                Conversation::new(None, vec![crate::model::Message::user("hi")], 0);
+            conversation.tools = vec![koteli_core::model::ToolDef {
+                name: "read_file".into(),
+                description: "reads".into(),
+                input_schema: serde_json::json!({"type": "object"}),
+                is_destructive: false,
+            }];
+            conversation.text_only = text_only;
+            serde_json::to_value(backend.request(conversation, false)).unwrap()
+        };
+
+        let (auto, text_only) = (body(false), body(true));
+
+        assert!(auto.get("tool_choice").is_none(), "{auto}");
+        assert_eq!(
+            text_only["tool_choice"],
+            serde_json::json!({"type": "none"}),
+            "{text_only}"
+        );
+        assert_eq!(text_only["tools"], auto["tools"], "the tools stay declared");
     }
 
     #[test]

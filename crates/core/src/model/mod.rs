@@ -247,6 +247,11 @@ pub struct LlmRequestContext {
     /// no reasoning setting (I-043).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<koteli_shared::reasoning::ReasoningEffort>,
+    /// The model must answer in text: the request still declares its tools
+    /// but asks for no tool call, as a turn's last allowed call does
+    /// (I-100 S1).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub text_only: bool,
 }
 
 /// Structured failure returned by a core chat backend.
@@ -388,6 +393,13 @@ pub struct Conversation {
     /// The thinking level the adapter sends; `None` or `Off` sends none
     /// (I-043). Set from [`LlmRequestContext::reasoning_effort`].
     pub reasoning_effort: Option<koteli_shared::reasoning::ReasoningEffort>,
+    /// Ask for no tool call while still declaring [`Self::tools`]
+    /// (`tool_choice` none). Set from [`LlmRequestContext::text_only`].
+    ///
+    /// WHY declared, not dropped: a request that offers no tools cannot
+    /// carry earlier tool calls on every provider, and the unchanged tool
+    /// list keeps the request's cached prefix (I-100 S1).
+    pub text_only: bool,
 }
 
 impl Conversation {
@@ -399,6 +411,7 @@ impl Conversation {
             max_tokens,
             tools: Vec::new(),
             reasoning_effort: None,
+            text_only: false,
         }
     }
 }

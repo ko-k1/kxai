@@ -550,6 +550,9 @@ fn request_context_to_core(context: wire::LlmRequestContext) -> LlmRequestContex
         // WHY none: a plain completion has no thinking level on the wire; only
         // a daemon agent turn picks one, through its `ChatConfig` (I-043).
         reasoning_effort: None,
+        // WHY false: nothing on the wire asks for text only; a turn's last
+        // allowed call does, inside the daemon (I-100 S1).
+        text_only: false,
     }
 }
 
@@ -739,6 +742,7 @@ mod tests {
                 max_output_tokens: Some(2_000),
                 automatic_continuation: false,
                 reasoning_effort: None,
+                text_only: false,
             },
         };
 
