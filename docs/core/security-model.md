@@ -609,7 +609,7 @@ default), and live clients see it as it happens.
   agent the workspace was opened for. Human decisions: a destructive chat tool's confirmation, answered or left
   unanswered until it expired or the turn stopped (`confirmation`, `by:
   unanswered`); a turn started with destructive tools allowed (`ask --yes`,
-  `chat --allow-destructive`), recorded once as `pre_allow`; a controlled
+  `chat --yes`), recorded once as `pre_allow`; a controlled
   worker's approve, deny with its reason, or release (`worker_approval`); and
   the merge gate's answer.
 - **Not recorded.** Allowed routine reads and writes (worker tool calls are

@@ -32,6 +32,18 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+- **Ctrl+C stops a turn in `koteli-cli chat`**: while a turn runs, Ctrl+C asks the daemon to stop
+  it, as `ask`'s Ctrl+C and the TUI's `Esc` twice do, and the chat says what was kept: a turn
+  stopped after a tool call completed keeps its prompt and those calls (`Stopped. What this turn
+  changed is kept; say "go on" to continue.`), one stopped before is dropped (`Stopped. Nothing of
+  this turn is kept; send the message again to retry.`). A prompt the turn waited on is left
+  unanswered; Ctrl+C during a side question stops the question; at an empty box or the `> ` prompt
+  Ctrl+C still leaves. Before, it ended the chat, and with `--resume` the daemon's turn ran on
+  (I-101 S2, N1; [CLI](docs/agents/interaction-model.md)).
+- **`Ctrl+J` and `Alt+Enter` add a line in `koteli-cli chat`**, and `Alt+Enter` in the GUI, so a
+  new line has one key in every client: before, the CLI's input box had none and only a paste kept
+  its lines. The box's hint names `ctrl+j`, and a narrow terminal drops whole hint items rather
+  than cutting one mid-word (I-101 S2, N8).
 - **The TUI jumps back to the latest output**: a transcript scrolled back from its end shows
   `↓ latest` at the right of its bottom row; clicking it, or `Ctrl+End`, goes back to the end and
   follows new output again, on the chat or on an agent shown from its tab.
@@ -1780,6 +1792,17 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **`koteli-cli chat` takes `--yes` (`-y`), as `ask` does**: `--allow-destructive` stays as its
+  older name; `--api-key` warns on stderr that any process can read a command line and names
+  `koteli-cli login <provider> --key -`; `--workers` and `--repo-path`, which only coding tasks use
+  (`[subagents] run_coding_task = true`), leave the chat's help but still parse (I-101 S2, N3).
+- **One description per slash command in every client**: a command `koteli-cli chat`, the TUI, or
+  the GUI share is listed with the same words, from `koteli_protocol::wording::slash` (`/exit` is
+  "Leave koteli" everywhere); `koteli-cli chat`'s `/help` and its input box read one table, which
+  shows a command's argument (`/btw <question>`, `/fork [request]`); `/details`, the TUI's name,
+  runs `/thinking` in the CLI; and the CLI's `/fork`, both `/btw` usage lines, and `ask
+  --unattended`'s help follow the vocabulary of 2026-11-30: a session is the unit of work, a
+  conversation its messages (I-101 S2, N4, N6, N7).
 - **The TUI's Find and Transcript bars sit on the composer's panel, not in boxes**: `Ctrl+F` and
   `Ctrl+O` swap the composer for a bar drawn like it, in the colour of a sent prompt with no
   frame: the query or the keys start where the draft does, the count or state stands at the
@@ -2550,6 +2573,8 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **`koteli-cli chat --resume` shows its `> ` prompt**: the prompt waited in a buffer the chat
+  never flushed, so it showed only once the next line was typed (I-101 S2).
 - **A turn that reaches its limit answers with what it found**: the last model call a chat turn
   may make (the 250th by default), and an agent's, asks the model for text, its tools still
   declared but none callable (`tool_choice` none), so the turn answers with what the model wrote,
