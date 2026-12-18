@@ -1,6 +1,6 @@
 ---
 title: Project Tasks
-last_updated: 2026-12-14
+last_updated: 2026-12-18
 ---
 
 # Project Tasks
@@ -18,7 +18,9 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-None.
+#### T-440: I-101 S5 — review the Initiative's whole implementation
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: what the review finds, within I-101's scope; dev and plan records
+- **Desc**: S5 of [I-101](../.agents/plans/2026-12-17-i101-consistency-after-the-reset.md): review-change over the diff from `origin/dev` `b10f9f65` (before S1, which merged it) to S4's merge `abd3897b` (S1–S4, PRs #757–#760); each verified finding fixed with a test seen failing first or deferred by the user, recorded here; then the Initiative closes on its exit criteria.
 
 ## Completed
 
