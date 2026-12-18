@@ -81,6 +81,15 @@ SOURCES = {
         '    slash_command_with_args(\n        "/rename",\n        "<title>",\n        "Rename it",\n    ),\n];\n\n'
         'pub const SLASH_ALIASES: &[(&str, &str)] = &[\n    ("/q", "/exit"),\n];\n'
     ),
+    "apps/cli/src/commands/chat/render.rs": (
+        "pub(super) const COMMANDS: &[SlashCommand] = &[\n"
+        '    SlashCommand::new("/undo", "", slash::UNDO),\n'
+        '    SlashCommand::new(\n        "/thinking",\n        "",\n        "Show the thinking in full",\n    ),\n];\n'
+    ),
+    "apps/gui/src/model.rs": (
+        "pub const SLASH_COMMANDS: &[SlashCommandSpec] = &[\n    SlashCommandSpec {\n"
+        '        name: "/stop",\n        description: koteli_protocol::wording::slash::STOP,\n    },\n];\n'
+    ),
     "crates/shared/src/event.rs": "pub enum Event {\n    /// A task was created.\n    TaskCreated(Task),\n    Tick,\n}\n",
     "crates/application/src/daemon/config.rs": (
         "pub struct DaemonFileConfig {\n    pub port: Option<u16>,\n    pub workers: Option<usize>,\n}\n"
@@ -101,7 +110,7 @@ SOURCES = {
 METHODS = "## TCP\n\n### Supported Methods\n\n| Method | Returns |\n|---|---|\n| `list_tasks` | tasks |\n| `graph.node` | a node |\n\n"
 INTERACTION = (
     METHODS
-    + "## HTTP\n\n`/api/tasks` and `/healthz`.\n\n## CLI\n\n`koteli-cli task list`\n\n"
+    + "## HTTP\n\n`/api/tasks` and `/healthz`.\n\n## CLI\n\n`koteli-cli task list`; in `koteli-cli chat`, `/undo` and `/thinking`.\n\n"
     + "## TUI (`koteli`)\n\n`/help`, `/rename`, and `/q`.\n\n## GUI\n\n`/stop`.\n"
 )
 CONFIGURATION = (
@@ -461,6 +470,35 @@ class CheckSurfacesTest(ScratchRepository):
     def test_rejects_tui_alias_the_tui_section_lacks(self) -> None:
         self.append_source("apps/tui/src/model/chat/input.rs", '    ("/q", "/exit"),\n', '    ("/resume", "/conversations"),\n')
         self.assert_fails_with("does not name the TUI slash command `/resume`")
+
+    def test_rejects_cli_chat_slash_command_the_cli_section_lacks(self) -> None:
+        self.append_source(
+            "apps/cli/src/commands/chat/render.rs",
+            '    SlashCommand::new("/undo", "", slash::UNDO),\n',
+            '    SlashCommand::new("/help", "", slash::HELP),\n',
+        )
+        # Named only in the TUI section: still missing from the CLI's.
+        self.assert_fails_with(
+            "docs/agents/interaction-model.md: does not name the koteli-cli chat slash command `/help`"
+        )
+
+    def test_reads_only_the_commands_koteli_cli_chat_declares(self) -> None:
+        # A command a test builds below the table is not one the chat offers.
+        self.append_source(
+            "apps/cli/src/commands/chat/render.rs",
+            "];\n",
+            '\nfn sample() -> SlashCommand {\n    SlashCommand::new("/sample", "", "A test\'s command")\n}\n',
+        )
+        self.assert_passes()
+
+    def test_rejects_gui_slash_command_the_gui_section_lacks(self) -> None:
+        self.append_source(
+            "apps/gui/src/model.rs",
+            "pub const SLASH_COMMANDS: &[SlashCommandSpec] = &[\n",
+            '    SlashCommandSpec {\n        name: "/help",\n        description: "Show slash commands",\n    },\n',
+        )
+        # Named only in the TUI section: still missing from the GUI's.
+        self.assert_fails_with("docs/agents/interaction-model.md: does not name the GUI slash command `/help`")
 
     def test_rejects_event_the_page_lacks(self) -> None:
         self.append_source("crates/shared/src/event.rs", "    Tick,\n", "    SecurityDecision {\n        allowed: bool,\n    },\n")

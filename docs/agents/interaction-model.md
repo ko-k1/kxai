@@ -506,6 +506,25 @@ says so on stderr and names `koteli-cli login <provider> --key -`;
 `--workers` and `--repo-path`, for coding tasks, which run only with
 `[subagents] run_coding_task = true`, are left out of its help.
 
+An in-process and a resumed chat take the same commands, which `/help`
+lists and the input box completes as they are typed; a command the TUI or
+the GUI also has is described in their words (`koteli_protocol::wording::slash`,
+I-101 N7). `check_docs.py` fails while this table misses a command the
+chat's `COMMANDS` declares (I-101 D4).
+
+| Command | Does |
+|---|---|
+| `/help` | Show slash commands |
+| `/undo` | Take back the last turn and its file changes; resumed, this terminal's last turn |
+| `/thinking`, `/details` | Show the model's thinking in full, or fold it to one row |
+| `/skills` | List the skills; `/<name> <request>` runs one |
+| `/mcp` | List the MCP servers; `/mcp approve <name>` runs a project's server |
+| `/plugins` | List the extensions (Claude Code plugins) and what each adds |
+| `/memory` | List what koteli was taught; `/memory remove <n>` removes one |
+| `/btw` *question* | Ask aside; the answer is not added to this conversation |
+| `/fork` *[request]* | Go on in a copy of this session: resumed, a new daemon session, naming the `--resume` line of the one left; in process, a new conversation over the same history |
+| `/exit`, `/quit` | Leave koteli; resumed, the session stays in the daemon |
+
 `koteli-cli session list` prints each session's id, title, message
 count, and state (`awaiting you: <prompt>` while a prompt waits), and
 `unattended: wait` or `unattended: automate` when the session chose a
@@ -1064,11 +1083,15 @@ setup line, as read at connect (I-088 S2).
   each task's description, session, kind, verification, and creation
   time (`11-24 07:59 UTC`).
 - **Slash commands.** A single-line composer entry starting with `/` runs a
-  command instead of a prompt: `/help`, `/agent [name]`, `/new`, `/tasks`,
-  `/graph`, `/retry`, `/stop`, and `/unattended [wait|automate]`, which shows
+  command instead of a prompt: `/help`, `/agent` *[name]*, `/model`
+  *[provider/model]* (also `/models`), `/new`, `/tasks`, `/graph`, `/retry`,
+  `/stop`, and `/unattended` *[wait|automate]*, which shows
   the session's unattended mode or sets it from its next turn (or the next
   session's, when none is open); the composer's hint shows the mode beside the
-  agent. `/agent` lists the daemon's profiles
+  agent. `/model` with a `provider/model` sets this session's model, or the
+  next session's, and is refused while its turn runs; `/model default` returns
+  to the daemon's; alone, it names the current model and loads the models your
+  providers serve, which a name typed after it filters. `/agent` lists the daemon's profiles
   (`get_agent_profiles`) and the current choice; `/agent <name>` switches the
   current session, or the next session when none is open, and the choice travels
   as the turn's `profile`. `/agent default` returns a session, or the
@@ -1077,7 +1100,8 @@ setup line, as read at connect (I-088 S2).
   the daemon does not report. Matching command and profile names appear above
   the composer while you type; `Up`/`Down` move the highlight, `Tab` completes
   it, and `Esc` first trims the command to `/` and then clears it instead of
-  stopping a turn.
+  stopping a turn. `check_docs.py` fails while this list misses a command the
+  GUI's `SLASH_COMMANDS` declares (I-101 D4).
 - **Tasks.** The task list and detail (cancel and retry; no form creates a
   task) and the manual connection dialog; the event log needs `--verbose`.
 - **Graph.** `/graph` opens the agent graph, drawn from the daemon's graph as
