@@ -344,10 +344,9 @@ pub(crate) fn memory_notices(
 ) -> Vec<String> {
     use crate::daemon::{MemoryAnswer, MemoryAsk};
     match (answer, ask) {
-        (Ok(MemoryAnswer::Listed(items)), _) if items.is_empty() => vec![
-            "Nothing taught yet: ask koteli to remember something, or edit ~/.koteli/MEMORY.md."
-                .to_owned(),
-        ],
+        (Ok(MemoryAnswer::Listed(items)), _) if items.is_empty() => {
+            vec![koteli_protocol::NO_TAUGHT_MEMORY.to_owned()]
+        }
         (Ok(MemoryAnswer::Listed(items)), _) => {
             std::iter::once("Taught memory (/memory remove <n> removes one):".to_owned())
                 .chain(

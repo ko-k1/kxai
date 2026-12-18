@@ -2071,7 +2071,7 @@ mod tests {
         );
         assert!(
             memory_notices(MemoryAsk::List, &Ok(MemoryAnswer::Listed(Vec::new())))[0]
-                .starts_with("Nothing taught yet")
+                .starts_with("No taught memory. Ask koteli to remember something")
         );
         let removed = Ok(MemoryAnswer::Removed(MemoryRemoveResult {
             scope: "user".into(),

@@ -136,15 +136,17 @@ fn print_list(
                 write_json_line(output, remote)?;
             }
         }
+        // WHY no header for none: an empty list says `No <things>.` and its
+        // hint, as every list does (I-101 M4).
+        OutputFormat::Text if listed.is_empty() => {
+            writeln!(
+                output,
+                "No remote daemons. Add one with `koteli-cli remote add <name> <host:port> --token -`."
+            )
+            .map_err(CliError::internal)?;
+        }
         OutputFormat::Text => {
             writeln!(output, "Remote daemons:").map_err(CliError::internal)?;
-            if listed.is_empty() {
-                writeln!(
-                    output,
-                    "  (none; add one with `koteli-cli remote add <name> <host:port> --token -`)"
-                )
-                .map_err(CliError::internal)?;
-            }
             for remote in listed {
                 let transport = match &remote.fingerprint {
                     Some(fingerprint) => format!("TLS {fingerprint}"),
@@ -202,6 +204,14 @@ mod tests {
         assert_eq!(lines[0]["address"], "127.0.0.1:43137");
         assert!(lines[0].get("fingerprint").is_none());
         assert_eq!(lines[1]["fingerprint"], "sha256:ab");
+
+        // I-101 M4: an empty list says `No <things>.` and its hint.
+        let mut none = Vec::new();
+        print_list(&[], OutputFormat::Text, &mut none).unwrap();
+        assert_eq!(
+            String::from_utf8(none).unwrap(),
+            "No remote daemons. Add one with `koteli-cli remote add <name> <host:port> --token -`.\n"
+        );
     }
 
     #[test]

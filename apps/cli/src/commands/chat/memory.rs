@@ -78,8 +78,7 @@ impl MemoryView {
 /// The items, numbered, or what to do when there are none.
 fn listing(items: &[TaughtItemSummary]) -> String {
     if items.is_empty() {
-        return "Nothing taught yet: ask koteli to remember something, or edit ~/.koteli/MEMORY.md."
-            .to_owned();
+        return koteli_protocol::NO_TAUGHT_MEMORY.to_owned();
     }
     let mut text = String::from("Taught memory (/memory remove <n> removes one):");
     for item in items {
@@ -163,7 +162,10 @@ mod tests {
             .answer(&Kept::of(&[]), "/memory")
             .await
             .unwrap();
-        assert!(none.starts_with("Nothing taught yet"), "{none}");
+        assert_eq!(
+            none,
+            "No taught memory. Ask koteli to remember something, or edit ~/.koteli/MEMORY.md."
+        );
     }
 
     #[tokio::test]

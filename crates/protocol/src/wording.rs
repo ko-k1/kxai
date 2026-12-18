@@ -37,6 +37,11 @@ pub fn prompt_settled_text(
 /// The state a client shows while it has no daemon connection.
 pub const NOT_CONNECTED: &str = "Not connected to the daemon";
 
+/// What `/memory` lists when nothing was taught, in the style of every empty
+/// list: `No <things>.` and its hint (I-101 M4).
+pub const NO_TAUGHT_MEMORY: &str =
+    "No taught memory. Ask koteli to remember something, or edit ~/.koteli/MEMORY.md.";
+
 /// What to do about a daemon that cannot be reached: start the local one,
 /// or check the remote one `remote` names (ADR-0016).
 pub fn daemon_advice(remote: Option<&str>) -> String {

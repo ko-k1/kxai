@@ -51,6 +51,16 @@ async fn print_memory(
                 write_json_line(output, &TaughtLine::from(item))?;
             }
         }
+        // WHY one line when both parts are empty: an empty list says `No
+        // <things>.` and its hint, as every list does (I-101 M4); a part
+        // keeps `(none)` under its header while the other has items.
+        OutputFormat::Text if items.is_empty() && taught.is_empty() => {
+            writeln!(
+                output,
+                "No memory. Ask koteli to remember something, or edit ~/.koteli/MEMORY.md."
+            )
+            .map_err(CliError::internal)?;
+        }
         OutputFormat::Text => {
             writeln!(output, "Project memory:").map_err(CliError::internal)?;
             if items.is_empty() {
@@ -268,7 +278,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "Project memory:\n  (none)\nTaught memory (remove one with /memory remove <n> in a chat):\n  (none)\n"
+            "No memory. Ask koteli to remember something, or edit ~/.koteli/MEMORY.md.\n"
         );
     }
 }
