@@ -113,6 +113,12 @@ fn format_retry_delay(delay_ms: u64) -> String {
 pub(crate) trait AnswerInput: Send {
     /// One line; empty when the input is closed.
     async fn read_answer(&mut self) -> std::io::Result<String>;
+
+    /// Whether the turn these answers are for was stopped (I-101 N1): an
+    /// answer read after is not sent, for no prompt waits on it.
+    fn stopped(&self) -> bool {
+        false
+    }
 }
 
 #[async_trait::async_trait]
@@ -201,6 +207,20 @@ pub(crate) fn prompt_answer(kind: &PromptKind, line: &str) -> ChatConfirmationAc
     }
 }
 
+/// Read the answer to the question just asked. A read the stop cut short
+/// leaves the line open: the terminal echoed `^C`, not an Enter, so the
+/// next row starts below the question.
+async fn read_answer<W: std::io::Write>(
+    view: &mut ChatView<W>,
+    input: &mut (impl AnswerInput + ?Sized),
+) -> std::io::Result<String> {
+    let answer = input.read_answer().await?;
+    if !input.stopped() {
+        view.answered(&answer)?;
+    }
+    Ok(answer)
+}
+
 /// Render one agent step, reading a confirmation answer from `input` when the
 /// step asks for one.
 ///
@@ -242,8 +262,7 @@ pub(super) async fn render_chat_event<W: std::io::Write>(
         ChatAgentEvent::ToolOutput { .. } => {}
         ChatAgentEvent::ConfirmRequest { id, details, .. } => {
             view.ask(&id, "", &details, CONFIRMATION_HINT)?;
-            let answer = input.read_answer().await?;
-            view.answered(&answer)?;
+            let answer = read_answer(view, input).await?;
             return Ok(Some(ConfirmationAnswer {
                 confirmation_id: id,
                 action: confirmation_action(&answer),
@@ -257,8 +276,7 @@ pub(super) async fn render_chat_event<W: std::io::Write>(
             ..
         } => {
             view.ask(&id, &title, &details, prompt_hint(&kind))?;
-            let answer = input.read_answer().await?;
-            view.answered(&answer)?;
+            let answer = read_answer(view, input).await?;
             return Ok(Some(ConfirmationAnswer {
                 confirmation_id: id,
                 action: prompt_answer(&kind, &answer),
@@ -464,6 +482,40 @@ mod tests {
         // Exactly one line consumed: the rest belongs to the REPL.
         assert_eq!(yes, b"left for the next prompt\n");
         assert_eq!(denied.action, ChatConfirmationAction::Deny);
+    }
+
+    /// I-101 N1: a question the stop cut short was never answered, so the
+    /// terminal echoed `^C`, not an Enter: the stop's line starts its own
+    /// row instead of following the question.
+    #[tokio::test]
+    async fn a_question_the_stop_cut_short_leaves_its_line_open() {
+        use super::super::interrupt::{Stop, StoppableAnswers, Stopped};
+
+        let stop = Stop::default();
+        stop.raise();
+        let mut typed: &[u8] = b"y\n";
+        let mut answers = StoppableAnswers::new(&mut typed, stop);
+        let mut view = ChatView::on_terminal(Vec::new(), 80);
+
+        render_chat_event(
+            ChatAgentEvent::ConfirmRequest {
+                id: "c1".into(),
+                name: "bash".into(),
+                details: "ls".into(),
+            },
+            &mut view,
+            &mut answers,
+        )
+        .await
+        .unwrap();
+        view.note(&Stopped::Dropped.line()).unwrap();
+
+        let written = String::from_utf8(view.written().clone()).unwrap();
+        assert!(
+            written.lines().any(|line| line.starts_with("Stopped.")),
+            "the stop's line follows the question: {written:?}"
+        );
+        assert_eq!(typed, b"y\n", "a stopped turn reads no answer");
     }
 
     #[test]

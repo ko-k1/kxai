@@ -18,6 +18,7 @@ use crate::gateway::{
     SkillsGateway, TaughtMemoryGateway,
 };
 
+use super::interrupt::{Interrupt, Stop, StoppableAnswers, Stopped, stop_on_press};
 use super::render::ForwardedLines;
 use super::session::render_deltas;
 use super::transcript::ChatView;
@@ -34,6 +35,9 @@ pub(super) struct ResumeOptions {
     pub(super) system_prompt: Option<String>,
     /// How often the daemon is asked for a turn another client started.
     pub(super) watch_every: Duration,
+    /// What stops a turn or a side question, and at the prompt ends the
+    /// chat (I-101 N1).
+    pub(super) interrupt: Interrupt,
 }
 
 /// Run the REPL on `conversation_id` until `/exit` or the end of input.
@@ -121,7 +125,7 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
                 if let Some(question) = super::btw::btw_line(input) {
                     match question {
                         Some(question) => {
-                            side.ask(gateway, &conversation_id, question, &mut std::io::stdout())
+                            side.ask(gateway, &conversation_id, question, &mut std::io::stdout(), &options.interrupt)
                                 .await;
                         }
                         None => println!("{}", super::btw::BTW_USAGE),
@@ -202,6 +206,12 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
                     return Ok(());
                 }
             }
+            // WHY quit: the prompt waits on no turn; Ctrl+C there ends the
+            // chat as it did before this chat caught it (I-101 N1).
+            () = options.interrupt.pressed() => {
+                println!();
+                break;
+            }
             () = tokio::time::sleep(options.watch_every) => {
                 let Some(turn) = gateway.latest_turn(&conversation_id).await? else {
                     continue;
@@ -256,48 +266,93 @@ async fn follow<W: std::io::Write>(
         lines: answer_lines,
         asking: asking.clone(),
     };
-    let render = render_deltas(gateway, session_id, &mut rx, &mut prompt, view, own_turn);
-    let turn = async { tokio::join!(attach, render) };
-    tokio::pin!(turn);
+    // WHY a press stops any turn followed here, another client's too: the
+    // TUI's Esc stops whichever turn runs in the session (I-101 N1).
+    let stop = Stop::default();
     let mut input_open = true;
     // WHY held: `/exit` typed during a turn ends the chat once it ends.
     let mut exit = false;
-    let (attached, rendered) = loop {
-        tokio::select! {
-            done = &mut turn => break done,
-            line = lines.0.recv(), if input_open => match line {
-                None => input_open = false,
-                // WHY by the flag: the renderer reads a line only while a
-                // prompt waits, and that line is its answer.
-                Some(line) if asking.load(std::sync::atomic::Ordering::SeqCst) => {
-                    if answers.send(line).await.is_err() {
-                        input_open = false;
-                    }
-                }
-                Some(line) if matches!(line.trim(), "/exit" | "/quit") => {
-                    exit = true;
-                    println!("\n(the chat ends when this turn does)");
-                }
-                // WHY answered at once: a side question never waits for the
-                // turn, which goes on (ADR-0022 Decision 2); the turn's rows
-                // resume below the answer.
-                Some(line) if super::btw::btw_line(line.trim()).is_some() => {
-                    match super::btw::btw_line(line.trim()).flatten() {
-                        Some(question) => {
-                            println!();
-                            side.ask(gateway, send_to.0, question, &mut std::io::stdout()).await;
+    let (attached, rendered) = {
+        let mut stoppable = StoppableAnswers::new(&mut prompt, stop.clone());
+        let render = render_deltas(gateway, session_id, &mut rx, &mut stoppable, view, own_turn);
+        let turn = async { tokio::join!(attach, render) };
+        tokio::pin!(turn);
+        let stop_turn = || {
+            Box::pin(stop_on_press(
+                gateway,
+                send_to.0,
+                &send_to.1.interrupt,
+                &stop,
+            ))
+        };
+        let mut stopping = stop_turn();
+        let mut stop_answered = false;
+        let done = loop {
+            tokio::select! {
+                done = &mut turn => break done,
+                () = &mut stopping, if !stop_answered => stop_answered = true,
+                line = lines.0.recv(), if input_open => match line {
+                    None => input_open = false,
+                    // WHY by the flag: the renderer reads a line only while a
+                    // prompt waits, and that line is its answer.
+                    Some(line) if asking.load(std::sync::atomic::Ordering::SeqCst) => {
+                        if answers.send(line).await.is_err() {
+                            input_open = false;
                         }
-                        None => println!("\n{}", super::btw::BTW_USAGE),
                     }
-                }
-                Some(line) => println!("\n{}", send_during_turn(gateway, send_to, line.trim()).await),
-            },
+                    Some(line) if matches!(line.trim(), "/exit" | "/quit") => {
+                        exit = true;
+                        println!("\n(the chat ends when this turn does)");
+                    }
+                    // WHY answered at once: a side question never waits for the
+                    // turn, which goes on (ADR-0022 Decision 2); the turn's rows
+                    // resume below the answer.
+                    Some(line) if super::btw::btw_line(line.trim()).is_some() => {
+                        match super::btw::btw_line(line.trim()).flatten() {
+                            Some(question) => {
+                                println!();
+                                side.ask(gateway, send_to.0, question, &mut std::io::stdout(), &send_to.1.interrupt).await;
+                                // WHY afresh: a Ctrl+C reaches every listener,
+                                // and one that stopped the side question must
+                                // not stop the turn too (I-101 N1).
+                                if !stop.raised() {
+                                    stopping = stop_turn();
+                                }
+                            }
+                            None => println!("\n{}", super::btw::BTW_USAGE),
+                        }
+                    }
+                    Some(line) => println!("\n{}", send_during_turn(gateway, send_to, line.trim()).await),
+                },
+            }
+        };
+        // WHY finished: a press sent a stop; see `stop_on_press`.
+        if stop.raised() && !stop_answered {
+            stopping.await;
         }
+        done
     };
-    if let Err(error) = rendered.and(attached) {
-        eprintln!("\n{error}");
+    match rendered.and(attached) {
+        Ok(_) => {}
+        // WHY any stop, not only this terminal's: the turn ended as it was
+        // asked to, which is no failure; the line says what it kept.
+        Err(error) => match Stopped::of(&error) {
+            Some(stopped) => {
+                let _ = view.note(&stopped.line());
+            }
+            None => eprintln!("\n{error}"),
+        },
     }
     exit
+}
+
+/// While it lives, a prompt's read waits for a line.
+struct Asking<'a>(&'a std::sync::atomic::AtomicBool);
+
+impl Drop for Asking<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 /// A prompt's answers, which `follow` routes here while one waits.
@@ -310,10 +365,10 @@ struct PromptLines {
 impl super::render::AnswerInput for PromptLines {
     async fn read_answer(&mut self) -> std::io::Result<String> {
         self.asking.store(true, std::sync::atomic::Ordering::SeqCst);
-        let line = self.lines.recv().await.unwrap_or_default();
-        self.asking
-            .store(false, std::sync::atomic::Ordering::SeqCst);
-        Ok(line)
+        // WHY on drop: a stopped turn drops this read (I-101 N1), and a line
+        // typed after must go to the session, not to a prompt nobody asks.
+        let _asking = Asking(&self.asking);
+        Ok(self.lines.recv().await.unwrap_or_default())
     }
 }
 
@@ -518,6 +573,18 @@ mod tests {
         /// Each side question: its session, question, how many earlier
         /// exchanges it carried, and whether a turn was running.
         asked_aside: Mutex<Vec<(String, String, usize, bool)>>,
+        /// Whether an attached turn runs until it is stopped, then ends as
+        /// a stopped turn ends; each conversation whose turn was stopped.
+        stoppable: bool,
+        /// Whether the stopped turn had completed a tool call, so the
+        /// daemon kept it (I-092, D33).
+        keeps: bool,
+        cancelled: Mutex<Vec<String>>,
+        stop_asked: tokio::sync::Notify,
+        /// Each stop whose answer was read: the daemon answers
+        /// `cancel_turn` after the turn's stream ended.
+        cancel_answered: Mutex<Vec<String>>,
+        stream_ended: tokio::sync::Notify,
     }
 
     impl FakeDaemon {
@@ -537,6 +604,12 @@ mod tests {
                 forked: Mutex::new(Vec::new()),
                 undone: Mutex::new(Vec::new()),
                 asked_aside: Mutex::new(Vec::new()),
+                stoppable: false,
+                keeps: false,
+                cancelled: Mutex::new(Vec::new()),
+                stop_asked: tokio::sync::Notify::new(),
+                cancel_answered: Mutex::new(Vec::new()),
+                stream_ended: tokio::sync::Notify::new(),
             }
         }
     }
@@ -750,6 +823,18 @@ mod tests {
             self.running
                 .store(true, std::sync::atomic::Ordering::SeqCst);
             let _ = deltas.send(delta(session_id, 0, opening)).await;
+            if self.stoppable {
+                self.stop_asked.notified().await;
+                self.running
+                    .store(false, std::sync::atomic::Ordering::SeqCst);
+                let reason = koteli_core::chat::STOPPED_REASON;
+                self.stream_ended.notify_one();
+                return Err(crate::error::CliError::OperationFailed(if self.keeps {
+                    format!("{reason}: {}", koteli_core::chat::KEPT_NOTE)
+                } else {
+                    reason.to_owned()
+                }));
+            }
             tokio::time::sleep(self.hold).await;
             self.running
                 .store(false, std::sync::atomic::Ordering::SeqCst);
@@ -764,7 +849,23 @@ mod tests {
         ) -> CliResult<ChatAgentConfirmResult> {
             Ok(ChatAgentConfirmResult { delivered: true })
         }
-        async fn cancel_turn(&self, _: &str) -> CliResult<()> {
+        async fn cancel_turn(&self, conversation_id: &str) -> CliResult<()> {
+            self.cancelled
+                .lock()
+                .unwrap()
+                .push(conversation_id.to_owned());
+            self.stop_asked.notify_one();
+            self.stream_ended.notified().await;
+            // WHY yields: the answer comes some polls after the stream
+            // ended, so a caller that drops the stop once the turn ends
+            // never reads it, whatever order the polls take.
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+            self.cancel_answered
+                .lock()
+                .unwrap()
+                .push(conversation_id.to_owned());
             Ok(())
         }
         async fn undo_agent_turn(
@@ -788,6 +889,7 @@ mod tests {
             allow_destructive: false,
             system_prompt: None,
             watch_every: Duration::from_millis(10),
+            interrupt: Interrupt::Test(std::sync::Arc::new(tokio::sync::Notify::new())),
         }
     }
 
@@ -855,6 +957,88 @@ mod tests {
         assert!(daemon.sent.lock().unwrap().is_empty());
         let shown = String::from_utf8_lossy(view.written()).into_owned();
         assert!(shown.contains("thinking is shown in full"), "{shown}");
+    }
+
+    /// I-101 N1: Ctrl+C while a turn runs asks the daemon to stop it, and
+    /// the chat goes on; the turn reads as stopped, not as failed, and says
+    /// whether the daemon kept it (I-092, D33).
+    #[tokio::test]
+    async fn ctrl_c_stops_the_running_turn_and_the_chat_goes_on() {
+        for (keeps, line) in [
+            (true, "Stopped. What this turn changed is kept"),
+            (false, "Stopped. Nothing of this turn is kept"),
+        ] {
+            assert!(
+                stopped_resumed_turn(keeps).await.contains(line),
+                "keeps {keeps}: {line}"
+            );
+        }
+    }
+
+    /// What a resumed chat shows after Ctrl+C stops the turn it follows.
+    async fn stopped_resumed_turn(keeps: bool) -> String {
+        let mut daemon = FakeDaemon::new(usize::MAX);
+        daemon.stoppable = true;
+        daemon.keeps = keeps;
+        let press = std::sync::Arc::new(tokio::sync::Notify::new());
+        let mut options = options();
+        options.interrupt = Interrupt::Test(press.clone());
+        let (typed, received) = mpsc::channel(8);
+        typed.send("fix the parser".to_owned()).await.unwrap();
+        let mut lines = ForwardedLines(received);
+        let mut view = quiet();
+
+        let chat = run_resumed_chat(&daemon, "c1", &options, &mut lines, &mut view);
+        let press_then_leave = async {
+            while daemon.attached.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            press.notify_one();
+            while daemon.cancelled.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            drop(typed);
+        };
+        let (ran, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(chat, press_then_leave)
+        })
+        .await
+        .expect("the stopped turn ends and the chat goes on");
+        ran.unwrap();
+
+        assert_eq!(*daemon.cancelled.lock().unwrap(), ["c1"]);
+        // WHY: a stop left unanswered on the control connection is read as
+        // the next request's answer, which then fails (seen live).
+        assert_eq!(*daemon.cancel_answered.lock().unwrap(), ["c1"]);
+        String::from_utf8_lossy(view.written()).into_owned()
+    }
+
+    /// I-101 N1: at the prompt no turn runs, so Ctrl+C ends the chat, as it
+    /// did before the chat caught it.
+    #[tokio::test]
+    async fn ctrl_c_at_the_prompt_ends_the_chat() {
+        let daemon = FakeDaemon::new(usize::MAX);
+        let press = std::sync::Arc::new(tokio::sync::Notify::new());
+        let mut options = options();
+        options.interrupt = Interrupt::Test(press.clone());
+        let (_typing, received) = mpsc::channel(1);
+        press.notify_one();
+
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            run_resumed_chat(
+                &daemon,
+                "c1",
+                &options,
+                &mut ForwardedLines(received),
+                &mut quiet(),
+            ),
+        )
+        .await
+        .expect("a press at the prompt ends the chat")
+        .unwrap();
+
+        assert!(daemon.sent.lock().unwrap().is_empty());
     }
 
     /// A bare `/fork` sends nothing; the next line is the copy's first.

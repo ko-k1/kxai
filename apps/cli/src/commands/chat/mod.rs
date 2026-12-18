@@ -9,6 +9,7 @@ pub(super) mod banner;
 pub(super) mod btw;
 pub(super) mod composer;
 pub(super) mod fork;
+pub(super) mod interrupt;
 pub(super) mod memory;
 pub(super) mod render;
 pub(super) mod resume;
@@ -88,6 +89,7 @@ pub async fn handle_chat(cmd: ChatCommand) -> CliResult<()> {
                 allow_destructive: cmd.allow_destructive,
                 system_prompt: cmd.system,
                 watch_every: std::time::Duration::from_secs(1),
+                interrupt: interrupt::Interrupt::CtrlC,
             },
         )
         .await;
