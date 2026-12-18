@@ -35,7 +35,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | Unit: on a turn's and an agent's last allowed model call the request carries no tools and the answer prompt, the outcome is the model's text followed by the stop note, and a model that answers with a call anyway leaves the stop note alone; linked, on the fixture model: a turn whose model repeats one `read_file` to a small limit answers with the fixture's text; each provider adapter sends a request with no tools after tool calls that its API accepts, or keeps them declared with no tool choice. | T-432 | done |
 | S2 | Chosen by the user at approval: unit and linked, after N refused repeats in a row the next model call is the last, with no tools, and the turn answers; a repeat that is not refused (the call changed) resets the count. | T-433 | done |
-| S3 | Live: P11 three times on LM Studio `qwen4-35b-a3b` and on Kilo nemotron, P1–P10 once on LM Studio, recorded in the parity page with outcome, calls, tokens, time, and each run that reached its limit and what it answered. | to create | pending |
+| S3 | Live: P11 three times on LM Studio `qwen4-35b-a3b` and on Kilo nemotron, P1–P10 once on LM Studio, recorded in the parity page with outcome, calls, tokens, time, and each run that reached its limit and what it answered. | T-434 | done |
 | S4 | review-change over the Initiative's whole implementation; each verified finding fixed with a test seen failing first or deferred by the user, recorded in its task. | to create | pending |
 
 ## Last closed

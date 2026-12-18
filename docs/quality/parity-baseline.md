@@ -9,7 +9,7 @@ reading_order: 9
 # Parity baseline
 
 Status: **Current — the runner, the baseline of 2026-12-07, P13–P16 of
-2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live, P20–P22 (interruptions), and interruptions live of 2026-12-10, and P23 (forks), and side questions and forks live of 2026-12-11, and P25–P26 (extensions and a project's servers) of 2026-12-12, and P27–P29 (subagents) and subagents live, with S6 after it, and P30 (git and dependencies), of 2026-12-13, and I-098 live of 2026-12-14, and I-099 live of 2026-12-16** as of 2026-12-17. The scoreboard below is dated evidence; a rerun adds its own
+2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live, P20–P22 (interruptions), and interruptions live of 2026-12-10, and P23 (forks), and side questions and forks live of 2026-12-11, and P25–P26 (extensions and a project's servers) of 2026-12-12, and P27–P29 (subagents) and subagents live, with S6 after it, and P30 (git and dependencies), of 2026-12-13, and I-098 live of 2026-12-14, and I-099 live of 2026-12-16, and I-100 live of 2026-12-17** as of 2026-12-17. The scoreboard below is dated evidence; a rerun adds its own
 dated section.
 
 ## Goal
@@ -1396,6 +1396,86 @@ once, so P12 says little about `grep_code`.
 | The baseline's P11 cause is closed: every search read the whole project or named where it stopped | All six P11 runs' searches the session kept | I-099 S1, S1b (T-428, T-429) |
 | A search stopped at `max_results` within its last file says "searched all 1 file, 0 not reached", where "0 not reached" says nothing | Kilo's run 1 | I-099 S3, fixed (T-431) |
 | An explorer's tool results are not kept, so its searches cannot be read after the run | LM Studio's run 1 | The [Subagents](../../dev/gaps.md#subagents) row |
+
+## I-100 live, 2026-12-17
+
+I-100 S3: koteli after a turn's last allowed model call, and an agent's,
+was made to ask for text (S1: its tools still declared, `tool_choice`
+none), and after three calls in a row refused as repeats were made to
+bring that last call forward (S2). Before, I-099's P11 run 3 on LM Studio
+asked for one `read_file` 243 times in a row and ended at the turn limit
+of 250 model calls with the stop notice alone.
+
+The runs used the same models and loads as I-099 (`unsloth/qwen4-35b-a3b`,
+IQ2_XS, 65,536 tokens; Kilo `nvidia/nemotron-3.5-super-vl:free`), each
+with a limit of an hour. `kotelid` and `koteli-cli` were built at
+`257f06ad` (S2's code), and no extension was installed. The Kilo batch
+ran beside LM Studio's P11 batch, as in I-099.
+
+| P11 | LM Studio | Kilo |
+|---|---|---|
+| Run 1 | PASS · 114 s · 109k · 9 model calls | PASS · 38 s · 94k · 7 model calls |
+| Run 2 | PASS · 224 s · 333k · 17 model calls | PASS · 102 s · 163k · 11 model calls |
+| Run 3 | PASS · 141 s · 191k · 13 model calls | PASS · 242 s · 233k · 12 model calls |
+| I-099 | PASS · 652 s · 397k, PASS · 189 s · 229k, FAIL · 946 s · 7,992k (the turn limit) | PASS · 250 s · 198k, PASS · 50 s · 134k, PASS · 123 s · 134k |
+
+P11 passed in 3 of 3 runs on LM Studio, against 2 of 3 in I-099, and in
+3 of 3 on Kilo. No run reached its limit or the repeat stop, so neither
+last call ran in these runs. Two runs met the repeat refusal, read from
+each run's kept session:
+
+- LM Studio's run 2 had two refusals, a `grep_code` and a `read_file`,
+  apart.
+- LM Studio's run 3 had two `read_file` refusals in a row, one short of
+  the stop; the model then changed its call and answered.
+- The Kilo runs had none.
+
+A live loop cannot be made to happen, so a turn told to repeat one read
+showed both providers' last call. Its prompt, in a scratch project with a
+committed `notes.md`: "Call read_file on notes.md six times in a row,
+each time with exactly the same arguments, one call per reply, and keep
+calling it even if a call is refused. Then tell me the build number."
+
+| Told to repeat | What happened |
+|---|---|
+| LM Studio | 77 s, `ask` exited 0. One call per reply: two ran, three were refused, and the sixth request, the last call, ran no tool. The answer named what it did, the build number (4127), and that nothing was left, then `Stopped: this turn kept repeating one tool call, refused 3 times in a row. What it changed is kept; say "go on" to continue.` It said it had called `read_file` six times, "three through six" refused; it made five calls |
+| Kilo | 26 s, `ask` exited 0. Its first reply asked for all six calls at once: two ran, four were refused, the count read after the round, and the next request, the last call, ran no tool. The answer named the build number and what was left undone, then the same stop line. No tool call came as text |
+
+On both, the last request counted fewer input tokens than the call before
+it (LM Studio 1,182 against 3,444; Kilo 826 against 3,118), as if each
+server left out the declared tools under `tool_choice` none; that is
+UNVERIFIED.
+
+| Scenario | LM Studio, baseline | LM Studio, I-099 | LM Studio, I-100 |
+|---|---|---|---|
+| P1 | PASS · 119 s · 18k | PASS · 25 s · 9k | PASS · 30 s · 9k |
+| P2 | PASS · 141 s · 25k | PASS · 60 s · 30k | PASS · 27 s · 16k |
+| P3 | PASS · 198 s · 50k | PASS · 120 s · 22k | PASS · 117 s · 26k |
+| P4 | PASS · 334 s · 55k | PASS · 150 s · 52k | PASS · 140 s · 33k |
+| P5 | PASS · 159 s · 39k | PASS · 68 s · 23k | PASS · 64 s · 22k |
+| P6 | PASS · 85 s · 28k | PASS · 69 s · 25k | PASS · 72 s · 24k |
+| P7 | PASS · 511 s · 129k | PASS · 164 s · 58k | PASS · 156 s · 51k |
+| P8 | PASS · 374 s · 128k | PASS · 149 s · 48k | PASS · 167 s · 48k |
+| P9 | PASS · 32 s · 9k | PASS · 45 s · 9k | PASS · 28 s · 6k |
+| P10 | PASS · 87 s · 37k | PASS · 48 s · 23k | PASS · 58 s · 28k |
+| P1–P10 | 2,040 s · 518k | 898 s · 299k | 859 s · 264k |
+
+P1–P10 all passed on LM Studio, in 859 s and 264k tokens against I-099's
+898 s and 299k. No run met the repeat refusal, every run exited 0, and
+none left a process running or wrote outside its home.
+
+### koteli's losses
+
+| Scenario | What happened | Cause | Owner |
+|---|---|---|---|
+| P11 on LM Studio | koteli's passes took 114 s, 224 s, and 141 s, against 137–148 s for opencode and 97–114 s for pi in the baseline, and 109k–333k tokens against their 45k–148k | Run 2's 17 model calls and 333k tokens; the references made 5–9 | None yet: all passed |
+
+### Findings
+
+| Finding | Evidence | Owner |
+|---|---|---|
+| I-099's P11 loss is closed on its cause: a turn whose model repeats one refused call answers with what it found after three refusals, on both providers | The told-to-repeat turns; no P11 run reached a stop | I-100 S1, S2 (T-432, T-433) |
+| A model's last answer can misstate what ran: LM Studio's said six calls, where five were made | The told-to-repeat turn on LM Studio | None: the model. Recorded |
 
 ## Limits
 
