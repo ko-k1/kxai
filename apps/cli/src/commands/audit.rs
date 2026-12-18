@@ -53,11 +53,13 @@ async fn print_audit(
                 write_json_line(output, record)?;
             }
         }
+        // WHY no header for none: an empty list says `No <things>.` and its
+        // hint, as every list does (I-101 M4).
+        OutputFormat::Text if records.is_empty() => {
+            writeln!(output, "No security decisions.").map_err(CliError::internal)?;
+        }
         OutputFormat::Text => {
             writeln!(output, "Security decisions:").map_err(CliError::internal)?;
-            if records.is_empty() {
-                writeln!(output, "  (none)").map_err(CliError::internal)?;
-            }
             for record in &records {
                 writeln!(output, "  {}", line(record)).map_err(CliError::internal)?;
             }
@@ -186,7 +188,7 @@ mod tests {
             "{denied}"
         );
         let other = printed(&gateway, Some(TaskId::new()), false, OutputFormat::Text).await;
-        assert_eq!(other, "Security decisions:\n  (none)\n");
+        assert_eq!(other, "No security decisions.\n");
     }
 
     #[tokio::test]

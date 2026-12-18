@@ -48,6 +48,10 @@ async fn run(
             let status = gateway.world_status().await?;
             match format {
                 OutputFormat::Json => write_json_line(output, &status),
+                OutputFormat::Text if gateway.runs_coding_tasks() == Some(false) => {
+                    write!(output, "{}", crate::output::format::no_coding_tasks())
+                        .map_err(CliError::internal)
+                }
                 OutputFormat::Text => text_status(output, &status),
             }
         }
@@ -115,6 +119,12 @@ fn text_why(output: &mut impl Write, why: &WorldWhyResult) -> CliResult<()> {
 }
 
 fn text_entity(output: &mut impl Write, entity: &WorldEntityResult) -> CliResult<()> {
+    // WHY one line: a file with nothing to show reads as an empty list does
+    // (I-101 M4); with evidence or causes, an empty part keeps `(none)`.
+    if entity.entities.is_empty() && entity.evidence.is_empty() && entity.causal.is_empty() {
+        writeln!(output, "No entities in {}.", entity.path).map_err(CliError::internal)?;
+        return Ok(());
+    }
     writeln!(output, "Entities of {}:", entity.path).map_err(CliError::internal)?;
     if entity.entities.is_empty() {
         writeln!(output, "  (none)").map_err(CliError::internal)?;
@@ -369,6 +379,82 @@ mod tests {
             "Entities of src/lib.rs:\n  file:src/lib.rs v2 outside koteli\n  rust:src/lib.rs::add#function v1 by task-1 lines 1-3, changed since\n\
              Evidence (newest first):\n  [check failed · v1 · task-1 attempt 1] Tests: add_works\n\
              Causes:\n  attempt:task-1/2 triggered_by evidence:t-e1\n"
+        );
+    }
+
+    /// A daemon that keeps no world steps and says whether it runs coding
+    /// tasks.
+    struct NoWorld(Option<bool>);
+
+    #[async_trait]
+    impl WorldGateway for NoWorld {
+        async fn world_status(&mut self) -> CliResult<WorldStatusResult> {
+            Ok(WorldStatusResult::default())
+        }
+
+        async fn world_entity(&mut self, _: &str) -> CliResult<WorldEntityResult> {
+            unreachable!("the test reads the status only")
+        }
+
+        async fn world_why(&mut self, _: &str, _: Option<usize>) -> CliResult<WorldWhyResult> {
+            unreachable!("the test reads the status only")
+        }
+
+        fn runs_coding_tasks(&self) -> Option<bool> {
+            self.0
+        }
+    }
+
+    /// I-101 M2: a daemon without coding tasks says why it keeps no world;
+    /// the JSON stays the daemon's result.
+    #[tokio::test]
+    async fn a_daemon_without_coding_tasks_says_why_it_keeps_no_world() {
+        let status = |said| async move {
+            let mut out = Vec::new();
+            run(
+                &mut NoWorld(said),
+                WorldCommand::Status,
+                OutputFormat::Text,
+                &mut out,
+            )
+            .await
+            .unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        assert_eq!(
+            status(Some(false)).await,
+            "This daemon runs no coding tasks, so it keeps no tasks, agents, or world: start it with `[subagents] run_coding_task = true` in koteli.toml to run them.\n"
+        );
+        for said in [Some(true), None] {
+            assert_eq!(status(said).await, "World v0: 0 entities tracked\n");
+        }
+        let mut json = Vec::new();
+        run(
+            &mut NoWorld(Some(false)),
+            WorldCommand::Status,
+            OutputFormat::Json,
+            &mut json,
+        )
+        .await
+        .unwrap();
+        let parsed: WorldStatusResult = serde_json::from_slice(&json).unwrap();
+        assert_eq!(parsed, WorldStatusResult::default());
+    }
+
+    /// I-101 M4: a file with nothing in it reads as an empty list does.
+    #[test]
+    fn a_file_with_no_entities_says_so() {
+        let mut out = Vec::new();
+        let none = WorldEntityResult {
+            path: "src/empty.rs".into(),
+            entities: Vec::new(),
+            evidence: Vec::new(),
+            causal: Vec::new(),
+        };
+        text_entity(&mut out, &none).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "No entities in src/empty.rs.\n"
         );
     }
 

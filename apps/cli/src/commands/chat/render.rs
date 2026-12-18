@@ -7,7 +7,7 @@
 use koteli_protocol::{ChatAgentEvent, ChatConfirmationAction, PromptKind};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 
-use koteli_protocol::wording::slash;
+use koteli_protocol::wording::{slash, undo};
 
 use super::composer::SlashCommand;
 use super::transcript::ChatView;
@@ -60,25 +60,30 @@ pub(super) fn help_text(resumed: bool) -> String {
         .join("\n")
 }
 
-/// The line `/undo` prints once the daemon took a turn back.
+/// The line `/undo` prints once the daemon took a turn back, in the words
+/// the TUI shows (I-101 M1).
 pub(super) fn undo_line(result: &koteli_protocol::ChatAgentUndoResult) -> String {
-    let mut line = if result.reverted.is_empty() {
-        "Took back the last turn; it changed no files.".to_owned()
-    } else {
-        format!(
-            "Took back the last turn and restored {}.",
-            result.reverted.join(", ")
-        )
-    };
+    let mut line = undo::taken_back(&result.reverted);
     if result.delegated_kept {
-        line.push_str(" The coding task it delegated keeps its merged change.");
+        line.push(' ');
+        line.push_str(undo::DELEGATED_KEPT);
     }
     // WHY named (ADR-0025 Decision 3, I-098 S7): the user should not take a
     // change for undone that no snapshot held.
     for note in &result.not_taken_back {
-        line.push_str(&format!("\nNot taken back: {note}."));
+        line.push('\n');
+        line.push_str(&undo::not_taken_back(note));
     }
     line
+}
+
+/// The line `/undo` prints when the daemon refused it or was not reached:
+/// a daemon too old to undo is named as the TUI names it.
+pub(super) fn undo_refused_line(error: &crate::error::CliError) -> String {
+    match error {
+        crate::error::CliError::Unsupported(_) => undo::UNSUPPORTED.to_owned(),
+        error => undo::refused(&error.to_string(), &[]),
+    }
 }
 
 /// The line a provider retry shows.

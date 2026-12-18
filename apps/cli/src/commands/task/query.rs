@@ -11,6 +11,9 @@ pub(super) async fn list_tasks(
 ) -> CliResult<String> {
     let tasks = gateway.list_tasks().await?;
     match output {
+        OutputFormat::Text if tasks.is_empty() && gateway.runs_coding_tasks() == Some(false) => {
+            Ok(format::no_coding_tasks())
+        }
         OutputFormat::Text => render_task_list(tasks),
         OutputFormat::Json => format::render_json(&tasks),
     }
@@ -25,6 +28,9 @@ pub(super) async fn task_stats(
     let tasks = gateway.list_tasks().await?;
     let stats = koteli_protocol::TaskStats::from_tasks(&tasks);
     match output {
+        OutputFormat::Text if tasks.is_empty() && gateway.runs_coding_tasks() == Some(false) => {
+            Ok(format::no_coding_tasks())
+        }
         OutputFormat::Text if tasks.is_empty() => Ok("No tasks.\n".into()),
         OutputFormat::Text => Ok(stats.lines().into_iter().map(|line| line + "\n").collect()),
         OutputFormat::Json => format::render_json(&stats),
@@ -327,6 +333,80 @@ mod tests {
     }
 
     struct FailingTaskGateway;
+
+    /// A daemon that lists no task and says whether it runs coding tasks.
+    struct NoTasks(Option<bool>);
+
+    #[async_trait]
+    impl TaskGateway for NoTasks {
+        async fn list_tasks(&mut self) -> CliResult<Vec<TaskSummary>> {
+            Ok(Vec::new())
+        }
+
+        async fn get_task(&mut self, _: &TaskId) -> CliResult<TaskSummary> {
+            unreachable!("the test lists tasks only")
+        }
+
+        async fn cancel_task(&mut self, _: &TaskId) -> CliResult<()> {
+            unreachable!("the test lists tasks only")
+        }
+
+        async fn retry_task(&mut self, _: &TaskId, _: bool) -> CliResult<crate::gateway::Retry> {
+            unreachable!("the test lists tasks only")
+        }
+
+        async fn approve_task(&mut self, _: &TaskId, _: bool) -> CliResult<bool> {
+            unreachable!("the test lists tasks only")
+        }
+
+        fn runs_coding_tasks(&self) -> Option<bool> {
+            self.0
+        }
+    }
+
+    /// I-101 M2: a daemon without coding tasks says why it lists none, in
+    /// the sentence it refuses one with; the JSON stays the empty list.
+    #[tokio::test]
+    async fn a_daemon_without_coding_tasks_says_why_it_lists_none() {
+        let sentence = "This daemon runs no coding tasks, so it keeps no tasks, agents, or world: start it with `[subagents] run_coding_task = true` in koteli.toml to run them.\n";
+        let off = Some(false);
+        assert_eq!(
+            list_tasks(&mut NoTasks(off), OutputFormat::Text)
+                .await
+                .unwrap(),
+            sentence
+        );
+        assert_eq!(
+            task_stats(&mut NoTasks(off), OutputFormat::Text)
+                .await
+                .unwrap(),
+            sentence
+        );
+        for said in [Some(true), None] {
+            let listed = list_tasks(&mut NoTasks(said), OutputFormat::Text).await;
+            assert_eq!(listed.unwrap(), "No tasks.\n");
+            let stats = task_stats(&mut NoTasks(said), OutputFormat::Text).await;
+            assert_eq!(stats.unwrap(), "No tasks.\n");
+        }
+        for json in [
+            list_tasks(&mut NoTasks(off), OutputFormat::Json)
+                .await
+                .unwrap(),
+            task_stats(&mut NoTasks(off), OutputFormat::Json)
+                .await
+                .unwrap(),
+        ] {
+            assert!(!json.contains("coding"), "{json}");
+        }
+        assert_eq!(
+            list_tasks(&mut NoTasks(off), OutputFormat::Json)
+                .await
+                .unwrap(),
+            list_tasks(&mut NoTasks(None), OutputFormat::Json)
+                .await
+                .unwrap()
+        );
+    }
 
     #[async_trait]
     impl TaskGateway for FakeTaskGateway {
