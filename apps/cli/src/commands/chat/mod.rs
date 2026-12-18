@@ -25,7 +25,9 @@ pub struct ChatCommand {
     #[arg(long)]
     pub model: Option<String>,
 
-    /// API key
+    /// API key. Every process on this machine can read a command line, so
+    /// `koteli-cli login <provider> --key -`, which reads it from stdin and
+    /// keeps it, is the safer way
     #[arg(long)]
     pub api_key: Option<String>,
 
@@ -37,8 +39,9 @@ pub struct ChatCommand {
     #[arg(long)]
     pub temperature: Option<f64>,
 
-    /// Skip confirmation prompts for destructive operations
-    #[arg(long)]
+    /// Run destructive tools without asking (`--allow-destructive` is the
+    /// older name); without it each one is asked about
+    #[arg(long = "yes", short = 'y', alias = "allow-destructive")]
     pub allow_destructive: bool,
 
     /// System prompt
@@ -49,12 +52,15 @@ pub struct ChatCommand {
     #[arg(long)]
     pub root: Option<String>,
 
-    /// Number of worker threads for coding tasks
-    #[arg(long)]
+    /// Number of worker threads for coding tasks.
+    ///
+    /// WHY hidden: coding tasks run only with `[subagents] run_coding_task =
+    /// true`, so a default chat never uses it (I-101 N3).
+    #[arg(long, hide = true)]
     pub workers: Option<usize>,
 
-    /// Repository path for coding tasks
-    #[arg(long)]
+    /// Repository path for coding tasks; hidden as `--workers` is.
+    #[arg(long, hide = true)]
     pub repo_path: Option<std::path::PathBuf>,
 
     /// Resume a session the running daemon keeps (`koteli-cli
@@ -67,6 +73,10 @@ pub struct ChatCommand {
     )]
     pub resume: Option<String>,
 }
+
+/// What `--api-key` prints, without the key (I-101 N3).
+const API_KEY_WARNING: &str = "warning: every process on this machine can read --api-key; \
+     `koteli-cli login <provider> --key -` reads a key from stdin and keeps it";
 
 pub async fn handle_chat(cmd: ChatCommand) -> CliResult<()> {
     if let Some(conversation_id) = cmd.resume {
@@ -89,6 +99,9 @@ pub async fn handle_chat(cmd: ChatCommand) -> CliResult<()> {
             "`koteli-cli chat` runs on this machine; with --daemon {name} use `koteli-cli \
              --daemon {name} chat --resume <conversation-id>` or `ask`"
         )));
+    }
+    if cmd.api_key.is_some() {
+        eprintln!("{API_KEY_WARNING}");
     }
     let root_dir = cmd.root.clone().unwrap_or_else(|| ".".to_string());
     let root = std::path::PathBuf::from(&root_dir);
