@@ -784,11 +784,9 @@ impl App {
                 Err(error) => {
                     error!("GUI daemon connect failed: {error}");
                     // WHY the shared sentence: it names the remote and says
-                    // what to check, as `koteli-cli` and the TUI do.
-                    let message = koteli_protocol::daemon_not_reachable(
-                        remote.as_deref(),
-                        &error.to_string(),
-                    );
+                    // what to check, or that the daemon refused this client,
+                    // as `koteli-cli` and the TUI do (I-101 M3).
+                    let message = error.connect_failure(remote.as_deref());
                     let _ = this.update(cx, |this, cx| {
                         if this.connection_generation == generation {
                             this.dispatch(Action::ConnectionFailed(message), cx);

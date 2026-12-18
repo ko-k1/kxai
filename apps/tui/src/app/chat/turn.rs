@@ -375,11 +375,7 @@ async fn undo_in_daemon(
 ) -> UndoReply {
     let mut client = koteli_client::DaemonClient::connect_endpoint(endpoint)
         .await
-        .map_err(|error| {
-            let reason =
-                koteli_protocol::daemon_not_reachable(remote.as_deref(), &error.to_string());
-            undo::refused(&reason, &[])
-        })?;
+        .map_err(|error| undo::refused(&error.connect_failure(remote.as_deref()), &[]))?;
     let mut total = koteli_protocol::ChatAgentUndoResult::default();
     for session_id in session_ids {
         match client

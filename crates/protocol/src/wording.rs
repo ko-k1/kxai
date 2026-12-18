@@ -113,6 +113,24 @@ pub mod undo {
     }
 }
 
+/// A daemon that answered at `authority` but refused this client (`reason`,
+/// the daemon's), and how to get a token it takes: from the home that
+/// started it, or by pairing (I-101 M3). `remote` names a stored remote.
+pub fn daemon_refused(remote: Option<&str>, authority: &str, reason: &str) -> String {
+    match remote {
+        None => format!(
+            "a daemon answered at {authority} but refused this client: {reason}; run koteli \
+             from the home that started it, or pair with it (`koteli-cli pair` there, then \
+             `koteli-cli remote add` here)"
+        ),
+        Some(name) => format!(
+            "remote daemon `{name}` at {authority} refused this client: {reason}; a revoked \
+             or expired token needs a new one from `koteli-cli pair` on its machine, stored \
+             again with `koteli-cli remote add`"
+        ),
+    }
+}
+
 /// What each slash command more than one client has does, in the words
 /// every client lists it with (I-101 N7): `koteli-cli chat`, the TUI, and
 /// the GUI each name a shared command alike.

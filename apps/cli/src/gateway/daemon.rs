@@ -655,14 +655,10 @@ async fn connect_remote(name: &str) -> CliResult<DaemonClient> {
 
 fn remote_connection_error(name: &str, authority: &str, error: ClientError) -> CliError {
     match error {
-        ClientError::Daemon {
-            code: Some(ProtocolErrorCode::PermissionDenied),
-            message,
-        } => CliError::Unavailable(format!(
-            "remote daemon `{name}` refused the connection: {message}. A revoked or expired \
-             token needs a new one from `koteli-cli pair` on its machine, stored again with \
-             `koteli-cli remote add`"
-        )),
+        // WHY the shared line: every client words a refusal alike (I-101 M3).
+        refused @ ClientError::Refused { .. } => {
+            CliError::Unavailable(refused.connect_failure(Some(name)))
+        }
         error => CliError::Unavailable(koteli_protocol::daemon_not_reachable(
             Some(name),
             &format!("{authority}: {error}"),
@@ -746,11 +742,10 @@ fn map_stream_connection_error(endpoint: &DaemonEndpoint, error: ClientError) ->
     }
 }
 
+/// A daemon not reached, or one that answered and refused this client,
+/// worded as every client words it (I-101 M3); exit 3 either way.
 fn map_connection_error(error: ClientError) -> CliError {
-    CliError::Unavailable(koteli_protocol::daemon_not_reachable(
-        None,
-        &error.to_string(),
-    ))
+    CliError::Unavailable(error.connect_failure(None))
 }
 
 /// WHY one mapping for every request: a daemon refusal's category is the
@@ -760,6 +755,7 @@ impl From<ClientError> for CliError {
     fn from(error: ClientError) -> Self {
         match error {
             ClientError::DaemonNotFound(_)
+            | ClientError::Refused { .. }
             | ClientError::ConnectionRefused(_)
             | ClientError::ConnectionClosed => map_connection_error(error),
             ClientError::EventGap(gap) => CliError::Unavailable(format!(
@@ -803,13 +799,27 @@ mod remote_error_tests {
         let refused = remote_connection_error(
             "home",
             "127.0.0.1:43137",
-            ClientError::Daemon {
-                code: Some(ProtocolErrorCode::PermissionDenied),
-                message: "invalid daemon token".into(),
+            ClientError::Refused {
+                authority: "127.0.0.1:43137".into(),
+                reason: "invalid daemon token".into(),
             },
         );
         assert!(refused.to_string().contains("koteli-cli pair"), "{refused}");
         assert!(!refused.to_string().contains("kotelid"), "{refused}");
+        assert_eq!(refused.exit_status(), 3);
+        // I-101 M3: the local daemon's refusal is named, not "not found".
+        let local = map_connection_error(ClientError::Refused {
+            authority: "127.0.0.1:42137".into(),
+            reason: "authentication required".into(),
+        });
+        let text = local.to_string();
+        assert!(
+            text.starts_with("a daemon answered at 127.0.0.1:42137 but refused this client")
+                && text.contains("koteli-cli pair")
+                && !text.contains("start `kotelid`"),
+            "{text}"
+        );
+        assert_eq!(local.exit_status(), 3);
         let unreachable = remote_connection_error(
             "home",
             "127.0.0.1:43137",

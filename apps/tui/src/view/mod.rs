@@ -155,6 +155,59 @@ mod tests {
         assert!(!text.contains("$ kotelid"), "{text}");
     }
 
+    /// I-101 M3: a daemon that answered and refused this TUI is named as
+    /// refusing it, with how to get a token, never as one to start; at
+    /// 80x24 and wide, the keys stay on screen.
+    #[tokio::test]
+    async fn disconnected_screen_names_a_daemon_that_refused_this_client() {
+        for (width, height) in [(80, 24), (160, 40)] {
+            let mut app = App::new_disconnected();
+            app.mode = Mode::TaskList;
+            app.connection.refused = Some(koteli_protocol::wording::daemon_refused(
+                None,
+                "127.0.0.1:42137",
+                "authentication required: send `authenticate` first with the token in \
+                 ~/.koteli/auth/<port>.token (clients older than this daemon cannot; upgrade \
+                 them)",
+            ));
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            let frame = terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+            let mut rows = Vec::new();
+            for y in 0..height {
+                let mut row = String::new();
+                for x in 0..width {
+                    row.push_str(frame.buffer[(x, y)].symbol());
+                }
+                rows.push(row);
+            }
+            // WHY joined: the sentence wraps across the box's rows.
+            let text = rows
+                .iter()
+                .map(|row| row.trim_matches(|c: char| c == ' ' || c == '│'))
+                .collect::<Vec<_>>()
+                .join(" ")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+
+            assert!(
+                text.contains("A daemon answered at 127.0.0.1:42137 but refused this client:"),
+                "{width}x{height}: {text}"
+            );
+            assert!(
+                text.contains("`koteli-cli pair` there, then `koteli-cli remote add` here)"),
+                "{width}x{height}: {text}"
+            );
+            assert!(
+                !text.contains("can't reach kotelid"),
+                "{width}x{height}: {text}"
+            );
+            assert!(!text.contains("$ kotelid"), "{width}x{height}: {text}");
+            assert!(text.contains("retry now"), "{width}x{height}: {text}");
+            assert!(text.contains("open chat"), "{width}x{height}: {text}");
+        }
+    }
+
     #[tokio::test]
     async fn disconnected_screen_explains_reconnect_and_only_shows_valid_actions() {
         let mut app = App::new_disconnected();

@@ -111,14 +111,23 @@ impl DaemonClient {
         candidates: impl IntoIterator<Item = DiscoveredDaemon>,
     ) -> Result<Self, ClientError> {
         let mut failures = Vec::new();
+        let mut refusal = None;
         for candidate in candidates {
             let authority = candidate.endpoint.authority();
             match Self::connect_endpoint(candidate.endpoint).await {
                 Ok(client) => return Ok(client),
+                // WHY kept whole: a daemon that answered and refused this
+                // client is the one to fix, never one not found (I-101 M3).
+                Err(error @ ClientError::Refused { .. }) => {
+                    refusal.get_or_insert(error);
+                }
                 Err(error) => {
                     failures.push(format!("{} ({authority}): {error}", candidate.source));
                 }
             }
+        }
+        if let Some(refusal) = refusal {
+            return Err(refusal);
         }
 
         let message = if failures.is_empty() {
@@ -153,7 +162,10 @@ impl DaemonClient {
                 turn_steering: false,
                 coding_tasks: None,
             };
-            let status = client.daemon_status().await?;
+            let status = client
+                .daemon_status()
+                .await
+                .map_err(|error| refused_by(&authority, error))?;
             client.session_methods = status
                 .features
                 .iter()
@@ -1484,9 +1496,26 @@ async fn open_socket(endpoint: &DaemonEndpoint) -> Result<Transport, ClientError
     // WHY go on without one: the daemon then refuses with a message naming
     // the token file, which says more than a client-side guess could.
     if let Some(token) = token {
-        authenticate(&mut stream, &token).await?;
+        authenticate(&mut stream, &token)
+            .await
+            .map_err(|error| refused_by(&authority, error))?;
     }
     Ok(stream)
+}
+
+/// `error` as the daemon at `authority` refusing this client, when it
+/// answered with a refusal (I-101 M3).
+fn refused_by(authority: &str, error: ClientError) -> ClientError {
+    match error {
+        ClientError::Daemon {
+            code: Some(ProtocolErrorCode::PermissionDenied),
+            message,
+        } => ClientError::Refused {
+            authority: authority.to_owned(),
+            reason: message,
+        },
+        error => error,
+    }
 }
 
 async fn authenticate(stream: &mut Transport, token: &ClientToken) -> Result<(), ClientError> {
@@ -1695,6 +1724,96 @@ mod tests {
             }
         });
         (endpoint, seen_rx)
+    }
+
+    /// A fake daemon that refuses every request, as a daemon refuses a
+    /// client without its token.
+    async fn refusing_daemon() -> DaemonEndpoint {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    while let Ok(Some(value)) = connection::recv_frame(&mut stream).await {
+                        let request: RequestEnvelope = serde_json::from_value(value).unwrap();
+                        let refused = ResponseEnvelope::coded_err(
+                            request.id,
+                            ProtocolErrorCode::PermissionDenied,
+                            "authentication required",
+                        );
+                        connection::send_frame(&mut stream, &refused).await.unwrap();
+                    }
+                });
+            }
+        });
+        endpoint
+    }
+
+    /// I-101 M3: a daemon that answers and refuses this client is named as
+    /// refusing it, by discovery too, never as a daemon not found.
+    #[tokio::test]
+    async fn a_daemon_that_refuses_this_client_is_named_as_refusing() {
+        let endpoint = refusing_daemon().await;
+        let authority = endpoint.authority();
+        let found = DaemonClient::connect_candidates(vec![DiscoveredDaemon {
+            endpoint: endpoint.clone(),
+            source: crate::discovery::DiscoverySource::Default,
+        }])
+        .await
+        .err()
+        .expect("refused")
+        .to_string();
+        assert_eq!(
+            found,
+            format!("{authority} refused this client: authentication required")
+        );
+        let direct = DaemonClient::connect_endpoint(endpoint.clone())
+            .await
+            .err()
+            .expect("refused")
+            .to_string();
+        assert_eq!(direct, found);
+        // A token the daemon refuses reads the same: it answered, and said no.
+        let mut with_token = endpoint;
+        with_token.auth_token = Some(koteli_protocol::ClientToken::new("koteli_ct_wrong"));
+        let token = DaemonClient::connect_endpoint(with_token)
+            .await
+            .err()
+            .expect("refused")
+            .to_string();
+        assert_eq!(token, found);
+    }
+
+    /// I-101 M3: the line every client shows for a refusal names it and how
+    /// to get a token the daemon takes; anything else stays a daemon not
+    /// reachable.
+    #[test]
+    fn a_refusal_says_how_to_get_a_token() {
+        let refused = ClientError::Refused {
+            authority: "127.0.0.1:42137".into(),
+            reason: "authentication required".into(),
+        };
+        assert_eq!(
+            refused.connect_failure(None),
+            "a daemon answered at 127.0.0.1:42137 but refused this client: authentication \
+             required; run koteli from the home that started it, or pair with it \
+             (`koteli-cli pair` there, then `koteli-cli remote add` here)"
+        );
+        let remote = refused.connect_failure(Some("home"));
+        assert!(
+            remote.starts_with(
+                "remote daemon `home` at 127.0.0.1:42137 refused this client: \
+                 authentication required; "
+            ) && remote.contains("`koteli-cli pair` on its machine"),
+            "{remote}"
+        );
+        let unreachable =
+            ClientError::ConnectionRefused("127.0.0.1:9: refused".into()).connect_failure(None);
+        assert!(
+            unreachable.starts_with("daemon not reachable: ")
+                && unreachable.ends_with("start `kotelid` and retry"),
+            "{unreachable}"
+        );
     }
 
     /// I-101 M2: a client keeps whether its daemon runs coding tasks; an

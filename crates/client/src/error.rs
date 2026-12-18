@@ -38,6 +38,11 @@ pub enum ClientError {
     #[error("daemon not found: {0}")]
     DaemonNotFound(String),
 
+    /// A daemon answered at `authority` and refused this client: no token,
+    /// or one it does not take (I-101 M3).
+    #[error("{authority} refused this client: {reason}")]
+    Refused { authority: String, reason: String },
+
     #[error("connection refused: {0}")]
     ConnectionRefused(String),
 
@@ -84,6 +89,21 @@ pub enum ClientError {
 
     #[error("connection closed")]
     ConnectionClosed,
+}
+
+impl ClientError {
+    /// The line a client shows when connecting failed: a daemon that
+    /// answered and refused this client is named so, with how to get a token
+    /// it takes; anything else is a daemon not reachable (I-101 M3).
+    /// `remote` names a stored remote daemon.
+    pub fn connect_failure(&self, remote: Option<&str>) -> String {
+        match self {
+            Self::Refused { authority, reason } => {
+                koteli_protocol::wording::daemon_refused(remote, authority, reason)
+            }
+            error => koteli_protocol::daemon_not_reachable(remote, &error.to_string()),
+        }
+    }
 }
 
 impl From<ChatFailure> for ClientError {
