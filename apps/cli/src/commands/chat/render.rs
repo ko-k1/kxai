@@ -77,6 +77,19 @@ pub(super) fn undo_line(result: &koteli_protocol::ChatAgentUndoResult) -> String
     line
 }
 
+/// Whether `/undo` of a turn a stop dropped took nothing back, so the turn
+/// before it is the one to take back (I-101 S5).
+///
+/// WHY files, a delegation, and notes only: the daemon keeps a turn's undo
+/// record only when the turn changed files, delegated, or left a note, and
+/// answers an undo without one with none of them (`UndoStore::undo`). The
+/// conversation it trims to the turn's start, as the store marks every turn
+/// as it starts, held nothing of a dropped turn, so that trim changed
+/// nothing.
+pub(super) fn left_nothing(result: &koteli_protocol::ChatAgentUndoResult) -> bool {
+    result.reverted.is_empty() && !result.delegated_kept && result.not_taken_back.is_empty()
+}
+
 /// The line `/undo` prints when the daemon refused it or was not reached:
 /// a daemon too old to undo is named as the TUI names it.
 pub(super) fn undo_refused_line(error: &crate::error::CliError) -> String {

@@ -490,8 +490,12 @@ TUI's `Esc` twice (I-101 N1), and the chat says what the daemon kept of it
 (I-092 D33): a turn stopped after a tool call completed keeps its prompt
 and those calls, shows `Stopped. What this turn changed is kept; say "go
 on" to continue.`, and the next message goes on from there; one stopped
-before any call completed is dropped, as a failed turn is, and shows
-`Stopped. Nothing of this turn is kept; send the message again to retry.`
+before any call completed is dropped from the conversation, as a failed
+turn is, and shows `Stopped. This turn is dropped from the conversation;
+send the message again to retry.` What a command the stop ended had changed
+stays on disk all the same ([ADR-0025](../adr/0025-commands-and-writes-in-the-project.md)
+Decision 4), so `/undo` after a dropped turn takes that back, or, when the
+turn left nothing, the turn before it, in the same `/undo`.
 A prompt the turn waited on is then left unanswered; in the input box's
 terminal, whose own line reading still waits for that answer, one Enter
 (`Press Enter to go on.`) finishes it before the box opens again. A resumed

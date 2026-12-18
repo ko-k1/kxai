@@ -140,7 +140,10 @@ impl<A: AnswerInput> AnswerInput for StoppableAnswers<'_, A> {
 
 /// How a stopped turn ended (I-092, D33): with a completed tool call the
 /// daemon keeps its prompt and that work and says so after its reason
-/// ([`KEPT_NOTE`]); with none it drops the turn, as a failed one.
+/// ([`KEPT_NOTE`]); with none it drops the turn from the conversation, as a
+/// failed one. What a command the stop ended had changed stays on disk all
+/// the same (ADR-0025 Decision 4), so the dropped line claims nothing about
+/// files, and `/undo` still asks for the turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Stopped {
     Kept,
@@ -167,9 +170,9 @@ impl Stopped {
     pub(super) fn line(self) -> String {
         match self {
             Self::Kept => format!("Stopped. {KEPT_NOTE}"),
-            Self::Dropped => {
-                "Stopped. Nothing of this turn is kept; send the message again to retry.".to_owned()
-            }
+            Self::Dropped => "Stopped. This turn is dropped from the conversation; send the \
+                              message again to retry."
+                .to_owned(),
         }
     }
 }
@@ -195,7 +198,7 @@ mod tests {
         assert_eq!(Stopped::Kept.line(), format!("Stopped. {KEPT_NOTE}"));
         assert_eq!(
             Stopped::Dropped.line(),
-            "Stopped. Nothing of this turn is kept; send the message again to retry."
+            "Stopped. This turn is dropped from the conversation; send the message again to retry."
         );
     }
 }
