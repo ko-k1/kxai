@@ -10,7 +10,7 @@ reading_order: 8
 # Interaction Model
 
 Status: **Current — daemon, CLI, TUI, GUI chat and task, TCP, and HTTP
-boundaries** as of 2026-12-15. GUI session persistence is Future.
+boundaries** as of 2026-12-18. GUI session persistence is Future.
 
 ## Design Principle
 
@@ -294,8 +294,8 @@ Agent Management:
   koteli-cli agent steer <agent-id> approve <call-id> | deny <call-id> [--reason "<text>"]
 
 Interactive:
-  koteli-cli chat [--provider <name>] [--allow-destructive]
-  koteli-cli chat --resume <session-id> [--allow-destructive]
+  koteli-cli chat [--provider <name>] [--yes]
+  koteli-cli chat --resume <session-id> [--yes]
                                        # a session the running daemon keeps, shared with other clients
   koteli-cli session [list]            # the daemon's sessions, newest first (--output json: one per line)
 
@@ -433,7 +433,7 @@ failed, interrupted, and `task retry` runs it again
 ([task records](../core/execution-runtime.md#task-records-and-restart)).
 
 Chat runs a tool-capable REPL (`koteli-cli chat [--provider <name>]
-[--allow-destructive]`); see
+[--yes]`); see
 [`conversational-agent.md`](conversational-agent.md). Its banner names the
 provider and model, or says `no model set up`; with no model, `chat` then
 exits 3 with the setup line before its first prompt (I-088 S2), as `ask`
@@ -446,7 +446,8 @@ question about a call on that call's row (`? bash cargo test   allow?
 merged coding tasks changed, its tokens, and, for a turn this terminal sent,
 its time. On a terminal the running call is one row whose spinner turns in
 place; piped, each row is written once, uncoloured. `/thinking` shows
-thinking in full, the last turn's at once, or folds it again. `koteli-cli chat
+thinking in full, the last turn's at once, or folds it again; `/details`,
+the TUI's name, runs it too. `koteli-cli chat
 --resume <id>` instead connects to the running daemon (exit 3 without one, 2
 for an unknown id, 4 for a daemon without `conversation.*`), shows the
 session's title and last six messages, and sends each turn with
@@ -456,6 +457,30 @@ turn another client sends (`[client-3] > …`, then the answer), and a prompt
 someone else settles (`· write_file allowed by client-3`; a late local answer
 is reported as not used). The in-process provider options are refused with
 `--resume`; `/undo` takes back this terminal's last turn.
+
+In the input box `Enter` sends and `Ctrl+J` or `Alt+Enter` adds a line
+(`Shift+Enter` too, where the terminal reports it); the hint under the box
+names `ctrl+j`. Ctrl+C while a turn runs stops it, as `ask`'s does and the
+TUI's `Esc` twice (I-101 N1), and the chat says what the daemon kept of it
+(I-092 D33): a turn stopped after a tool call completed keeps its prompt
+and those calls, shows `Stopped. What this turn changed is kept; say "go
+on" to continue.`, and the next message goes on from there; one stopped
+before any call completed is dropped, as a failed turn is, and shows
+`Stopped. Nothing of this turn is kept; send the message again to retry.`
+A prompt the turn waited on is then left unanswered; in the input box's
+terminal, whose own line reading still waits for that answer, one Enter
+(`Press Enter to go on.`) finishes it before the box opens again. A resumed
+chat's Ctrl+C stops whichever turn it follows, another client's too, as the
+TUI's stop does. Ctrl+C during a side question stops that question and keeps
+nothing of it (in a resumed chat, while a turn runs, the question only). At
+an empty box, or at the `> ` prompt of a piped or resumed chat, Ctrl+C
+leaves. `--yes` (`-y`; `--allow-destructive` is its older name) runs
+destructive tools without asking, as `ask --yes` does. `--api-key` puts the
+key on the command line, which any process on the machine can read, so chat
+says so on stderr and names `koteli-cli login <provider> --key -`;
+`--workers` and `--repo-path`, for coding tasks, which run only with
+`[subagents] run_coding_task = true`, are left out of its help.
+
 `koteli-cli session list` prints each session's id, title, message
 count, and state (`awaiting you: <prompt>` while a prompt waits), and
 `unattended: wait` or `unattended: automate` when the session chose a
@@ -758,7 +783,9 @@ terminal speaks the kitty keyboard protocol the TUI asks for (kitty, ghostty,
 foot, WezTerm with `enable_kitty_keyboard = true`): elsewhere they arrive as
 `Enter` and, in most terminals, `Ctrl+H`, so the TUI asks at startup and, in a terminal that
 answers without the protocol, says so once in a notice that names
-`Alt+Enter`. A terminal that answers neither startup query delays the first
+`Alt+Enter`. `Ctrl+J`, which adds a line in `koteli-cli chat` and the GUI,
+moves the focus to the pane below here, as `Ctrl+H/K/L` move it across the
+others. A terminal that answers neither startup query delays the first
 frame by up to two seconds; the background query that follows goes only to a
 terminal that answered and ends at its device attributes reply, within a
 second. `Ctrl+R`
@@ -918,7 +945,7 @@ rest take no argument unless one is shown):
 | `/unsplit` | Collapse split panes |
 | `/tasks` | Show background tasks |
 | `/graph` | Show this session's agent graph (also `Ctrl+G`) |
-| `/exit`, `/quit` | Exit the app |
+| `/exit`, `/quit` | Leave koteli |
 | `/retry` | Retry the failed turn |
 | `/stop` | Stop the running turn (also `Esc` twice) |
 | `/undo` | Take back the last turn and its file changes |
@@ -990,7 +1017,8 @@ setup line, as read at connect (I-088 S2).
   composer sends answers it.
   Sessions made here and not yet sent live in memory only.
 - **Input.** Fields are focusable, IME-aware GPUI text inputs: `Enter` sends,
-  `Shift+Enter` adds a line, `Tab` moves between form fields (or completes the
+  `Shift+Enter`, `Ctrl+J`, or `Alt+Enter` adds a line, as `Ctrl+J` and
+  `Alt+Enter` do in `koteli-cli chat`, `Tab` moves between form fields (or completes the
   highlighted slash command), and clipboard and selection keys use the platform
   modifier. `Ctrl+N` opens a new session, `Ctrl+T` the background tasks, `Ctrl+L`
   the composer (from another view, back in the session open last),

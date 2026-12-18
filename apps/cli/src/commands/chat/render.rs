@@ -7,6 +7,9 @@
 use koteli_protocol::{ChatAgentEvent, ChatConfirmationAction, PromptKind};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 
+use koteli_protocol::wording::slash;
+
+use super::composer::SlashCommand;
 use super::transcript::ChatView;
 use crate::error::{CliError, CliResult};
 
@@ -20,31 +23,41 @@ pub(super) struct ConfirmationAnswer {
     pub(super) action: ChatConfirmationAction,
 }
 
+/// The commands the input box lists and completes as they are typed, and
+/// `/help` lists. A command the TUI or the GUI also has takes their words
+/// ([`slash`], I-101 N7).
+pub(super) const COMMANDS: &[SlashCommand] = &[
+    SlashCommand::new("/help", "", slash::HELP),
+    SlashCommand::new("/undo", "", slash::UNDO),
+    SlashCommand::new(
+        "/thinking",
+        "",
+        "Show the model's thinking in full, or fold it to one row (also /details)",
+    ),
+    SlashCommand::new("/skills", "", slash::SKILLS),
+    SlashCommand::new("/mcp", "", slash::MCP),
+    SlashCommand::new("/plugins", "", slash::PLUGINS),
+    SlashCommand::new("/memory", "", slash::MEMORY),
+    SlashCommand::new("/btw", "<question>", slash::BTW),
+    SlashCommand::new("/fork", "[request]", slash::FORK),
+    SlashCommand::new("/exit", "", slash::EXIT),
+];
+
 /// `/help`: the REPL's commands. A resumed chat's `/exit` and `/undo` act on
 /// a session the daemon keeps, beside other clients.
 pub(super) fn help_text(resumed: bool) -> String {
-    let (exit, undo) = if resumed {
-        (
-            "Exit chat (the session stays in the daemon)",
-            "Take back this terminal's last turn",
-        )
-    } else {
-        (
-            "Exit chat",
-            "Take back the last turn: its file changes, then its messages",
-        )
-    };
-    format!(
-        "/exit        {exit}\n/undo        {undo}\n/thinking    Show the model's thinking in \
-         full, or fold it to one row\n/memory      List what koteli was taught; /memory remove <n> \
-         removes item n\n\
-         /skills      List the skills; /<name> <request> runs one\n\
-         /mcp         List the MCP servers; /mcp approve <name> runs a project's server\n\
-         /plugins     List the extensions (Claude Code plugins) and what each adds\n\
-         /btw         Ask a side question; the answer is not added to this conversation\n\
-         /fork        Go on in a copy of this conversation; /fork <request> sends one there\n\
-         /help        Show this message"
-    )
+    COMMANDS
+        .iter()
+        .map(|command| {
+            let about = match command.name {
+                "/exit" if resumed => "Leave koteli; the session stays in the daemon",
+                "/undo" if resumed => "Take back this terminal's last turn and its file changes",
+                _ => command.about,
+            };
+            format!("{:<22}{about}", command.usage())
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The line `/undo` prints once the daemon took a turn back.
@@ -100,6 +113,12 @@ fn format_retry_delay(delay_ms: u64) -> String {
 pub(crate) trait AnswerInput: Send {
     /// One line; empty when the input is closed.
     async fn read_answer(&mut self) -> std::io::Result<String>;
+
+    /// Whether the turn these answers are for was stopped (I-101 N1): an
+    /// answer read after is not sent, for no prompt waits on it.
+    fn stopped(&self) -> bool {
+        false
+    }
 }
 
 #[async_trait::async_trait]
@@ -188,6 +207,20 @@ pub(crate) fn prompt_answer(kind: &PromptKind, line: &str) -> ChatConfirmationAc
     }
 }
 
+/// Read the answer to the question just asked. A read the stop cut short
+/// leaves the line open: the terminal echoed `^C`, not an Enter, so the
+/// next row starts below the question.
+async fn read_answer<W: std::io::Write>(
+    view: &mut ChatView<W>,
+    input: &mut (impl AnswerInput + ?Sized),
+) -> std::io::Result<String> {
+    let answer = input.read_answer().await?;
+    if !input.stopped() {
+        view.answered(&answer)?;
+    }
+    Ok(answer)
+}
+
 /// Render one agent step, reading a confirmation answer from `input` when the
 /// step asks for one.
 ///
@@ -229,8 +262,7 @@ pub(super) async fn render_chat_event<W: std::io::Write>(
         ChatAgentEvent::ToolOutput { .. } => {}
         ChatAgentEvent::ConfirmRequest { id, details, .. } => {
             view.ask(&id, "", &details, CONFIRMATION_HINT)?;
-            let answer = input.read_answer().await?;
-            view.answered(&answer)?;
+            let answer = read_answer(view, input).await?;
             return Ok(Some(ConfirmationAnswer {
                 confirmation_id: id,
                 action: confirmation_action(&answer),
@@ -244,8 +276,7 @@ pub(super) async fn render_chat_event<W: std::io::Write>(
             ..
         } => {
             view.ask(&id, &title, &details, prompt_hint(&kind))?;
-            let answer = input.read_answer().await?;
-            view.answered(&answer)?;
+            let answer = read_answer(view, input).await?;
             return Ok(Some(ConfirmationAnswer {
                 confirmation_id: id,
                 action: prompt_answer(&kind, &answer),
@@ -451,6 +482,40 @@ mod tests {
         // Exactly one line consumed: the rest belongs to the REPL.
         assert_eq!(yes, b"left for the next prompt\n");
         assert_eq!(denied.action, ChatConfirmationAction::Deny);
+    }
+
+    /// I-101 N1: a question the stop cut short was never answered, so the
+    /// terminal echoed `^C`, not an Enter: the stop's line starts its own
+    /// row instead of following the question.
+    #[tokio::test]
+    async fn a_question_the_stop_cut_short_leaves_its_line_open() {
+        use super::super::interrupt::{Stop, StoppableAnswers, Stopped};
+
+        let stop = Stop::default();
+        stop.raise();
+        let mut typed: &[u8] = b"y\n";
+        let mut answers = StoppableAnswers::new(&mut typed, stop);
+        let mut view = ChatView::on_terminal(Vec::new(), 80);
+
+        render_chat_event(
+            ChatAgentEvent::ConfirmRequest {
+                id: "c1".into(),
+                name: "bash".into(),
+                details: "ls".into(),
+            },
+            &mut view,
+            &mut answers,
+        )
+        .await
+        .unwrap();
+        view.note(&Stopped::Dropped.line()).unwrap();
+
+        let written = String::from_utf8(view.written().clone()).unwrap();
+        assert!(
+            written.lines().any(|line| line.starts_with("Stopped.")),
+            "the stop's line follows the question: {written:?}"
+        );
+        assert_eq!(typed, b"y\n", "a stopped turn reads no answer");
     }
 
     #[test]

@@ -426,7 +426,7 @@ impl<W: Write> ChatView<W> {
     }
 
     #[cfg(test)]
-    fn on_terminal(out: W, width: usize) -> Self {
+    pub(super) fn on_terminal(out: W, width: usize) -> Self {
         Self {
             width: Some(width),
             ..Self::new(out, true, true)

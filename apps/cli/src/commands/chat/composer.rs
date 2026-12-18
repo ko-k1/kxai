@@ -16,7 +16,24 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct SlashCommand {
     pub(super) name: &'static str,
+    /// What follows the name, as the TUI shows it: `<question>`, `[request]`.
+    pub(super) args: &'static str,
     pub(super) about: &'static str,
+}
+
+impl SlashCommand {
+    pub(super) const fn new(name: &'static str, args: &'static str, about: &'static str) -> Self {
+        Self { name, args, about }
+    }
+
+    /// The name, then what follows it.
+    pub(super) fn usage(&self) -> String {
+        if self.args.is_empty() {
+            self.name.to_owned()
+        } else {
+            format!("{} {}", self.name, self.args)
+        }
+    }
 }
 
 /// What the user did with the box.
@@ -231,6 +248,16 @@ impl Editor {
                 Step::Edit
             }
             KeyCode::Char(character) if control => self.control(character),
+            // WHY these too: the TUI adds a line on them (I-101 N8); a
+            // terminal that does not report Shift or Ctrl sends plain Enter.
+            KeyCode::Enter
+                if key.modifiers.intersects(
+                    KeyModifiers::ALT | KeyModifiers::SHIFT | KeyModifiers::CONTROL,
+                ) =>
+            {
+                self.insert('\n');
+                Step::Edit
+            }
             KeyCode::Enter => {
                 let message = self.text();
                 if message.trim().is_empty() {
@@ -292,6 +319,9 @@ impl Editor {
             'd' if self.cursor < self.text.len() => {
                 self.text.remove(self.cursor);
             }
+            // WHY Ctrl+J: every terminal sends it, where Shift+Enter often
+            // arrives as Enter; Claude Code and opencode add a line on it.
+            'j' => self.insert('\n'),
             'a' => self.cursor = 0,
             'e' => self.cursor = self.text.len(),
             'u' => {
@@ -448,7 +478,7 @@ fn layout(editor: &Editor, commands: &[SlashCommand], width: usize, sent: bool) 
     rows.push(Row::pad());
     if !sent {
         let indent = " ".repeat(lead_width.min(2));
-        rows.push(Row::Hint(truncate(
+        rows.push(Row::Hint(fit_hint(
             &format!("{indent}{}", hint(editor, commands)),
             width.saturating_sub(1),
         )));
@@ -508,7 +538,7 @@ fn hint(editor: &Editor, commands: &[SlashCommand]) -> String {
         Some(found) => {
             let listed = found
                 .iter()
-                .map(|command| format!("{}  {}", command.name, command.about))
+                .map(|command| format!("{}  {}", command.usage(), command.about))
                 .collect::<Vec<_>>()
                 .join("    ");
             format!("{listed}    tab completes")
@@ -516,11 +546,37 @@ fn hint(editor: &Editor, commands: &[SlashCommand]) -> String {
         None if editor.text.is_empty() => {
             "/ for commands    enter to send    ctrl+c to quit".to_owned()
         }
-        None => "enter to send    ctrl+c to clear".to_owned(),
+        None => "enter to send    ctrl+c to clear    ctrl+j for a new line".to_owned(),
     }
 }
 
 /// The longest start of `text` that fits in `width` cells.
+/// What separates the items of a hint: `enter to send`, `ctrl+c to clear`.
+const HINT_GAP: &str = "    ";
+
+/// `hint` in at most `width` cells: the items that fit whole, so a narrow
+/// terminal drops the last ones rather than showing half a word; a first
+/// item wider than the row is cut where it fills it.
+fn fit_hint(hint: &str, width: usize) -> String {
+    let mut kept = String::new();
+    for item in hint.split(HINT_GAP) {
+        let longer = if kept.is_empty() {
+            item.to_owned()
+        } else {
+            format!("{kept}{HINT_GAP}{item}")
+        };
+        if longer.width() > width {
+            break;
+        }
+        kept = longer;
+    }
+    if kept.is_empty() {
+        truncate(hint, width)
+    } else {
+        kept
+    }
+}
+
 fn truncate(text: &str, width: usize) -> String {
     let mut used = 0;
     let mut kept = String::new();
@@ -627,18 +683,9 @@ mod tests {
     use super::*;
 
     const COMMANDS: &[SlashCommand] = &[
-        SlashCommand {
-            name: "/help",
-            about: "show the commands",
-        },
-        SlashCommand {
-            name: "/undo",
-            about: "take back the last turn",
-        },
-        SlashCommand {
-            name: "/exit",
-            about: "leave the chat",
-        },
+        SlashCommand::new("/help", "", "Show slash commands"),
+        SlashCommand::new("/undo", "", "Take back the last turn"),
+        SlashCommand::new("/exit", "", "Leave koteli"),
     ];
 
     fn press(code: KeyCode) -> KeyEvent {
@@ -728,7 +775,12 @@ mod tests {
             }
         ));
         assert_eq!(layout.cursor, (1, 8));
+        // At 40 columns the hint keeps the items that fit whole.
         assert_eq!(hint_of(&layout), "  enter to send    ctrl+c to clear");
+        assert_eq!(
+            hint_of(&super::layout(&typed("hello"), COMMANDS, 80, false)),
+            "  enter to send    ctrl+c to clear    ctrl+j for a new line"
+        );
     }
 
     #[test]
@@ -846,6 +898,31 @@ mod tests {
         );
     }
 
+    /// I-101 N8: Ctrl+J, which every terminal sends, and Alt+Enter add a
+    /// line where the cursor is, as in the TUI, Claude Code, and opencode.
+    #[test]
+    fn ctrl_j_and_alt_enter_add_a_line_instead_of_sending() {
+        let mut editor = typed("fix it");
+        assert_eq!(editor.key(ctrl('j'), &[], COMMANDS), Step::Edit);
+        for character in "then test".chars() {
+            editor.key(press(KeyCode::Char(character)), &[], COMMANDS);
+        }
+        assert_eq!(
+            editor.key(
+                KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT),
+                &[],
+                COMMANDS
+            ),
+            Step::Edit
+        );
+        editor.key(press(KeyCode::Char('!')), &[], COMMANDS);
+
+        assert_eq!(
+            editor.key(press(KeyCode::Enter), &[], COMMANDS),
+            Step::Submit("fix it\nthen test\n!".into())
+        );
+    }
+
     #[test]
     fn ctrl_c_clears_text_and_leaves_from_an_empty_box() {
         let mut editor = typed("draft");
@@ -912,14 +989,14 @@ mod tests {
         let editor = typed("/");
         assert_eq!(
             hint_of(&layout(&editor, COMMANDS, 200, false)),
-            "  /help  show the commands    /undo  take back the last turn    \
-             /exit  leave the chat    tab completes"
+            "  /help  Show slash commands    /undo  Take back the last turn    \
+             /exit  Leave koteli    tab completes"
         );
 
         let mut editor = typed("/un");
         assert_eq!(
             hint_of(&layout(&editor, COMMANDS, 200, false)),
-            "  /undo  take back the last turn    tab completes"
+            "  /undo  Take back the last turn    tab completes"
         );
         editor.key(press(KeyCode::Tab), &[], COMMANDS);
         assert_eq!(editor.text(), "/undo");
@@ -940,7 +1017,7 @@ mod tests {
         let editor = typed("/etc is read only");
         assert_eq!(
             hint_of(&layout(&editor, COMMANDS, 80, false)),
-            "  enter to send    ctrl+c to clear"
+            "  enter to send    ctrl+c to clear    ctrl+j for a new line"
         );
     }
 

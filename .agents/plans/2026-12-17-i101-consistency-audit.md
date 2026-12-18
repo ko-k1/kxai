@@ -1,6 +1,6 @@
 # Consistency audit after the reset (I-101 S1)
 
-Status: written 2026-12-17 (T-436); waiting for the user's picks.
+Status: picked 2026-12-17 (T-436); the fixes run as I-101 S2 to S4.
 
 Where `koteli-cli` (its chat and `ask`), the TUI (`koteli`), and the GUI
 (`koteli-gui`) disagree after the agentic core reset, and where the docs
@@ -83,4 +83,11 @@ Code's and opencode's docs use the words the same way.
 
 ## User's picks
 
-None yet.
+2026-12-17, the user: "take the recommendations, start S2".
+
+- Fix, S2 (`koteli-cli chat`): N1, N3, N4, N6, N7, N8.
+- Fix, S3 (messages and output): N5, N10, M1, M2, M3, M4, J1.
+- Fix, S4 (docs): D1, D2, D3, D4.
+- Keep, each with its reason written in the interaction model (S4): N2
+  (the TUI stops a turn on `Esc` twice) and N9 (the GUI has none of the
+  reset's commands; building them is not picked).

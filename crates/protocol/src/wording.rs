@@ -57,6 +57,60 @@ pub fn daemon_not_reachable(remote: Option<&str>, detail: &str) -> String {
     format!("{who} not reachable: {detail}; {}", daemon_advice(remote))
 }
 
+/// What each slash command more than one client has does, in the words
+/// every client lists it with (I-101 N7): `koteli-cli chat`, the TUI, and
+/// the GUI each name a shared command alike.
+pub mod slash {
+    pub const HELP: &str = "Show slash commands";
+    pub const UNDO: &str = "Take back the last turn and its file changes";
+    pub const SKILLS: &str = "List the skills; /<name> <request> runs one";
+    pub const MCP: &str = "List the MCP servers; /mcp approve <name> runs a project's server";
+    pub const PLUGINS: &str = "List the extensions (Claude Code plugins) and what each adds";
+    pub const MEMORY: &str = "List what koteli was taught; /memory remove <n> removes one";
+    /// WHY conversation: the answer stays out of the messages; the session
+    /// goes on as it was (the vocabulary of 2026-11-30).
+    pub const BTW: &str = "Ask aside; the answer is not added to this conversation";
+    pub const FORK: &str = "Go on in a copy of this session";
+    pub const EXIT: &str = "Leave koteli";
+    pub const AGENT: &str = "Choose this session's agent profile";
+    pub const NEW: &str = "Start a new session";
+    pub const TASKS: &str = "Show background tasks";
+    pub const GRAPH: &str = "Show this session's agent graph";
+    pub const RETRY: &str = "Retry the failed turn";
+    pub const STOP: &str = "Stop the running turn";
+    pub const UNATTENDED: &str =
+        "Show or set what prompts do while no client answers (wait, automate)";
+
+    /// Each shared command with its words: a client that lists one of
+    /// these names lists it with these words, which its tests check.
+    pub const SHARED: &[(&str, &str)] = &[
+        ("/help", HELP),
+        ("/undo", UNDO),
+        ("/skills", SKILLS),
+        ("/mcp", MCP),
+        ("/plugins", PLUGINS),
+        ("/memory", MEMORY),
+        ("/btw", BTW),
+        ("/fork", FORK),
+        ("/exit", EXIT),
+        ("/agent", AGENT),
+        ("/new", NEW),
+        ("/tasks", TASKS),
+        ("/graph", GRAPH),
+        ("/retry", RETRY),
+        ("/stop", STOP),
+        ("/unattended", UNATTENDED),
+    ];
+
+    /// The shared words for `name`, if more than one client has it.
+    pub fn shared(name: &str) -> Option<&'static str> {
+        SHARED
+            .iter()
+            .find(|(shared, _)| *shared == name)
+            .map(|(_, about)| *about)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

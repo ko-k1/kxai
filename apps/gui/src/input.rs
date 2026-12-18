@@ -46,9 +46,13 @@ actions!(
 
 const CONTEXT: &str = "TextInput";
 
+/// The keys that add a line instead of sending: Alt+Enter as in the TUI
+/// and `koteli-cli chat`, Ctrl+J as in `koteli-cli chat` (I-101 N8).
+const NEWLINE_KEYS: [&str; 3] = ["shift-enter", "ctrl-j", "alt-enter"];
+
 /// Register the field's key bindings once per application.
 pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
+    let mut bindings = vec![
         KeyBinding::new("backspace", Backspace, Some(CONTEXT)),
         KeyBinding::new("delete", Delete, Some(CONTEXT)),
         KeyBinding::new("left", Left, Some(CONTEXT)),
@@ -66,11 +70,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-c", Copy, Some(CONTEXT)),
         KeyBinding::new("secondary-x", Cut, Some(CONTEXT)),
         KeyBinding::new("enter", Submit, Some(CONTEXT)),
-        KeyBinding::new("shift-enter", Newline, Some(CONTEXT)),
-        KeyBinding::new("ctrl-j", Newline, Some(CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(CONTEXT)),
         KeyBinding::new("tab", FocusNext, Some(CONTEXT)),
-    ]);
+    ];
+    bindings.extend(NEWLINE_KEYS.map(|key| KeyBinding::new(key, Newline, Some(CONTEXT))));
+    cx.bind_keys(bindings);
 }
 
 /// What a field reports to its owner.
@@ -929,6 +933,18 @@ impl Focusable for TextInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// I-101 N8: Alt+Enter adds a line here as in the TUI and `koteli-cli
+    /// chat`, and Ctrl+J as in `koteli-cli chat`; each key is one gpui reads.
+    #[test]
+    fn alt_enter_and_ctrl_j_add_a_line() {
+        for key in ["alt-enter", "ctrl-j", "shift-enter"] {
+            assert!(NEWLINE_KEYS.contains(&key), "{key}");
+        }
+        for key in NEWLINE_KEYS {
+            assert!(gpui::Keystroke::parse(key).is_ok(), "{key}");
+        }
+    }
 
     #[test]
     fn list_keys_map_to_their_events() {

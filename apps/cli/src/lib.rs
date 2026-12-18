@@ -345,6 +345,61 @@ mod tests {
         assert!(parsed.command.is_none());
     }
 
+    /// I-101 N3: `chat` takes `--yes`, as `ask` does, and keeps
+    /// `--allow-destructive` as its older name; the options for coding tasks
+    /// leave its help, and `--api-key` points to `login`.
+    #[test]
+    fn chat_takes_yes_and_its_help_shows_what_a_default_chat_uses() {
+        for flag in ["--yes", "-y", "--allow-destructive"] {
+            let cli = Cli::try_parse_from(["koteli", "chat", flag]).unwrap();
+            let Some(Command::Chat(chat)) = cli.command else {
+                panic!("{flag} is not chat");
+            };
+            assert!(chat.allow_destructive, "{flag}");
+        }
+        let resumed = Cli::try_parse_from(["koteli", "chat", "--resume", "c1", "--yes"]).unwrap();
+        assert!(matches!(
+            resumed.command,
+            Some(Command::Chat(chat)) if chat.allow_destructive
+        ));
+
+        let mut command = Cli::command();
+        let help = command
+            .find_subcommand_mut("chat")
+            .unwrap()
+            .render_long_help()
+            .to_string();
+        assert!(help.contains("-y, --yes"), "{help}");
+        // WHY by option line: `--yes` names its older name in its help.
+        let options: Vec<&str> = help
+            .lines()
+            .map(str::trim_start)
+            .filter(|line| line.starts_with('-'))
+            .collect();
+        for hidden in ["--allow-destructive", "--workers", "--repo-path"] {
+            assert!(
+                !options.iter().any(|line| line.contains(hidden)),
+                "{hidden} listed:\n{help}"
+            );
+        }
+        assert!(help.contains("koteli-cli login"), "{help}");
+    }
+
+    /// I-101 N6: a session is the unit of work, a conversation its
+    /// messages; `ask --unattended` sets a session's mode.
+    #[test]
+    fn ask_help_names_the_sessions_unattended_mode() {
+        let mut command = Cli::command();
+        let help = command
+            .find_subcommand_mut("ask")
+            .unwrap()
+            .render_long_help()
+            .to_string();
+
+        assert!(help.contains("The session's unattended mode"), "{help}");
+        assert!(!help.contains("conversation's unattended"), "{help}");
+    }
+
     #[test]
     fn root_help_matches_snapshot() {
         let help = Cli::command().render_help().to_string();

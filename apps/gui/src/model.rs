@@ -49,11 +49,11 @@ pub struct SlashCommandSpec {
 pub const SLASH_COMMANDS: &[SlashCommandSpec] = &[
     SlashCommandSpec {
         name: "/help",
-        description: "Show slash commands",
+        description: koteli_protocol::wording::slash::HELP,
     },
     SlashCommandSpec {
         name: "/agent",
-        description: "Choose this session's agent profile",
+        description: koteli_protocol::wording::slash::AGENT,
     },
     SlashCommandSpec {
         name: "/model",
@@ -61,27 +61,27 @@ pub const SLASH_COMMANDS: &[SlashCommandSpec] = &[
     },
     SlashCommandSpec {
         name: "/new",
-        description: "Start a new session",
+        description: koteli_protocol::wording::slash::NEW,
     },
     SlashCommandSpec {
         name: "/tasks",
-        description: "Show background tasks",
+        description: koteli_protocol::wording::slash::TASKS,
     },
     SlashCommandSpec {
         name: "/graph",
-        description: "Show this session's agent graph",
+        description: koteli_protocol::wording::slash::GRAPH,
     },
     SlashCommandSpec {
         name: "/retry",
-        description: "Retry the failed turn",
+        description: koteli_protocol::wording::slash::RETRY,
     },
     SlashCommandSpec {
         name: "/stop",
-        description: "Stop the running turn",
+        description: koteli_protocol::wording::slash::STOP,
     },
     SlashCommandSpec {
         name: "/unattended",
-        description: "Show or set what prompts do while no client answers (wait, automate)",
+        description: koteli_protocol::wording::slash::UNATTENDED,
     },
 ];
 
@@ -2753,6 +2753,17 @@ pub fn truncate(value: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// I-101 N7: a command `koteli-cli chat` or the TUI also has is listed
+    /// with the words they list it with.
+    #[test]
+    fn a_shared_command_is_listed_with_the_shared_words() {
+        for command in super::SLASH_COMMANDS {
+            if let Some(shared) = koteli_protocol::wording::slash::shared(command.name) {
+                assert_eq!(command.description, shared, "{}", command.name);
+            }
+        }
+    }
+
     use koteli_protocol::{ChatFailure, TaskComplexity, TaskRoute};
     use koteli_shared::error::LLMError;
 
