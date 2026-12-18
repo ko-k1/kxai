@@ -64,9 +64,9 @@ pub struct AskCommand {
     #[arg(long, conflicts_with = "yes")]
     pub interactive: bool,
 
-    /// The conversation's unattended mode from this turn on: `wait` leaves a
+    /// The session's unattended mode from this turn on: `wait` leaves a
     /// prompt this command would deny for another client to answer (a TUI
-    /// opening the conversation), `automate` has the daemon answer every
+    /// opening the session), `automate` has the daemon answer every
     /// prompt by policy. Absent, the daemon's `[sessions] unattended`.
     #[arg(long, value_enum)]
     pub unattended: Option<UnattendedArg>,
@@ -146,7 +146,7 @@ pub(crate) struct AskRequest {
     pub stream: bool,
     /// Answer each prompt from the terminal (`--interactive`).
     pub interactive: bool,
-    /// The conversation's unattended mode from this turn on.
+    /// The session's unattended mode from this turn on.
     pub unattended: Option<UnattendedMode>,
     /// `provider/model` that answers, when chosen.
     pub model: Option<String>,

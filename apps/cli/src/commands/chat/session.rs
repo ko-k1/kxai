@@ -15,8 +15,10 @@ use crate::gateway::{
 };
 
 use super::banner::{BannerInfo, print_banner};
-use super::composer::{Composer, ComposerOutcome, SlashCommand};
-use super::render::{AnswerInput, prompt_resolved_line, render_chat_event, user_message_line};
+use super::composer::{Composer, ComposerOutcome};
+use super::render::{
+    AnswerInput, COMMANDS, prompt_resolved_line, render_chat_event, user_message_line,
+};
 use super::transcript::{ChatView, SPIN_EVERY};
 
 /// Deltas buffered between the daemon's turn and the terminal.
@@ -24,50 +26,6 @@ use super::transcript::{ChatView, SPIN_EVERY};
 /// WHY: bounded so a slow terminal — or a user staring at a confirmation
 /// prompt — applies backpressure to the daemon instead of growing a queue.
 pub(super) const DELTA_CHANNEL_CAPACITY: usize = 64;
-
-/// The commands the input box lists and completes as they are typed.
-const COMMANDS: &[SlashCommand] = &[
-    SlashCommand {
-        name: "/help",
-        about: "show the commands",
-    },
-    SlashCommand {
-        name: "/undo",
-        about: "take back the last turn",
-    },
-    SlashCommand {
-        name: "/thinking",
-        about: "show the model's thinking in full, or fold it",
-    },
-    SlashCommand {
-        name: "/skills",
-        about: "list the skills; /<name> <request> runs one",
-    },
-    SlashCommand {
-        name: "/mcp",
-        about: "list the MCP servers; /mcp approve <name> runs a project's server",
-    },
-    SlashCommand {
-        name: "/plugins",
-        about: "list the extensions (Claude Code plugins) and what each adds",
-    },
-    SlashCommand {
-        name: "/memory",
-        about: "list what koteli was taught; /memory remove <n> removes one",
-    },
-    SlashCommand {
-        name: "/btw",
-        about: "ask aside; the answer is not added to this conversation",
-    },
-    SlashCommand {
-        name: "/fork",
-        about: "go on in a copy of this conversation; /fork <request> sends one there",
-    },
-    SlashCommand {
-        name: "/exit",
-        about: "leave the chat",
-    },
-];
 
 /// The reply to `/skills` in either chat (I-095 S3).
 pub(super) async fn skills_reply(gateway: &impl SkillsGateway) -> String {
@@ -260,7 +218,7 @@ pub(super) async fn run_chat_session(
                 println!("{line}");
                 continue;
             }
-            "/thinking" => {
+            "/thinking" | "/details" => {
                 view.toggle_thinking()?;
                 continue;
             }
@@ -541,6 +499,17 @@ pub(super) async fn render_deltas<W: std::io::Write>(
 
 #[cfg(test)]
 mod tests {
+    /// I-101 N7: a command the TUI or the GUI also has is listed with the
+    /// words they list it with.
+    #[test]
+    fn a_shared_command_is_listed_with_the_shared_words() {
+        for command in super::super::render::COMMANDS {
+            if let Some(shared) = koteli_protocol::wording::slash::shared(command.name) {
+                assert_eq!(command.about, shared, "{}", command.name);
+            }
+        }
+    }
+
     /// The table of what the shared events print (ADR-0015, I-045 S4c).
     #[test]
     fn shared_events_print_only_what_happened_elsewhere() {

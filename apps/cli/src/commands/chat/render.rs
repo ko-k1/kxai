@@ -7,6 +7,9 @@
 use koteli_protocol::{ChatAgentEvent, ChatConfirmationAction, PromptKind};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 
+use koteli_protocol::wording::slash;
+
+use super::composer::SlashCommand;
 use super::transcript::ChatView;
 use crate::error::{CliError, CliResult};
 
@@ -20,31 +23,41 @@ pub(super) struct ConfirmationAnswer {
     pub(super) action: ChatConfirmationAction,
 }
 
+/// The commands the input box lists and completes as they are typed, and
+/// `/help` lists. A command the TUI or the GUI also has takes their words
+/// ([`slash`], I-101 N7).
+pub(super) const COMMANDS: &[SlashCommand] = &[
+    SlashCommand::new("/help", "", slash::HELP),
+    SlashCommand::new("/undo", "", slash::UNDO),
+    SlashCommand::new(
+        "/thinking",
+        "",
+        "Show the model's thinking in full, or fold it to one row (also /details)",
+    ),
+    SlashCommand::new("/skills", "", slash::SKILLS),
+    SlashCommand::new("/mcp", "", slash::MCP),
+    SlashCommand::new("/plugins", "", slash::PLUGINS),
+    SlashCommand::new("/memory", "", slash::MEMORY),
+    SlashCommand::new("/btw", "<question>", slash::BTW),
+    SlashCommand::new("/fork", "[request]", slash::FORK),
+    SlashCommand::new("/exit", "", slash::EXIT),
+];
+
 /// `/help`: the REPL's commands. A resumed chat's `/exit` and `/undo` act on
 /// a session the daemon keeps, beside other clients.
 pub(super) fn help_text(resumed: bool) -> String {
-    let (exit, undo) = if resumed {
-        (
-            "Exit chat (the session stays in the daemon)",
-            "Take back this terminal's last turn",
-        )
-    } else {
-        (
-            "Exit chat",
-            "Take back the last turn: its file changes, then its messages",
-        )
-    };
-    format!(
-        "/exit        {exit}\n/undo        {undo}\n/thinking    Show the model's thinking in \
-         full, or fold it to one row\n/memory      List what koteli was taught; /memory remove <n> \
-         removes item n\n\
-         /skills      List the skills; /<name> <request> runs one\n\
-         /mcp         List the MCP servers; /mcp approve <name> runs a project's server\n\
-         /plugins     List the extensions (Claude Code plugins) and what each adds\n\
-         /btw         Ask a side question; the answer is not added to this conversation\n\
-         /fork        Go on in a copy of this conversation; /fork <request> sends one there\n\
-         /help        Show this message"
-    )
+    COMMANDS
+        .iter()
+        .map(|command| {
+            let about = match command.name {
+                "/exit" if resumed => "Leave koteli; the session stays in the daemon",
+                "/undo" if resumed => "Take back this terminal's last turn and its file changes",
+                _ => command.about,
+            };
+            format!("{:<22}{about}", command.usage())
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The line `/undo` prints once the daemon took a turn back.

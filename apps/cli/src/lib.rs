@@ -385,6 +385,21 @@ mod tests {
         assert!(help.contains("koteli-cli login"), "{help}");
     }
 
+    /// I-101 N6: a session is the unit of work, a conversation its
+    /// messages; `ask --unattended` sets a session's mode.
+    #[test]
+    fn ask_help_names_the_sessions_unattended_mode() {
+        let mut command = Cli::command();
+        let help = command
+            .find_subcommand_mut("ask")
+            .unwrap()
+            .render_long_help()
+            .to_string();
+
+        assert!(help.contains("The session's unattended mode"), "{help}");
+        assert!(!help.contains("conversation's unattended"), "{help}");
+    }
+
     #[test]
     fn root_help_matches_snapshot() {
         let help = Cli::command().render_help().to_string();

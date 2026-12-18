@@ -1,6 +1,6 @@
 //! `/btw` in `koteli-cli chat` (I-094, ADR-0022 Decisions 1 and 2): a side
 //! question answered from the session, shown as a marked block apart from
-//! the turns, and never added to the session.
+//! the turns, and never added to its conversation.
 
 use std::io::Write;
 
@@ -30,7 +30,7 @@ pub(super) fn btw_line(input: &str) -> Option<Option<String>> {
 
 /// The line a bare `/btw` prints.
 pub(super) const BTW_USAGE: &str =
-    "Usage: /btw <question>: asks aside; the answer is not added to the session.";
+    "Usage: /btw <question>: ask aside; the answer is not added to this conversation.";
 
 /// The side questions asked since the last message sent to the session,
 /// which a follow-up is sent with.
@@ -105,6 +105,17 @@ impl SidePanel {
 
 #[cfg(test)]
 mod tests {
+    /// I-101 N6: the answer stays out of the conversation, in the words
+    /// `/btw` is listed with.
+    #[test]
+    fn the_usage_line_says_the_answer_stays_out_of_the_conversation() {
+        assert!(
+            super::BTW_USAGE.ends_with("the answer is not added to this conversation."),
+            "{}",
+            super::BTW_USAGE
+        );
+    }
+
     use super::*;
     use crate::error::{CliError, CliResult};
     use koteli_protocol::SessionSideQuestionResult;

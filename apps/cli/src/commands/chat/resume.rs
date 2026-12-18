@@ -155,7 +155,7 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
                         println!("{}", undo_own_turn(gateway, &conversation_id, &mut own_turns).await);
                         continue;
                     }
-                    "/thinking" => {
+                    "/thinking" | "/details" => {
                         view.toggle_thinking()?;
                         continue;
                     }
@@ -830,6 +830,31 @@ mod tests {
             to,
             vec![("fork-1", "try it with a map"), ("fork-1", "and test it")]
         );
+    }
+
+    /// I-101 N4: `/details`, the TUI's name, folds or shows the thinking as
+    /// `/thinking` does, and sends nothing.
+    #[tokio::test]
+    async fn details_shows_the_thinking_as_thinking_does() {
+        let daemon = FakeDaemon::new(usize::MAX);
+        let (typed, received) = mpsc::channel(8);
+        typed.send("/details".to_owned()).await.unwrap();
+        drop(typed);
+        let mut view = quiet();
+
+        run_resumed_chat(
+            &daemon,
+            "c1",
+            &options(),
+            &mut ForwardedLines(received),
+            &mut view,
+        )
+        .await
+        .unwrap();
+
+        assert!(daemon.sent.lock().unwrap().is_empty());
+        let shown = String::from_utf8_lossy(view.written()).into_owned();
+        assert!(shown.contains("thinking is shown in full"), "{shown}");
     }
 
     /// A bare `/fork` sends nothing; the next line is the copy's first.

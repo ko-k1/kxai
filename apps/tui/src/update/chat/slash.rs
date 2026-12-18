@@ -208,7 +208,7 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
         if question.is_empty() {
             if let Some(chat) = app.chat_model_mut() {
                 chat.notify_warn(
-                    "Usage: /btw <question>: asks aside; the answer is not added to the session.",
+                    "Usage: /btw <question>: ask aside; the answer is not added to this conversation.",
                 );
             }
         } else {

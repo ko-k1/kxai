@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 use koteli_core::tool::ChatMessage;
+use koteli_protocol::wording::slash;
 
 use super::ChatModel;
 
@@ -148,36 +149,27 @@ const fn slash_command_with_args(
 }
 
 pub const SLASH_COMMANDS: &[SlashCommand] = &[
-    slash_command("/help", "Show slash commands"),
-    slash_command("/agent", "Choose this session's agent profile"),
-    slash_command("/new", "Start a new session"),
-    slash_command_with_args("/fork", "[request]", "Go on in a copy of this session"),
-    slash_command_with_args("/btw", "<question>", "Ask aside; not added to this session"),
+    slash_command("/help", slash::HELP),
+    slash_command("/agent", slash::AGENT),
+    slash_command("/new", slash::NEW),
+    slash_command_with_args("/fork", "[request]", slash::FORK),
+    slash_command_with_args("/btw", "<question>", slash::BTW),
     slash_command_with_args("/rename", "<title>", "Rename this session"),
     slash_command("/tabs", "Show live tabs"),
     slash_command("/tab close", "Close focused tab"),
     slash_command("/split", "Open a session in a split pane"),
     slash_command("/unsplit", "Collapse split panes"),
-    slash_command("/tasks", "Show background tasks"),
-    slash_command("/skills", "List the skills; /<name> <request> runs one"),
-    slash_command(
-        "/mcp",
-        "List the MCP servers; /mcp approve <name> runs a project's server",
-    ),
-    slash_command(
-        "/plugins",
-        "List the extensions (Claude Code plugins) and what each adds",
-    ),
-    slash_command(
-        "/memory",
-        "List what koteli was taught; /memory remove <n> removes one",
-    ),
-    slash_command("/graph", "Show this session's agent graph"),
-    slash_command("/exit", "Exit the app"),
-    slash_command("/quit", "Exit the app (alias of /exit)"),
-    slash_command("/retry", "Retry the failed turn"),
-    slash_command("/stop", "Stop the running turn"),
-    slash_command("/undo", "Take back the last turn and its file changes"),
+    slash_command("/tasks", slash::TASKS),
+    slash_command("/skills", slash::SKILLS),
+    slash_command("/mcp", slash::MCP),
+    slash_command("/plugins", slash::PLUGINS),
+    slash_command("/memory", slash::MEMORY),
+    slash_command("/graph", slash::GRAPH),
+    slash_command("/exit", slash::EXIT),
+    slash_command("/quit", "Leave koteli (alias of /exit)"),
+    slash_command("/retry", slash::RETRY),
+    slash_command("/stop", slash::STOP),
+    slash_command("/undo", slash::UNDO),
     slash_command("/details", "Toggle thoughts and tool details"),
     slash_command("/copy", "Copy the last answer's markdown"),
     slash_command_with_args(
@@ -204,11 +196,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
         "Log in to a model provider with its key or base URL",
     ),
     slash_command_with_args("/logout", "[provider]", "Forget a provider's login"),
-    slash_command_with_args(
-        "/unattended",
-        "[wait|automate]",
-        "Show or set what prompts do while no client answers (wait, automate)",
-    ),
+    slash_command_with_args("/unattended", "[wait|automate]", slash::UNATTENDED),
     slash_command_with_args(
         "/theme",
         "[name | create <name>]",
@@ -1035,6 +1023,17 @@ impl ChatModel {
 
 #[cfg(test)]
 mod tests {
+    /// I-101 N7: a command `koteli-cli chat` or the GUI also has is listed
+    /// with the words they list it with.
+    #[test]
+    fn a_shared_command_is_listed_with_the_shared_words() {
+        for command in super::SLASH_COMMANDS {
+            if let Some(shared) = koteli_protocol::wording::slash::shared(command.name) {
+                assert_eq!(command.description, shared, "{}", command.name);
+            }
+        }
+    }
+
     use super::*;
     use async_trait::async_trait;
     use koteli_core::chat::{ChatBackend, ChatConfig, ChatResponse};

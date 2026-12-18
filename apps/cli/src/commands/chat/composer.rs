@@ -16,7 +16,24 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct SlashCommand {
     pub(super) name: &'static str,
+    /// What follows the name, as the TUI shows it: `<question>`, `[request]`.
+    pub(super) args: &'static str,
     pub(super) about: &'static str,
+}
+
+impl SlashCommand {
+    pub(super) const fn new(name: &'static str, args: &'static str, about: &'static str) -> Self {
+        Self { name, args, about }
+    }
+
+    /// The name, then what follows it.
+    pub(super) fn usage(&self) -> String {
+        if self.args.is_empty() {
+            self.name.to_owned()
+        } else {
+            format!("{} {}", self.name, self.args)
+        }
+    }
 }
 
 /// What the user did with the box.
@@ -521,7 +538,7 @@ fn hint(editor: &Editor, commands: &[SlashCommand]) -> String {
         Some(found) => {
             let listed = found
                 .iter()
-                .map(|command| format!("{}  {}", command.name, command.about))
+                .map(|command| format!("{}  {}", command.usage(), command.about))
                 .collect::<Vec<_>>()
                 .join("    ");
             format!("{listed}    tab completes")
@@ -666,18 +683,9 @@ mod tests {
     use super::*;
 
     const COMMANDS: &[SlashCommand] = &[
-        SlashCommand {
-            name: "/help",
-            about: "show the commands",
-        },
-        SlashCommand {
-            name: "/undo",
-            about: "take back the last turn",
-        },
-        SlashCommand {
-            name: "/exit",
-            about: "leave the chat",
-        },
+        SlashCommand::new("/help", "", "Show slash commands"),
+        SlashCommand::new("/undo", "", "Take back the last turn"),
+        SlashCommand::new("/exit", "", "Leave koteli"),
     ];
 
     fn press(code: KeyCode) -> KeyEvent {
@@ -981,14 +989,14 @@ mod tests {
         let editor = typed("/");
         assert_eq!(
             hint_of(&layout(&editor, COMMANDS, 200, false)),
-            "  /help  show the commands    /undo  take back the last turn    \
-             /exit  leave the chat    tab completes"
+            "  /help  Show slash commands    /undo  Take back the last turn    \
+             /exit  Leave koteli    tab completes"
         );
 
         let mut editor = typed("/un");
         assert_eq!(
             hint_of(&layout(&editor, COMMANDS, 200, false)),
-            "  /undo  take back the last turn    tab completes"
+            "  /undo  Take back the last turn    tab completes"
         );
         editor.key(press(KeyCode::Tab), &[], COMMANDS);
         assert_eq!(editor.text(), "/undo");
