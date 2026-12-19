@@ -40,7 +40,7 @@ use crate::process::{MAX_PROCESS_STREAM_BYTES, ProcessError, ProcessOutput};
 /// Because a PTY merges stdout and stderr into a single stream, `stderr` is
 /// always empty; all output (including error-stream writes) appears in
 /// `stdout`. A timeout kills the process; `-1` is reported when the timeout
-/// fired.
+/// fired. Dropping the returned future kills it too.
 #[cfg(unix)]
 pub(crate) async fn run_shell_interactive_streaming(
     command: String,
@@ -50,12 +50,33 @@ pub(crate) async fn run_shell_interactive_streaming(
     input_rx: std::sync::mpsc::Receiver<String>,
 ) -> Result<ProcessOutput, ProcessError> {
     let running = Arc::new(AtomicBool::new(true));
+    // WHY a guard: a stopped turn drops its call's future (I-092, D33), but
+    // not the blocking thread, which ran the command on to its timeout,
+    // held the call's output sink, and kept the runtime from shutting down
+    // (I-101 S6).
+    let cancel = CancelOnDrop(Arc::new(AtomicBool::new(false)));
+    let cancelled = cancel.0.clone();
 
     tokio::task::spawn_blocking(move || {
-        run_pty_blocking(command, workdir, timeout, sink, input_rx, running)
+        run_pty_blocking(
+            command, workdir, timeout, sink, input_rx, running, cancelled,
+        )
     })
     .await
     .map_err(|error| ProcessError::Io(error.to_string()))?
+}
+
+/// Raises its flag when dropped: when the future that runs a command ends,
+/// finished or dropped. The command's wait loop kills a command still
+/// running once the flag is up.
+#[cfg(unix)]
+struct CancelOnDrop(Arc<AtomicBool>);
+
+#[cfg(unix)]
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
 }
 
 /// Blocking PTY work: open the terminal, spawn the shell, stream output and
@@ -68,6 +89,7 @@ fn run_pty_blocking(
     sink: Arc<dyn ToolOutputSink>,
     input_rx: std::sync::mpsc::Receiver<String>,
     running: Arc<AtomicBool>,
+    cancelled: Arc<AtomicBool>,
 ) -> Result<ProcessOutput, ProcessError> {
     let pty_system = native_pty_system();
     let pair = pty_system
@@ -146,7 +168,10 @@ fn run_pty_blocking(
         }
     });
 
-    // Wait for the child to exit, enforcing the timeout.
+    // Wait for the child to exit, enforcing the timeout and the caller's
+    // drop. Killing the shell, the session leader, hangs up its terminal, so
+    // the kernel ends what it started in the foreground (`sleep 300 &` in a
+    // shell without job control) as well.
     //
     // WHY tick: the sink coalesces chunks that arrive within its emit
     // interval and only flushes them on the next chunk or tick. A prompt
@@ -163,7 +188,7 @@ fn run_pty_blocking(
         match child.try_wait() {
             Ok(Some(status)) => break status.exit_code() as i32,
             Ok(None) => {
-                if start.elapsed() >= timeout {
+                if start.elapsed() >= timeout || cancelled.load(Ordering::Acquire) {
                     let _ = child.kill();
                     break -1;
                 }
@@ -329,6 +354,59 @@ mod tests {
         assert!(
             !std::path::Path::new(&format!("/proc/{child}")).exists(),
             "child {child} survived the timeout"
+        );
+    }
+
+    /// Whether `pid` still runs: neither gone nor a zombie left to reap.
+    fn running(pid: &str) -> bool {
+        std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+            stat.rsplit_once(')')
+                .is_some_and(|(_, rest)| !rest.trim_start().starts_with('Z'))
+        })
+    }
+
+    /// I-101 S6: a stopped turn drops its call's future, and the command
+    /// ends with it, a child it started too; before, it ran on until its
+    /// timeout, and the runtime could not shut down until it did.
+    #[tokio::test]
+    async fn dropping_the_call_ends_the_command_and_its_children() {
+        let sink = Arc::new(RecordingSink::default());
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let run = run_shell_interactive_streaming(
+            "echo shell:$$; sleep 300 & echo child:$!; wait".to_owned(),
+            Some(std::env::temp_dir()),
+            Duration::from_secs(300),
+            sink.clone(),
+            rx,
+        );
+        let pid = |name: &str| {
+            let text = String::from_utf8_lossy(&sink.chunks.lock().unwrap()).to_string();
+            text.lines()
+                .find_map(|line| line.trim().strip_prefix(name).map(str::to_owned))
+        };
+        let started = async {
+            while pid("shell:").is_none() || pid("child:").is_none() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::select! {
+            _ = run => panic!("the command ended before it was stopped"),
+            () = started => {}
+        }
+        let (shell, child) = (pid("shell:").unwrap(), pid("child:").unwrap());
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        while (running(&shell) || running(&child)) && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        assert!(
+            !running(&shell),
+            "the shell {shell} outlived its dropped call"
+        );
+        assert!(
+            !running(&child),
+            "its child {child} outlived its dropped call"
         );
     }
 }

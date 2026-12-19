@@ -1029,7 +1029,9 @@ turn stores what it kept as `interrupted`, and "go on" after the next start
 continues it. A daemon killed (`SIGKILL`) or crashed mid-turn keeps what
 its turns wrote, and `/undo` after the restart takes a turn back (I-098 S4,
 ADR-0025 Decision 4); a command running when its turn stopped is recorded
-from the snapshot before it. Still: a write that landed in a call still
+from the snapshot before it. A host command still running when its turn
+stops is ended with it, with what it started in its terminal, and what it
+changed stays for `/undo` (I-101 S6). Still: a write that landed in a call still
 waiting for its result is kept with the others though the conversation does
 not show it; a turn that does not end within 10 s of its interrupt or stop
 is aborted; a staged turn's writes (`run_coding_task`) are lost when its
