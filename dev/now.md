@@ -15,7 +15,29 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-102
+- **Status**: approved (2026-12-19, the user: "yes")
+- **Outcome**: **One comparison batch for the user's verdict**: the user can judge whether koteli is comparable to opencode, Claude Code, pi, and Codex from one batch of every parity scenario (P1–P30), run on all six harnesses at one koteli commit on LM Studio `qwen4-35b-a3b`, plus koteli on Kilo, and from one report that names each of koteli's losses with its cause. [Plan](../.agents/plans/2026-12-19-i102-comparison-batch.md).
+- **Why now**: the reset phase is over: I-101, the consistency and polish Initiative, closed today, and `origin/dev` has 2,961 commits. The [release milestones](../docs/operations/release.md#release-milestones) put the user's comparison next, at about 3,000 commits. No higher class is actionable: the one Design row, the [session task list](gaps.md#session-task-list), has its build deferred by the user (2026-12-08), and no row is Not Yet Documented. The user chose this on 2026-12-19, over the task list, settling release scope, and the P11 speed gap.
+- **Source gaps**: none. The work is the milestones' Comparison phase. Owning page: the [parity baseline](../docs/quality/parity-baseline.md). It holds one full comparison (P1–P12, 2026-12-07, at 2,517 commits) and each later scenario measured once, on the date its Initiative added it.
+- **Scope**: S1, the runner checked at HEAD against the harness versions now installed. S2, the LM Studio batch, P1–P30 on six harnesses, with second runs where koteli trails. S3, koteli on Kilo, P1–P30. S4, the report in the parity baseline, also published as a page. S5, the review.
+- **Non-goals**: fixing koteli's losses here (after the verdict, each becomes its own Initiative), except a runner defect; new scenarios, or words or checks changed after the results are seen; the TUI, the GUI, and Windows, which the report names as not measured.
+- **First Vertical Slice**: S1, the runner at HEAD with a P1 smoke run on every harness.
+- **Dependencies**: LM Studio serving `qwen4-35b-a3b`; the Kilo key in `~/.koteli/credentials.json`. The LM Studio batch is estimated at about 20 h.
+- **Verification**: runner fixes shown by a self-test or an adapter test seen failing first; each cell judged by its hidden checks, P12 by the rubric; `results.json` and the transcripts kept under `~/.cache/koteli-runs/`; review-change over the whole diff.
+- **Feedback checkpoint**: after S4, the user reads the report and gives a verdict, recorded here in their words. If koteli is comparable, the pre-release steps follow. If not, its losses become the next Initiatives.
+- **Exit criteria**: S1–S5 done; every P1–P30 cell holds a verdict or a named reason; the user's verdict recorded.
+- **Deferred**: the [session task list](gaps.md#session-task-list) build; the 10 Partial rows that block the pre-release and have no deferral, until after the verdict.
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | `run.py --self-test` passes for P1–P30; P1 on all six harnesses and `koteli-kilo` gives each a verdict, none failing at setup; each adapter fix has a test seen failing first. | to create | pending |
+| S2 | The LM Studio `results.json` holds a verdict, time, and tokens, or a named reason, for every P1–P30 cell on six harnesses at one koteli commit; P12 judged by the rubric; second runs made where koteli's verdict is below the best reference's or its time is over 1.5 times the reference median. | to create | pending |
+| S3 | `koteli-kilo` P1–P30, one run each, in its own `results.json`. | to create | pending |
+| S4 | A dated "Comparison" section in the parity baseline: the tables, wins, each loss with its cause and owning work, what was not measured, and the limits; the docs checks pass; the report published as a page, with its link given. | to create | pending |
+| S5 | review-change over the Initiative's whole diff; each verified finding fixed with a test seen failing first, or deferred by the user, and recorded in its task. | to create | pending |
 
 ## Last closed
 
