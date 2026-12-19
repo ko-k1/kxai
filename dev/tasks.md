@@ -18,6 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
+#### T-441: I-101 S6 — a stop ends the command it interrupts
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `crates/infrastructure/src/process/pty.rs` and its tests, `docs/agents/conversational-agent.md`, `CHANGELOG.md`, dev and plan records
+- **Desc**: S6 of [I-101](../.agents/plans/2026-12-17-i101-consistency-after-the-reset.md), T-440's F4: on Unix every host shell command runs in the pty runner (`ProcessRunner::run_shell_with_sink`), whose blocking thread ends only when the command exits or times out. A stop drops the call's future but not the thread, so the command runs on, the thread holds the call's output sink until the daemon's 10 s `TURN_STOP_GRACE` aborts the turn, and the runtime cannot shut down (the chat cannot quit, `kotelid` ignores `SIGTERM`) until the command ends.
+- **Plan** (2026-12-19, the user: "agree"): a guard in `run_shell_interactive_streaming` raises a cancel flag when its future is dropped; the wait loop checks it each 20 ms and kills the child as its timeout does, the session leader's end sending `SIGHUP` to the command's foreground processes; no new dependency. A unit test drops the future mid-command and asserts the command and a child of it are gone within 1 s, seen failing first; then the stop live, in process and with `--resume`. A program that ignores `SIGHUP` or runs under `nohup` outlives the stop, as it outlives a timeout today.
+
 #### T-440: I-101 S5 — review the Initiative's whole implementation
 - **Status**: 🔄 in_progress | **Priority**: high | **Area**: what the review finds, within I-101's scope; dev and plan records
 - **Desc**: S5 of [I-101](../.agents/plans/2026-12-17-i101-consistency-after-the-reset.md): review-change over the diff from `origin/dev` `b10f9f65` (before S1, which merged it) to S4's merge `abd3897b` (S1–S4, PRs #757–#760); each verified finding fixed with a test seen failing first or deferred by the user, recorded here; then the Initiative closes on its exit criteria.
