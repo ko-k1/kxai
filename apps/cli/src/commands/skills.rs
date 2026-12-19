@@ -11,14 +11,17 @@ use crate::gateway::{DaemonGateway, SkillsGateway};
 use crate::output::format::{OutputFormat, write_json_line};
 
 /// The chat commands of `koteli-cli chat`, which keep their names over a
-/// skill's.
+/// skill's: each command the chat lists and each alias it takes, as a test
+/// beside the list in `chat/render.rs` checks.
 pub(crate) const CHAT_COMMANDS: &[&str] = &[
     "/help",
     "/undo",
     "/thinking",
+    "/details",
     "/memory",
     "/skills",
     "/mcp",
+    "/plugins",
     "/fork",
     "/btw",
     "/exit",

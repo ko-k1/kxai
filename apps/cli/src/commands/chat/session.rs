@@ -329,10 +329,11 @@ pub(super) async fn run_chat_session(
         history = ended
             .outcome
             .into_history(history.into_iter().chain(turn).collect());
-        turns.push(UndoableTurn {
-            session_id: started.session_id,
+        turns.push(UndoableTurn::ended(
+            started.session_id,
             history_len,
-        });
+            ended.stopped,
+        ));
         if let Some(stopped) = ended.stopped {
             view.note(&stopped.line())?;
         }
@@ -344,37 +345,59 @@ pub(super) async fn run_chat_session(
     Ok(())
 }
 
-/// A turn `/undo` can take back: its daemon session, and how long the
-/// history was before it.
+/// A turn `/undo` can take back: its daemon session, how long the history
+/// was before it, and whether a stop dropped it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct UndoableTurn {
     session_id: String,
     history_len: usize,
+    /// A stop dropped it from the conversation (I-092 D33). It still holds
+    /// what a command the stop ended had changed (ADR-0025 Decision 4), so
+    /// `/undo` asks for it all the same; see [`undo_last_turn`].
+    dropped: bool,
+}
+
+impl UndoableTurn {
+    /// The turn that just ended in `session_id`, as `/undo` books it.
+    fn ended(session_id: String, history_len: usize, stopped: Option<Stopped>) -> Self {
+        Self {
+            session_id,
+            history_len,
+            dropped: stopped == Some(Stopped::Dropped),
+        }
+    }
 }
 
 /// `/undo`: the daemon restores the last turn's files first, and only then
 /// does the turn leave `history`, so a refused undo changes nothing. The
 /// line to print.
+///
+/// WHY on to the turn before a dropped one that left nothing: the
+/// conversation never kept it, so the last turn the user sees is the one
+/// before it (I-101 S5).
 async fn undo_last_turn(
     gateway: &impl ChatAgentGateway,
     conversation_id: &str,
     turns: &mut Vec<UndoableTurn>,
     history: &mut Vec<ChatMessage>,
 ) -> String {
-    let Some(turn) = turns.last() else {
-        return koteli_protocol::wording::undo::NOTHING.into();
-    };
-    let params = ChatAgentUndoParams {
-        conversation_id: conversation_id.to_owned(),
-        session_id: turn.session_id.clone(),
-    };
-    let result = match gateway.undo_agent_turn(params).await {
-        Ok(result) => result,
-        Err(error) => return super::render::undo_refused_line(&error),
-    };
-    history.truncate(turn.history_len);
-    turns.pop();
-    super::render::undo_line(&result)
+    while let Some(turn) = turns.last() {
+        let (history_len, dropped) = (turn.history_len, turn.dropped);
+        let params = ChatAgentUndoParams {
+            conversation_id: conversation_id.to_owned(),
+            session_id: turn.session_id.clone(),
+        };
+        let result = match gateway.undo_agent_turn(params).await {
+            Ok(result) => result,
+            Err(error) => return super::render::undo_refused_line(&error),
+        };
+        history.truncate(history_len);
+        turns.pop();
+        if !(dropped && super::render::left_nothing(&result)) {
+            return super::render::undo_line(&result);
+        }
+    }
+    koteli_protocol::wording::undo::NOTHING.into()
 }
 
 /// The line a shared-stream event prints, if any: another client's opening
@@ -754,7 +777,9 @@ mod tests {
                     _ => Vec::new(),
                 },
                 delegated_kept: params.session_id == "s1",
-                conversation_trimmed_to: None,
+                // WHY: the store marks every turn as it starts, a dropped
+                // one too, and trims the conversation to that mark.
+                conversation_trimmed_to: Some(0),
                 not_taken_back: Vec::new(),
             })
         }
@@ -770,14 +795,8 @@ mod tests {
             ChatMessage::assistant("two"),
         ];
         let mut turns = vec![
-            UndoableTurn {
-                session_id: "s1".into(),
-                history_len: 0,
-            },
-            UndoableTurn {
-                session_id: "s2".into(),
-                history_len: 2,
-            },
+            UndoableTurn::ended("s1".into(), 0, None),
+            UndoableTurn::ended("s2".into(), 2, None),
         ];
 
         gateway.refuse_undo = true;
@@ -816,6 +835,42 @@ mod tests {
         let line = undo_last_turn(&gateway, "c", &mut turns, &mut history).await;
         assert_eq!(line, "Nothing to undo.");
         assert_eq!(*gateway.undos.lock().unwrap(), ["s2", "s1"]);
+    }
+
+    /// I-101 S5: a stop drops a turn from the conversation (I-092 D33), but
+    /// what a command it ended had changed stays, with the turn's undo
+    /// record (ADR-0025 Decision 4). `/undo` asks the daemon for the dropped
+    /// turn first: what it left is taken back, and with nothing left, the
+    /// turn before it is, in the same `/undo`.
+    #[tokio::test]
+    async fn undo_after_a_dropped_stop_takes_back_what_it_left_or_the_turn_before_it() {
+        let gateway = RecordingGateway::new();
+        let turn = |session_id: &str, history_len, stopped| {
+            UndoableTurn::ended(session_id.into(), history_len, stopped)
+        };
+        // The stop ended a command of `s2`, whose change to src/lib.rs stays.
+        let mut history = vec![ChatMessage::user("first"), ChatMessage::assistant("one")];
+        let mut turns = Vec::new();
+        turns.push(turn("s1", 0, None));
+        turns.push(turn("s2", 2, Some(Stopped::Dropped)));
+
+        let line = undo_last_turn(&gateway, "c", &mut turns, &mut history).await;
+
+        assert_eq!(line, "Took back the last turn and restored src/lib.rs.");
+        assert_eq!(history.len(), 2, "the dropped turn left no messages");
+        assert_eq!(turns.len(), 1);
+
+        // `s3` was stopped before anything ran, so it left nothing.
+        turns.push(turn("s3", 2, Some(Stopped::Dropped)));
+
+        let line = undo_last_turn(&gateway, "c", &mut turns, &mut history).await;
+
+        assert_eq!(
+            line,
+            "Took back the last turn; it changed no files. The coding task it delegated keeps its merged change."
+        );
+        assert!(history.is_empty() && turns.is_empty());
+        assert_eq!(*gateway.undos.lock().unwrap(), ["s2", "s3", "s1"]);
     }
 
     fn delta(cursor: u64, event: ChatAgentEvent) -> ChatSessionDelta {

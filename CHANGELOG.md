@@ -46,9 +46,11 @@ Highlights since 0.1.0:
 - **Ctrl+C stops a turn in `koteli-cli chat`**: while a turn runs, Ctrl+C asks the daemon to stop
   it, as `ask`'s Ctrl+C and the TUI's `Esc` twice do, and the chat says what was kept: a turn
   stopped after a tool call completed keeps its prompt and those calls (`Stopped. What this turn
-  changed is kept; say "go on" to continue.`), one stopped before is dropped (`Stopped. Nothing of
-  this turn is kept; send the message again to retry.`). A prompt the turn waited on is left
-  unanswered; Ctrl+C during a side question stops the question; at an empty box or the `> ` prompt
+  changed is kept; say "go on" to continue.`), one stopped before is dropped from the
+  conversation (`Stopped. This turn is dropped from the conversation; send the message again to
+  retry.`), though what a command the stop ended had changed stays on disk, and `/undo` then
+  takes that back, or the turn before it when the dropped one left nothing. A prompt the turn
+  waited on is left unanswered; Ctrl+C during a side question stops the question; at an empty box or the `> ` prompt
   Ctrl+C still leaves. Before, it ended the chat, and with `--resume` the daemon's turn ran on
   (I-101 S2, N1; [CLI](docs/agents/interaction-model.md)).
 - **`Ctrl+J` and `Alt+Enter` add a line in `koteli-cli chat`**, and `Alt+Enter` in the GUI, so a
@@ -1822,9 +1824,10 @@ Highlights since 0.1.0:
   the GUI share is listed with the same words, from `koteli_protocol::wording::slash` (`/exit` is
   "Leave koteli" everywhere); `koteli-cli chat`'s `/help` and its input box read one table, which
   shows a command's argument (`/btw <question>`, `/fork [request]`); `/details`, the TUI's name,
-  runs `/thinking` in the CLI; and the CLI's `/fork`, both `/btw` usage lines, and `ask
-  --unattended`'s help follow the vocabulary of 2026-11-30: a session is the unit of work, a
-  conversation its messages (I-101 S2, N4, N6, N7).
+  runs `/thinking` in the CLI, and it and `/plugins` keep their names over a skill's, as every
+  chat command does, which `/skills` marks; and the CLI's `/fork`, both `/btw` usage lines, and
+  `ask --unattended`'s help follow the vocabulary of 2026-11-30: a session is the unit of work, a
+  conversation its messages (I-101 S2, S5, N4, N6, N7).
 - **The TUI's Find and Transcript bars sit on the composer's panel, not in boxes**: `Ctrl+F` and
   `Ctrl+O` swap the composer for a bar drawn like it, in the colour of a sent prompt with no
   frame: the query or the keys start where the draft does, the count or state stands at the

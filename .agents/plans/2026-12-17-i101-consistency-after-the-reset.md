@@ -199,3 +199,11 @@ Areas:
   `/unattended` written only with its argument inside the backticks, and its
   list also gained `/model`. The five Status lines keep their labels and
   dates, since how much is built did not move. S5, the review, is next.
+- 2026-12-18 — S5 (T-440) reviewed `b10f9f65..abd3897b` and fixed F1
+  (`/undo` after a stop that dropped the turn), F2 (`CHAT_COMMANDS`), F3
+  (the CLI chat's missing commands written as on purpose), and a nit, each
+  in T-440. Run live, the review found F4: a stop while a command runs
+  takes the daemon's 10 s grace, the command runs on, and the chat cannot
+  quit until it ends. Its cause is in the daemon's turn and command code,
+  older than this Initiative, so S5 stays open until the user picks: fix
+  it here, or defer it.

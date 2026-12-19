@@ -550,7 +550,6 @@ fn hint(editor: &Editor, commands: &[SlashCommand]) -> String {
     }
 }
 
-/// The longest start of `text` that fits in `width` cells.
 /// What separates the items of a hint: `enter to send`, `ctrl+c to clear`.
 const HINT_GAP: &str = "    ";
 
@@ -577,6 +576,7 @@ fn fit_hint(hint: &str, width: usize) -> String {
     }
 }
 
+/// The longest start of `text` that fits in `width` cells.
 fn truncate(text: &str, width: usize) -> String {
     let mut used = 0;
     let mut kept = String::new();

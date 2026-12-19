@@ -490,8 +490,12 @@ TUI's `Esc` twice (I-101 N1), and the chat says what the daemon kept of it
 (I-092 D33): a turn stopped after a tool call completed keeps its prompt
 and those calls, shows `Stopped. What this turn changed is kept; say "go
 on" to continue.`, and the next message goes on from there; one stopped
-before any call completed is dropped, as a failed turn is, and shows
-`Stopped. Nothing of this turn is kept; send the message again to retry.`
+before any call completed is dropped from the conversation, as a failed
+turn is, and shows `Stopped. This turn is dropped from the conversation;
+send the message again to retry.` What a command the stop ended had changed
+stays on disk all the same ([ADR-0025](../adr/0025-commands-and-writes-in-the-project.md)
+Decision 4), so `/undo` after a dropped turn takes that back, or, when the
+turn left nothing, the turn before it, in the same `/undo`.
 A prompt the turn waited on is then left unanswered; in the input box's
 terminal, whose own line reading still waits for that answer, one Enter
 (`Press Enter to go on.`) finishes it before the box opens again. A resumed
@@ -529,6 +533,24 @@ chat's `COMMANDS` declares (I-101 D4).
 | `/btw` *question* | Ask aside; the answer is not added to this conversation |
 | `/fork` *[request]* | Go on in a copy of this session: resumed, a new daemon session, naming the `--resume` line of the one left; in process, a new conversation over the same history |
 | `/exit`, `/quit` | Leave koteli; resumed, the session stays in the daemon |
+
+The chat has no other command, on purpose: `koteli-cli` stays simple, with
+few controls (the user, 2026-12-04), so what the TUI and the GUI do by a
+command, the chat does by a key, an option, or another `koteli-cli`
+command (I-101 S5):
+
+- stopping a turn (`/stop`) is Ctrl+C, as in `ask`, for an in-process
+  chat's input box is closed while a turn runs;
+- a new session (`/new`) is a new `koteli-cli chat`, and `/fork` copies
+  this one;
+- opening an earlier one (`/sessions`) is `koteli-cli session list`, then
+  `koteli-cli chat --resume <id>`;
+- choosing the model (`/model`, `/models`) is `--provider` and `--model`
+  as the chat starts; a resumed chat runs on its session's;
+- retrying a turn a stop dropped (`/retry`) is sending its message again,
+  which `Up` recalls in the input box.
+
+The TUI's and the GUI's other commands are left out for the same reason.
 
 `koteli-cli session list` prints each session's id, title, message
 count, and state (`awaiting you: <prompt>` while a prompt waits), and
