@@ -106,3 +106,4 @@ user's words.
 - 2026-12-19: proposed. The user chose comparison prep over building the
   task list, settling release scope, or the P11 speed gap.
 - 2026-12-19: approved by the user ("yes").
+- 2026-12-19: S1 done (T-442): the self-test passed for P1–P30, and P1 passed on all six harnesses on LM Studio and on `koteli-kilo`, none failing at setup. No adapter needed a fix for the harness versions installed.

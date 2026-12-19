@@ -20,6 +20,12 @@ Task execution and history. Which capability to work on comes from
 
 ## Completed
 
+#### T-442: I-102 S1 — the parity runner at HEAD
+- **Status**: ✅ done | **Priority**: high | **Area**: `scripts/parity/` (adapter fixes only, if a harness's version broke one), dev and plan records
+- **Desc**: S1 of [I-102](../.agents/plans/2026-12-19-i102-comparison-batch.md): `run.py --self-test` passes for P1–P30; P1 on koteli, opencode, Claude Code, Codex, pi, and Kilo (LM Studio `unsloth/qwen4-35b-a3b`, 65,536 tokens) and on `koteli-kilo` (Kilo `nvidia/nemotron-3.5-super-vl:free`) gives each a verdict, none failing at setup; each adapter fix has a test seen failing first.
+- **Plan** (2026-12-19, under the Initiative's approval): self-test first; then the P1 smoke on both servers; an adapter that fails at setup is fixed in `scripts/parity/harnesses.py` with a self-test or adapter test seen failing first, and its P1 run again.
+- **Done** (2026-12-19, no adapter change needed): `python scripts/parity/run.py --self-test` printed `self-test passed`, every P1–P30 fixture FAIL and reference PASS as expected. P1 on LM Studio (`~/.cache/koteli-runs/2026-12-19-i102-s1-lmstudio/`, koteli at `a4b36cd5` with only the records uncommitted; opencode 2.4.6, Claude Code 2.1.353, Codex 0.174.0, pi 1.8.0, Kilo 7.8.18): koteli PASS · 38 s · 12,516 tok; opencode PASS · 82 s · 29,877; Claude Code PASS · 104 s · 70,055; Codex PASS · 68 s · 28,872; pi PASS · 26 s · 5,056; Kilo PASS · 72 s · 48,246; every run exit 0, nothing left running, nothing written outside. P1 on `koteli-kilo` (`…-s1-kilo/`): PASS · 11 s · 15,465 tok.
+
 #### T-441: I-101 S6 — a stop ends the command it interrupts
 - **Status**: ✅ done | **Priority**: high | **Area**: `crates/infrastructure/src/process/pty.rs` and its tests, `docs/agents/conversational-agent.md`, `CHANGELOG.md`, dev and plan records
 - **Desc**: S6 of [I-101](../.agents/plans/2026-12-17-i101-consistency-after-the-reset.md), T-440's F4: on Unix every host shell command runs in the pty runner (`ProcessRunner::run_shell_with_sink`), whose blocking thread ends only when the command exits or times out. A stop drops the call's future but not the thread, so the command runs on, the thread holds the call's output sink until the daemon's 10 s `TURN_STOP_GRACE` aborts the turn, and the runtime cannot shut down (the chat cannot quit, `kotelid` ignores `SIGTERM`) until the command ends.
