@@ -1,6 +1,6 @@
 # I-101: the clients and the docs agree after the reset
 
-Status: approved — 2026-12-17 (the user: "approve I-101, start S1"; S1, T-436)
+Status: complete — 2026-12-19 (S1–S6 done, T-436 to T-441; I-101 closed)
 
 ## Goal
 
@@ -207,3 +207,9 @@ Areas:
   quit until it ends. Its cause is in the daemon's turn and command code,
   older than this Initiative, so S5 stays open until the user picks: fix
   it here, or defer it.
+- 2026-12-19 — the user chose to fix F4 here ("yes"), as S6 (T-441), and
+  agreed its plan ("agree"). A stop now ends the host command it
+  interrupts (`e7986726`): its test failed first, and live the stop line
+  showed at once, the chat quit at once, `kotelid` stopped on `SIGTERM`,
+  and `/undo` still took back what the stopped command changed. S5 and S6
+  done; the exit criteria are evidenced; I-101 closed.

@@ -1,7 +1,7 @@
 ---
 title: Now
 description: The single active development Initiative and its slice queue, or None.
-last_updated: 2026-12-18
+last_updated: 2026-12-19
 ---
 
 # Now
@@ -15,31 +15,35 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-101
-- **Status**: approved (2026-12-17, the user: "approve I-101, start S1")
-- **Outcome**: **The clients and the docs agree after the reset**: a name, an option, or a message for the same thing reads the same in `koteli-cli` (its chat and `ask`), the TUI, and the GUI, or differs on purpose with the reason written in the [interaction model](../docs/agents/interaction-model.md); and the docs state the behavior that ships, each page's Status line included. [Plan](../.agents/plans/2026-12-17-i101-consistency-after-the-reset.md).
-- **Why now**: no higher class is actionable: the one Design row, the [session task list](gaps.md#session-task-list), has its build deferred by the user (2026-12-08), and no row is Not Yet Documented. No Partial row has an override of kinds 1–3: the parity page's records since I-098 hold no open loss or finding on the product path (each is closed, the model's, or "None yet: all passed"). The user's instruction of 2026-12-06 (override 4, in force) puts the reset first, and the [release milestones](../docs/operations/release.md#release-milestones) name the consistency and polish Initiatives as the reset phase's remaining work, before the comparison at about 3,000 commits (2,899 on `origin/dev`). I-048, the last such pass, closed on 2026-11-24, before the reset changed what a turn does and added side questions, forks, `/undo`, skills, extensions, and subagents client by client. The clients have drifted since: the TUI has 37 slash commands, the reset's among them; the GUI 9, none of the reset's; `koteli-cli chat` 10, with no `/stop`, `/new`, or `/retry`; showing the model's thinking is `/thinking` in the CLI and `/details` in the TUI. The alternative, deleting what I-098 took off the default path (the router, the compiled context, the old pipeline), waits on the user's decision, "asked separately".
-- **Source gaps**: none: the client rows are Done; the work is the release milestones' reset phase ("names, options, and messages that agree across `koteli-cli`, the TUI, and the GUI; docs that state shipped behavior") and the pre-release's condition that the consistency and polish Initiatives are closed. Owning pages: the [interaction model](../docs/agents/interaction-model.md) and the [release page](../docs/operations/release.md). Read: I-048's [audit](../.agents/plans/2026-11-24-consistency-audit.md).
-- **Scope**: S1, an audit as I-048's: (a) names and options (slash commands, keys, flags, config keys), (b) messages for the same event, (c) exit codes and `--output json`, (d) docs against the code, each finding with its evidence, a proposed fix, and its compatibility cost, and where the clients disagree on a name, the one opencode and Claude Code use; then the fixes the user picks, grouped into slices at the checkpoint; the review.
-- **Non-goals**: deleting any system taken off the default path, or any file (the user's separate decision); wire, JSON, or persisted renames (a renamed flag, command, or key keeps its old name as an alias); features a client lacks by design unless the user picks one; the web dashboard; the Windows-only terminal acceptance.
-- **First Vertical Slice**: S1, the audit and the user's picks.
-- **Dependencies**: none to build first. On the ask-first list, decided at the checkpoint with each item's cost: a renamed `koteli-cli` flag, slash command, or config key, which keeps an alias.
-- **Verification**: S1 from the code, the CLI's help, and the clients driven against a scratch home (drive-cli-chat, drive-tui; the GUI from its model and docs, a guarded capture where it runs); each fix shown where it happens by a client test seen failing first, or by a `check_docs.py` surface failing before its fix, and the gate; review-change over the whole implementation.
-- **Feedback checkpoint**: after S1, the user reads the audit and picks each item: fix, keep with its reason, or defer; the picks become S2 onward, recorded here with the user's words. Recorded 2026-12-17, the user: "take the recommendations, start S2": fix N1, N3–N8, N10, M1–M4, J1, and D1–D4; keep N2 and N9 with their reasons written ([audit](../.agents/plans/2026-12-17-i101-consistency-audit.md#users-picks)). Recorded 2026-12-18, the user: "skip both, close S2 and start S3": S2's `chat --model <provider/model>` and the TUI's `Ctrl+J` are not built; their reasons go to the interaction model with S4's.
-- **Exit criteria**: S1 done; every picked item fixed or deferred by the user; every difference left between the clients written as on purpose, with its reason, in the interaction model; each page for a system off the default path saying so in its Status line; the review done, each verified finding fixed or deferred by the user.
-- **Deferred**: deleting the systems I-098 took off the default path; the GUI gaining the reset's features beyond what the user picks.
-
-## Queue
-
-| Slice | Observable acceptance | Task | State |
-|---|---|---|---|
-| S1 | The audit written to `.agents/plans/2026-12-17-i101-consistency-audit.md` over areas (a)–(d), each finding with `file:line` or a command's output, a proposed fix, and its compatibility cost; the user's pick for each recorded in it and at the checkpoint. | T-436 | done |
-| S2 | `koteli-cli chat` (N1, N3, N4, N6, N7, N8): driven in a pty, `Ctrl+C` while a turn runs stops it and the chat stays open (in-process and `--resume`), and at an empty box still quits; `chat --yes` and `chat --model <provider/model>` start a turn, `--api-key` warns that it is visible and names `login`, `--workers` and `--repo-path` leave the help; `/details` runs `/thinking`; the three phrases follow the vocabulary; each shared slash command has one description, from `koteli_protocol::wording`, in all three clients; `Ctrl+J` and `Alt+Enter` add a line in the CLI's box, `Ctrl+J` in the TUI's and the GUI's; each with a test seen failing first; the gate green. Not built, by the user's choice (2026-12-18): `chat --model <provider/model>` and the TUI's `Ctrl+J`. | T-437 | done |
-| S3 | Messages and output (N5, N10, M1–M4, J1): the GUI takes `/models`; the help of the seven commands for systems off the default path says they need `[subagents] run_coding_task = true`; one set of `/undo` sentences in `koteli_protocol::wording`; a daemon not running a system says so in one shared sentence (`world status`, `task list`, `task stats`, `agent list`); a refused token is named as refused; one empty-list style; `--output json peer list` prints JSON; each with a test seen failing first; the gate green. Done (2026-12-18), PR #759: the TUI drew no connect reason while disconnected, so its disconnected screen and the notice of a message sent now name a refusal; `world entity` keeps `(none)` under its parts, its all-empty case being one a daemon never answers. | T-438 | done |
-| S4 | Docs (D1–D4; the reasons for N2 and N9): the five Status lines; the `ask` exit-status stops; the interrupt keys; `koteli-cli chat`'s commands listed, with `check_docs.py` surfaces for its table and the GUI's, seen failing before the lists; the TUI's `Esc` twice, the GUI's missing commands, `chat`'s `--provider` and `--model` beside `ask --model <provider/model>`, and the TUI's `Ctrl+J` written as on purpose. Done (2026-12-18), PR #760: the GUI's list also names `/model` (also `/models`), and `/unattended` as a bare name, which the GUI surface found missing; Status labels and dates unchanged, as how much is built did not move. | T-439 | done |
-| S5 | review-change over the Initiative's whole implementation; each verified finding fixed with a test seen failing first or deferred by the user, recorded in its task. | T-440 | in_progress |
+None
 
 ## Last closed
+
+I-101 (the clients and the docs agree after the reset) closed 2026-12-19
+on its exit criteria, after its review Slice and the user's "yes" to fix
+what the review found live: S1 (T-436) audited names and options, messages,
+exit codes and `--output json`, and the docs against the code, and the user
+picked each item; S2 (T-437) gave `koteli-cli chat` Ctrl+C to stop a turn
+and stay open, `chat --yes`, a warning on `--api-key`, `/details`, `Ctrl+J`
+and `Alt+Enter` for a new line, and one description per shared slash
+command in all three clients; S3 (T-438) made messages and output agree
+(the GUI takes `/models`, the help of the systems off the default path says
+they need `run_coding_task`, one set of `/undo` sentences, one sentence for
+a system a daemon does not run, a refused token named as refused, JSON from
+`--output json peer list`); S4 (T-439) made the docs state what ships (five Status
+lines, the `ask` exit status, the interrupt keys, each client's command list
+held to its own section by `check_docs.py`); S5 (T-440) reviewed the whole
+change and fixed `/undo` after a stop that dropped the turn (it takes back
+what a stopped command left, then the turn before it), `/details` and
+`/plugins` keeping their names over a skill's, and the CLI chat's missing
+commands written as on purpose with the user's reason; S6 (T-441) fixed
+what S5 found live: a stop ends the host command it interrupts, so the
+stop line shows at once (it waited the daemon's 10 s grace), the command no
+longer runs on, and the chat and `kotelid` quit at once (45 s, and no stop
+on `SIGTERM`, before). Left: a program that ignores `SIGHUP` or runs under
+`nohup` outlives a stop as it outlives a timeout; a failed, not stopped,
+in-process turn still ends the chat; a TUI `/undo` after a stop mid-command
+is unverified.
 
 I-100 (a turn at its limit answers with what it found) closed 2026-12-17
 under the user's "continue" on its exit criteria, after its review Slice:

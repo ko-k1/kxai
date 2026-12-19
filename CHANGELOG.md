@@ -2598,6 +2598,12 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A stop ends the command it interrupts**: Ctrl+C during a running `bash` command on Unix
+  showed its stop line only after the daemon's 10 s grace aborted the turn (`a stopped turn did
+  not end in time; aborting it`), the command ran on to its timeout, and until it ended
+  `koteli-cli chat` could not quit and `kotelid` did not stop on `SIGTERM`. The command now ends
+  with its turn, with what it started in its terminal: the stop line shows at once, and what the
+  command changed stays for `/undo` (I-101 S6, T-441).
 - **A daemon that refuses a client is named as refusing it**: a client whose token a daemon does
   not take (none for its port, or a stale or revoked one) was told that no daemon was found
   (`daemon not reachable: daemon not found: no daemon endpoint was reachable; …: daemon error:
