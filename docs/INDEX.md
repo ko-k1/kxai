@@ -95,7 +95,7 @@ Testing, error handling, failure modes, coding restrictions
 | [Coding Restrictions](quality/coding-restriction.md) | Partial | 2026-11-11 | required | 3 | restrictions, coding-rules, constraints, agent-behavior, scope |
 | [Error Handling](quality/error-handling.md) | Partial | 2026-11-12 | required | 7 | errors, recovery, logging, resilience, edge-cases |
 | [Failure Mode Catalog](quality/failure-mode.md) | Partial | 2026-11-12 | required | 6 | failure, errors, recovery, resilience, fault-tolerance |
-| [Parity baseline](quality/parity-baseline.md) | Current | 2026-12-17 | recommended | 9 | evaluation, parity, baseline, live, harness, evidence |
+| [Parity baseline](quality/parity-baseline.md) | Current | 2026-12-20 | recommended | 9 | evaluation, parity, baseline, live, harness, evidence |
 | [Phase 0/12 performance and release evidence](quality/phase-12-performance-baseline.md) | Current | 2026-07-26 | required | 8 | performance, baseline, benchmark, release, evidence |
 | [Testing Strategy](quality/testing-strategy.md) | Current | 2026-12-01 | required | 7 | testing, quality, ci, validation |
 
