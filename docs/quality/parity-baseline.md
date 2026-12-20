@@ -1528,8 +1528,9 @@ running or wrote outside its scratch home.
 
 On Kilo, the gateway's free-model quota ran out mid-batch
 (`429 … "Free model usage limit reached" … "account_quota":true`): P29 and
-P30 got no result and P28 met four refusals, so the three were run again
-once the gateway answered; no rerun met a 429.
+P30 got no result and P28 met three refusals, each turn resuming after a
+cooldown, so the three were run again once the gateway answered; no rerun
+met a 429.
 
 | Harness | PASS | PARTIAL | FAIL | P1–P30 time | P1–P30 tokens | P1–P11 time | Tool calls | Median largest request | Faster than koteli |
 |---|---|---|---|---|---|---|---|---|---|
@@ -1541,10 +1542,12 @@ once the gateway answered; no rerun met a 429.
 | Kilo | 25 | 3 | 2 | 12,816 s | 5,551k | 2,567 s | 399 | 21,315 | 2 of 30 |
 
 koteli was the only harness with no FAIL. Its P1–P11 took 1,106 s, against
-the baseline's 2,472 s at 2,517 commits. Two rows of FAIL are not the
-harness's work: every reference reads FAIL on P24, which none can drive
-from its command line (the side question is koteli's own, from I-094), and
-opencode, Claude Code, and Codex reached the hour on P12.
+the baseline's 2,472 s at 2,517 commits. Two rows of FAIL need reading:
+every reference reads FAIL on P24, which none can drive
+from its command line (the side question is koteli's own, from I-094); and
+opencode's, Claude Code's, and Codex's P12 FAILs are runs stopped at the
+hour, FAIL by the scenario rules, though what each had left passed the
+runner's floor checks.
 
 P12, by the rubric:
 
