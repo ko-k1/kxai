@@ -904,7 +904,8 @@ impl ScriptedModels {
                         let grep = ToolCall {
                             id: "call_grep".into(),
                             name: "grep_code".into(),
-                            args: json!({"pattern": find.replace('(', "\\("), "path_glob": path}),
+                            // WHY lines: the script reads the line number.
+                            args: json!({"pattern": find.replace('(', "\\("), "path_glob": path, "output": "lines"}),
                         };
                         Self::answer(String::new(), vec![grep])
                     }
