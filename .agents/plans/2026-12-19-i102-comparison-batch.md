@@ -107,3 +107,4 @@ user's words.
   task list, settling release scope, or the P11 speed gap.
 - 2026-12-19: approved by the user ("yes").
 - 2026-12-19: S1 done (T-442): the self-test passed for P1–P30, and P1 passed on all six harnesses on LM Studio and on `koteli-kilo`, none failing at setup. No adapter needed a fix for the harness versions installed.
+- 2026-12-20: S2 done (T-443). The LM Studio batch took 22 h 21 min at `33b5a8a9`. koteli: 29 PASS and 1 PARTIAL (P25, the model leaving out a line the skill gives, also seen on Claude Code and Kilo, and on pi in its second run). pi was faster on 25 of 30 scenarios; no other harness was faster on more than 2. P12 by hand: koteli PASS, pi and Kilo PARTIAL, the other three FAIL at the limit.
