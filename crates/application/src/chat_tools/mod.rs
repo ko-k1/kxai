@@ -4,6 +4,7 @@ pub(crate) mod agent;
 pub use agent::change_parts;
 pub(crate) mod coding_task;
 pub mod image;
+pub(crate) mod load_tools;
 pub(crate) mod paths;
 pub(crate) mod remember;
 pub(crate) mod run_checks;
@@ -285,6 +286,13 @@ impl TurnWorkspace {
         self
     }
 
+    /// Hold back the tools [`load_tools::DEFERRED_TURN_TOOLS`] names, sending
+    /// them only once a `load_tools` call asks (I-103 S2).
+    pub(crate) fn deferring(mut self) -> Self {
+        self.tools = load_tools::defer(self.tools);
+        self
+    }
+
     /// Seal the tools with the transaction that commits the overlay when the
     /// turn succeeds.
     pub(crate) fn into_runtime(self) -> AgentToolRuntime {
@@ -422,6 +430,7 @@ pub const BUILT_IN_TURN_TOOLS: &[&str] = &[
     "run_checks",
     "remember",
     "agent",
+    "load_tools",
 ];
 
 /// A tool a default turn is not offered, which `[tools] extra` offers again
@@ -1106,21 +1115,23 @@ pub fn tool_definitions(
         None,
     )
     .map(TurnWorkspace::into_runtime)?;
-    Ok(runtime
-        .tools()
-        .iter()
-        .map(|tool| tool.def())
-        .chain(
-            Some(agent::AgentKinds {
-                explore: permissions.read,
-                change: coding_task::delegation_granted(permissions),
-            })
-            .filter(|kinds| kinds.any())
-            .map(agent::definition),
-        )
-        .chain(coding_task::delegation_granted(permissions).then(run_checks::definition))
-        .chain(permissions.write.then(remember::definition))
-        .collect())
+    Ok(load_tools::sent_definitions(
+        runtime
+            .tools()
+            .iter()
+            .map(|tool| tool.def())
+            .chain(
+                Some(agent::AgentKinds {
+                    explore: permissions.read,
+                    change: coding_task::delegation_granted(permissions),
+                })
+                .filter(|kinds| kinds.any())
+                .map(agent::definition),
+            )
+            .chain(coding_task::delegation_granted(permissions).then(run_checks::definition))
+            .chain(permissions.write.then(remember::definition))
+            .collect(),
+    ))
 }
 
 /// Read-only web access, enabled only when the profile grants network egress.
@@ -1494,6 +1505,42 @@ mod tests {
         );
     }
 
+    /// I-103 S2: a client counts what a turn's first request sends, the
+    /// held-back tools named in `load_tools` and not sent in full.
+    #[test]
+    fn definitions_count_held_back_tools_only_in_the_loader() {
+        let root = tempfile::tempdir().unwrap();
+        let defs = tool_definitions(
+            &root.path().to_string_lossy(),
+            ToolPermissions {
+                read: true,
+                write: true,
+                bash: true,
+                web: true,
+            },
+        )
+        .unwrap();
+        let names: Vec<&str> = defs.iter().map(|def| def.name.as_str()).collect();
+        for held in [
+            "search_files",
+            "web_search",
+            "web_fetch",
+            "run_checks",
+            "remember",
+        ] {
+            assert!(!names.contains(&held), "{held} sent in full: {names:?}");
+        }
+        let loader = defs
+            .iter()
+            .find(|def| def.name == load_tools::LOAD_TOOLS_TOOL)
+            .unwrap_or_else(|| panic!("no loader: {names:?}"));
+        assert!(
+            loader.description.contains("- remember: keep a line"),
+            "{}",
+            loader.description
+        );
+    }
+
     #[test]
     fn definitions_offer_explore_where_reads_and_change_where_writes_and_commands_are_granted() {
         let root = tempfile::tempdir().unwrap();
@@ -1635,6 +1682,8 @@ mod tests {
         composable.push(run_checks::RUN_CHECKS_TOOL.to_owned());
         composable.push(remember::REMEMBER_TOOL.to_owned());
         composable.push(agent::AGENT_TOOL.to_owned());
+        // WHY: a daemon turn adds it when it holds a tool back (I-103 S2).
+        composable.push(load_tools::LOAD_TOOLS_TOOL.to_owned());
         composable.sort();
         let mut listed: Vec<String> = BUILT_IN_TURN_TOOLS
             .iter()

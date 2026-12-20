@@ -63,6 +63,17 @@ pub trait Tool: Send + Sync {
         self.concurrency()
     }
 
+    /// Whether the next model request carries this tool's definition. A
+    /// tool not offered still runs when the model calls it by name.
+    ///
+    /// WHY per request: a turn can name a rarely used tool in one line and
+    /// send its full definition only once a call asks for it, as Claude
+    /// Code's deferred tools do, so every request does not pay for every
+    /// definition (I-103 S2).
+    fn offered(&self) -> bool {
+        true
+    }
+
     /// Return whether this particular invocation needs user confirmation.
     /// Destructive tools default to always requiring confirmation, while tools
     /// with argument-aware risk classification may override this.

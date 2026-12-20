@@ -8,7 +8,7 @@ reading_order: 4
 
 # Conversational Agent
 
-Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-12-17.
+Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-12-21.
 
 ## Current implementation
 
@@ -501,8 +501,15 @@ default turn is not offered `find_symbol`, `find_references`,
 `call_graph`, `module_graph`, `data_analyze`, or `describe_image`: a
 daemon's `[tools] extra` list names each it offers again, under the same
 grants (I-098 S2, A4; in 168 parity runs the seven tools had 21 of 2,942
-calls, and their schemas cost about 1,450 tokens a request). A present
-destructive tool still emits `ConfirmRequest` until the session authorizes it —
+calls, and their schemas cost about 1,450 tokens a request). A daemon
+turn also holds back `search_files`, `web_search`, `web_fetch`,
+`run_checks`, and `remember` where it has them: their full definitions are
+not sent, and `load_tools` names each with one line; a `load_tools` call
+sends the named ones from the next model request to the end of the turn,
+and a call of a held-back tool by name still runs (I-103 S2; in the
+comparison of 2026-12-20 koteli sent 9,418 characters of definitions a
+request to pi's 2,956, and `web_search` and `web_fetch` had no call in 60
+runs). A present destructive tool still emits `ConfirmRequest` until the session authorizes it —
 confirmation never adds an omitted tool or overrides a profile permission.
 "Allow for this session" (`AllowSession`) authorizes the whole session, not
 the turn: the daemon keeps it on the session's record
@@ -546,6 +553,7 @@ The shell itself follows the daemon's configured `[agent_shell].mode`.
 | `agent` | `{ kind, prompt }` or `{ kind, parts: [{ prompt, files }] }` | Daemon turns that may read; `kind` is one the turn offers: `explore` with a prompt of at most 16 KiB, never confirmed, one explorer that reads and answers ([explorers](#explorers)); or, where the workspace writes and has `bash`, `change`, destructive, with 2–8 parts, each a prompt of at most 16 KiB and 1–32 files relative to the turn root, never a directory, git metadata, or a file another part names, one change agent per part ([change agents](#change-agents)) |
 | `run_checks` | `{ directory? }` | Destructive, offered to a turn granted `write` and `bash`; runs validation's enabled Cargo checks (`TypeCheck`, `Lint`, `Tests`, the [current checks](../core/workflow.md#current-checks)' command lines) on the project's files as they are, where the turn's `bash` runs: in the project with its own build output, so a check after the model's own build is warm, or in the OCI sandbox (I-098 S4b); under `[subagents] run_coding_task = true`, with the turn's uncommitted files in validation's warm slot or sandbox; with no task, no worker, and no commit; `directory`, inside the turn root, names the crate to build when the project root has no `Cargo.toml` (a turn rooted below the repository defaults to its own root), and with none found the crates below the root are named; returns each check's outcome, time, command, and up to 40 lines of its output; a failed check is the result, not an error (I-085 S3) |
 | `remember` | `{ scope, text }` | Daemon turns only; destructive, so confirmed as a write; `scope` is `user` (`~/.koteli/MEMORY.md`, every project) or `project` (the project's `MEMORY.md` under its runtime directory), anything else refused; `text` is one line of at most 500 characters; appended as `- <text> (session <id>, <date>)`, an item the file already holds not written twice ([taught memory](#taught-memory)) |
+| `load_tools` | `{ names }` | Daemon turns that hold a tool back; its description names each such tool with one line; offers the named tools' definitions from the next request to the end of the turn; reads nothing, so not confirmed; a name it cannot load refuses the whole call, naming the ones it can |
 | `skill` | `{ name, file? }` | Daemon turns with a skill the model may use and `read`; reads only, so it is not confirmed and may run beside other reading calls; returns the named skill's `SKILL.md` without its frontmatter, headed by its name, scope, and folder, or with `file` that file in the skill's folder, each at most 32 KiB and cut with a note past it; refuses an unknown name, a skill kept to the user's command, an empty or absolute path, `..`, a link, and a file that is not text; a user's skill returns as the user's own instruction, a project's as untrusted data ([skills](#skills)) |
 | `run_coding_task` | `{ description, targets, kind?, acceptance_criteria?, constraints? }` | Only under `[subagents] run_coding_task = true`; destructive; 1–8 targets relative to the turn root, never a path the turn already changed, and from a chat turn never one file or one coupled group ([delegating](#delegating-coding-tasks), I-087 S3); up to 8 criteria and 8 constraints of at most 512 bytes each, listed in the worker's instruction; a high-risk task ([risk](../core/task-system.md#task-contract)) without acceptance criteria is refused before it starts; submits one task and waits for its outcome, which names an elevated or high risk and its factors |
 

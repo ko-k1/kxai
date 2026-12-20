@@ -32,6 +32,13 @@ Highlights since 0.1.0:
 - **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
 
 ### Added
+
+- **A turn sends rarely used tools only when asked** (I-103 S2): a daemon chat turn no longer sends
+  the full definitions of `search_files`, `web_search`, `web_fetch`, `run_checks`, and `remember`
+  with every model request. A new `load_tools` tool names each in one line, and a call to it sends
+  the named ones from the next request to the end of the turn; a held-back tool called by name
+  still runs. The other tools are sent as before. A `[[command_tool]]` named `load_tools` now stops
+  `kotelid` at start, as other built-in tool names do.
 - **A daemon says whether it runs coding tasks**: `daemon_status` gains an optional
   `coding_tasks`, `false` without `[subagents] run_coding_task = true`. On such a daemon
   `koteli-cli task list`, `task stats`, `agent list`, and `world status` say why they show nothing,
