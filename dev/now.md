@@ -35,7 +35,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 |---|---|---|---|
 | S1 | `run.py --self-test` passes for P1–P30; P1 on all six harnesses and `koteli-kilo` gives each a verdict, none failing at setup; each adapter fix has a test seen failing first. | T-442 | done |
 | S2 | The LM Studio `results.json` holds a verdict, time, and tokens, or a named reason, for every P1–P30 cell on six harnesses at one koteli commit; P12 judged by the rubric; second runs made where koteli's verdict is below the best reference's or its time is over 1.5 times the reference median. | T-443 | done |
-| S3 | `koteli-kilo` P1–P30, one run each, in its own `results.json`. | to create | pending |
+| S3 | `koteli-kilo` P1–P30, one run each, in its own `results.json`. | T-444 | done |
 | S4 | A dated "Comparison" section in the parity baseline: the tables, wins, each loss with its cause and owning work, what was not measured, and the limits; the docs checks pass; the report published as a page, with its link given. | to create | pending |
 | S5 | review-change over the Initiative's whole diff; each verified finding fixed with a test seen failing first, or deferred by the user, and recorded in its task. | to create | pending |
 
