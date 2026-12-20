@@ -18,6 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
+#### T-449: I-103 S3 — grep_code lists files by default
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `crates/agents/src/repository_tools.rs`, `crates/agents/src/worker/tests.rs`, `crates/protocol/src/tool_summary.rs`, `crates/application/src/daemon/chat/coding_task/benchmark.rs`, `apps/cli/tests/end_to_end/search.rs`, `docs/agents/conversational-agent.md`, `dev/gaps.md`, `CHANGELOG.md`, dev and plan records
+- **Desc**: S3 of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md), fix C (the user's pick, 2026-12-20, with the change to `grep_code`'s arguments approved): `grep_code` answers with the files that match, each with its count of matching lines, unless `output: "lines"` asks for the lines, as Claude Code's Grep defaults to files with matches.
+- **Plan** (2026-12-21, under the Initiative's approval): `grep_code` gains `output` (`files` default, `lines`); in `files`, each file is read whole and listed as `<path>: <n> matches`, `max_results` caps the files listed, and the headline says `<n> matches in <m> files`; `lines` is the result as before. Every caller of `grep_code` gets it: the root turn, explorers, change agents, and code workers. Migrated: the worker tests expect the files form; the benchmark's scripted model asks for `lines` (it reads line numbers); the linked search test expects the files form; `tool_summary` reads the count from the headline, keeping the line count for a result with none. Tests seen failing first. Evidence: P11 and P27 on LM Studio against the comparison of 2026-12-20.
+
 ## Completed
 
 #### T-448: I-103 S2 — load rarely used tools on demand
