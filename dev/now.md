@@ -33,7 +33,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | koteli's and pi's requests on P1, P6, P11, P13, P27, and P12 broken down per call from their kept sessions; the parts that make up the gap named; each proposed fix set against pi and opencode; written to the plan, with the user's picks recorded. | to create | pending |
+| S1 | koteli's and pi's requests on P1, P6, P11, P13, P27, and P12 broken down per call from their kept sessions; the parts that make up the gap named; each proposed fix set against pi and opencode; written to the plan, with the user's picks recorded. | T-447 | in_progress |
 | S2 | The user's picks from S1, split into Slices at the checkpoint, each shown on its scenario by a before-and-after measurement and, where it changes behavior, a test seen failing first. | to create | pending |
 | S3 | koteli and pi rerun on P1–P30 on LM Studio, one run each; time, tokens, and verdicts set against the comparison of 2026-12-20; P12 judged by the rubric. | to create | pending |
 | S4 | review-change over the Initiative's whole diff; each verified finding fixed with a test seen failing first, or deferred by the user. | to create | pending |

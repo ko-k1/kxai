@@ -930,3 +930,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-20 | task | I-102 S4 (T-445): comparison of 2026-12-20 in the parity baseline and a page for the user's verdict; koteli 29/1/0, pi faster on 25 of 30 | used: plan-change, select-work, update-docs | helped: - | misled: - | changed: -
 - 2026-12-20 | task | I-102 S5 (T-446): review fixed three report claims the data did not hold; I-102 closed; the user's verdict: not comparable to pi | used: review-change, select-work | helped: - | misled: - | changed: -
 - 2026-12-20 | task | proposed I-103, koteli's time and tokens meet pi's, after the user's verdict on I-102 | used: select-work | helped: - | misled: - | changed: -
+- 2026-12-20 | task | I-103 S1 (T-447): token breakdown koteli vs pi; gap is input (1,068k): tool definitions 32%, P27 exploration ~40%, P12 ~21%; fixes A–E await the user's picks | used: plan-change, select-work | helped: - | misled: - | changed: -

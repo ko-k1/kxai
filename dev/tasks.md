@@ -18,6 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
+#### T-447: I-103 S1 — where koteli's and pi's tokens go
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: none in code; [the plan's S1 section](../.agents/plans/2026-12-20-i103-cost-against-pi.md#s1-where-the-tokens-go), dev records
+- **Desc**: S1 of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md): koteli's and pi's requests on P1, P6, P11, P13, P27, and P12 broken down per call from their kept sessions; the parts that make up the gap named; each proposed fix set against pi and opencode; written to the plan, with the user's picks recorded.
+- **Progress** (2026-12-20): measured and written. The runs of the comparison of 2026-12-20, read from `kotelid.log` and koteli's session files, and from pi's session JSONL. One P1 run each through a proxy that saved each request body (`~/.cache/koteli-runs/2026-12-20-i103-s1-capture/`; P1 koteli PASS · 40 s, pi PASS · 27 s). Over P1–P30, koteli made 276 calls with 2,006k input tokens; pi made 244 with 939k. koteli's tool definitions are 9,418 chars over 11 tools; pi's are 2,956 over 4. That fixed difference, 1,237 tokens a call, is 341k of the 1,068k gap. P27's exploration is about 428k more: 9 one-pattern `grep_code` calls and two whole-file reads, where pi chained `rg` in one `bash` call. P12 is about 227k more, and has one 578 s planning call with 6,994 reasoning tokens, a shape the baseline's koteli P12 runs also had. Fixes A–E are in the plan. Waiting on the user's picks.
+
 ## Completed
 
 #### T-446: I-102 S5 — review the Initiative's whole change
