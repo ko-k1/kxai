@@ -18,6 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
+#### T-451: I-103 S5 — why P12's planning call reasons for 7,000 tokens
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: none in code unless the cause is koteli's request; dev and plan records
+- **Desc**: S5 of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md), fix D (the user's pick, 2026-12-20): koteli's P12 call that reasoned for 6,994 tokens in 578 s (comparison of 2026-12-20, turn 2: about 13 tokens a second, as the turns around it) replayed against LM Studio with one change at a time, three times each, before choosing a fix.
+- **Plan** (2026-12-21, under the Initiative's approval): the request rebuilt from the run's session in koteli's wire form (S1's capture: `AUTO_PROMPT`, the 11 tools of 33b5a8a9, earlier reasoning as `reasoning_content`, tool results in the untrusted-data envelope). Variants: as sent; pi's system prompt; pi's 4 tools; `max_completion_tokens: 8192`; tool results raw, as pi sends them. A fix only if one variant cuts the reasoning, with a test seen failing first.
+
 ## Completed
 
 #### T-450: I-103 S4 — the prompts ask for searches in one reply
