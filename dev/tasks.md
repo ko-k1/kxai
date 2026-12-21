@@ -18,6 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
+#### T-452: I-103 S6 — koteli and pi rerun on P1–P30, three runs each
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `docs/quality/parity-baseline.md`, dev and plan records
+- **Desc**: S6 of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md): koteli, with S2 and S3 (S4 dropped, S5 no fix), and pi rerun on P1–P30 on LM Studio, three runs each (the user, 2026-12-21), against the comparison of 2026-12-20; P12 judged by the rubric.
+- **Plan** (2026-12-21, under the Initiative's approval): the runner's defaults, as the comparison: `run.py --harness koteli,pi --runs 3` from a clean worktree at this branch's head, built into its own target directory; the results set against the comparison's per scenario and in total, with each harness's median and range; written to the parity baseline and the plan.
+
 ## Completed
 
 #### T-451: I-103 S5 — why P12's planning call reasons for 7,000 tokens
