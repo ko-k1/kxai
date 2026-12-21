@@ -18,6 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
+#### T-450: I-103 S4 — the prompts ask for searches in one reply
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `crates/application/src/daemon/chat.rs` (`AUTO_PROMPT`), `crates/application/src/daemon/chat/subagents.rs` (`EXPLORER_PROMPT`), `docs/agents/conversational-agent.md`, `CHANGELOG.md`, dev and plan records
+- **Desc**: S4 of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md), fix B (the user's pick, 2026-12-20): the model is asked to send searches and reads that do not depend on each other in one reply, where koteli runs them together, or to chain `rg` in one `bash` call, and to read a large file in parts with `offset` and `limit`, as Claude Code's prompt asks for independent calls in one reply and pi's names `rg`.
+- **Plan** (2026-12-21, under the Initiative's approval): the sentence joins `AUTO_PROMPT` and, without `bash`, `EXPLORER_PROMPT` (S3's P11 explorers ran 10 searches and 9 reads one call at a time); a test on each prompt, seen failing first. Evidence: P11 and P27 on LM Studio, three runs each, against S3's three.
+
 ## Completed
 
 #### T-449: I-103 S3 — grep_code lists files by default
