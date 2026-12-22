@@ -170,9 +170,15 @@ const AUTO_PERMISSIONS: ToolPermissions = ToolPermissions {
 /// WHY it agrees with the `agent` tool's description: the model was told
 /// both to hand every change off and to make small edits itself, and could
 /// obey only one (I-087, F3).
+///
+/// WHY an explorer only for more than fits (I-103 S9, ADR-0024): told to
+/// use one for any question that needs many files read, the turn did so on
+/// P27 in two runs of three, waited about 300 s, and read the same code
+/// again itself; the run without one was the fastest.
 const AUTO_PROMPT: &str = "You are koteli, a coding assistant. Answer questions by reading the \
-project; for a question that needs many files read, hand the reading to an explorer with the \
-agent tool's explore kind and answer from what it finds. Make changes yourself with the file \
+project yourself, even when that takes several files; only when a question needs more read than \
+fits in your context, hand the reading to an explorer with the agent tool's explore kind and \
+answer from what it finds. Make changes yourself with the file \
 tools, and run commands when you need them: a small change, or a change of one part, is yours to \
 make. Hand a change to agents with the agent tool's change kind only when the user asks for \
 agents or the change has parts that can be made at the same time, each part with its own files. \
@@ -2220,6 +2226,26 @@ mod tests {
             AUTO_PROMPT.contains("Make changes yourself"),
             "{AUTO_PROMPT}"
         );
+    }
+
+    /// I-103 S9: the prompt and the `agent` tool both send reading to an
+    /// explorer only when it would not fit beside the turn (ADR-0024), not
+    /// for any question that needs many files read: on P27 an explorer read
+    /// for about 300 s and the turn then read the same code again.
+    #[test]
+    fn reading_goes_to_an_explorer_only_when_it_would_not_fit() {
+        let tool = crate::chat_tools::agent::definition(crate::chat_tools::agent::AgentKinds {
+            explore: true,
+            change: true,
+        })
+        .description;
+        for text in [AUTO_PROMPT, tool.as_str()] {
+            assert!(!text.contains("many files read"), "{text}");
+            assert!(
+                text.contains("more read than fits in your context"),
+                "{text}"
+            );
+        }
     }
 
     #[tokio::test]

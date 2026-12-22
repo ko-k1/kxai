@@ -33,6 +33,10 @@ Highlights since 0.1.0:
 
 ### Added
 
+- **A turn reads for itself unless the reading would not fit** (I-103 S9): the auto prompt and the
+  `agent` tool's `explore` description no longer send any question that needs many files read to
+  an explorer; the turn reads the files itself, even several, and hands the reading off only when
+  it needs more read than fits in its context.
 - **Model requests ask for at most 8,192 output tokens** (I-103 S8): an OpenAI-compatible request
   whose caller sets no limit carries one, as `max_tokens` (`max_completion_tokens` on the `openai`
   provider, whose reasoning models refuse the other). On LM Studio's `qwen4-35b-a3b` this cut the
