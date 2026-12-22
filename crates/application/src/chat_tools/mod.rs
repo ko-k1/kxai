@@ -1214,7 +1214,7 @@ mod tests {
         };
         assert_eq!(
             text,
-            "1 match; searched 1 of 2 files:\nsrc/b.rs:1: // needle\n1 file not searched: a.bin (over the 1048576-byte limit)."
+            "1 match in 1 file; searched 1 of 2 files:\nsrc/b.rs: 1 match\n1 file not searched: a.bin (over the 1048576-byte limit)."
         );
     }
 

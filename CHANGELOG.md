@@ -33,6 +33,10 @@ Highlights since 0.1.0:
 
 ### Added
 
+- **`grep_code` lists files by default** (I-103 S3): a search answers with the files that match,
+  each with its count of matching lines (`src/a.rs: 2 matches`), and `max_results` counts files.
+  `output: "lines"` gives the matching lines as before. This applies to chat turns, agents, and
+  code workers alike.
 - **A turn sends rarely used tools only when asked** (I-103 S2): a daemon chat turn no longer sends
   the full definitions of `search_files`, `web_search`, `web_fetch`, `run_checks`, and `remember`
   with every model request. A new `load_tools` tool names each in one line, and a call to it sends

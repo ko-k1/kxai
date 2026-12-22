@@ -32,11 +32,18 @@ pub fn tool_success_summary(name: &str, output: &str) -> String {
             "line",
             "lines",
         ),
+        // WHY the headline first: a files result lists files, not lines,
+        // and says its count there (I-103 S3); a result with no headline,
+        // kept from before I-099, is counted by its lines.
         "grep_code" => count_summary(
-            output
-                .lines()
-                .filter(|line| is_grep_match_line(line))
-                .count(),
+            first_line(output)
+                .and_then(grep_headline_count)
+                .unwrap_or_else(|| {
+                    output
+                        .lines()
+                        .filter(|line| is_grep_match_line(line))
+                        .count()
+                }),
             "match",
             "matches",
         ),
@@ -102,6 +109,21 @@ pub fn is_search_note_line(trimmed: &str) -> bool {
 /// WHY by shape: the first line ("3 matches; searched all 40 files:") and
 /// the notes ("1 file not searched: binary.") are words about the search,
 /// and counting them made "No matches" fold to "1 match".
+/// The count a `grep_code` headline opens with: `No matches`, `1 match`,
+/// or `<n> matches`; `None` for any other line.
+fn grep_headline_count(line: &str) -> Option<usize> {
+    if line.starts_with("No matches") {
+        return Some(0);
+    }
+    let (count, rest) = line.split_once(' ')?;
+    let count = count.parse().ok()?;
+    (rest.starts_with("match,")
+        || rest.starts_with("match;")
+        || rest.starts_with("match in ")
+        || rest.starts_with("matches"))
+    .then_some(count)
+}
+
 fn is_grep_match_line(line: &str) -> bool {
     line.match_indices(':').any(|(colon, _)| {
         let rest = &line[colon + 1..];
@@ -177,6 +199,17 @@ mod tests {
         let cases = [
             ("read_file", "fn a() {}\nfn b() {}\n", "2 lines"),
             ("grep_code", "src/a.rs:1: x\n\nsrc/b.rs:9: x\n", "2 matches"),
+            // I-103 S3: the files output counts matches in its headline.
+            (
+                "grep_code",
+                "3 matches in 2 files; searched all 3 files:\nsrc/a.rs: 2 matches\nsrc/c.rs: 1 match",
+                "3 matches",
+            ),
+            (
+                "grep_code",
+                "1 match in 1 file, stopped at max_results, so more may follow; searched 1 of 2 files, 1 not reached. Narrow path_glob or the pattern to see the rest:\nsrc/a.rs: 1 match",
+                "1 match",
+            ),
             (
                 "grep_code",
                 "No matches; searched all 150 files.",
