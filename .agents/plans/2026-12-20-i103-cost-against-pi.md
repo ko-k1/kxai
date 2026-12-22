@@ -126,6 +126,17 @@ a turn's first call is UNVERIFIED.
 | D | Find why koteli's P12 planning call reasons for 7,000–9,000 tokens: replay that call against LM Studio with one change at a time (pi's system prompt, pi's tool set, an output limit of 8,192 like pi's), three times each, before choosing a fix | Sends `max_completion_tokens: 8192` | Not measured | Up to about 500 s of P12's 731 s, if the cause is koteli's request | No: a measurement |
 | E | One change agent at a time on a local model (P28's 310 s) | No agents | Both run agents at once | Kept: the user's decision in ADR-0024 Decision 5 | The user |
 
+### The user's picks
+
+2026-12-20, the user picked all four fixes the question offered: "A:
+smaller tool set, B: batch searches, C: grep_code files-only, D: find the
+P12 reasoning". The question named A's tools leaving the default turn and
+C's change to `grep_code`'s arguments as ask-first items, so both are
+approved with the pick. E stays as the user decided in ADR-0024. Slices:
+S2 builds A, S3 builds C, S4 builds B (after the tool set settles), S5
+measures D and fixes it if the cause is koteli's request. Then S6 reruns,
+and S7 reviews.
+
 ## Feedback checkpoint
 
 After S1, the user picks which fixes to build, recorded here in their
@@ -144,3 +155,5 @@ words. After the rerun, the user judges again.
 - 2026-12-20: proposed, after the user's verdict on I-102.
 - 2026-12-20: approved by the user ("yes"), with matching pi's time and tokens over P1–P30 as the bar.
 - 2026-12-20: S1 measured (T-447): the gap is input tokens, 1,068k; the fixed difference per call is 32% of it, P27's exploration about 40%, P12 about 21%. Fixes A–E set against the references, waiting on the user's picks.
+- 2026-12-20: S1 done (T-447). The user picked A, B, C, and D; S2–S7 set in `now.md`.
+- 2026-12-21: S2 done (T-448), fix A as "Load on demand": a daemon turn holds back `search_files`, `web_search`, `web_fetch`, `run_checks`, and `remember`, named in `load_tools`. P1's first request fell from 2,676 to 1,940 prompt tokens (definitions 9,396 → 6,430 chars), against pi's 1,439: the fixed difference per call is 501 tokens, from 1,237. Not "about pi's size": `agent` (2,352 chars) stays in full by the design picked. P1, P9, P15, P16, P19, and P30 pass on LM Studio, `load_tools` called before `run_checks` (P9) and `remember` (P15, P16). Their totals are flat against the comparison (167.6k against 167.4k tokens, 698 s against 611 s): one run each, where P1 delegated to an explorer and P16 re-read files. S6 judges.

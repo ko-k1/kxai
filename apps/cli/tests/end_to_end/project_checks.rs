@@ -82,4 +82,21 @@ fn checking_a_sound_project_reads_every_check_as_passed() {
         std::fs::read_to_string(scenario.project().join("src/util.rs")).unwrap(),
         UTIL_RS
     );
+    // WHY (I-103 S2): the turn names `run_checks` in `load_tools` and sends
+    // its definition only after the call that loads it.
+    let offered: Vec<(bool, bool)> = scenario
+        .model
+        .requests()
+        .iter()
+        .map(|request| {
+            let has = |name: &str| request.tools.iter().any(|tool| tool == name);
+            (has("load_tools"), has("run_checks"))
+        })
+        .collect();
+    assert_eq!(
+        offered,
+        [(true, false), (true, true), (true, true)],
+        "model saw: {:?}",
+        scenario.model.seen()
+    );
 }

@@ -25,7 +25,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **First Vertical Slice**: S1, the breakdown and the user's picks.
 - **Dependencies**: LM Studio serving `qwen4-35b-a3b`; the runs of 2026-12-19 kept under `~/.cache/koteli-runs/`.
 - **Verification**: before-and-after measurements per fix on its scenario; tests seen failing first for behavior changes; the rerun judged by hidden checks, P12 by the rubric; review-change over the whole diff.
-- **Feedback checkpoint**: after S1, the user picks the fixes; after the rerun, the user judges again.
+- **Feedback checkpoint**: after S1, the user picks the fixes; after the rerun, the user judges again. **Picks** (2026-12-20, the user: "A: smaller tool set, B: batch searches, C: grep_code files-only, D: find the P12 reasoning"): all four, A's tools leaving the default turn and C's argument change approved with them.
 - **Exit criteria**: S1 and the picked Slices done; the rerun at or under pi's P1–P30 time and tokens with no lower outcome, or the user accepts what it shows; the review done.
 - **Deferred**: the [session task list](gaps.md#session-task-list) build; the Partial rows that block the pre-release.
 
@@ -33,10 +33,13 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | koteli's and pi's requests on P1, P6, P11, P13, P27, and P12 broken down per call from their kept sessions; the parts that make up the gap named; each proposed fix set against pi and opencode; written to the plan, with the user's picks recorded. | T-447 | in_progress |
-| S2 | The user's picks from S1, split into Slices at the checkpoint, each shown on its scenario by a before-and-after measurement and, where it changes behavior, a test seen failing first. | to create | pending |
-| S3 | koteli and pi rerun on P1–P30 on LM Studio, one run each; time, tokens, and verdicts set against the comparison of 2026-12-20; P12 judged by the rubric. | to create | pending |
-| S4 | review-change over the Initiative's whole diff; each verified finding fixed with a test seen failing first, or deferred by the user. | to create | pending |
+| S1 | koteli's and pi's requests on P1, P6, P11, P13, P27, and P12 broken down per call from their kept sessions; the parts that make up the gap named; each proposed fix set against pi and opencode; written to the plan, with the user's picks recorded. | T-447 | done |
+| S2 | Fix A: the default turn's tool definitions at about pi's size, with `run_checks`, `search_files`, `web_search`, `web_fetch`, and `remember` off the default turn and offered when the conversation needs them; the first request's size shown before and after on P1, and no tool a scenario needs refused (P9, P15, P16, P19, P30 still pass); tests seen failing first. | T-448 | done |
+| S3 | Fix C: `grep_code` returns files with match counts by default, and lines when asked; P27 and P11 measured before and after; tests seen failing first. | to create | pending |
+| S4 | Fix B: the prompt asks for independent searches in one reply, or `rg` chained in one `bash` call, and `offset` and `limit` for large files; P27 and P11 measured before and after, three runs each. | to create | pending |
+| S5 | Fix D: koteli's P12 planning call replayed against LM Studio with one change at a time (pi's system prompt, pi's tool set, an 8,192-token output limit), three times each; a fix built if the cause is koteli's request, with a test seen failing first. | to create | pending |
+| S6 | koteli and pi rerun on P1–P30 on LM Studio, one run each; time, tokens, and verdicts set against the comparison of 2026-12-20; P12 judged by the rubric. | to create | pending |
+| S7 | review-change over the Initiative's whole diff; each verified finding fixed with a test seen failing first, or deferred by the user. | to create | pending |
 
 ## Last closed
 

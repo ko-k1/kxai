@@ -386,6 +386,15 @@ pub struct NoopToolLoopObserver;
 #[async_trait]
 impl ToolLoopObserver for NoopToolLoopObserver {}
 
+/// The definitions the next model request carries: every tool offered now.
+pub fn offered_tool_defs(tools: &[Arc<dyn Tool>]) -> Vec<ToolDef> {
+    tools
+        .iter()
+        .filter(|tool| tool.offered())
+        .map(|tool| tool.def())
+        .collect()
+}
+
 pub async fn run_tool_loop(
     backend: &dyn ChatBackend,
     tools: &[Arc<dyn Tool>],
@@ -393,7 +402,6 @@ pub async fn run_tool_loop(
     config: ToolLoopConfig,
     observer: &mut dyn ToolLoopObserver,
 ) -> Result<ToolLoopOutcome, ChatFailure> {
-    let tool_defs: Vec<ToolDef> = tools.iter().map(|t| t.def()).collect();
     let mut accumulated_tokens = 0u64;
     let mut repeats = RepeatTally::default();
     // Calls in a row refused as repeats, and whether they made the next
@@ -405,6 +413,9 @@ pub async fn run_tool_loop(
         .saturating_mul(config.max_continuations.saturating_add(1));
 
     for turn in 0..total_turn_limit {
+        // WHY each request: a call in the last round may have offered a tool
+        // the turn had only named (I-103 S2).
+        let tool_defs = offered_tool_defs(tools);
         normalize_tool_call_messages(&mut conversation.messages);
         // Distinguish the user-initiated first call from automatic agent-loop
         // continuations so daemon-backed backends can reject a continuation
@@ -1666,6 +1677,85 @@ mod tests {
             asked,
             shown,
         )
+    }
+
+    /// Offers the shared flag's tool when called, as `load_tools` does.
+    struct OfferingTool(Arc<AtomicBool>);
+
+    #[async_trait]
+    impl Tool for OfferingTool {
+        fn def(&self) -> ToolDef {
+            ToolDef {
+                name: "search".into(),
+                description: "offers the held tool".into(),
+                input_schema: json!({"type": "object"}),
+                is_destructive: false,
+            }
+        }
+
+        async fn call(&self, _args: serde_json::Value) -> ToolResult {
+            self.0.store(true, Ordering::SeqCst);
+            ToolResult::Text("offered".into())
+        }
+    }
+
+    /// Offered only once the shared flag is set.
+    struct HeldTool(Arc<AtomicBool>);
+
+    #[async_trait]
+    impl Tool for HeldTool {
+        fn def(&self) -> ToolDef {
+            ToolDef {
+                name: "held".into(),
+                description: "held back until offered".into(),
+                input_schema: json!({"type": "object"}),
+                is_destructive: false,
+            }
+        }
+
+        fn offered(&self) -> bool {
+            self.0.load(Ordering::SeqCst)
+        }
+
+        async fn call(&self, _args: serde_json::Value) -> ToolResult {
+            ToolResult::Text("held ran".into())
+        }
+    }
+
+    /// I-103 S2: a tool not offered is left out of a request, and a call
+    /// that offers it puts its definition in the very next request.
+    #[tokio::test]
+    async fn a_request_carries_the_tools_offered_when_it_is_sent() {
+        let backend = RecordingBackend::new(vec![
+            response("", vec![tool_call("c1")]),
+            response("done", vec![]),
+        ]);
+        let flag = Arc::new(AtomicBool::new(false));
+        let tools: Vec<Arc<dyn Tool>> = vec![
+            Arc::new(OfferingTool(flag.clone())),
+            Arc::new(HeldTool(flag)),
+        ];
+        let mut conversation = Conversation::new(None);
+        conversation.messages.push(ChatMessage::user("go"));
+
+        run_tool_loop(
+            &backend,
+            &tools,
+            &mut conversation,
+            ToolLoopConfig::new(4),
+            &mut NoopToolLoopObserver,
+        )
+        .await
+        .unwrap();
+
+        let tools_asked: Vec<usize> = backend
+            .asked
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|asked| asked.tools)
+            .collect();
+        assert_eq!(tools_asked, [1, 2]);
     }
 
     /// I-100 S1: live, a model that repeated one refused call to the limit

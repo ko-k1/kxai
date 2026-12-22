@@ -1513,10 +1513,13 @@ impl ChatService {
         // record carries the id the client will name it by.
         let session_id = Uuid::now_v7().to_string();
         let delegated_flag = delegated.clone();
+        // WHY last: every tool the turn has is composed by now, so each one
+        // `DEFERRED_TURN_TOOLS` names is held back and named once (I-103 S2).
         let tools = match delegation {
             Some(tool) => workspace.with_tool(tool),
             None => workspace,
         }
+        .deferring()
         .into_runtime_with_undo(UndoTarget {
             store: self.undo.clone(),
             conversation_id: params.conversation_id.clone(),

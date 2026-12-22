@@ -901,6 +901,18 @@ fn unwrapped(text: &str) -> String {
         .unwrap_or_else(|| text.to_owned())
 }
 
+/// Whether the request's `load_tools` names `name` as one it can load.
+fn loadable(request: &Value, name: &str) -> bool {
+    request["tools"].as_array().is_some_and(|tools| {
+        tools.iter().any(|tool| {
+            tool["function"]["name"] == "load_tools"
+                && tool["function"]["description"]
+                    .as_str()
+                    .is_some_and(|listed| listed.contains(&format!("- {name}:")))
+        })
+    })
+}
+
 fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
     let empty = Vec::new();
     let messages = request["messages"].as_array().unwrap_or(&empty);
@@ -995,11 +1007,14 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
                 || text.trim().starts_with(GREP_PROMPT)
         }
     });
+    // WHY not a loader's result: it only offers the tool the script calls
+    // next (I-103 S2).
     let command_result = messages
         .iter()
         .rev()
-        .find(|m| role(m, "tool"))
-        .map(|m| unwrapped(&text_of(m)));
+        .filter(|m| role(m, "tool"))
+        .map(|m| unwrapped(&text_of(m)))
+        .find(|body| !body.starts_with("Loaded "));
     if let (true, Some(body)) = (commanded, &command_result) {
         let answer = format!(
             "{COMMAND_PREFIX}{}",
@@ -1048,7 +1063,10 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
     if skilling.is_some() && messages.iter().any(|m| role(m, "tool")) {
         return (text(SKILLED_PREFIX.into()), "chat skill result".into());
     }
-    if messages.iter().any(|m| role(m, "tool")) {
+    if messages
+        .iter()
+        .any(|m| role(m, "tool") && !unwrapped(&text_of(m)).starts_with("Loaded "))
+    {
         return (text("done".into()), "tool result".into());
     }
     if let (true, Some(rest)) = (tools.contains(&"skill"), skilling) {
@@ -1064,6 +1082,25 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
                 calls: vec![("skill", args)],
             },
             format!("chat loads skill {name:?}"),
+        );
+    }
+    // WHY: a daemon turn names `remember` and `run_checks` in `load_tools`
+    // and sends them once loaded, so the script loads one before it calls
+    // it, as a model does (I-103 S2).
+    let wanted = if remembering.is_some() {
+        Some("remember")
+    } else if asked.trim().to_lowercase().starts_with("verify") {
+        Some("run_checks")
+    } else {
+        None
+    };
+    if let Some(name) = wanted.filter(|name| !tools.contains(name) && loadable(request, name)) {
+        return (
+            Answer {
+                content: String::new(),
+                calls: vec![("load_tools", json!({"names": [name]}))],
+            },
+            format!("chat loads {name}"),
         );
     }
     if let (true, Some(rest)) = (tools.contains(&"remember"), remembering) {
