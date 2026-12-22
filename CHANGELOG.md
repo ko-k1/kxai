@@ -33,6 +33,9 @@ Highlights since 0.1.0:
 
 ### Added
 
+- **A refused repeat of a cut read says where to read on** (I-103 S10): when a turn or an agent
+  repeats a `read_file` call whose result stopped before the end of the file, the refusal names
+  the offset to read on from. A tool gains `repeat_hint` for this, `None` by default.
 - **A turn reads for itself unless the reading would not fit** (I-103 S9): the auto prompt and the
   `agent` tool's `explore` description no longer send any question that needs many files read to
   an explorer; the turn reads the files itself, even several, and hands the reading off only when

@@ -163,6 +163,10 @@ impl Tool for DeferredTool {
         self.inner.call(args).await
     }
 
+    async fn repeat_hint(&self, args: &Value) -> Option<String> {
+        self.inner.repeat_hint(args).await
+    }
+
     fn result_message(&self, call: &ToolCall, result: &ToolResult) -> ChatMessage {
         self.inner.result_message(call, result)
     }
@@ -338,6 +342,38 @@ mod tests {
             "{result:?}"
         );
         assert_eq!(offered(&tools), ["read_file", "load_tools"]);
+    }
+
+    /// A tool with a hint for a repeated call, as `read_file` has.
+    struct Hinting;
+
+    #[async_trait]
+    impl Tool for Hinting {
+        fn def(&self) -> ToolDef {
+            Named("web_fetch").def()
+        }
+
+        async fn call(&self, _args: Value) -> ToolResult {
+            ToolResult::Text("page".into())
+        }
+
+        async fn repeat_hint(&self, _args: &Value) -> Option<String> {
+            Some("read on".into())
+        }
+    }
+
+    /// I-103 S10: a held-back tool says how to read on as the tool it holds.
+    #[tokio::test]
+    async fn a_held_back_tool_gives_its_tools_repeat_hint() {
+        let tools = defer(vec![Arc::new(Hinting) as Arc<dyn Tool>]);
+        let held = tools
+            .iter()
+            .find(|tool| tool.def().name == "web_fetch")
+            .expect("the turn has web_fetch");
+        assert_eq!(
+            held.repeat_hint(&serde_json::json!({})).await.as_deref(),
+            Some("read on")
+        );
     }
 
     #[tokio::test]

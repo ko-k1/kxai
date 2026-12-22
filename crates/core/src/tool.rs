@@ -83,6 +83,13 @@ pub trait Tool: Send + Sync {
 
     async fn call(&self, args: Value) -> ToolResult;
 
+    /// What the model can do instead when the loop refuses `args` as a
+    /// repeat of the call before (I-103 S10): `read_file` names the offset
+    /// its cut result stopped at. `None` adds nothing to the refusal.
+    async fn repeat_hint(&self, _args: &Value) -> Option<String> {
+        None
+    }
+
     /// The message the model reads for `call`'s result: untrusted tool
     /// output unless the tool says what else it is.
     ///

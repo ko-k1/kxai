@@ -62,6 +62,23 @@ impl LineWindow {
     }
 }
 
+/// The line to read on from when `rendered` (a [`LineWindow::render`]
+/// output) stopped before the end of the file.
+///
+/// WHY from the footer [`split_footer`] finds: only the footer this module
+/// wrote names the offset, never a file line that looks like it.
+pub fn next_offset(rendered: &str) -> Option<usize> {
+    split_footer(rendered)
+        .1?
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("(use offset=")?
+                .strip_suffix(" to read more)")
+        })?
+        .parse()
+        .ok()
+}
+
 /// Split output rendered by [`LineWindow::render`] into the file content and
 /// its paging footer.
 ///
@@ -136,6 +153,28 @@ fn is_past_end_line(line: &str) -> bool {
 impl Default for LineWindow {
     fn default() -> Self {
         Self::new(None, None)
+    }
+}
+
+#[cfg(test)]
+mod next_offset_tests {
+    use super::*;
+
+    #[test]
+    fn a_cut_window_names_the_line_to_read_on_from() {
+        let content: String = (1..=5).map(|n| format!("line {n}\n")).collect();
+        let rendered = LineWindow::new(None, Some(2)).render(&content);
+        assert_eq!(next_offset(&rendered), Some(3));
+        assert_eq!(
+            next_offset(&LineWindow::new(Some(4), None).render(&content)),
+            None
+        );
+        assert_eq!(
+            next_offset(&LineWindow::new(None, None).render(&content)),
+            None
+        );
+        // WHY: a file line that looks like the footer is content.
+        assert_eq!(next_offset("(use offset=9 to read more)\nlast line"), None);
     }
 }
 
