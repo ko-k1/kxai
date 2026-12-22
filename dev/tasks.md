@@ -18,6 +18,10 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
+#### T-455: I-103 S9 — the root hands reading to an explorer only when it would not fit
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: the root turn's prompt (`crates/application/src/daemon/chat.rs`) and the `agent` tool's `explore` description (`crates/application/src/chat_tools/agent.rs`), their tests, `docs/agents/conversational-agent.md`, `CHANGELOG.md`, dev and plan records
+- **Desc**: S9 of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md), fix G (the user's pick, 2026-12-22): the root prompt hands reading to an explorer only in ADR-0024's case (reading that would not fit beside the root), not for any question that needs many files read; P27 and P11 measured three times each before (at S8's `03dd4387`) and after, no outcome lower.
+
 ## Completed
 
 #### T-454: I-103 S8 — an output limit on a turn's requests
