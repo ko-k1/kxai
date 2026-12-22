@@ -18,11 +18,12 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-453: I-103 S7 — review the Initiative's whole change
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: the diff `d19f775b..` (S2, S3, and the records), fixes in the files a finding names
-- **Desc**: S7 of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md): [review-change](../.agents/skills/review-change/SKILL.md) over the Initiative's whole implementation, from `d19f775b` (I-103 approved, before S1) to S6's head; each verified finding fixed with a test seen failing first, or deferred by the user.
-
 ## Completed
+
+#### T-453: I-103 S7 — review the Initiative's whole change
+- **Status**: ✅ done | **Priority**: high | **Area**: the diff `d19f775b..` (S2, S3, and the records), fixes in the files a finding names
+- **Desc**: S7 of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md): [review-change](../.agents/skills/review-change/SKILL.md) over the Initiative's whole implementation, from `d19f775b` (I-103 approved, before S1) to S6's head; each verified finding fixed with a test seen failing first, or deferred by the user.
+- **Done** (2026-12-22): review-change over `d19f775b..74f03954` (S2's and S3's code, 12 files, and the records). One finding, decided by the user: fix C's approved words were files "the default when no `max_results` is asked", while S3 built files unless `output: "lines"` asks, so a call setting `max_results` alone gets files; in S6 that was 1 of the root turns' 64 `grep_code` calls (P27, run 3). The user, asked on 2026-12-22: "Keep as built", so `output` is the one switch, as Claude Code's Grep has it; no code change. Checked clean: `DeferredTool` delegates every `Tool` method (`requires_confirmation`, `stopped_result`, the streaming `invoke` included); only the daemon turn builds a turn's tools outside tests, so its deferral and `tool_definitions` (the TUI's context estimate) agree; MCP tools are named `mcp__<server>__<tool>` and cannot be taken for a held-back tool; no prompt names a held-back tool; a `[[command_tool]]` named `load_tools` is now refused, as `CHANGELOG.md` says; `grep_code`'s files output stops at `max_results` files and says so, and `tool_summary` reads the headline's count. No finding predates the diff.
 
 #### T-452: I-103 S6 — koteli and pi rerun on P1–P30, three runs each
 - **Status**: ✅ done | **Priority**: high | **Area**: `docs/quality/parity-baseline.md`, dev and plan records
