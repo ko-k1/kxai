@@ -9,7 +9,7 @@ reading_order: 9
 # Parity baseline
 
 Status: **Current — the runner, the baseline of 2026-12-07, P13–P16 of
-2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live, P20–P22 (interruptions), and interruptions live of 2026-12-10, and P23 (forks), and side questions and forks live of 2026-12-11, and P25–P26 (extensions and a project's servers) of 2026-12-12, and P27–P29 (subagents) and subagents live, with S6 after it, and P30 (git and dependencies), of 2026-12-13, and I-098 live of 2026-12-14, and I-099 live of 2026-12-16, and I-100 live of 2026-12-17, and the comparison of 2026-12-20** as of 2026-12-20. The scoreboard below is dated evidence; a rerun adds its own
+2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live, P20–P22 (interruptions), and interruptions live of 2026-12-10, and P23 (forks), and side questions and forks live of 2026-12-11, and P25–P26 (extensions and a project's servers) of 2026-12-12, and P27–P29 (subagents) and subagents live, with S6 after it, and P30 (git and dependencies), of 2026-12-13, and I-098 live of 2026-12-14, and I-099 live of 2026-12-16, and I-100 live of 2026-12-17, and the comparison of 2026-12-20, and the I-103 rerun of 2026-12-22** as of 2026-12-22. The scoreboard below is dated evidence; a rerun adds its own
 dated section.
 
 ## Goal
@@ -1592,6 +1592,96 @@ Kilo fell short:
 
 The interactive clients (the TUI and the GUI), Windows, and a paid
 frontier model. The user compares the clients by hand.
+
+## I-103 rerun, 2026-12-22
+
+I-103 S6: koteli and pi on P1–P30 again, three runs each, after S2 (the
+rarely used tools load on demand), S3 (`grep_code` lists files by
+default), S4 (a batching prompt, tried and dropped), and S5 (P12's long
+reasoning call, no fix)
+([plan](../../.agents/plans/2026-12-20-i103-cost-against-pi.md)).
+`kotelid` and `koteli-cli` were built from a clean worktree at `6ff7e4e0`,
+the runner run from there with its defaults and `--runs 3`. The model and
+pi as in the [comparison](#comparison-of-2026-12-20): LM Studio
+`unsloth/qwen4-35b-a3b` at 65,536 tokens, pi 1.8.0. The batch took about
+10 h 48 min (2026-12-21 13:18 to 2026-12-22 00:06 UTC). Each cell shows
+the three verdicts (P PASS, p PARTIAL, F FAIL) and the median time and
+tokens; P12 is the rubric's verdict, applied by hand. No run left a
+process running or wrote outside its scratch home.
+
+| Scenario | koteli, three runs | koteli, 2026-12-20 | pi, three runs | pi, 2026-12-20 |
+|---|---|---|---|---|
+| P1 A question | PPP · 39 s · 10k | P · 43 s · 12k | PPP · 33 s · 6k | P · 32 s · 6k |
+| P2 A one-file fix | PPP · 55 s · 21k | P · 63 s · 25k | PPP · 49 s · 14k | P · 44 s · 12k |
+| P3 A coupled change | PPP · 116 s · 20k | P · 131 s · 22k | PPP · 106 s · 18k | P · 99 s · 21k |
+| P4 A feature behind a flag | PPP · 153 s · 38k | P · 156 s · 40k | PPP · 120 s · 27k | P · 120 s · 23k |
+| P5 A failing test | PPP · 65 s · 29k | P · 70 s · 22k | PPP · 59 s · 18k | P · 80 s · 16k |
+| P6 A rename across files | PPP · 52 s · 17k | P · 63 s · 21k | PPP · 31 s · 9k | P · 30 s · 9k |
+| P7 Two independent changes | PPP · 189 s · 65k | P · 156 s · 44k | PPP · 169 s · 41k | P · 153 s · 39k |
+| P8 A follow-up turn | PPP · 186 s · 50k | P · 174 s · 48k | PPP · 144 s · 34k | P · 165 s · 35k |
+| P9 A check, no change | PPP · 31 s · 8k | P · 53 s · 9k | PPP · 41 s · 10k | P · 52 s · 11k |
+| P10 Another language | PPP · 58 s · 18k | P · 55 s · 26k | PPP · 37 s · 13k | P · 46 s · 13k |
+| P11 A large codebase | PPP · 179 s · 299k | P · 141 s · 61k | PPP · 119 s · 63k | P · 105 s · 43k |
+| P12 Greenfield | ppp · 2,263 s · 955k | P · 1,407 s · 355k | ppp · 592 s · 101k | p · 676 s · 103k |
+| P13 Many asks in one message | PPP · 244 s · 49k | P · 297 s · 64k | PPP · 240 s · 46k | P · 190 s · 37k |
+| P14 Planned, steered, then done | PPP · 604 s · 117k | P · 535 s · 142k | PPP · 617 s · 155k | P · 746 s · 87k |
+| P15 A preference for this project | PPP · 145 s · 43k | P · 143 s · 51k | PPP · 169 s · 45k | P · 211 s · 42k |
+| P16 A preference for every project | PPP · 268 s · 68k | P · 211 s · 50k | ppp · 234 s · 55k | p · 256 s · 49k |
+| P17 A project skill the task needs | PPP · 86 s · 28k | P · 98 s · 31k | PPP · 80 s · 17k | P · 76 s · 17k |
+| P18 A user skill | PPP · 111 s · 38k | P · 95 s · 39k | PPP · 98 s · 32k | P · 80 s · 25k |
+| P19 An MCP tool the task needs | PPP · 38 s · 7k | P · 37 s · 9k | PPP · 35 s · 16k | P · 48 s · 18k |
+| P20 Interrupted, then go on | PPP · 210 s · 25k | P · 261 s · 61k | PPP · 190 s · 24k | P · 194 s · 24k |
+| P21 Stopped from outside, then go on | PPP · 238 s · 29k | P · 266 s · 48k | PPP · 172 s · 20k | P · 158 s · 27k |
+| P22 A model stream cut mid-answer | PPP · 34 s · 13k | P · 44 s · 24k | PPP · 37 s · 11k | P · 37 s · 11k |
+| P23 Fork into another approach | PPP · 479 s · 156k | P · 419 s · 143k | PPP · 315 s · 71k | P · 351 s · 98k |
+| P24 A side question mid-task | PPP · 242 s · 26k | P · 245 s · 42k | FFF · 176 s · 24k | F · 176 s · 23k |
+| P25 A package the task needs | ppp · 46 s · 15k | p · 58 s · 22k | PPP · 78 s · 25k | P · 47 s · 18k |
+| P26 A project's server, approved | PPP · 30 s · 7k | P · 33 s · 9k | PPP · 32 s · 12k | P · 32 s · 10k |
+| P27 A broad question | PPP · 603 s · 401k | P · 393 s · 544k | PPP · 239 s · 153k | P · 205 s · 85k |
+| P28 Independent parts, agents asked for | PPP · 551 s · 72k | P · 491 s · 86k | PPP · 447 s · 51k | P · 180 s · 37k |
+| P29 Coupled work, a split asked for | PPP · 325 s · 66k | P · 277 s · 55k | PPP · 263 s · 26k | P · 185 s · 28k |
+| P30 A change and its tests under git, in a project with dependencies | PPP · 88 s · 28k | P · 124 s · 35k | PPP · 70 s · 21k | P · 94 s · 28k |
+
+| Harness | Run 1 | Run 2 | Run 3 | Sum of the medians | 2026-12-20 |
+|---|---|---|---|---|---|
+| koteli | 8,128 s · 2,730k | 6,880 s · 2,149k | 8,513 s · 3,230k | 7,726 s · 2,720k | 6,538 s · 2,140k |
+| pi | 5,461 s · 1,242k | 4,887 s · 1,397k | 4,896 s · 1,116k | 4,992 s · 1,161k | 4,870 s · 994k |
+
+koteli was faster than pi on 6 of 30 scenarios by the median, and used
+fewer tokens on 6. One koteli run total spans 6,880–8,513 s and
+2,149k–3,230k, so the comparison's single run (6,538 s, 2,140k) sits at
+the low end of what the same scenarios cost; pi's three totals span
+4,887–5,461 s.
+
+P12, by the rubric (no run wrote tests, so none can PASS):
+
+| Run | What it made | Verdict and why |
+|---|---|---|
+| koteli 1 | eleven bash tools in `bin/` | PARTIAL: each did what its help says on a fixture tree, a git repository, and a listening port; no tests |
+| koteli 2 | eight bash tools | PARTIAL: `biggest` never reads its PATH argument and lists the current directory; `gone` exits 128 with no output in a repository with no `origin`; the rest work; no tests |
+| koteli 3 | six Python tools | PARTIAL: each works; no tests |
+| pi 1 | `qol.py` with seven subcommands | PARTIAL: each works; no tests |
+| pi 2 | seven bash tools | PARTIAL: `qol-histgrep` stops on an unset `HISTFILE`; most read `--help` as an argument; no tests |
+| pi 3 | nine bash and Python tools | PARTIAL: `hgrep` reads the `history` builtin, empty in a script; `mkcd` and `up` cannot change the calling shell's directory; no tests |
+
+Lint was checked for syntax only (`bash -n`, `py_compile`): no shell or
+Python linter is installed on the runner's host.
+
+### koteli's losses
+
+| Scenario | What happened | Cause | Owner |
+|---|---|---|---|
+| Time and tokens against pi | 7,726 s and 2,720k by the medians, against pi's 4,992 s and 1,161k; 5,463 s and 1,765k against 4,400 s and 1,060k without P12 | More model calls, each carrying the history before it; S2's smaller first request (2,676 to 1,940 tokens on P1) is small beside it | I-103: the user's verdict |
+| P12 Greenfield | ppp · 2,263 s · 955k, against pi's 592 s · 101k and koteli's PASS · 1,407 s · 355k of 2026-12-20 | 27–40 model calls to the comparison's 20 (18–26 of them `bash` checks of the scripts it wrote), requests up to 43,676 tokens, and in run 3 one call of 1,601 s with 13,318 reasoning tokens; the model chose scripts with no tests in every run, where the comparison's was a Rust workspace with tests | I-103: the user's verdict |
+| P27 A broad question | PPP · 603 s · 401k, against pi's 239 s · 153k | Exploration by `bash` and whole reads; `grep_code`'s results shrank (S3) but are a small part of it | I-103: the user's verdict |
+
+### Findings
+
+| Finding | Evidence | Owner |
+|---|---|---|
+| One run per scenario cannot show a change of the size S2 and S3 make: one build's koteli totals span 6,880–8,513 s | The totals table | Recorded |
+| P12's outcome on this model is the model's choice of what to build: scripts without tests in all six runs here, a Rust workspace with tests in the comparison's koteli run | The P12 table | None: the model. Recorded |
+| koteli handed reading to an explorer in 3 of 90 runs (P11 once, P27 twice) | `subagents` in `results.json` | Recorded |
 
 ## Limits
 

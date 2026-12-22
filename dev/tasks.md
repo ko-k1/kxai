@@ -20,6 +20,12 @@ Task execution and history. Which capability to work on comes from
 
 ## Completed
 
+#### T-452: I-103 S6 — koteli and pi rerun on P1–P30, three runs each
+- **Status**: ✅ done | **Priority**: high | **Area**: `docs/quality/parity-baseline.md`, dev and plan records
+- **Desc**: S6 of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md): koteli, with S2 and S3 (S4 dropped, S5 no fix), and pi rerun on P1–P30 on LM Studio, three runs each (the user, 2026-12-21), against the comparison of 2026-12-20; P12 judged by the rubric.
+- **Plan** (2026-12-21, under the Initiative's approval): the runner's defaults, as the comparison: `run.py --harness koteli,pi --runs 3` from a clean worktree at this branch's head, built into its own target directory; the results set against the comparison's per scenario and in total, with each harness's median and range; written to the parity baseline and the plan.
+- **Done** (2026-12-22): 180 runs in about 10 h 48 min, written to the [parity baseline](../docs/quality/parity-baseline.md#i-103-rerun-2026-12-22). The bar is not met: by the medians koteli 7,726 s and 2,720k, pi 4,992 s and 1,161k; koteli faster on 6 of 30, fewer tokens on 6. Verdicts as in the comparison but P12: all six runs (koteli's and pi's) wrote scripts with no tests, PARTIAL by the rubric, where koteli's comparison run was a Rust workspace with tests (PASS); koteli's P12 took 1,720–2,984 s and 533k–1,258k (27–40 model calls), the largest part of the gap. P27 is next (603 s and 401k against 239 s and 153k). Explorers in 3 of 90 koteli runs.
+
 #### T-451: I-103 S5 — why P12's planning call reasons for 7,000 tokens
 - **Status**: ✅ done | **Priority**: high | **Area**: none in code unless the cause is koteli's request; dev and plan records
 - **Desc**: S5 of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md), fix D (the user's pick, 2026-12-20): koteli's P12 call that reasoned for 6,994 tokens in 578 s (comparison of 2026-12-20, turn 2: about 13 tokens a second, as the turns around it) replayed against LM Studio with one change at a time, three times each, before choosing a fix.
