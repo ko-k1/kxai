@@ -929,3 +929,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-20 | task | I-102 S3 (T-444): koteli-kilo P1–P30 at 33b5a8a9, 27 PASS 2 PARTIAL 1 FAIL; P28–P30 rerun after the free quota ran out; P16 and P25 passed their second runs | used: plan-change, select-work | helped: - | misled: - | changed: -
 - 2026-12-20 | task | I-102 S4 (T-445): comparison of 2026-12-20 in the parity baseline and a page for the user's verdict; koteli 29/1/0, pi faster on 25 of 30 | used: plan-change, select-work, update-docs | helped: - | misled: - | changed: -
 - 2026-12-20 | task | I-102 S5 (T-446): review fixed three report claims the data did not hold; I-102 closed; the user's verdict: not comparable to pi | used: review-change, select-work | helped: - | misled: - | changed: -
+- 2026-12-20 | task | proposed I-103, koteli's time and tokens meet pi's, after the user's verdict on I-102 | used: select-work | helped: - | misled: - | changed: -

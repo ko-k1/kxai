@@ -15,7 +15,28 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-103
+- **Status**: approved (2026-12-20, the user: "yes")
+- **Outcome**: **koteli's time and tokens meet pi's**: on the parity scenarios koteli takes no more time and no more tokens than pi, with no outcome lower than in the [comparison of 2026-12-20](../docs/quality/parity-baseline.md#comparison-of-2026-12-20). [Plan](../.agents/plans/2026-12-20-i103-cost-against-pi.md).
+- **Why now**: the user's verdict on I-102 (2026-12-20): "comprare pi, still not enough". koteli had the best outcomes (29 PASS, 1 PARTIAL, no FAIL), but pi was faster on 25 of 30 and used 994k tokens to koteli's 2,140k. The release waits on the next comparison. Override: the user.
+- **Source gaps**: [code search in a turn](gaps.md#daemon-kotelid) (P11 and P27 trailing pi); the losses in the [comparison of 2026-12-20](../docs/quality/parity-baseline.md#comparison-of-2026-12-20).
+- **Scope**: S1, where koteli's and pi's tokens go per call (system prompt, tool definitions, tool results, history) on P1, P6, P11, P13, P27, and P12, with each proposed fix set against pi and opencode; then the user's picks, one Slice each; a rerun of koteli and pi on P1–P30; the review.
+- **Non-goals**: a cut that lowers any outcome; P28's one agent at a time on a local model (ADR-0024 Decision 5), unless the user decides it; new or changed scenarios.
+- **First Vertical Slice**: S1, the breakdown and the user's picks.
+- **Dependencies**: LM Studio serving `qwen4-35b-a3b`; the runs of 2026-12-19 kept under `~/.cache/koteli-runs/`.
+- **Verification**: before-and-after measurements per fix on its scenario; tests seen failing first for behavior changes; the rerun judged by hidden checks, P12 by the rubric; review-change over the whole diff.
+- **Feedback checkpoint**: after S1, the user picks the fixes; after the rerun, the user judges again.
+- **Exit criteria**: S1 and the picked Slices done; the rerun at or under pi's P1–P30 time and tokens with no lower outcome, or the user accepts what it shows; the review done.
+- **Deferred**: the [session task list](gaps.md#session-task-list) build; the Partial rows that block the pre-release.
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | koteli's and pi's requests on P1, P6, P11, P13, P27, and P12 broken down per call from their kept sessions; the parts that make up the gap named; each proposed fix set against pi and opencode; written to the plan, with the user's picks recorded. | to create | pending |
+| S2 | The user's picks from S1, split into Slices at the checkpoint, each shown on its scenario by a before-and-after measurement and, where it changes behavior, a test seen failing first. | to create | pending |
+| S3 | koteli and pi rerun on P1–P30 on LM Studio, one run each; time, tokens, and verdicts set against the comparison of 2026-12-20; P12 judged by the rubric. | to create | pending |
+| S4 | review-change over the Initiative's whole diff; each verified finding fixed with a test seen failing first, or deferred by the user. | to create | pending |
 
 ## Last closed
 
