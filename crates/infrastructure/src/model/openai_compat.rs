@@ -1,10 +1,10 @@
 //! OpenAI-compatible sampling adapter and private wire representation.
 
 use async_trait::async_trait;
-use koteli_core::model::{ChatStreamDelta, ProviderState};
+use koteli_core::model::{ChatRetryStatus, ChatStreamDelta, ProviderState};
 use koteli_core::tool::ToolCall;
 use koteli_shared::context::LlmUsage;
-use koteli_shared::error::LLMError;
+use koteli_shared::error::{LLMError, ProviderErrorKind};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -23,6 +23,32 @@ use super::stream::{
 };
 use super::usage::ExactUsage;
 use super::{Conversation, MessageRole, Response, SamplingBackend, stream_parse_snippet};
+
+/// The most output tokens a request asks for when its conversation sets no
+/// limit of its own (I-103 S8).
+///
+/// WHY: on LM Studio's `qwen4-35b-a3b` a request with no limit now and then
+/// reasoned for 3,000–13,000 tokens where one with this limit stayed under
+/// 2,000: replaying P12's planning call ten times each, 8 of 20 calls without
+/// a limit reasoned past 2,000 tokens and none of 20 with it, at 251 s a
+/// call against 95 s. pi sends this limit on every request.
+const DEFAULT_OUTPUT_LIMIT: u64 = 8_192;
+
+/// How a request bounds its output when its conversation sets no limit.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OutputLimit {
+    /// [`DEFAULT_OUTPUT_LIMIT`].
+    Default,
+    /// None: the request asked again after the default cut its answer.
+    None,
+}
+
+/// One request's answer, or the tokens it spent before
+/// [`DEFAULT_OUTPUT_LIMIT`] cut it.
+enum Answer {
+    Whole(Response),
+    CutAtDefaultLimit(LlmUsage),
+}
 
 pub(crate) struct OpenAiCompatConfig {
     pub(crate) base_url: String,
@@ -95,6 +121,19 @@ impl OpenAiCompatibleBackend {
     /// body (one typed, one with `json!`) and drifted — only one limited
     /// `tool_call_id` to tool messages, as the API requires.
     fn chat_request(&self, conversation: &Conversation, stream: bool) -> ChatRequest {
+        self.limited_request(conversation, stream, OutputLimit::Default)
+    }
+
+    fn limited_request(
+        &self,
+        conversation: &Conversation,
+        stream: bool,
+        limit: OutputLimit,
+    ) -> ChatRequest {
+        let own_limit = (conversation.max_tokens > 0).then_some(conversation.max_tokens);
+        let default_limit =
+            (own_limit.is_none() && limit == OutputLimit::Default).then_some(DEFAULT_OUTPUT_LIMIT);
+        let openai = self.provider_name == "openai";
         let mut messages = Vec::new();
         // WHY no empty texts: Cohere behind Kilo refused an empty text
         // ("'text' field must not be empty"); such a message says nothing.
@@ -193,7 +232,9 @@ impl OpenAiCompatibleBackend {
         ChatRequest {
             model: self.model.clone(),
             messages,
-            max_tokens: (conversation.max_tokens > 0).then_some(conversation.max_tokens),
+            max_tokens: own_limit.or(default_limit.filter(|_| !openai)),
+            max_completion_tokens: default_limit.filter(|_| openai),
+            default_limit: default_limit.is_some(),
             temperature: self.temperature,
             // WHY the top-level Chat Completions field: it is the one OpenAI
             // documents, and `low`/`medium`/`high` are the values every
@@ -233,6 +274,16 @@ struct ChatRequest {
     messages: Vec<Message>,
     #[serde(skip_serializing_if = "Option::is_none")]
     max_tokens: Option<u64>,
+    /// WHY a second field, for OpenAI's own API only: its reasoning models
+    /// refuse `max_tokens`, while a strict server elsewhere (Mistral's)
+    /// refuses a field it does not know; every OpenAI-compatible server knows
+    /// `max_tokens`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_completion_tokens: Option<u64>,
+    /// The request carries [`DEFAULT_OUTPUT_LIMIT`], not a limit of the
+    /// conversation's own.
+    #[serde(skip)]
+    default_limit: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     temperature: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -434,6 +485,8 @@ struct OpenAiStreamAccumulator {
     reasoning_details: Vec<serde_json::Value>,
     usage: Option<Usage>,
     terminal: bool,
+    /// The stream ended at its output limit.
+    truncated: bool,
 }
 
 impl SseAccumulator for OpenAiStreamAccumulator {
@@ -486,7 +539,13 @@ impl OpenAiStreamAccumulator {
         }
         for choice in chunk.choices {
             if let Some(reason) = choice.finish_reason.as_deref() {
-                validate_finish_reason(Some(reason))?;
+                // WHY not refused here: the caller knows whether the limit
+                // was its own or the default, which is asked for again.
+                if is_truncation(reason) {
+                    self.truncated = true;
+                } else {
+                    validate_finish_reason(Some(reason))?;
+                }
                 self.terminal = true;
             }
             if let Some(content) = choice.delta.content {
@@ -632,10 +691,16 @@ fn parse_tool_call(id: String, name: String, arguments: &str) -> Result<ToolCall
     Ok(ToolCall { id, name, args })
 }
 
+const TRUNCATED: &str = "provider truncated the response";
+
+fn is_truncation(reason: &str) -> bool {
+    matches!(reason, "length" | "max_tokens")
+}
+
 fn validate_finish_reason(reason: Option<&str>) -> Result<(), String> {
     match reason {
         None => Err("response did not include a terminal finish reason".into()),
-        Some("length" | "max_tokens") => Err("provider truncated the response".into()),
+        Some(reason) if is_truncation(reason) => Err(TRUNCATED.into()),
         Some("content_filter" | "safety") => Err("provider blocked the response for safety".into()),
         Some(_) => Ok(()),
     }
@@ -644,9 +709,55 @@ fn validate_finish_reason(reason: Option<&str>) -> Result<(), String> {
 #[async_trait]
 impl SamplingBackend for OpenAiCompatibleBackend {
     async fn think(&self, conversation: Conversation) -> Result<Response, LLMError> {
-        let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
+        match self
+            .answer(&self.chat_request(&conversation, false))
+            .await?
+        {
+            Answer::Whole(response) => Ok(response),
+            Answer::CutAtDefaultLimit(spent) => {
+                self.log_cut();
+                let body = self.limited_request(&conversation, false, OutputLimit::None);
+                self.after_cut(self.answer(&body).await?, &spent)
+            }
+        }
+    }
 
-        let body = self.chat_request(&conversation, false);
+    async fn think_stream(
+        &self,
+        conversation: Conversation,
+        stream_tx: Sender<ChatStreamDelta>,
+    ) -> Result<Response, LLMError> {
+        let body = self.chat_request(&conversation, true);
+        match self.stream_answer(&body, &stream_tx).await? {
+            Answer::Whole(response) => Ok(response),
+            Answer::CutAtDefaultLimit(spent) => {
+                self.log_cut();
+                // WHY reset: the reader holds the cut answer, which the
+                // answer asked for again replaces, as after a provider retry.
+                let notice = ChatStreamDelta::retry(ChatRetryStatus {
+                    attempt: 2,
+                    max_attempts: 2,
+                    delay_ms: 0,
+                    kind: ProviderErrorKind::InvalidResponse,
+                    message: format!(
+                        "the answer reached the {DEFAULT_OUTPUT_LIMIT}-token output limit; asking again without it"
+                    ),
+                    reset_partial: true,
+                });
+                if stream_tx.send(notice).await.is_err() {
+                    tracing::debug!("model stream reader left before the retry was announced");
+                }
+                let body = self.limited_request(&conversation, true, OutputLimit::None);
+                self.after_cut(self.stream_answer(&body, &stream_tx).await?, &spent)
+            }
+        }
+    }
+}
+
+impl OpenAiCompatibleBackend {
+    /// `body`'s answer, not streamed.
+    async fn answer(&self, body: &ChatRequest) -> Result<Answer, LLMError> {
+        let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
 
         run_with_retries(
             &self.provider_name,
@@ -654,7 +765,6 @@ impl SamplingBackend for OpenAiCompatibleBackend {
             self.retries,
             None,
             |attempt, _attempt_tx| {
-                let body = &body;
                 let url = &url;
                 async move {
                     let mut request = self.client.post(url).json(body);
@@ -699,6 +809,15 @@ impl SamplingBackend for OpenAiCompatibleBackend {
                             "no choices in response",
                         ))
                     })?;
+                    if body.default_limit
+                        && choice.finish_reason.as_deref().is_some_and(is_truncation)
+                    {
+                        let text = choice.message.content.unwrap_or_default();
+                        return Ok(Answer::CutAtDefaultLimit(chat_resp.usage.map_or_else(
+                            || estimated_output_usage(&text, "", &[]),
+                            Usage::normalized,
+                        )));
+                    }
                     validate_finish_reason(choice.finish_reason.as_deref()).map_err(|reason| {
                         ClassifiedProviderError::terminal(provider_response_error(
                             &self.provider_name,
@@ -733,7 +852,7 @@ impl SamplingBackend for OpenAiCompatibleBackend {
                         || estimated_output_usage(&content, &reasoning, &tool_calls),
                         Usage::normalized,
                     );
-                    Ok(Response {
+                    Ok(Answer::Whole(Response {
                         content,
                         reasoning,
                         reasoning_signature: None,
@@ -741,29 +860,27 @@ impl SamplingBackend for OpenAiCompatibleBackend {
                         token_usage: usage.legacy_total(),
                         usage,
                         tool_calls,
-                    })
+                    }))
                 }
             },
         )
         .await
     }
 
-    async fn think_stream(
+    /// `body`'s answer, streamed to `stream_tx`.
+    async fn stream_answer(
         &self,
-        conversation: Conversation,
-        stream_tx: Sender<ChatStreamDelta>,
-    ) -> Result<Response, LLMError> {
+        body: &ChatRequest,
+        stream_tx: &Sender<ChatStreamDelta>,
+    ) -> Result<Answer, LLMError> {
         let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
-
-        let body = self.chat_request(&conversation, true);
 
         run_with_retries(
             &self.provider_name,
             &self.model,
             self.retries,
-            Some(&stream_tx),
+            Some(stream_tx),
             |attempt, attempt_tx| {
-                let body = &body;
                 let url = &url;
                 async move {
                     let mut request = self.client.post(url).json(body);
@@ -796,6 +913,23 @@ impl SamplingBackend for OpenAiCompatibleBackend {
                         "provider stream ended before a terminal event",
                     )
                     .await?;
+                    if accumulator.truncated {
+                        // WHY only the default: a limit the conversation set
+                        // is the caller's, and its cut answer fails as before.
+                        if !body.default_limit {
+                            return Err(stream.invalid_response(TRUNCATED));
+                        }
+                        return Ok(Answer::CutAtDefaultLimit(accumulator.usage.map_or_else(
+                            || {
+                                estimated_output_usage(
+                                    &accumulator.content,
+                                    &accumulator.reasoning,
+                                    &[],
+                                )
+                            },
+                            Usage::normalized,
+                        )));
+                    }
                     let tool_calls = accumulator
                         .tool_calls
                         .into_values()
@@ -824,7 +958,7 @@ impl SamplingBackend for OpenAiCompatibleBackend {
                                 "reasoning_details": accumulator.reasoning_details
                             }),
                         });
-                    Ok(Response {
+                    Ok(Answer::Whole(Response {
                         content: accumulator.content,
                         reasoning: accumulator.reasoning,
                         reasoning_signature: None,
@@ -832,12 +966,58 @@ impl SamplingBackend for OpenAiCompatibleBackend {
                         token_usage: usage.legacy_total(),
                         usage,
                         tool_calls,
-                    })
+                    }))
                 }
             },
         )
         .await
     }
+}
+
+impl OpenAiCompatibleBackend {
+    fn log_cut(&self) {
+        tracing::info!(
+            provider = %self.provider_name,
+            model = %self.model,
+            limit = DEFAULT_OUTPUT_LIMIT,
+            "model answer reached the default output limit; asking again without it"
+        );
+    }
+
+    /// The answer asked for again after the default limit cut one, with the
+    /// tokens the cut one `spent` counted in.
+    fn after_cut(&self, answer: Answer, spent: &LlmUsage) -> Result<Response, LLMError> {
+        match answer {
+            Answer::Whole(mut response) => {
+                add_usage(&mut response.usage, spent);
+                response.token_usage = response.usage.legacy_total();
+                Ok(response)
+            }
+            // WHY: a request with no limit is never cut at the default one.
+            Answer::CutAtDefaultLimit(_) => Err(provider_response_error(
+                &self.provider_name,
+                &self.model,
+                None,
+                2,
+                TRUNCATED,
+            )),
+        }
+    }
+}
+
+/// `spent` added into `usage`, field by field.
+fn add_usage(usage: &mut LlmUsage, spent: &LlmUsage) {
+    fn sum(into: &mut Option<u64>, more: Option<u64>) {
+        if let Some(more) = more {
+            *into = Some(into.unwrap_or_default().saturating_add(more));
+        }
+    }
+    sum(&mut usage.input_tokens, spent.input_tokens);
+    sum(&mut usage.output_tokens, spent.output_tokens);
+    sum(&mut usage.cached_input_tokens, spent.cached_input_tokens);
+    sum(&mut usage.cache_write_tokens, spent.cache_write_tokens);
+    sum(&mut usage.reasoning_tokens, spent.reasoning_tokens);
+    sum(&mut usage.total_tokens, spent.total_tokens);
 }
 
 #[cfg(test)]
@@ -849,7 +1029,8 @@ mod usage_tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
-    async fn read_request(stream: &mut tokio::net::TcpStream) {
+    /// Read one request whole and return its body.
+    async fn read_request(stream: &mut tokio::net::TcpStream) -> serde_json::Value {
         let mut request = Vec::new();
         let mut chunk = [0; 4096];
         loop {
@@ -868,7 +1049,7 @@ mod usage_tests {
                 })
                 .unwrap_or_default();
             if request.len() >= headers + 4 + content_length {
-                return;
+                return serde_json::from_slice(&request[headers + 4..]).unwrap_or_default();
             }
         }
     }
@@ -1255,6 +1436,175 @@ mod usage_tests {
         assert_eq!(response.content, expected);
         assert_eq!(streamed, expected, "every delta reaches the consumer");
         server.await.unwrap();
+    }
+
+    fn limit_backend(address: std::net::SocketAddr) -> OpenAiCompatibleBackend {
+        OpenAiCompatibleBackend::new(OpenAiCompatConfig {
+            base_url: format!("http://{address}"),
+            api_key: String::new(),
+            model: "test-model".into(),
+            provider_name: "test".into(),
+            temperature: None,
+        })
+        .unwrap()
+    }
+
+    /// I-103 S8: a request the conversation sets no limit for asks for at
+    /// most 8,192 tokens, as pi's do, in the field OpenAI's own API wants
+    /// there; a limit the conversation sets is sent as before.
+    #[test]
+    fn a_request_with_no_limit_of_its_own_asks_for_at_most_8192_tokens() {
+        let backend = limit_backend("127.0.0.1:1".parse().unwrap());
+        let open = Conversation::new(None, vec![crate::model::Message::user("hi")], 0);
+        let body = serde_json::to_value(backend.chat_request(&open, true)).unwrap();
+        assert_eq!(body["max_tokens"], 8192, "{body}");
+        assert!(body.get("max_completion_tokens").is_none(), "{body}");
+        assert!(body.get("default_limit").is_none(), "{body}");
+
+        let openai = OpenAiCompatibleBackend::new(OpenAiCompatConfig {
+            base_url: "http://127.0.0.1:1".into(),
+            api_key: String::new(),
+            model: "gpt".into(),
+            provider_name: "openai".into(),
+            temperature: None,
+        })
+        .unwrap();
+        let body = serde_json::to_value(openai.chat_request(&open, true)).unwrap();
+        assert_eq!(body["max_completion_tokens"], 8192, "{body}");
+        assert!(body.get("max_tokens").is_none(), "{body}");
+
+        let set = Conversation::new(None, vec![crate::model::Message::user("hi")], 500);
+        let body = serde_json::to_value(backend.chat_request(&set, true)).unwrap();
+        assert_eq!(body["max_tokens"], 500, "{body}");
+        assert!(body.get("max_completion_tokens").is_none(), "{body}");
+    }
+
+    /// I-103 S8: an answer cut at the default limit is asked for again
+    /// without it, the reader told to drop the cut part, and both attempts'
+    /// tokens counted.
+    #[tokio::test]
+    async fn a_stream_cut_at_the_default_limit_is_asked_again_without_it() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut bodies = Vec::new();
+            for attempt in 0..2 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                bodies.push(read_request(&mut stream).await);
+                let body = if attempt == 0 {
+                    concat!(
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"cut\"},\"finish_reason\":\"length\"}]}\n\n",
+                        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":8192}}\n\n",
+                        "data: [DONE]\n\n"
+                    )
+                } else {
+                    concat!(
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"whole\"},\"finish_reason\":\"stop\"}]}\n\n",
+                        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}\n\n",
+                        "data: [DONE]\n\n"
+                    )
+                };
+                write_response(&mut stream, 200, body).await;
+            }
+            bodies
+        });
+        let (tx, mut rx) =
+            tokio::sync::mpsc::channel(koteli_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
+
+        let response = limit_backend(address)
+            .think_stream(
+                Conversation::new(None, vec![crate::model::Message::user("hello")], 0),
+                tx,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.content, "whole");
+        assert_eq!(response.usage.input_tokens, Some(20));
+        assert_eq!(response.usage.output_tokens, Some(8197));
+        assert_eq!(rx.recv().await, Some(ChatStreamDelta::content("cut")));
+        let retry = rx.recv().await.unwrap().retry.unwrap();
+        assert!(retry.reset_partial, "the reader drops the cut answer");
+        assert_eq!(rx.recv().await, Some(ChatStreamDelta::content("whole")));
+        let bodies = server.await.unwrap();
+        assert_eq!(bodies[0]["max_tokens"], 8192);
+        assert!(bodies[1].get("max_tokens").is_none(), "{}", bodies[1]);
+    }
+
+    /// A limit the conversation set is the caller's: an answer cut there
+    /// fails as before, and is not asked for again.
+    #[tokio::test]
+    async fn a_stream_cut_at_the_conversations_own_limit_fails() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let server_attempts = attempts.clone();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            server_attempts.fetch_add(1, Ordering::SeqCst);
+            read_request(&mut stream).await;
+            let body = concat!(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"cut\"},\"finish_reason\":\"length\"}]}\n\n",
+                "data: [DONE]\n\n"
+            );
+            write_response(&mut stream, 200, body).await;
+        });
+        let (tx, _rx) = tokio::sync::mpsc::channel(koteli_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
+
+        let Err(error) = limit_backend(address)
+            .think_stream(
+                Conversation::new(None, vec![crate::model::Message::user("hello")], 100),
+                tx,
+            )
+            .await
+        else {
+            panic!("an answer cut at the conversation's limit must fail");
+        };
+
+        assert!(error.to_string().contains("truncated"), "{error}");
+        server.await.unwrap();
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    }
+
+    /// The same for an answer that is not streamed.
+    #[tokio::test]
+    async fn an_answer_cut_at_the_default_limit_is_asked_again_without_it() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut bodies = Vec::new();
+            for attempt in 0..2 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                bodies.push(read_request(&mut stream).await);
+                let (content, finish) = if attempt == 0 {
+                    ("cut", "length")
+                } else {
+                    ("whole", "stop")
+                };
+                let body = serde_json::json!({
+                    "choices": [{"message": {"role": "assistant", "content": content}, "finish_reason": finish}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 7}
+                })
+                .to_string();
+                write_response(&mut stream, 200, &body).await;
+            }
+            bodies
+        });
+
+        let response = limit_backend(address)
+            .think(Conversation::new(
+                None,
+                vec![crate::model::Message::user("hello")],
+                0,
+            ))
+            .await
+            .unwrap();
+
+        assert_eq!(response.content, "whole");
+        assert_eq!(response.usage.output_tokens, Some(14));
+        let bodies = server.await.unwrap();
+        assert_eq!(bodies[0]["max_tokens"], 8192);
+        assert!(bodies[1].get("max_tokens").is_none(), "{}", bodies[1]);
     }
 
     #[tokio::test]
