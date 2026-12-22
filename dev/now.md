@@ -25,7 +25,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 - **First Vertical Slice**: S1, the breakdown and the user's picks.
 - **Dependencies**: LM Studio serving `qwen4-35b-a3b`; the runs of 2026-12-19 kept under `~/.cache/koteli-runs/`.
 - **Verification**: before-and-after measurements per fix on its scenario; tests seen failing first for behavior changes; the rerun judged by hidden checks, P12 by the rubric; review-change over the whole diff.
-- **Feedback checkpoint**: after S1, the user picks the fixes; after the rerun, the user judges again. **Picks** (2026-12-20, the user: "A: smaller tool set, B: batch searches, C: grep_code files-only, D: find the P12 reasoning"): all four, A's tools leaving the default turn and C's argument change approved with them. **Second round** (2026-12-22, after S6 missed the bar and S7's review, the user: "approve a new round of fixes for P12 and P27"; picks: "F: output limit, G: narrower explorer, H: fewer P12 checks"): S8–S12.
+- **Feedback checkpoint**: after S1, the user picks the fixes; after the rerun, the user judges again. **Picks** (2026-12-20, the user: "A: smaller tool set, B: batch searches, C: grep_code files-only, D: find the P12 reasoning"): all four, A's tools leaving the default turn and C's argument change approved with them. **Second round** (2026-12-22, after S6 missed the bar and S7's review, the user: "approve a new round of fixes for P12 and P27"; picks: "F: output limit, G: narrower explorer, H: fewer P12 checks"): S8–S13, S10 added after S9 found P27 failing on the repeat guard since S8 (the user: "Guard names the offset").
 - **Exit criteria**: S1 and the picked Slices done (both rounds); the rerun at or under pi's P1–P30 time and tokens with no lower outcome, or the user accepts what it shows; the review done.
 - **Deferred**: the [session task list](gaps.md#session-task-list) build; the Partial rows that block the pre-release.
 
@@ -41,10 +41,11 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S6 | koteli and pi rerun on P1–P30 on LM Studio, three runs each (the user, 2026-12-21: "yes, three runs each"); time, tokens, and verdicts set against the comparison of 2026-12-20; P12 judged by the rubric. | T-452 | done |
 | S7 | review-change over the Initiative's whole diff; each verified finding fixed with a test seen failing first, or deferred by the user. | T-453 | done |
 | S8 | Fix F: P12's planning call replayed on LM Studio ten times with and without an 8,192-token output limit (and `store: false` alone); if the limit cuts its reasoning, the daemon turn's requests carry it, and a reply cut off at the limit is retried rather than failing the turn; P12 and P1 measured before and after; tests seen failing first. | T-454 | done |
-| S9 | Fix G: the root prompt hands reading to an explorer only in ADR-0024's case (reading that would not fit beside the root), not for any question that needs many files read; P27 and P11 measured three times each before and after, no outcome lower. | T-455 | in_progress |
-| S10 | Fix H, a measurement: P12 three times with and without the prompt's "call run_checks or run the command, and answer with what it found"; calls, `bash` checks, time, tokens, and the rubric's verdict compared; any fix brought back to the user. | to create | pending |
-| S11 | koteli rerun on P1–P30 on LM Studio, three runs each, against S6's koteli and pi. | to create | pending |
-| S12 | review-change over S8–S10's diff; each verified finding fixed with a test seen failing first, or deferred by the user. | to create | pending |
+| S9 | Fix G: the root prompt hands reading to an explorer only in ADR-0024's case (reading that would not fit beside the root), not for any question that needs many files read; P27 and P11 measured three times each before and after, no outcome lower. | T-455 | done |
+| S10 | The repeat guard's refusal of a repeated `read_file`, when that call's last result was cut, names the offset to read on from (the user's pick, 2026-12-22: "Guard names the offset"); a test seen failing first; P27 run six times on LM Studio, its verdicts set against S6's 3 of 3 and S8–S9's 3 of 6. | to create | pending |
+| S11 | Fix H, a measurement: P12 three times with and without the prompt's "call run_checks or run the command, and answer with what it found"; calls, `bash` checks, time, tokens, and the rubric's verdict compared; any fix brought back to the user. | to create | pending |
+| S12 | koteli rerun on P1–P30 on LM Studio, three runs each, against S6's koteli and pi. | to create | pending |
+| S13 | review-change over S8–S10's diff; each verified finding fixed with a test seen failing first, or deferred by the user. | to create | pending |
 
 ## Last closed
 
