@@ -39,7 +39,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S4 | Fix B: the prompt asks for independent searches in one reply, or `rg` chained in one `bash` call, and `offset` and `limit` for large files; P27 and P11 measured before and after, three runs each. Tried and dropped by the user (2026-12-21: "Drop it"): P27 passed 2 of 6 with it. | T-450 | done |
 | S5 | Fix D: koteli's P12 planning call replayed against LM Studio with one change at a time (pi's system prompt, pi's tool set, an 8,192-token output limit), three times each; a fix built if the cause is koteli's request, with a test seen failing first. | T-451 | done |
 | S6 | koteli and pi rerun on P1–P30 on LM Studio, three runs each (the user, 2026-12-21: "yes, three runs each"); time, tokens, and verdicts set against the comparison of 2026-12-20; P12 judged by the rubric. | T-452 | done |
-| S7 | review-change over the Initiative's whole diff; each verified finding fixed with a test seen failing first, or deferred by the user. | to create | pending |
+| S7 | review-change over the Initiative's whole diff; each verified finding fixed with a test seen failing first, or deferred by the user. | T-453 | in_progress |
 
 ## Last closed
 

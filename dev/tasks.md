@@ -18,6 +18,10 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
+#### T-453: I-103 S7 — review the Initiative's whole change
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: the diff `d19f775b..` (S2, S3, and the records), fixes in the files a finding names
+- **Desc**: S7 of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md): [review-change](../.agents/skills/review-change/SKILL.md) over the Initiative's whole implementation, from `d19f775b` (I-103 approved, before S1) to S6's head; each verified finding fixed with a test seen failing first, or deferred by the user.
+
 ## Completed
 
 #### T-452: I-103 S6 — koteli and pi rerun on P1–P30, three runs each
