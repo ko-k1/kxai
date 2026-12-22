@@ -33,6 +33,12 @@ Highlights since 0.1.0:
 
 ### Added
 
+- **Model requests ask for at most 8,192 output tokens** (I-103 S8): an OpenAI-compatible request
+  whose caller sets no limit carries one, as `max_tokens` (`max_completion_tokens` on the `openai`
+  provider, whose reasoning models refuse the other). On LM Studio's `qwen4-35b-a3b` this cut the
+  replies that reasoned for minutes. An answer cut at that limit is asked for again once without
+  it, the cut part dropped from the client as after a provider retry, and both answers' tokens
+  counted; a limit the caller set still fails the call when reached.
 - **`grep_code` lists files by default** (I-103 S3): a search answers with the files that match,
   each with its count of matching lines (`src/a.rs: 2 matches`), and `max_results` counts files.
   `output: "lines"` gives the matching lines as before. This applies to chat turns, agents, and

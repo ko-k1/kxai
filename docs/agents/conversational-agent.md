@@ -8,7 +8,7 @@ reading_order: 4
 
 # Conversational Agent
 
-Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-12-21.
+Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-12-22.
 
 ## Current implementation
 
@@ -1088,6 +1088,22 @@ was unavailable once: task-… → task-…`) and describes the last. Seen live
 worker with 429 until the provider client gave up, the split task failed
 with its other step staged, and after 30 s its resumption merged both steps
 in one commit, each file changed once.
+
+### Output limit
+
+A request to an OpenAI-compatible provider whose caller sets no output
+limit asks for at most 8,192 tokens (I-103 S8): `max_tokens`, or
+`max_completion_tokens` on the `openai` provider, whose reasoning models
+refuse `max_tokens`. pi sends the same limit. On LM Studio's
+`qwen4-35b-a3b`, P12's planning call replayed ten times each way reasoned
+past 2,000 tokens in 8 of 20 calls without a limit (up to 10,770, 251 s a
+call on average) and in none of 20 with it (95 s). When an answer stops at
+that limit, the adapter logs it, sends a retry status with
+`reset_partial`, so a client drops the cut part as after a provider retry,
+and asks once more without a limit; the answer counts both calls' tokens.
+A limit the caller set (`Conversation::max_tokens`) is its own: an answer
+cut there fails the call as before. Anthropic and Gemini requests keep
+their adapters' 4,000-token default.
 
 ## Known limits
 
