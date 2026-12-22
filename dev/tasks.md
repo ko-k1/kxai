@@ -18,6 +18,10 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
+#### T-457: I-103 S11 — does the prompt's checks sentence drive P12's checks
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: a measurement on LM Studio (`~/.cache/koteli-runs/`); dev and plan records; no code change
+- **Desc**: S11 of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md), fix H as a measurement (the user's pick, 2026-12-22): P12 three times at S10's build as it is, and three times with the auto prompt's "To check, build, or test the project, call run_checks or run the command, and answer with what it found." taken out of a scratch build; model calls, `bash` checks, time, tokens, and the rubric's verdict compared; any fix brought back to the user.
+
 ## Completed
 
 #### T-456: I-103 S10 — a refused repeat of a cut read names the offset
