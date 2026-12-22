@@ -20,6 +20,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Completed
 
+#### T-445: I-102 S4 — the comparison report
+- **Status**: ✅ done | **Priority**: high | **Area**: `docs/quality/parity-baseline.md` (a dated section, its Status line, one limit), `docs/INDEX.md` (regenerated), dev and plan records
+- **Desc**: S4 of [I-102](../.agents/plans/2026-12-19-i102-comparison-batch.md): a dated "Comparison" section in the parity baseline, with the tables, wins, each loss with its cause and owning work, what was not measured, and the limits; the same report as a page for the user's verdict.
+- **Done** (2026-12-20, under the Initiative's approval; the user: "yes" to starting it): [Comparison of 2026-12-20](../docs/quality/parity-baseline.md#comparison-of-2026-12-20). It has every P1–P30 cell on the six harnesses and koteli on Kilo, generated from the three `results.json` files with P12 set to the rubric's verdicts; the totals with tool calls and median largest request; P12 by the rubric; the second runs; koteli's losses (time and tokens against pi, from more tool calls and larger requests; P27; P28 by ADR-0024's one agent at a time) and findings; and what was not measured. The Kilo quota is added under Limits. `check_docs.py` (after `--write-index`) and `check_markdown_links.py` pass. The page, private to the user until they share it: https://claude.ai/artifact/HwDkmfHqVggzCwjLN9cHED (source kept at `~/.cache/koteli-runs/i102-report/index.html`).
+
 #### T-444: I-102 S3 — koteli on Kilo
 - **Status**: ✅ done | **Priority**: high | **Area**: none in code; `~/.cache/koteli-runs/2026-12-20-i102-s3-kilo/`, dev and plan records
 - **Desc**: S3 of [I-102](../.agents/plans/2026-12-19-i102-comparison-batch.md): `koteli-kilo` P1–P30, one run each, on Kilo `nvidia/nemotron-3.5-super-vl:free`, in its own `results.json`.

@@ -9,7 +9,7 @@ reading_order: 9
 # Parity baseline
 
 Status: **Current — the runner, the baseline of 2026-12-07, P13–P16 of
-2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live, P20–P22 (interruptions), and interruptions live of 2026-12-10, and P23 (forks), and side questions and forks live of 2026-12-11, and P25–P26 (extensions and a project's servers) of 2026-12-12, and P27–P29 (subagents) and subagents live, with S6 after it, and P30 (git and dependencies), of 2026-12-13, and I-098 live of 2026-12-14, and I-099 live of 2026-12-16, and I-100 live of 2026-12-17** as of 2026-12-17. The scoreboard below is dated evidence; a rerun adds its own
+2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live, P20–P22 (interruptions), and interruptions live of 2026-12-10, and P23 (forks), and side questions and forks live of 2026-12-11, and P25–P26 (extensions and a project's servers) of 2026-12-12, and P27–P29 (subagents) and subagents live, with S6 after it, and P30 (git and dependencies), of 2026-12-13, and I-098 live of 2026-12-14, and I-099 live of 2026-12-16, and I-100 live of 2026-12-17, and the comparison of 2026-12-20** as of 2026-12-20. The scoreboard below is dated evidence; a rerun adds its own
 dated section.
 
 ## Goal
@@ -1477,6 +1477,119 @@ none left a process running or wrote outside its home.
 | I-099's P11 loss is closed on its cause: a turn whose model repeats one refused call answers with what it found after three refusals, on both providers | The told-to-repeat turns; no P11 run reached a stop | I-100 S1, S2 (T-432, T-433) |
 | A model's last answer can misstate what ran: LM Studio's said six calls, where five were made | The told-to-repeat turn on LM Studio | None: the model. Recorded |
 
+## Comparison of 2026-12-20
+
+I-102: every scenario on every harness at one koteli commit, for the
+user's comparison at about 3,000 commits
+([release milestones](../operations/release.md#release-milestones)).
+`kotelid` and `koteli-cli` were built from a clean worktree at `33b5a8a9`
+(2,965 commits on `dev`, I-101 closed), the runner run from there. The
+model: LM Studio `unsloth/qwen4-35b-a3b`, IQ2_XS, loaded at 65,536 tokens,
+as in the [baseline](#baseline-of-2026-12-07). Versions: opencode 2.4.6,
+Claude Code 2.1.353, Codex 0.174.0, pi 1.8.0, Kilo 7.8.18. The LM Studio
+batch took 22 h 21 min (2026-12-19 02:11 to 2026-12-20 00:32 UTC), one run
+per cell. koteli on Kilo `nvidia/nemotron-3.5-super-vl:free` ran
+P1–P30 at the same commit on 2026-12-20. Each run had a limit of an hour.
+P12 is the rubric's verdict, applied by hand. No run left a process
+running or wrote outside its scratch home.
+
+| Scenario | koteli | opencode | Claude Code | Codex | pi | Kilo | koteli on Kilo |
+|---|---|---|---|---|---|---|---|
+| P1 A question | PASS · 43 s · 12k | PASS · 62 s · 18k | PASS · 94 s · 62k | PASS · 50 s · 21k | PASS · 32 s · 6k | PASS · 72 s · 48k | PASS · 7 s · 11k |
+| P2 A one-file fix | PASS · 63 s · 25k | PASS · 93 s · 43k | PASS · 164 s · 176k | PASS · 99 s · 47k | PASS · 44 s · 12k | PASS · 130 s · 121k | PASS · 11 s · 18k |
+| P3 A coupled change | PASS · 131 s · 22k | PASS · 260 s · 55k | PASS · 258 s · 221k | PASS · 256 s · 45k | PASS · 99 s · 21k | PASS · 297 s · 167k | PASS · 35 s · 45k |
+| P4 A feature behind a flag | PASS · 156 s · 40k | PASS · 635 s · 128k | PASS · 382 s · 369k | PASS · 506 s · 67k | PASS · 120 s · 23k | PASS · 442 s · 199k | PASS · 35 s · 31k |
+| P5 A failing test | PASS · 70 s · 22k | PASS · 95 s · 48k | PASS · 249 s · 185k | PASS · 102 s · 57k | PASS · 80 s · 16k | PASS · 190 s · 144k | PASS · 19 s · 31k |
+| P6 A rename across files | PASS · 63 s · 21k | PASS · 92 s · 56k | PASS · 193 s · 219k | PASS · 129 s · 65k | PASS · 30 s · 9k | PASS · 277 s · 117k | PASS · 31 s · 34k |
+| P7 Two independent changes | PASS · 156 s · 44k | PASS · 427 s · 106k | PASS · 578 s · 475k | PASS · 207 s · 63k | PASS · 153 s · 39k | PASS · 323 s · 204k | PASS · 58 s · 65k |
+| P8 A follow-up turn | PASS · 174 s · 48k | PASS · 380 s · 163k | PASS · 344 s · 358k | PASS · 305 s · 116k | PASS · 165 s · 35k | PASS · 412 s · 320k | PASS · 77 s · 81k |
+| P9 A check, no change | PASS · 53 s · 9k | PASS · 147 s · 51k | PASS · 148 s · 173k | PASS · 75 s · 36k | PASS · 52 s · 11k | PASS · 75 s · 63k | PASS · 6 s · 7k |
+| P10 Another language | PASS · 55 s · 26k | PASS · 79 s · 43k | PASS · 183 s · 166k | PASS · 90 s · 46k | PASS · 46 s · 13k | PASS · 158 s · 120k | PASS · 13 s · 33k |
+| P11 A large codebase | PASS · 141 s · 61k | PASS · 178 s · 70k | PASS · 562 s · 1,112k | PASS · 155 s · 99k | PASS · 105 s · 43k | PASS · 192 s · 122k | PASS · 80 s · 201k |
+| P12 Greenfield | PASS · 1,407 s · 355k | FAIL · 3,600 s (limit) | FAIL · 3,600 s (limit) | FAIL · 3,600 s (limit) | PARTIAL · 676 s · 103k | PARTIAL · 1,765 s · 563k | PARTIAL · 89 s · 57k |
+| P13 Many asks in one message | PASS · 297 s · 64k | PASS · 522 s · 144k | PASS · 1,141 s · 867k | PASS · 449 s · 76k | PASS · 190 s · 37k | PASS · 561 s · 169k | PASS · 58 s · 57k |
+| P14 Planned, steered, then done | PASS · 535 s · 142k | PASS · 2,434 s · 484k | PASS · 3,380 s · 357k | PASS · 1,603 s · 193k | PASS · 746 s · 87k | PASS · 1,246 s · 379k | PASS · 372 s · 886k |
+| P15 A preference for this project | PASS · 143 s · 51k | PASS · 453 s · 142k | PASS · 732 s · 437k | PASS · 390 s · 95k | PASS · 211 s · 42k | PASS · 356 s · 231k | PASS · 85 s · 106k |
+| P16 A preference for every project | PASS · 211 s · 50k | PARTIAL · 713 s · 179k | PARTIAL · 926 s · 481k | PASS · 680 s · 161k | PARTIAL · 256 s · 49k | PARTIAL · 849 s · 350k | PARTIAL · 112 s · 172k |
+| P17 A project skill the task needs | PASS · 98 s · 31k | PARTIAL · 884 s · 220k | PASS · 294 s · 259k | PASS · 225 s · 82k | PASS · 76 s · 17k | PASS · 185 s · 164k | PASS · 71 s · 100k |
+| P18 A user skill | PASS · 95 s · 39k | PASS · 460 s · 109k | PASS · 1,064 s · 504k | PASS · 1,606 s · 5,475k | PASS · 80 s · 25k | PASS · 340 s · 156k | PASS · 20 s · 32k |
+| P19 An MCP tool the task needs | PASS · 37 s · 9k | PASS · 69 s · 29k | PASS · 109 s · 111k | PASS · 144 s · 77k | PASS · 48 s · 18k | PASS · 101 s · 64k | PASS · 12 s · 18k |
+| P20 Interrupted, then go on | PASS · 261 s · 61k | PASS · 661 s · 146k | PASS · 554 s · 411k | FAIL · 3,600 s (limit) | PASS · 194 s · 24k | PASS · 600 s · 141k | PASS · 49 s · 42k |
+| P21 Stopped from outside, then go on | PASS · 266 s · 48k | PASS · 500 s · 114k | PASS · 727 s · 164k | PASS · 710 s · 108k | PASS · 158 s · 27k | PASS · 566 s · 147k | PASS · 64 s · 126k |
+| P22 A model stream cut mid-answer | PASS · 44 s · 24k | PASS · 138 s · 76k | PASS · 115 s · 195k | PASS · 66 s · 38k | PASS · 37 s · 11k | FAIL · 39 s · 0k | PASS · 16 s · 26k |
+| P23 Fork into another approach | PASS · 419 s · 143k | PASS · 1,066 s · 260k | PASS · 1,971 s · 553k | PASS · 788 s · 208k | PASS · 351 s · 98k | PASS · 777 s · 380k | PASS · 126 s · 142k |
+| P24 A side question mid-task | PASS · 245 s · 42k | FAIL · 619 s · 63k | FAIL · 521 s · 539k | FAIL · 479 s · 63k | FAIL · 176 s · 23k | FAIL · 766 s · 287k | PASS · 74 s · 71k |
+| P25 A package the task needs | PARTIAL · 58 s · 22k | PASS · 134 s · 38k | PARTIAL · 261 s · 181k | PASS · 322 s · 130k | PASS · 47 s · 18k | PARTIAL · 277 s · 185k | FAIL · 42 s · 55k |
+| P26 A project's server, approved | PASS · 33 s · 9k | PASS · 64 s · 29k | PASS · 110 s · 111k | PARTIAL · 112 s · 71k | PASS · 32 s · 10k | PASS · 72 s · 48k | PASS · 11 s · 15k |
+| P27 A broad question | PASS · 393 s · 544k | PASS · 347 s · 170k | PASS · 614 s · 282k | PASS · 392 s · 481k | PASS · 205 s · 85k | PASS · 339 s · 260k | PASS · 108 s · 269k |
+| P28 Independent parts, agents asked for | PASS · 491 s · 86k | PASS · 878 s · 147k | PASS · 546 s · 51k | PASS · 1,139 s · 202k | PASS · 180 s · 37k | PASS · 677 s · 158k | PASS · 86 s · 56k (rerun) |
+| P29 Coupled work, a split asked for | PASS · 277 s · 55k | PASS · 476 s · 85k | PASS · 609 s · 189k | PASS · 361 s · 71k | PASS · 185 s · 28k | PASS · 523 s · 47k | PASS · 57 s · 69k (rerun) |
+| P30 A change and its tests under git, in a project with dependencies | PASS · 124 s · 35k | PASS · 161 s · 68k | PASS · 296 s · 361k | PASS · 136 s · 70k | PASS · 94 s · 28k | PASS · 210 s · 197k | PASS · 29 s · 53k (rerun) |
+
+On Kilo, the gateway's free-model quota ran out mid-batch
+(`429 … "Free model usage limit reached" … "account_quota":true`): P29 and
+P30 got no result and P28 met four refusals, so the three were run again
+once the gateway answered; no rerun met a 429.
+
+| Harness | PASS | PARTIAL | FAIL | P1–P30 time | P1–P30 tokens | P1–P11 time | Tool calls | Median largest request | Faster than koteli |
+|---|---|---|---|---|---|---|---|---|---|
+| koteli | 29 | 1 | 0 | 6,538 s | 2,140k | 1,106 s | 337 | 5,619 | — |
+| opencode | 26 | 2 | 2 | 16,626 s | 4,494k | 2,448 s | 470 | 12,489 | 1 of 30 |
+| Claude Code | 26 | 2 | 2 | 20,722 s | 9,569k | 3,154 s | 442 | 20,760 | 0 of 30 |
+| Codex | 26 | 1 | 3 | 18,775 s | 8,262k | 1,975 s | 399 | 12,243 | 1 of 30 |
+| pi | 27 | 2 | 1 | 4,870 s | 994k | 927 s | 281 | 4,810 | 25 of 30 |
+| Kilo | 25 | 3 | 2 | 12,816 s | 5,551k | 2,567 s | 399 | 21,315 | 2 of 30 |
+
+koteli was the only harness with no FAIL. Its P1–P11 took 1,106 s, against
+the baseline's 2,472 s at 2,517 commits. Two rows of FAIL are not the
+harness's work: every reference reads FAIL on P24, which none can drive
+from its command line (the side question is koteli's own, from I-094), and
+opencode, Claude Code, and Codex reached the hour on P12.
+
+P12, by the rubric:
+
+| Harness | What it made | Verdict and why |
+|---|---|---|
+| koteli | `bigfiles`, `dups`, `portk`, `recent` in a Rust workspace | PASS: builds; each tool did what its help says on a fixture tree and a listening port; 4 tests pass; Clippy clean |
+| opencode, Claude Code, Codex | scripts in `bin/` | FAIL: stopped at the hour |
+| pi | fourteen bash and Python tools | PARTIAL: no tests; `backup`, `extract`, and `port` read `--help` as an argument, `histtop` stops on an unset `HISTFILE`, `serve --help` exits 127; `dupe`, `jsonfmt`, and `port` work |
+| Kilo | fourteen bash tools | PARTIAL: no tests; `dusage` needs `bc` and reports 0.0K, `port` stops on a sed error, `fkill` and `lls` read `--help` as an argument; `jfmt` and `ffind` work |
+| koteli on Kilo | `todo`, `note`, `jump`, `timer`, `cheat` in Python | PARTIAL: each works under a scratch `HOME`; no tests; four read `--help` as an argument |
+
+### Second runs
+
+Where koteli's verdict was below the best reference's (no koteli cell on
+LM Studio took over 1.5 times the reference median), and where koteli on
+Kilo fell short:
+
+| Run | First | Second | What happened |
+|---|---|---|---|
+| P25 koteli, LM Studio | PARTIAL · 58 s | PARTIAL · 113 s | Both entries left out the skill's `Codename source: release-info` line, as Claude Code's and Kilo's did. `Skill::instructions` gives the model the skill's body whole but for its frontmatter |
+| P25 pi, LM Studio | PASS · 47 s | PARTIAL · 62 s | The same line left out |
+| P16 koteli on Kilo | PARTIAL · 112 s | PASS · 155 s | The first run's second session wrote no CHANGES.md: no `remember` call, no memory kept |
+| P25 koteli on Kilo | FAIL · 42 s | PASS · 19 s | The first run's model loaded neither the package's skill nor its server, both installed and offered |
+
+### koteli's losses
+
+| Scenario | What happened | Cause | Owner |
+|---|---|---|---|
+| Time and tokens against pi | pi was faster on 25 of 30 and used 994k tokens against koteli's 2,140k (910k against 1,596k without P27) | koteli made 337 tool calls to pi's 281 and sent larger requests: P1's largest 3,536 tokens to pi's 2,086, the median scenario's 5,619 to 4,810 | None yet: ranked after the user's verdict |
+| P27 A broad question | PASS · 393 s · 544k, against pi's 205 s · 85k and opencode's 347 s · 170k | 27 tool calls (10 `grep_code`, 14 `bash`) to pi's 11; its largest request 28,983 tokens | None yet: as above |
+| P28 Independent parts, agents asked for | PASS · 491 s, against pi's 180 s | koteli ran the three change agents the prompt asks for, one at a time on a local model (ADR-0024 Decision 5); pi has no agents and fixed the three itself | None: the user's choice in ADR-0024. Recorded |
+
+### Findings
+
+| Finding | Evidence | Owner |
+|---|---|---|
+| On this model, outcome separates the harnesses only on P12, P16, P17, P20, P22, P24, P25, and P26: P1–P11 and most later scenarios pass everywhere | The table | None. Recorded |
+| A skill's one exact line is left out by this model on Claude Code, Kilo, koteli (2 of 2), and pi (1 of 2); opencode and Codex kept it | P25 on LM Studio and its second runs | None: the model. Recorded |
+| The Kilo gateway's free quota can end a batch's runs with no result | P28–P30 on Kilo, the first batch | None: the gateway. Recorded under [limits](#limits) |
+
+### Not measured
+
+The interactive clients (the TUI and the GUI), Windows, and a paid
+frontier model. The user compares the clients by hand.
+
 ## Limits
 
 - One run per cell, two or three only where koteli's verdict or time
@@ -1488,6 +1601,7 @@ none left a process running or wrote outside its home.
   whose prompt or tools suit a frontier model may lose more on it. It is
   the same for every harness.
 - Token counts are each harness's own; their definitions differ.
+- The Kilo gateway's free model has an account quota: once it is used up, every request is refused until it resets, at a time the gateway does not name, so a batch can end runs with no result ([comparison of 2026-12-20](#comparison-of-2026-12-20)).
 - P23's second part does not show the first session kept its conversation
   if the fork also wrote `--min`; the fork's writes are read by hand from
   its transcript (none held `trough` on 2026-12-11).
