@@ -18,6 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
+#### T-456: I-103 S10 — a refused repeat of a cut read names the offset
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `crates/core/src/tool.rs`, `crates/core/src/tool_loop.rs`, `crates/shared/src/text_window.rs`, `crates/agents/src/repository_tools.rs`, `crates/application/src/chat_tools/{load_tools,mod}.rs`, `docs/agents/conversational-agent.md`, `CHANGELOG.md`, dev and plan records
+- **Desc**: S10 of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md), the user's pick (2026-12-22: "Guard names the offset"): the repeat guard's refusal of a repeated `read_file`, when that call's result was cut, names the offset to read on from; a test seen failing first; P27 run six times on LM Studio, set against S6's 3 of 3 and S8–S9's 3 of 6.
+- **Plan** (2026-12-23, under the Initiative's approval): `Tool::repeat_hint(args) -> Option<String>`, `None` by default; the loop appends it to the repeat refusal; `RepositoryReadFile` reads that window again (path policy first, unrecorded) and names `text_window::next_offset`; `DeferredTool` and `ConfirmEachCall` pass it on.
+
 ## Completed
 
 #### T-455: I-103 S9 — the root hands reading to an explorer only when it would not fit
