@@ -64,6 +64,68 @@ measured first and built second.
 - On the ask-first list, asked at the time with each item's cost: a tool
   removed from the default turn, or a tool's wire shape changed.
 
+## S1: where the tokens go
+
+Measured on 2026-12-20 (T-447) from the kept runs of the comparison of
+2026-12-20, plus one P1 run of each harness through a proxy that saved
+every request body (`~/.cache/koteli-runs/2026-12-20-i103-s1-capture/`).
+koteli's counts come from `kotelid.log` (`chat model turn done … input_tokens
+output_tokens reasoning_tokens`) and its session files; pi's come from its
+session JSONL (`usage` on each assistant message). Agents' own calls (P28,
+P29) are left out.
+
+### Totals over P1–P30
+
+| | Calls | Input | Output | Reasoning |
+|---|---|---|---|---|
+| koteli | 276 | 2,006k | 51k | 20k |
+| pi | 244 | 939k | 57k | 11k |
+
+The gap is input, 1,068k tokens. Output is about the same. koteli made
+more calls than pi on 15 scenarios and fewer on 10.
+
+### The first request
+
+P1, as each harness sent it:
+
+| | System prompt | Tool definitions | Tools | First call's input |
+|---|---|---|---|---|
+| koteli | 1,065 chars | 9,418 chars | 11 | 2,676 tokens |
+| pi | 2,404 chars | 2,956 chars | 4 | 1,439 tokens |
+
+koteli's tool definitions by size: `agent` 2,352 chars, `web_fetch` 1,248,
+`bash` 950, `run_checks` 851, `remember` 843, `edit_file` 674,
+`grep_code` 669, `read_file` 609, `web_search` 504, `write_file` 395,
+`search_files` 301. pi's: `edit` 1,219, `read` 711, `bash` 565, `write`
+453. pi sends `max_completion_tokens: 8192`, and koteli sends no limit; no
+other request parameter differs. The fixed difference, 1,237 tokens a call,
+comes to 341k over koteli's 276 calls: 32% of the gap.
+
+### Where the rest goes
+
+| Scenario | koteli | pi | What differs |
+|---|---|---|---|
+| P27 A broad question | 26 calls, 542k input | 12 calls, 82k | koteli ran `grep_code` 9 times with one pattern each (67–6,899 chars a result), read two files whole (8,001 and 14,238 chars), then ran 14 `bash` calls. pi chained searches in one `bash` call (`rg -l … \| head; ls …`) and read with `offset` and `limit` (4,359 chars). Every result stays in the history, so each later call carries it: koteli's calls averaged 20,800 input tokens. About 428k beyond the fixed difference |
+| P12 Greenfield | 20 calls, 346k input; 1,395 s of model time | 13 calls, 94k | One planning call took 578 s with 6,994 reasoning tokens, 41% of koteli's P12 time; pi's longest call took 164 s. The baseline's two koteli P12 runs had the same shape: one call of 941 s (9,106 reasoning tokens), and one of 1,733 s. About 227k input beyond the fixed difference, from 7 more calls and `run_checks` results (8,592 chars over 4 calls). koteli's result passed the rubric, with tests; pi's did not |
+| P11 A large codebase | 6 calls, 60k | 7 calls, 42k | 3 `read_file` results of 21,317 chars together, against pi's 2 `read` results of 12,041 |
+| P13 Many asks | 11 calls, 62k | 9 calls, 35k | The fixed difference and 2 more calls |
+| P1, P6 | 4 and 5 calls; 12k and 21k | 3 and 4 calls; 5k and 9k | The fixed difference and one more call each. P1's reads were the same size; koteli read a different file |
+
+Time: the gap is 1,668 s. P12 makes 731 s of it, P28 310 s (one change
+agent at a time, the user's decision in ADR-0024), and P27 188 s.
+Whether LM Studio's prompt cache hides most of the fixed difference after
+a turn's first call is UNVERIFIED.
+
+### Fixes, each set against the references
+
+| # | Fix | pi | opencode, Claude Code | Expected | Ask first |
+|---|---|---|---|---|---|
+| A | Make the default turn's tool definitions about pi's size: shorten each description, and leave off the turn the tools pi covers with `bash` (`run_checks`, `search_files`), or the ones a turn rarely uses (`web_search`, `web_fetch`, `remember`), offering them when the conversation asks | 4 tools, 2,956 chars | Both offer more (their first requests were 6,525 and 13,268 tokens on P1), and both were slower than koteli in the comparison | Up to 341k tokens (32%) at pi's size | Yes: a tool removed from the default turn |
+| B | Tell the model to batch its searches: independent searches in one reply, or one `bash` with `rg` chained, and to read large files with `offset` and `limit`. koteli already runs consecutive reads and searches together, up to 8 | Its prompt: "Use bash for file operations like ls, rg, find" | Claude Code's prompt asks for independent calls in one reply | Most of P27's 428k and P11's gap; measured on P27 and P11 before and after | No |
+| C | Give `grep_code` a files-only mode, the default when no `max_results` is asked: paths with match counts, not lines | `rg -l` through `bash` | Claude Code's Grep defaults to files with matches | Part of P27's results (31,490 chars over 10 calls); the gaps row's "output modes", deferred until a run asks for them | Yes: the tool's arguments change shape |
+| D | Find why koteli's P12 planning call reasons for 7,000–9,000 tokens: replay that call against LM Studio with one change at a time (pi's system prompt, pi's tool set, an output limit of 8,192 like pi's), three times each, before choosing a fix | Sends `max_completion_tokens: 8192` | Not measured | Up to about 500 s of P12's 731 s, if the cause is koteli's request | No: a measurement |
+| E | One change agent at a time on a local model (P28's 310 s) | No agents | Both run agents at once | Kept: the user's decision in ADR-0024 Decision 5 | The user |
+
 ## Feedback checkpoint
 
 After S1, the user picks which fixes to build, recorded here in their
@@ -81,3 +143,4 @@ words. After the rerun, the user judges again.
 
 - 2026-12-20: proposed, after the user's verdict on I-102.
 - 2026-12-20: approved by the user ("yes"), with matching pi's time and tokens over P1–P30 as the bar.
+- 2026-12-20: S1 measured (T-447): the gap is input tokens, 1,068k; the fixed difference per call is 32% of it, P27's exploration about 40%, P12 about 21%. Fixes A–E set against the references, waiting on the user's picks.
