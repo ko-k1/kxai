@@ -898,6 +898,10 @@ impl Tool for ConfirmEachCall {
         self.0.call(args).await
     }
 
+    async fn repeat_hint(&self, args: &serde_json::Value) -> Option<String> {
+        self.0.repeat_hint(args).await
+    }
+
     async fn invoke(&self, call: &koteli_core::tool::ToolCall) -> koteli_core::tool::ToolResult {
         self.0.invoke(call).await
     }

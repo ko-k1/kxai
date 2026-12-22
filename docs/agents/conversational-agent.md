@@ -959,8 +959,14 @@ long command cannot grow the retained history without bound. `max_turns`
 limit. A chat turn runs at most 2 calls in a row of one tool with the same
 arguments (`MAX_IDENTICAL_TOOL_CALLS`, I-087 S5): a third is not run, and no
 confirmation is asked for it; its result tells the model it repeated itself
-and to use the last result, change the call, or answer; an unknown tool
-keeps its own error. After three calls in a row refused as repeats
+and to use the last result, change the call, or answer, followed by the
+tool's own hint when it has one (I-103 S10): a `read_file` whose window
+stopped before the end of the file adds `Its result stopped before line
+201: to read on, call read_file with offset 201.`, worked out by reading
+that window again. Since S8's output limit, a model on LM Studio asked
+for the same cut read again instead of reading on in 5 of 18 sessions,
+against 2 of 99 before it, and three of those turns ended on this guard.
+An unknown tool keeps its own error. After three calls in a row refused as repeats
 (`MAX_REFUSED_REPEATS`, so five identical calls, two of them run), the
 turn's next model call is its last (I-100 S2): it asks for text as the
 limit's last call does, told that the call was refused three times, and

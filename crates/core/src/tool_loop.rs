@@ -650,12 +650,22 @@ pub async fn run_tool_loop(
                 // WHY before the call is decided: a repeat is refused
                 // without a confirmation, as an unknown tool is; an unknown
                 // tool keeps its own error, which says more.
-                Some(_) if refused_as_repeat => ToolExecution::refused(ToolResult::Error(format!(
-                    "not run: the same `{}` call, with the same arguments, already ran {} \
-                         times in a row. Use its last result, change the call, or answer.",
-                    call.name,
-                    config.max_identical_calls.unwrap_or_default()
-                ))),
+                Some(tool) if refused_as_repeat => {
+                    // WHY the tool's hint: told only to change the call, a
+                    // model asked for the same cut read again instead of
+                    // reading on (I-103 S10).
+                    let hint = tool
+                        .repeat_hint(&call.args)
+                        .await
+                        .map(|hint| format!(" {hint}"))
+                        .unwrap_or_default();
+                    ToolExecution::refused(ToolResult::Error(format!(
+                        "not run: the same `{}` call, with the same arguments, already ran {} \
+                         times in a row. Use its last result, change the call, or answer.{hint}",
+                        call.name,
+                        config.max_identical_calls.unwrap_or_default()
+                    )))
+                }
                 Some(tool) => match decide_tool_call(tool.as_ref(), call, observer).await {
                     None if shared => {
                         batch.push((call, tool.clone()));
@@ -1504,6 +1514,58 @@ mod tests {
             third.contains("not run") && third.contains("the same `search` call"),
             "{third}"
         );
+    }
+
+    /// A `search` tool that says how to read on when a call repeats.
+    struct HintingTool;
+
+    #[async_trait]
+    impl Tool for HintingTool {
+        fn def(&self) -> ToolDef {
+            SearchTool.def()
+        }
+
+        async fn call(&self, _args: serde_json::Value) -> ToolResult {
+            ToolResult::Text("page one".into())
+        }
+
+        async fn repeat_hint(&self, args: &serde_json::Value) -> Option<String> {
+            Some(format!("read on past {}", args["query"]))
+        }
+    }
+
+    /// I-103 S10: since the output limit of S8, a model now and then asked
+    /// for the same cut `read_file` again instead of reading on, and the
+    /// refusal named no way on; it now says what the tool offers.
+    #[tokio::test]
+    async fn a_refused_repeat_says_how_its_tool_reads_on() {
+        let mut responses: Vec<ChatResponse> = ["c1", "c2", "c3"]
+            .into_iter()
+            .map(|id| response("calling", vec![search(id, "x")]))
+            .collect();
+        responses.push(response("done", vec![]));
+        let backend = ScriptedBackend::new(responses);
+        let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(HintingTool)];
+        let mut conversation = Conversation::new(None);
+        conversation.messages.push(ChatMessage::user("go"));
+        run_tool_loop(
+            &backend,
+            &tools,
+            &mut conversation,
+            ToolLoopConfig::new(50).with_max_identical_calls(2),
+            &mut NoopToolLoopObserver,
+        )
+        .await
+        .unwrap();
+
+        let third = conversation
+            .messages
+            .iter()
+            .find(|m| m.tool_call_id.as_deref() == Some("c3"))
+            .map(|m| m.content.clone())
+            .unwrap_or_default();
+        assert!(third.contains("not run"), "{third}");
+        assert!(third.ends_with("read on past \"x\""), "{third}");
     }
 
     /// I-098 A5: each repeat is refused unrun, and the loop goes on to its

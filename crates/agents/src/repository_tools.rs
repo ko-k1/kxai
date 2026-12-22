@@ -258,6 +258,30 @@ impl Tool for RepositoryReadFile {
             }
         }
     }
+
+    /// WHY read again, unrecorded: the hint names where that call's own
+    /// window stopped, and the loop keeps no result to read it from; a path
+    /// the policy refuses gets no hint.
+    async fn repeat_hint(&self, args: &Value) -> Option<String> {
+        let path = path_arg(args)?;
+        if refuse_invalid_path(None, "read_file", DecisionAction::Read, &path)
+            .await
+            .is_some()
+        {
+            return None;
+        }
+        let window = LineWindow::new(
+            args.get("offset").and_then(Value::as_u64),
+            args.get("limit").and_then(Value::as_u64),
+        );
+        let data = self.repo.read_file(&path).await.ok()?;
+        let next = koteli_shared::text_window::next_offset(
+            &window.render(&String::from_utf8_lossy(&data)),
+        )?;
+        Some(format!(
+            "Its result stopped before line {next}: to read on, call read_file with offset {next}."
+        ))
+    }
 }
 
 pub struct RepositoryEditFile {
@@ -1643,6 +1667,41 @@ mod tests {
         RepositoryGrepCode, RepositoryReadFile, RepositorySearchFiles, RepositoryWriteFile,
         code_repository_tools, code_repository_tools_recorded,
     };
+
+    /// I-103 S10: a repeat of a `read_file` call whose result was cut is
+    /// refused with the offset its result stopped at.
+    #[tokio::test]
+    async fn a_cut_read_says_where_to_read_on_when_repeated() {
+        let repo = Arc::new(TestRepository::new());
+        let long: String = (1..=300).map(|n| format!("line {n}\n")).collect();
+        repo.write_file(Path::new("long.rs"), long.as_bytes())
+            .await
+            .unwrap();
+        repo.write_file(Path::new("short.rs"), b"one\ntwo\n")
+            .await
+            .unwrap();
+        let tool = RepositoryReadFile::new(repo);
+
+        let hint = tool
+            .repeat_hint(&serde_json::json!({"path": "long.rs"}))
+            .await;
+        assert_eq!(
+            hint.as_deref(),
+            Some("Its result stopped before line 201: to read on, call read_file with offset 201.")
+        );
+        let hint = tool
+            .repeat_hint(&serde_json::json!({"path": "long.rs", "offset": 201}))
+            .await;
+        assert_eq!(hint, None, "the last page has nothing more to read");
+        let hint = tool
+            .repeat_hint(&serde_json::json!({"path": "short.rs"}))
+            .await;
+        assert_eq!(hint, None);
+        let hint = tool
+            .repeat_hint(&serde_json::json!({"path": "../outside.rs"}))
+            .await;
+        assert_eq!(hint, None);
+    }
 
     #[test]
     fn read_only_worker_toolset_omits_write_tool() {
