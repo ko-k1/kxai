@@ -18,6 +18,10 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
+#### T-454: I-103 S8 — an output limit on a turn's requests
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: measurement first (`~/.cache/koteli-runs/`); then the daemon turn's request and the OpenAI-compatible adapter, their tests, `docs/agents/conversational-agent.md`, `CHANGELOG.md`, dev and plan records
+- **Desc**: S8 of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md), fix F (the user's pick, 2026-12-22): P12's planning call replayed on LM Studio ten times with and without an 8,192-token output limit, and with `store: false` alone; if the limit cuts its reasoning, the daemon turn's requests carry it, and a reply cut off at the limit is retried rather than failing the turn; P12 and P1 measured before and after; tests seen failing first.
+
 ## Completed
 
 #### T-453: I-103 S7 — review the Initiative's whole change
