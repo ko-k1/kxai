@@ -715,9 +715,13 @@ the returned text as `.json` or `.svg`.
 
 A daemon turn that may read can hand a broad read to an explorer with the
 `agent` tool, `kind` `explore` and a `prompt`
-([ADR-0024](../adr/0024-subagents.md), I-091 S2). The auto prompt tells the
-model to do so for a question that needs many files read, and to answer
-from what the explorer finds.
+([ADR-0024](../adr/0024-subagents.md), I-091 S2). The auto prompt and the
+tool's description tell the model to read the project itself, even several
+files, and to hand the reading off only when a question needs more read
+than fits in its context, then to answer from what the explorer finds
+(I-103 S9). Told before to hand off any question that needs many files
+read, the turn did so on P27 in two runs of three, waited about 300 s for
+the explorer, and read the same code again itself.
 
 - **Its brief** is the prompt alone, never the conversation; the project's
   instructions and the user's taught memory go ahead of each of its
