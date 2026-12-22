@@ -18,12 +18,13 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
+## Completed
+
 #### T-456: I-103 S10 — a refused repeat of a cut read names the offset
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `crates/core/src/tool.rs`, `crates/core/src/tool_loop.rs`, `crates/shared/src/text_window.rs`, `crates/agents/src/repository_tools.rs`, `crates/application/src/chat_tools/{load_tools,mod}.rs`, `docs/agents/conversational-agent.md`, `CHANGELOG.md`, dev and plan records
+- **Status**: ✅ done | **Priority**: high | **Area**: `crates/core/src/tool.rs`, `crates/core/src/tool_loop.rs`, `crates/shared/src/text_window.rs`, `crates/agents/src/repository_tools.rs`, `crates/application/src/chat_tools/{load_tools,mod}.rs`, `docs/agents/conversational-agent.md`, `CHANGELOG.md`, dev and plan records
 - **Desc**: S10 of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md), the user's pick (2026-12-22: "Guard names the offset"): the repeat guard's refusal of a repeated `read_file`, when that call's result was cut, names the offset to read on from; a test seen failing first; P27 run six times on LM Studio, set against S6's 3 of 3 and S8–S9's 3 of 6.
 - **Plan** (2026-12-23, under the Initiative's approval): `Tool::repeat_hint(args) -> Option<String>`, `None` by default; the loop appends it to the repeat refusal; `RepositoryReadFile` reads that window again (path policy first, unrecorded) and names `text_window::next_offset`; `DeferredTool` and `ConfirmEachCall` pass it on.
-
-## Completed
+- **Done** (2026-12-23): Built (`88763571`): `Tool::repeat_hint(args) -> Option<String>`, `None` by default; the loop's repeat refusal ends with the tool's hint; `read_file` (the repository tool of turns, explorers, and workers) reads that window again, path policy first and unrecorded, and says `Its result stopped before line N: to read on, call read_file with offset N.` when it stopped before the end of the file; `DeferredTool` and `ConfirmEachCall` pass it on; `text_window::next_offset` reads the footer it writes. Tests seen failing first, each on its assertion (the loop's refusal, the footer parser, `read_file`'s hint, the held-back tool's). Gate passed (12 steps). Live on LM Studio, P27 six times from a clean worktree at `88763571` (`~/.cache/koteli-runs/2026-12-23-i103-s10-lmstudio/`): PASS 317 s · 257k, FAIL 202 s · 135k, PASS 357 s · 349k, PASS 181 s · 132k, PASS 180 s · 91k, PASS 275 s · 268k (5 of 6; S8–S9's builds 3 of 6, S6 3 of 3, pi's S6 median 239 s · 153k). No session repeated a `read_file` back to back and no call was refused as a repeat, so the hint never reached the model live (UNVERIFIED there); the rise from 3 of 6 is not shown to be the hint's. The FAIL left out the code-graph and image tools, a search miss also seen in S9's before run 3.
 
 #### T-455: I-103 S9 — the root hands reading to an explorer only when it would not fit
 - **Status**: ✅ done | **Priority**: high | **Area**: the root turn's prompt (`crates/application/src/daemon/chat.rs`) and the `agent` tool's `explore` description (`crates/application/src/chat_tools/agent.rs`), their tests, `docs/agents/conversational-agent.md`, `CHANGELOG.md`, dev and plan records
