@@ -1,6 +1,6 @@
 # I-102: one comparison batch for the user's verdict
 
-Status: approved — 2026-12-19 (the user: "yes")
+Status: complete — 2026-12-20 (S1–S5 done, T-442 to T-446; I-102 closed)
 
 ## Goal
 
@@ -110,3 +110,5 @@ user's words.
 - 2026-12-20: S2 done (T-443). The LM Studio batch took 22 h 21 min at `33b5a8a9`. koteli: 29 PASS and 1 PARTIAL (P25, the model leaving out a line the skill gives, also seen on Claude Code and Kilo, and on pi in its second run). pi was faster on 25 of 30 scenarios; no other harness was faster on more than 2. P12 by hand: koteli PASS, pi and Kilo PARTIAL, the other three FAIL at the limit.
 - 2026-12-20: S3 done (T-444). koteli on Kilo nemotron at `33b5a8a9`: 27 PASS, 2 PARTIAL (P12 by the rubric, with no tests; P16), and 1 FAIL (P25), with P28–P30 rerun after the gateway's free quota ran out mid-batch. P16 and P25 each passed their second run.
 - 2026-12-20: S4 done (T-445). The report is the [comparison of 2026-12-20](../../docs/quality/parity-baseline.md#comparison-of-2026-12-20), also given to the user as a page. The checkpoint now waits on the user's verdict.
+- 2026-12-20: the user's verdict: "comprare pi, still not enough". koteli is not comparable yet: against pi it is still not enough. The pre-release is postponed again, and the losses to pi become the next Initiative after S5.
+- 2026-12-20: S5 done (T-446). The review fixed three claims the data did not hold: three quota refusals, not four; P12's FAILs at the hour are the harnesses' own; koteli's time is 51% of Kilo's. I-102 closed on its exit criteria.
