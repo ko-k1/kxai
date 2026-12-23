@@ -34,6 +34,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use koteli_agents::SeenFiles;
 use koteli_core::audit::DecisionRecorder;
 use koteli_core::chat::{
     CHAT_STREAM_CHANNEL_CAPACITY, ChatBackend, ChatFailure, ChatResponse, ChatStreamDelta,
@@ -1268,6 +1269,13 @@ impl ChatService {
                     .map_err(|error| invalid(error.to_string()))?,
             )
         };
+        // Filled below, once the stored conversation is read under the lock
+        // that starts the turn. WHY by the project's paths: a conversation's
+        // turns may each run in another directory of the project.
+        let seen = SeenFiles::under(
+            crate::chat_tools::paths::root_prefix(&self.workspace.project_root, &root)
+                .map_err(invalid)?,
+        );
         let workspace = turn_workspace(
             &root.to_string_lossy(),
             workspace_permissions,
@@ -1297,6 +1305,7 @@ impl ChatService {
                     .extra_tools
                     .contains(&crate::chat_tools::ExtraTool::DataAnalyze),
                 in_place,
+                seen: seen.clone(),
             },
             Some(&web_cache_dir),
             interactive,
@@ -1644,15 +1653,19 @@ impl ChatService {
             }
             // INVARIANT: recorded under the same lock, so the stored
             // conversation says `running` exactly while a turn is bound.
-            let (recorder, chosen, session_allowed) =
-                self.begin_recording(&params, &session.id, source).await?;
-            if session_allowed && !params.allow_destructive {
+            let recording = self.begin_recording(&params, &session.id, source).await?;
+            seen.restore(recording.seen_files);
+            if recording.destructive_allowed && !params.allow_destructive {
                 prepared = prepared.allowing_destructive();
                 pre_allowed = true;
             }
             prepared = prepared
-                .with_recorder(recorder)
-                .with_unattended(self.unattended.effective(chosen), self.unattended.clone())
+                .with_recorder(recording.recorder)
+                .with_seen_files(seen)
+                .with_unattended(
+                    self.unattended.effective(recording.unattended),
+                    self.unattended.clone(),
+                )
                 .with_parked_gates(
                     self.coding_tasks
                         .as_ref()

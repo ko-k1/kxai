@@ -7,7 +7,7 @@
 //! `conversation_id` (`schema_version` 1); the store moves the directory on
 //! first use ([`migrate`]) and reads a v1 record as it is.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -101,6 +101,15 @@ pub(crate) struct SessionRecord {
     /// field on its next write, losing only the link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forked_from: Option<ForkedFrom>,
+    /// The version (content hash) of each file the conversation last read or
+    /// wrote with its file tools, by path under the project root, so a later
+    /// turn does not replace one that changed since (I-103 S12c).
+    ///
+    /// WHY no schema bump: absent reads as nothing seen, which checks no
+    /// write, as before the field; an older daemon drops it on its next
+    /// write, losing only that check.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub seen_files: BTreeMap<String, String>,
 }
 
 /// Where a fork came from.
@@ -147,6 +156,7 @@ impl SessionRecord {
             turns: Vec::new(),
             destructive_allowed: false,
             forked_from: None,
+            seen_files: BTreeMap::new(),
         }
     }
 
@@ -236,6 +246,8 @@ pub(crate) struct TurnEnd {
     pub failed_turn: Option<ChatFailedTurn>,
     pub outcome: SessionOutcome,
     pub previous_manifest: Option<ContextManifest>,
+    /// As [`SessionRecord::seen_files`].
+    pub seen_files: BTreeMap<String, String>,
 }
 
 /// The project's conversations on disk.
@@ -357,11 +369,11 @@ impl SessionStore {
 
     /// Copy session `id` into a new one (`session.fork`, ADR-0022 Decision
     /// 3): its conversation as stored, which while a turn runs is the
-    /// conversation before that turn, the context it was built on, and its
-    /// model, profile, and reasoning effort. Not its "allow for this
-    /// session", unattended mode, undo marks, outcome, or pending turn: the
-    /// copy asks again before a destructive tool, undoes only its own turns,
-    /// and starts with none. `title` absent or blank: the source's title,
+    /// conversation before that turn, the context it was built on, the file
+    /// versions it saw, and its model, profile, and reasoning effort. Not
+    /// its "allow for this session", unattended mode, undo marks, outcome,
+    /// or pending turn: the copy asks again before a destructive tool,
+    /// undoes only its own turns, and starts with none. `title` absent or blank: the source's title,
     /// marked as a fork.
     ///
     /// WHY under the store's lock: a turn of the source that ends at the
@@ -380,6 +392,7 @@ impl SessionStore {
             record.model = source.model;
             record.reasoning_effort = source.reasoning_effort;
             record.previous_manifest = source.previous_manifest;
+            record.seen_files = source.seen_files;
             record.forked_from = Some(ForkedFrom {
                 session_id: source.session_id,
                 messages: len_u64(source.messages.len()),
@@ -572,6 +585,10 @@ impl SessionStore {
     /// after `chat_agent.undo` took back its files. Returns the length the
     /// conversation was cut to, or `None` when the record does not know
     /// where that turn began.
+    ///
+    /// WHY `seen_files` stays: a file the undo changed back no longer holds
+    /// the version last written, so replacing it whole asks for a fresh read,
+    /// which is what a conversation cut back to before the turn needs.
     pub fn undo_turn(&self, id: &str, turn_id: &str) -> Result<Option<u64>, SessionError> {
         self.locked(|directory| {
             let (mut record, _) = read(directory, id)?;
@@ -648,6 +665,7 @@ impl SessionStore {
             if end.previous_manifest.is_some() {
                 record.previous_manifest = end.previous_manifest;
             }
+            record.seen_files = end.seen_files;
             write(directory, &mut record)
         })
     }
@@ -1129,6 +1147,43 @@ mod tests {
         );
     }
 
+    /// I-103 S12c: the file versions a conversation saw survive a restart (a
+    /// new store over the same files), an undo, and the next turn's start,
+    /// and go with its fork; a record from before the field saw none, and a
+    /// conversation that saw none writes no field.
+    #[test]
+    fn what_a_conversation_saw_is_kept_with_it_and_goes_with_its_fork() {
+        let (directory, store) = store();
+        let seen = BTreeMap::from([("src/a.rs".to_owned(), "one".to_owned())]);
+        let mut begin = start("c1", Some(Vec::new()), "first");
+        begin.turn_id = Some("t1".into());
+        store.begin_turn(begin).unwrap();
+        let end = TurnEnd {
+            messages: vec![ChatMessage::user("first"), ChatMessage::assistant("one")],
+            failed_turn: None,
+            outcome: SessionOutcome::Completed,
+            previous_manifest: None,
+            seen_files: seen.clone(),
+        };
+        store.finish_turn("c1", end).unwrap();
+
+        let reopened = SessionStore::new(directory.path().join("conversations"));
+        assert_eq!(reopened.load("c1").unwrap().0.seen_files, seen);
+        assert_eq!(reopened.fork("c1", None).unwrap().seen_files, seen);
+        assert_eq!(reopened.undo_turn("c1", "t1").unwrap(), Some(0));
+        let next = reopened.begin_turn(start("c1", None, "second")).unwrap();
+        assert_eq!(next.seen_files, seen);
+
+        let old = r#"{"schema_version": 1, "conversation_id": "old", "revision": 1,
+            "created_at": "2026-11-01T00:00:00Z", "updated_at": "2026-11-01T00:00:00Z"}"#;
+        let path = directory.path().join("conversations/old.json");
+        std::fs::write(&path, old).unwrap();
+        assert!(reopened.load("old").unwrap().0.seen_files.is_empty());
+        reopened.rename("old", "renamed".into()).unwrap();
+        let written = std::fs::read_to_string(&path).unwrap();
+        assert!(!written.contains("seen_files"), "{written}");
+    }
+
     fn pending(prepared: Vec<ChatMessage>, history_len: usize) -> ChatFailedTurn {
         ChatFailedTurn {
             prepared,
@@ -1174,6 +1229,7 @@ mod tests {
                     failed_turn: None,
                     outcome: SessionOutcome::Completed,
                     previous_manifest: None,
+                    seen_files: BTreeMap::new(),
                 },
             )
             .unwrap();
@@ -1412,6 +1468,7 @@ mod tests {
                     failed_turn: None,
                     outcome: SessionOutcome::Completed,
                     previous_manifest: None,
+                    seen_files: BTreeMap::new(),
                 },
             )
             .unwrap();
@@ -1479,6 +1536,7 @@ mod tests {
                             failed_turn: None,
                             outcome: SessionOutcome::Completed,
                             previous_manifest: None,
+                            seen_files: BTreeMap::new(),
                         },
                     )
                     .unwrap();
@@ -1637,6 +1695,7 @@ mod tests {
                     failed_turn: None,
                     outcome: SessionOutcome::Completed,
                     previous_manifest: None,
+                    seen_files: BTreeMap::new(),
                 },
             )
             .unwrap();
@@ -1699,6 +1758,7 @@ mod tests {
                         failed_turn: None,
                         outcome: SessionOutcome::Completed,
                         previous_manifest: None,
+                        seen_files: BTreeMap::new(),
                     },
                 )
                 .unwrap();

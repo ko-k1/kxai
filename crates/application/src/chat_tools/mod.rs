@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use koteli_agents::SeenFiles;
 use koteli_core::audit::DecisionRecorder;
 use koteli_core::repository::{Repository, WorkspaceRepository, WorkspaceTurnTransaction};
 use koteli_core::snapshot_pins::{PinRegistry, PinningRepository};
@@ -112,6 +113,10 @@ pub(crate) struct TurnBase {
     /// committed when the turn ends, as `run_coding_task`'s pipeline needs;
     /// `store`, `store_dir`, `staging_root`, and `pins` serve only that.
     pub in_place: Option<TurnInPlace>,
+    /// Which version of each file the turn's conversation last read or wrote
+    /// (I-103 S12c). A caller that keeps the conversation fills it from the
+    /// earlier turns; empty, it covers this turn alone.
+    pub seen: SeenFiles,
 }
 
 /// What a turn that writes in place needs beyond its root.
@@ -133,6 +138,7 @@ impl From<ChatWorkspaceStore> for TurnBase {
             confirm_each_command: false,
             data_analyze: false,
             in_place: None,
+            seen: SeenFiles::default(),
         }
     }
 }
@@ -211,11 +217,14 @@ impl PartTools {
     /// and named in `kept` when outside them (I-098 S7).
     pub(crate) fn for_files(&self, files: &[String], kept: &KeptOutside) -> Vec<Arc<dyn Tool>> {
         let files: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
-        let mut tools = koteli_agents::code_repository_tools_recorded(
+        // WHY a record of its own: an agent has its own conversation, and
+        // what it changes, the turn's has not seen (I-103 S12c).
+        let mut tools = koteli_agents::conversation_file_tools(
             self.repository.clone(),
             true,
             files.clone(),
             self.audit.clone(),
+            SeenFiles::default(),
         );
         if let Some(shell) = &self.shell {
             tools.push(shell(files, kept.clone()));
@@ -589,6 +598,7 @@ pub(crate) fn turn_workspace(
         confirm_each_command,
         data_analyze,
         in_place,
+        seen,
     } = base;
     let in_place = in_place.map(|in_place| (Arc::new(TurnLedger::new()), in_place));
     // WHY none in place: pins hold a commit back from running task workers
@@ -675,11 +685,12 @@ pub(crate) fn turn_workspace(
     };
     // WHY recorded: a daemon turn's file tools record the agent paths they
     // refuse (`project_path`) to the same trail as its shell.
-    let mut tools = koteli_agents::code_repository_tools_recorded(
+    let mut tools = koteli_agents::conversation_file_tools(
         tool_repository,
         has(TurnTool::ReadFile),
         writable_paths,
         audit.clone(),
+        seen,
     );
     // WHY by name, as `PartTools::reading` keeps its tools: the reading set
     // is the workers' too, and they keep `data_analyze` (I-098 A4).
@@ -1874,6 +1885,57 @@ mod tests {
         assert!(!bash.requires_confirmation(&unasked));
     }
 
+    /// I-103 S12c: a turn, staged or in place, does not replace a file one of
+    /// its agents changed since it read it; the agent, whose conversation is
+    /// its own, writes on over what it wrote itself.
+    #[tokio::test]
+    async fn a_turn_does_not_replace_what_its_agent_changed_since_it_read_it() {
+        use koteli_core::tool::ToolResult;
+        let call = async |tools: &[Arc<dyn Tool>], name: &str, args: serde_json::Value| {
+            let tool = tools.iter().find(|tool| tool.def().name == name).unwrap();
+            tool.call(args).await
+        };
+        let write = |text: &str| serde_json::json!({ "path": "a.rs", "content": text });
+        for in_place in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            std::fs::write(root.path().join("a.rs"), "one\n").unwrap();
+            let workspace = turn_workspace(
+                &root.path().to_string_lossy(),
+                ToolPermissions::default(),
+                AgentShellMode::Disabled,
+                None,
+                TurnBase {
+                    in_place: in_place.then_some(TurnInPlace { snapshots: None }),
+                    ..ChatWorkspaceStore::WorkingTreeOnly.into()
+                },
+                None,
+                None,
+            )
+            .unwrap();
+            let agent = workspace
+                .part_tools()
+                .for_files(&["a.rs".into()], &KeptOutside::default());
+            let read = serde_json::json!({ "path": "a.rs" });
+
+            call(&workspace.tools, "read_file", read.clone()).await;
+            for text in ["agent's\n", "agent's own\n"] {
+                let wrote = call(&agent, "write_file", write(text)).await;
+                assert!(matches!(wrote, ToolResult::Text(_)), "{wrote:?}");
+            }
+            let refused = call(&workspace.tools, "write_file", write("turn's\n")).await;
+            assert!(
+                matches!(&refused, ToolResult::Error(message) if message.contains("changed since")),
+                "in place {in_place}: {refused:?}"
+            );
+            let kept = workspace.writer().read_file(Path::new("a.rs")).await;
+            assert_eq!(kept.unwrap(), b"agent's own\n", "in place {in_place}");
+
+            call(&workspace.tools, "read_file", read).await;
+            let wrote = call(&workspace.tools, "write_file", write("turn's\n")).await;
+            assert!(matches!(wrote, ToolResult::Text(_)), "{wrote:?}");
+        }
+    }
+
     /// A project turn over `root` that records into `store` as `turn_id`.
     fn undoable_turn(
         root: &tempfile::TempDir,
@@ -1964,6 +2026,7 @@ mod tests {
                 confirm_each_command: false,
                 data_analyze: false,
                 in_place: None,
+                seen: SeenFiles::default(),
             },
             None,
             None,
@@ -2034,6 +2097,7 @@ mod tests {
                     confirm_each_command: false,
                     data_analyze: false,
                     in_place: None,
+                    seen: SeenFiles::default(),
                 },
                 None,
                 None,
