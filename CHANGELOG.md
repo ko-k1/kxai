@@ -50,10 +50,11 @@ Highlights since 0.1.0:
   replies that reasoned for minutes. An answer cut at that limit is asked for again once without
   it, the cut part dropped from the client as after a provider retry, and both answers' tokens
   counted; a limit the caller set still fails the call when reached.
-- **`grep_code` lists files by default** (I-103 S3): a search answers with the files that match,
-  each with its count of matching lines (`src/a.rs: 2 matches`), and `max_results` counts files.
-  `output: "lines"` gives the matching lines as before. This applies to chat turns, agents, and
-  code workers alike.
+- **`grep_code` lists files when many lines match** (I-103 S3, S12b): a search that finds at most
+  20 matching lines answers with them as before; one that finds more answers with the files that
+  match, each with its count (`src/a.rs: 2 matches`), and `max_results` then counts files.
+  `output: "lines"` or `"files"` gives that whatever the count. This applies to chat turns, agents,
+  and code workers alike.
 - **A turn sends rarely used tools only when asked** (I-103 S2): a daemon chat turn no longer sends
   the full definitions of `search_files`, `web_search`, `web_fetch`, `run_checks`, and `remember`
   with every model request. A new `load_tools` tool names each in one line, and a call to it sends
