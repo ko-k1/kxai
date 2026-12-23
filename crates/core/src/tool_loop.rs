@@ -15,6 +15,7 @@ use crate::chat::{
     ChatBackend, ChatFailure, ChatResponse, ChatRetryStatus, ChatStreamDelta, Conversation,
     LlmRequestContext,
 };
+use crate::repository::content_hash;
 use crate::tool::{
     ChatMessage, ChatRole, Tool, ToolCall, ToolConcurrency, ToolDef, ToolOutputSink, ToolResult,
 };
@@ -37,9 +38,9 @@ pub struct ToolLoopConfig {
     /// Whether this run resumes an earlier one of the same turn, so even its
     /// first model call is an automatic continuation.
     pub resumed: bool,
-    /// Calls in a row of one tool with equal arguments that run; a further
-    /// one is refused, unrun, with a result naming the repetition. `None`
-    /// runs every call.
+    /// How often one tool runs with equal arguments in a row, or while the
+    /// run has nothing new; a further call is refused, unrun, with a result
+    /// naming the repetition. `None` runs every call.
     pub max_identical_calls: Option<u32>,
     /// What the last allowed model call is told: when set, that call asks
     /// for text (its tools declared, none callable) with this prompt as a
@@ -52,9 +53,10 @@ pub struct ToolLoopConfig {
     pub repeat_stop: Option<RepeatStop>,
 }
 
-/// After `after` calls in a row refused as repeats, the next model call is
-/// the run's last: it asks for text, told `prompt`, and the run answers
-/// with the model's text, then `message` (left out when empty).
+/// After `after` model replies in a row whose every call was refused as a
+/// repeat, the next model call is the run's last: it asks for text, told
+/// `prompt`, and the run answers with the model's text, then `message`
+/// (left out when empty).
 #[derive(Debug, Clone)]
 pub struct RepeatStop {
     pub after: u32,
@@ -109,13 +111,21 @@ impl ToolLoopConfig {
         self
     }
 
-    /// Run at most `calls` calls in a row of one tool with equal arguments;
-    /// refuse a further one, unrun, with a result naming the repetition.
+    /// Run one tool with equal arguments at most `calls` times in a row, and
+    /// at most `calls` times while the run has nothing new: no call it had
+    /// not made before, no answer other than that call's last one, and no
+    /// message from the user. Refuse a further one, unrun, with a result
+    /// naming the repetition.
     ///
     /// WHY (I-087 S5): live, a model re-ran one `bash` call ~240 times until
     /// the turn limit. A model that keeps repeating is refused each time and
     /// goes on to the turn limit (I-098 A5): no count of refused rounds
     /// ends the turn first, as none ends a reference harness's.
+    ///
+    /// WHY not only in a row (I-103 S12d): live, two searches took turns 119
+    /// times each, to the turn limit and 8.75M tokens. WHY only while
+    /// nothing is new: the same check after an edit, or a file read again
+    /// after it changed, is no repeat.
     pub fn with_max_identical_calls(mut self, calls: u32) -> Self {
         self.max_identical_calls = Some(calls);
         self
@@ -132,13 +142,17 @@ impl ToolLoopConfig {
         self
     }
 
-    /// Make the model call after `after` refused repeats in a row the
-    /// run's last, told `prompt`, its answer followed by `message`.
+    /// Make the model call after `after` replies in a row holding only
+    /// refused repeats the run's last, told `prompt`, its answer followed
+    /// by `message`.
     ///
     /// WHY (I-100 S2): live, a model asked for one refused `read_file` 241
     /// more times, 946 s and 7.99M tokens, before the turn limit stopped
     /// it. Only refused repeats count, so a turn whose calls fail for other
     /// reasons still goes on to its limit (I-098 A5).
+    ///
+    /// WHY replies, not calls (I-103 S12d): one reply may repeat several
+    /// calls, and the model has read none of their refusals before its next.
     pub fn with_repeat_stop(
         mut self,
         after: u32,
@@ -270,7 +284,7 @@ pub struct ToolLoopOutcome {
     pub token_usage: u64,
     pub turns: u32,
     pub hit_turn_limit: bool,
-    /// The run ended early on a model that kept repeating one refused call
+    /// The run ended early on a model that kept repeating refused calls
     /// ([`ToolLoopConfig::with_repeat_stop`]).
     pub stopped_repeating: bool,
 }
@@ -404,8 +418,8 @@ pub async fn run_tool_loop(
 ) -> Result<ToolLoopOutcome, ChatFailure> {
     let mut accumulated_tokens = 0u64;
     let mut repeats = RepeatTally::default();
-    // Calls in a row refused as repeats, and whether they made the next
-    // model call the last (I-100 S2).
+    // Replies in a row whose every call was refused as a repeat, and whether
+    // they made the next model call the last (I-100 S2).
     let mut refused_repeats = 0u32;
     let mut stop_repeating = false;
     let total_turn_limit = config
@@ -429,7 +443,8 @@ pub async fn run_tool_loop(
         if !joined.is_empty() {
             // WHY (I-100 S4): a message the user sent into the turn is new
             // input, maybe a correction of the very call the model repeats,
-            // so the call it joins may run tools; the count starts again.
+            // so the call it joins may run tools; every count starts again.
+            repeats = RepeatTally::default();
             refused_repeats = 0;
             stop_repeating = false;
         }
@@ -597,6 +612,7 @@ pub async fn run_tool_loop(
             if !joined.is_empty() {
                 // WHY: as before a model call, the user's message is new
                 // input (I-100 S4).
+                repeats = RepeatTally::default();
                 refused_repeats = 0;
                 conversation.messages.extend(joined);
                 continue;
@@ -618,6 +634,7 @@ pub async fn run_tool_loop(
         conversation.messages.push(message);
 
         let mut deferred_user_messages = Vec::new();
+        let mut only_refused_repeats = true;
         let mut batch: Vec<(&ToolCall, Arc<dyn Tool>)> = Vec::new();
         for call in &response.tool_calls {
             let tool = tools.iter().find(|tool| tool.def().name == call.name);
@@ -627,30 +644,26 @@ pub async fn run_tool_loop(
             // WHY before the call is announced: a call that must run alone
             // is decided after every earlier call finished, as before.
             if !shared || batch.len() >= MAX_CONCURRENT_TOOL_CALLS {
-                run_batch(&mut batch, conversation, observer).await;
+                run_batch(&mut batch, conversation, observer, &mut repeats).await;
             }
-            let repeated = repeats.note(call);
-            let refused_as_repeat = tool.is_some()
-                && config
-                    .max_identical_calls
-                    .is_some_and(|limit| repeated > limit);
-            refused_repeats = match refused_as_repeat {
-                true => refused_repeats.saturating_add(1),
-                false => 0,
-            };
+            let repeat = config
+                .max_identical_calls
+                .and_then(|limit| repeats.note(call, limit))
+                .filter(|_| tool.is_some());
+            only_refused_repeats &= repeat.is_some();
             observer.on_tool_call(call).await;
             // WHY only a call that ran: its tool says how the result is read;
             // a refused call's answer is the loop's own, untrusted.
             let mut ran: Option<&Arc<dyn Tool>> = None;
-            let execution = match tool {
-                None => ToolExecution::refused(ToolResult::Error(format!(
+            let execution = match (tool, &repeat) {
+                (None, _) => ToolExecution::refused(ToolResult::Error(format!(
                     "unknown tool: {}",
                     call.name
                 ))),
                 // WHY before the call is decided: a repeat is refused
                 // without a confirmation, as an unknown tool is; an unknown
                 // tool keeps its own error, which says more.
-                Some(tool) if refused_as_repeat => {
+                (Some(tool), Some(repeat)) => {
                     // WHY the tool's hint: told only to change the call, a
                     // model asked for the same cut read again instead of
                     // reading on (I-103 S10).
@@ -660,13 +673,12 @@ pub async fn run_tool_loop(
                         .map(|hint| format!(" {hint}"))
                         .unwrap_or_default();
                     ToolExecution::refused(ToolResult::Error(format!(
-                        "not run: the same `{}` call, with the same arguments, already ran {} \
-                         times in a row. Use its last result, change the call, or answer.{hint}",
+                        "not run: the same `{}` call, with the same arguments, already ran \
+                         {repeat}. Use its last result, change the call, or answer.{hint}",
                         call.name,
-                        config.max_identical_calls.unwrap_or_default()
                     )))
                 }
-                Some(tool) => match decide_tool_call(tool.as_ref(), call, observer).await {
+                (Some(tool), None) => match decide_tool_call(tool.as_ref(), call, observer).await {
                     None if shared => {
                         batch.push((call, tool.clone()));
                         continue;
@@ -684,9 +696,14 @@ pub async fn run_tool_loop(
                     Some(refused) => refused,
                 },
             };
+            // WHY not a repeat: its refusal is the loop's word, not the call's
+            // answer, and would pass for a changed one.
+            if repeat.is_none() {
+                repeats.answered(call, &execution.result);
+            }
             // WHY: a refused call's result follows the results of the calls
             // before it.
-            run_batch(&mut batch, conversation, observer).await;
+            run_batch(&mut batch, conversation, observer, &mut repeats).await;
             observer
                 .on_tool_result(call, &execution.result, execution.elapsed)
                 .await;
@@ -698,11 +715,15 @@ pub async fn run_tool_loop(
                 deferred_user_messages.push(message);
             }
         }
-        run_batch(&mut batch, conversation, observer).await;
+        run_batch(&mut batch, conversation, observer, &mut repeats).await;
 
         for message in deferred_user_messages {
             conversation.messages.push(ChatMessage::user(message));
         }
+        refused_repeats = match only_refused_repeats {
+            true => refused_repeats.saturating_add(1),
+            false => 0,
+        };
         stop_repeating = config
             .repeat_stop
             .as_ref()
@@ -930,12 +951,13 @@ async fn timed_call(
 type RunningCall<'a> = Pin<Box<dyn Future<Output = (ToolResult, Duration)> + Send + 'a>>;
 
 /// Run the decided calls in `batch` together and empty it. The observer
-/// hears each result as it finishes; the conversation gets them in the
-/// model's order.
+/// hears each result as it finishes; the conversation and `repeats` get them
+/// in the model's order.
 async fn run_batch(
     batch: &mut Vec<(&ToolCall, Arc<dyn Tool>)>,
     conversation: &mut Conversation,
     observer: &mut dyn ToolLoopObserver,
+    repeats: &mut RepeatTally,
 ) {
     if batch.is_empty() {
         return;
@@ -966,37 +988,112 @@ async fn run_batch(
     }
     for ((call, tool), result) in calls.iter().zip(results) {
         let result = result.expect("every running call finished");
+        repeats.answered(call, &result);
         conversation
             .messages
             .push(tool.result_message(call, &result));
     }
 }
 
-/// The last tool call the model made and how many calls in a row, refused
-/// ones included, were that same call.
+/// The calls a run made, by which the loop tells a model that goes round in
+/// circles from one that gets on (I-087 S5, I-103 S12d).
 #[derive(Default)]
 struct RepeatTally {
-    last: Option<(String, serde_json::Value)>,
-    count: u32,
+    /// Each different call, in the order first made.
+    made: Vec<MadeCall>,
+    /// The last call's place in `made`, and how many calls in a row, refused
+    /// ones included, were that call.
+    last: Option<usize>,
+    in_a_row: u32,
+}
+
+/// One tool with one set of arguments, however often it was called.
+struct MadeCall {
+    name: String,
+    args: serde_json::Value,
+    /// How often it was not refused as a repeat.
+    ran: u32,
+    /// How often it came, refused ones included, since the run last had
+    /// something new: a call not made before, or an answer that changed.
+    since_news: u32,
+    /// Hash of its last answer.
+    answer: Option<String>,
+}
+
+/// Why a call is not run again, worded to follow "already ran".
+enum Repeat {
+    InARow(u32),
+    NothingNew(u32),
+}
+
+impl std::fmt::Display for Repeat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Repeat::InARow(ran) => write!(f, "{ran} times in a row"),
+            Repeat::NothingNew(ran) => write!(
+                f,
+                "{ran} times, and every call since only repeated earlier ones"
+            ),
+        }
+    }
 }
 
 impl RepeatTally {
-    /// Counts `call` and returns how many calls in a row, `call` included,
-    /// were one tool with equal arguments.
-    fn note(&mut self, call: &ToolCall) -> u32 {
-        let same = self
-            .last
-            .as_ref()
-            .is_some_and(|(name, args)| *name == call.name && *args == call.args);
-        self.count = if same {
-            self.count.saturating_add(1)
-        } else {
-            1
+    /// Counts `call`, and says how it repeats once it came more than `limit`
+    /// times in a row, or more than `limit` times since the run last had
+    /// something new.
+    fn note(&mut self, call: &ToolCall, limit: u32) -> Option<Repeat> {
+        let at = self.find(call).unwrap_or_else(|| {
+            self.news();
+            self.made.push(MadeCall {
+                name: call.name.clone(),
+                args: call.args.clone(),
+                ran: 0,
+                since_news: 0,
+                answer: None,
+            });
+            self.made.len() - 1
+        });
+        self.in_a_row = match self.last == Some(at) {
+            true => self.in_a_row.saturating_add(1),
+            false => 1,
         };
-        if !same {
-            self.last = Some((call.name.clone(), call.args.clone()));
+        self.last = Some(at);
+        let made = &mut self.made[at];
+        made.since_news = made.since_news.saturating_add(1);
+        if self.in_a_row > limit {
+            Some(Repeat::InARow(limit))
+        } else if made.since_news > limit {
+            Some(Repeat::NothingNew(made.ran))
+        } else {
+            made.ran = made.ran.saturating_add(1);
+            None
         }
-        self.count
+    }
+
+    /// Notes what `call` was answered: an answer other than its last one is
+    /// something new.
+    fn answered(&mut self, call: &ToolCall, result: &ToolResult) {
+        let Some(at) = self.find(call) else { return };
+        let answer = content_hash(tool_result_message(result).as_bytes());
+        let last = self.made[at].answer.replace(answer.clone());
+        if last.is_some_and(|last| last != answer) {
+            self.news();
+            self.made[at].since_news = 1;
+        }
+    }
+
+    /// Something is new to the run, so every call may be worth another look.
+    fn news(&mut self) {
+        for made in &mut self.made {
+            made.since_news = 0;
+        }
+    }
+
+    fn find(&self, call: &ToolCall) -> Option<usize> {
+        self.made
+            .iter()
+            .position(|made| made.name == call.name && made.args == call.args)
     }
 }
 
@@ -1612,6 +1709,180 @@ mod tests {
         assert_eq!(ran, 3);
     }
 
+    /// A `search` that answers a query with the next of its scripted
+    /// answers, the last one from then on, and any other query always the
+    /// same; it records each query it ran.
+    struct AnsweringTool {
+        shared: bool,
+        answers: Mutex<Vec<(char, VecDeque<char>)>>,
+        ran: Arc<Mutex<String>>,
+    }
+
+    #[async_trait]
+    impl Tool for AnsweringTool {
+        fn def(&self) -> ToolDef {
+            SearchTool.def()
+        }
+
+        fn concurrency(&self) -> ToolConcurrency {
+            if self.shared {
+                ToolConcurrency::Shared
+            } else {
+                ToolConcurrency::Exclusive
+            }
+        }
+
+        async fn call(&self, args: serde_json::Value) -> ToolResult {
+            let query = args["query"].as_str().unwrap().to_owned();
+            self.ran.lock().unwrap().push_str(&query);
+            let mut answers = self.answers.lock().unwrap();
+            let next = answers
+                .iter_mut()
+                .find(|(asked, _)| query.starts_with(*asked))
+                .map(|(_, left)| match left.len() {
+                    1 => left[0],
+                    _ => left.pop_front().unwrap(),
+                });
+            ToolResult::Text(format!("{query}: {}", next.unwrap_or('-')))
+        }
+    }
+
+    /// One model reply per word of `replies`, a `search` for each of its
+    /// letters.
+    fn searches(replies: &str) -> Vec<ChatResponse> {
+        replies
+            .split_whitespace()
+            .enumerate()
+            .map(|(n, reply)| {
+                let calls = reply
+                    .chars()
+                    .enumerate()
+                    .map(|(at, query)| search(&format!("c{n}-{at}"), &query.to_string()))
+                    .collect();
+                response("calling", calls)
+            })
+            .collect()
+    }
+
+    /// I-103 S12d: live, two searches took turns, neither one twice in a
+    /// row, until the limit of 250 model calls (8.75M tokens). A call that
+    /// came twice since the run last had something new is refused; a new
+    /// call, or an answer that changed, lets every call run again.
+    #[tokio::test]
+    async fn a_call_that_keeps_coming_back_runs_again_only_after_something_new() {
+        for (why, replies, answers, expected) in [
+            // WHY x three times: y's first call was new, and x came once
+            // before it and twice after.
+            ("two calls taking turns", "x y x y x y x y", vec![], "xyxyx"),
+            (
+                "three taking turns",
+                "x y z x y z x y z",
+                vec![],
+                "xyzxyzxy",
+            ),
+            ("several in one reply", "xy xy xy xy", vec![], "xyxyx"),
+            (
+                "a call not made before",
+                "x y x y z x y x y",
+                vec![],
+                "xyxyzxyxy",
+            ),
+            (
+                "an answer that changed once",
+                "x y x y x y x y x",
+                vec![('y', "ab")],
+                "xyxyxyx",
+            ),
+            (
+                "a wait whose check says something else each time",
+                "s c s c s c s c",
+                vec![('c', "1234")],
+                "scscscsc",
+            ),
+            (
+                "one call in a row, whatever it answers",
+                "c c c c",
+                vec![('c', "1234")],
+                "cc",
+            ),
+        ] {
+            for shared in [false, true] {
+                let mut responses = searches(replies);
+                responses.push(response("done", vec![]));
+                let ran = Arc::new(Mutex::new(String::new()));
+                let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(AnsweringTool {
+                    shared,
+                    answers: Mutex::new(
+                        answers
+                            .iter()
+                            .map(|(query, left)| (*query, left.chars().collect()))
+                            .collect(),
+                    ),
+                    ran: ran.clone(),
+                })];
+                let mut observer: Box<dyn ToolLoopObserver> = match shared {
+                    true => Box::new(Concurrent),
+                    false => Box::new(NoopToolLoopObserver),
+                };
+                let mut conversation = Conversation::new(None);
+                conversation.messages.push(ChatMessage::user("go"));
+                let outcome = run_tool_loop(
+                    &ScriptedBackend::new(responses),
+                    &tools,
+                    &mut conversation,
+                    ToolLoopConfig::new(50).with_max_identical_calls(2),
+                    observer.as_mut(),
+                )
+                .await
+                .unwrap();
+
+                assert_eq!(outcome.final_content, "done", "{why}");
+                assert_eq!(*ran.lock().unwrap(), expected, "{why}, shared: {shared}");
+            }
+        }
+    }
+
+    /// The refusal says which rule the call met, so a model that alternates
+    /// calls is not told it repeated one in a row.
+    #[tokio::test]
+    async fn a_refused_repeat_says_which_way_it_repeated() {
+        for (replies, expected) in [
+            (
+                "x x x",
+                "error: not run: the same `search` call, with the same arguments, already ran \
+                 2 times in a row. Use its last result, change the call, or answer.",
+            ),
+            (
+                "y x y x y x",
+                "error: not run: the same `search` call, with the same arguments, already ran \
+                 2 times, and every call since only repeated earlier ones. Use its last \
+                 result, change the call, or answer.",
+            ),
+            (
+                "x y x x y x",
+                "error: not run: the same `search` call, with the same arguments, already ran \
+                 3 times, and every call since only repeated earlier ones. Use its last \
+                 result, change the call, or answer.",
+            ),
+        ] {
+            let mut responses = searches(replies);
+            responses.push(response("done", vec![]));
+            let (_, _, conversation, _, _) = run_recorded(
+                responses,
+                ToolLoopConfig::new(50).with_max_identical_calls(2),
+            )
+            .await;
+
+            let refused: Vec<&str> = conversation
+                .messages
+                .iter()
+                .filter(|m| m.tool_call_id.is_some() && m.content.contains("not run"))
+                .map(|m| m.content.as_str())
+                .collect();
+            assert_eq!(refused, [expected], "{replies}");
+        }
+    }
+
     /// What one request carried: how many tools it declared, whether it
     /// asked for text, and its last message.
     #[derive(Debug, PartialEq)]
@@ -1925,6 +2196,54 @@ mod tests {
         assert_eq!(shown.closing.as_deref(), Some("\n\nStopped repeating."));
     }
 
+    /// I-103 S12d: refusals count over different calls too, so calls that
+    /// take turns end the run as one repeated call does. A reply counts
+    /// once, however many of its calls were refused: the model must have
+    /// read a refusal before the next one tells it is not listening. A
+    /// reply with a call that ran starts the count again.
+    #[tokio::test]
+    async fn three_replies_of_only_refused_repeats_make_the_next_call_the_last() {
+        for (replies, requests, ran, stopped) in [
+            ("x y x y x y x y", 9, 5, true),
+            ("x y x y x y x", 8, 5, false),
+            ("xyz xyz xyz xyz xyz xyz", 7, 8, true),
+            ("xyz xyz xyz xyz xyz", 6, 8, false),
+            ("x x x x xy x x x x", 10, 5, false),
+        ] {
+            let mut responses = searches(replies);
+            responses.push(response("what was found", vec![]));
+
+            let (outcome, counted, _, asked, _) = run_recorded(responses, guarded(50)).await;
+
+            assert_eq!(asked.len(), requests, "{replies}");
+            assert_eq!(counted, ran, "{replies}");
+            assert_eq!(outcome.stopped_repeating, stopped, "{replies}");
+            let last = asked.last().unwrap();
+            assert_eq!(
+                (last.text_only, last.last == "STOP REPEATING"),
+                (stopped, stopped),
+                "{replies}"
+            );
+        }
+    }
+
+    /// I-103 S12d: what the user sends into the turn is new, so calls that
+    /// took turns before it run again.
+    #[tokio::test]
+    async fn a_message_that_joins_lets_repeated_calls_run_again() {
+        let mut responses = searches("x y x y x y x y");
+        responses.push(response("done", vec![]));
+        let shown = Shown {
+            join: Some((4, false, "look again".into())),
+            ..Shown::default()
+        };
+
+        let (outcome, ran, _, _, _) = run_recorded_with(responses, guarded(50), shown).await;
+
+        assert_eq!(ran, 8);
+        assert_eq!(outcome.final_content, "done");
+    }
+
     /// I-100 S4: a message the user sends while a model repeats itself is
     /// new input, so it starts the refused count again: the call it joins
     /// may still run tools, and the user's correction is acted on.
@@ -1964,7 +2283,7 @@ mod tests {
             .collect();
         responses.push(response("x again?", vec![]));
         responses.push(response("", vec![search("c6", "x")]));
-        responses.push(response("x was searched twice", vec![]));
+        responses.push(response("x was searched again", vec![]));
         let shown = Shown {
             join: Some((4, true, "yes, once more".into())),
             ..Shown::default()
@@ -1972,10 +2291,11 @@ mod tests {
 
         let (outcome, ran, _, asked, _) = run_recorded_with(responses, guarded(50), shown).await;
 
-        assert_eq!(ran, 2);
+        // WHY 3 ran: the user asked for it once more (I-103 S12d).
+        assert_eq!(ran, 3);
         assert_eq!(asked.len(), 7);
         assert!(asked.iter().all(|asked| !asked.text_only), "{asked:?}");
-        assert_eq!(outcome.final_content, "x was searched twice");
+        assert_eq!(outcome.final_content, "x was searched again");
         assert!(!outcome.stopped_repeating);
     }
 

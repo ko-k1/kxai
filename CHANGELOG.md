@@ -2627,6 +2627,13 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **Calls that take turns no longer run to the turn limit**: a turn, and each of its agents, refuses
+  a call that keeps coming back while it learns nothing new, not only one repeated in a row. New is
+  a call it had not made before, an answer that changed, or a message the user sends, so a check
+  run again after an edit still runs. Live, two searches took turns 119 times each, to 250 model
+  calls and 8.75M tokens. The stop after refused repeats now counts replies, so a reply that repeats
+  several calls at once counts once, and its texts speak of repeated calls: `Stopped: this turn kept
+  repeating tool calls, refused 3 times in a row.` (I-103 S12d, T-462).
 - **A turn no longer replaces a file that changed since its conversation read it**: `write_file`
   over a file the conversation read, wrote, or edited, and which holds another version by now, is
   refused, writes nothing, and asks for a fresh read, in the same turn or a later one, after a

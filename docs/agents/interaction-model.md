@@ -423,8 +423,8 @@ nothing for 45 s on an attach that asked for them takes the link as
 dropped and reconnects the same way. Exit status: 0 when the turn
 completed and none of its tasks failed, 2 for an empty prompt or bad root,
 3 when no daemon answers, the timeout passes, or no model is set up, 5 when the turn failed or
-one of its tasks did. A turn the daemon stopped (its turn limit, or one tool
-call it kept repeating, refused three times in a row) completed: it exits 0, keeps what it wrote,
+one of its tasks did. A turn the daemon stopped (its turn limit, or tool
+calls it kept repeating, refused three times in a row) completed: it exits 0, keeps what it wrote,
 and its answer, on stdout, says why it stopped
 ([turn limits](conversational-agent.md#events-and-continuation-limits), I-087 S5);
 before I-087 S5 a turn that reached its turn limit failed with exit 1.

@@ -999,31 +999,45 @@ replay keeps only the newest tail per call, blanking superseded snapshots so a
 long command cannot grow the retained history without bound. `max_turns`
 (default 50) sizes one tool-loop chunk;
 `max_turn_continuations` (default 4) allows further chunks before the final
-limit. A chat turn runs at most 2 calls in a row of one tool with the same
-arguments (`MAX_IDENTICAL_TOOL_CALLS`, I-087 S5): a third is not run, and no
-confirmation is asked for it; its result tells the model it repeated itself
-and to use the last result, change the call, or answer, followed by the
+limit. A chat turn runs one tool with the same arguments at most twice in a
+row, and at most twice while the turn has nothing new
+(`MAX_IDENTICAL_TOOL_CALLS`, I-087 S5, I-103 S12d). New is a call the turn
+had not made before, an answer other than the one that call gave last, or a
+message the user sends into the turn; so the same check after an edit, a file
+read again after it changed, and a wait whose check answers something else all
+run. A further call is not run, and no confirmation is asked for it; its
+result says how it repeated (`already ran 2 times in a row`, or `already ran
+2 times, and every call since only repeated earlier ones`) and tells the
+model to use the last result, change the call, or answer, followed by the
 tool's own hint when it has one (I-103 S10): a `read_file` whose window
 stopped before the end of the file adds `Its result stopped before line
 201: to read on, call read_file with offset 201.`, worked out by reading
 that window again. Since S8's output limit, a model on LM Studio asked
 for the same cut read again instead of reading on in 5 of 18 sessions,
 against 2 of 99 before it, and three of those turns ended on this guard.
-An unknown tool keeps its own error. After three calls in a row refused as repeats
-(`MAX_REFUSED_REPEATS`, so five identical calls, two of them run), the
-turn's next model call is its last (I-100 S2): it asks for text as the
-limit's last call does, told that the call was refused three times, and
-the turn answers with what the model wrote, then `Stopped: this turn kept
-repeating one tool call, refused 3 times in a row. What it changed is
-kept; say "go on" to continue.`; an agent does the same, its report
-saying it stopped at "one call refused 3 times in a row". Live, a model
-asked for one refused `read_file` 241 more times, 946 s and 7.99M tokens,
-before the limit stopped it. Only a refused repeat counts: any other
-call, one that runs, an unknown tool, or one refused for another reason,
-starts the count again, and so does a message the user sends into the
-turn (S4), which may correct the very call the model repeats, so the
-call it joins can still run tools. A turn whose calls keep failing otherwise goes
-on to its turn limit, as do its agents (50 model turns each): until
+Until S12d only calls in a row counted, and twice a P11 run had two searches
+take turns to the turn limit, the second time 119 times each (1,468 s, 8.75M
+tokens). What still gets through: calls that repeat with a new one among them
+every few calls. What is refused though it may be meant: a wait made of a
+pause and a check that take turns while the check's answer stays the same, in
+its third round; one command that waits for what it checks runs.
+An unknown tool keeps its own error. After three model replies in a row that
+held only refused repeats (`MAX_REFUSED_REPEATS`; for one repeated call, five
+calls, two of them run), the turn's next model call is its last (I-100 S2):
+it asks for text as the limit's last call does, told that its calls were
+refused three times, and the turn answers with what the model wrote, then
+`Stopped: this turn kept repeating tool calls, refused 3 times in a row. What
+it changed is kept; say "go on" to continue.`; an agent does the same, its
+report saying it stopped at "repeated calls refused 3 times in a row". Live,
+a model asked for one refused `read_file` 241 more times, 946 s and 7.99M
+tokens, before the limit stopped it. Only refused repeats count: a reply with
+any other call, one that runs, an unknown tool, or one refused for another
+reason, starts the count again, and so does a message the user sends into the
+turn (S4), which may correct the very call the model repeats, so the call it
+joins can still run tools. A reply counts once, however many of its calls were
+refused (S12d), since the model reads their refusals only after it. A turn
+whose calls keep failing otherwise goes on to its turn limit, as do its agents
+(50 model turns each): until
 I-098 S2 (A5) five rounds in a row whose calls all failed stopped it with
 the last error as its answer, which ended three parity runs with no
 answer, and no reference harness stops so. The turn limit ends the

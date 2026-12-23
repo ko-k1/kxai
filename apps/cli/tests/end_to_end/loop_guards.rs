@@ -4,11 +4,14 @@
 //! an answer naming why, and `ask` exits 0 (D9–D11). I-100 S1: the turn's
 //! last allowed call asks the model for text, and that answer comes before
 //! the limit's message; S2: three refused repeats in a row bring that call
-//! forward ([testing strategy]).
+//! forward. I-103 S12d: calls that take turns are repeats too
+//! ([testing strategy]).
 //!
 //! [testing strategy]: ../../../../docs/quality/testing-strategy.md#linked-tests
 
-use super::fixture_model::{CHAT_WRITE, LAST_ANSWER_PREFIX, LIMIT_PROMPT, REPEAT_PROMPT};
+use super::fixture_model::{
+    CHAT_WRITE, LAST_ANSWER_PREFIX, LIMIT_PROMPT, REPEAT_PROMPT, TURNS_PROMPT,
+};
 use super::{all_tasks, append_marker, ask};
 use crate::harness::{Run, Scenario};
 
@@ -55,7 +58,7 @@ fn a_model_that_repeats_a_call_is_refused_then_answers_and_its_write_kept() {
     // call's line on stderr.
     assert!(
         run.stdout.contains(&format!(
-            "{LAST_ANSWER_PREFIX}6\n\nStopped: this turn kept repeating one tool call, \
+            "{LAST_ANSWER_PREFIX}6\n\nStopped: this turn kept repeating tool calls, \
              refused 3 times in a row."
         )),
         "the model's last answer, then why the turn stopped\n{run}"
@@ -68,6 +71,42 @@ fn a_model_that_repeats_a_call_is_refused_then_answers_and_its_write_kept() {
         "{run}"
     );
     assert!(!run.stdout.contains("every tool call failed"), "{run}");
+}
+
+/// I-103 S12d, live on LM Studio: two searches took turns, neither one twice
+/// in a row, to the limit of 250 model calls (1,468 s, 8.75M tokens). Once
+/// both came twice with nothing new between, both are refused, and the turn
+/// answers with its write kept.
+#[test]
+fn a_model_whose_calls_take_turns_is_refused_then_answers_and_its_write_kept() {
+    let scenario = Scenario::start(append_marker);
+
+    let run = ask(&scenario, &format!("{TURNS_PROMPT} notes/turns.md"));
+
+    assert_kept(&scenario, &run, "notes/turns.md");
+    // WHY 8 reads: five run, since the first read of `src/lib.rs` was new
+    // and the other file came once before it, then three are refused; the
+    // next request asks for text.
+    let reads = ["chat reads \"notes/turns.md\"", "chat reads \"src/lib.rs\""];
+    let expected: Vec<&str> = std::iter::once("chat writes \"notes/turns.md\"")
+        .chain(reads.into_iter().cycle().take(8))
+        .chain(["answers without tools"])
+        .collect();
+    assert_eq!(scenario.model.seen(), expected, "{run}");
+    assert!(
+        run.stdout.contains(&format!(
+            "{LAST_ANSWER_PREFIX}9\n\nStopped: this turn kept repeating tool calls, \
+             refused 3 times in a row."
+        )),
+        "the model's last answer, then why the turn stopped\n{run}"
+    );
+    assert_eq!(
+        run.stderr
+            .matches("times, and every call since only repeated earlier ones")
+            .count(),
+        3,
+        "{run}"
+    );
 }
 
 /// F2: a turn that reached the turn limit was rolled back and failed, so a
