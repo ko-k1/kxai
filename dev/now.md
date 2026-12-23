@@ -50,7 +50,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S12c | The same pick: a chat turn no longer overwrites, unnoticed, a file that changed since its conversation last read it (P23 lost a fork's change so in S12). The plan is agreed with the user before any code, since it may change what a session stores; tests seen failing first; P23 run on LM Studio. | T-461 | done |
 | S12d | The user's pick after S12c (2026-12-24: "yes, build both before the review"): the repeat guard refuses a call that keeps coming back while the turn learns nothing new, not only one repeated in a row, so two calls that take turns no longer run to the limit; the same call after an edit or a changed answer still runs; tests seen failing first; the loop made on purpose on LM Studio, before and after. | T-462 | done |
 | S12e | The same pick: `write_file` refuses to replace an existing file the conversation never opened with `read_file`; a new file is written as before; tests seen failing first; seen on LM Studio, with what it costs. | T-463 | in_progress |
-| S13 | review-change over the second round's diff, S8–S12e; each verified finding fixed with a test seen failing first, or deferred by the user. | to create | pending |
+| S13 | review-change over the second round's diff, S8–S12e; each verified finding fixed with a test seen failing first, or deferred by the user. | T-464 | done |
 
 ## Last closed
 
