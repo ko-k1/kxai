@@ -66,6 +66,7 @@ use crate::chat_tools::{
 use crate::chat_undo::UndoStore;
 use crate::code_graph::{self, CodeGraphService};
 use crate::daemon::EventService;
+use crate::project_context::attached_file;
 use crate::protocol_conversion::{
     chat_failure_from_core, chat_message_to_core, chat_request_to_core, chat_response_from_core,
     chat_stream_delta_from_core, failed_turn_to_core,
@@ -1655,6 +1656,13 @@ impl ChatService {
             // conversation says `running` exactly while a turn is bound.
             let recording = self.begin_recording(&params, &session.id, source).await?;
             seen.restore(recording.seen_files);
+            for message in &params.messages {
+                if let Some((path, text)) =
+                    attached_file(message.source.as_deref(), &message.content)
+                {
+                    seen.read(Path::new(path), text.as_bytes());
+                }
+            }
             if recording.destructive_allowed && !params.allow_destructive {
                 prepared = prepared.allowing_destructive();
                 pre_allowed = true;

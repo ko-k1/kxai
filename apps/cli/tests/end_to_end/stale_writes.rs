@@ -1,12 +1,15 @@
 //! A turn does not replace a file that changed since its conversation last
-//! read or wrote it, linked (I-103 S12c): what an earlier turn read is known
-//! to the next one, to a fork, and after a daemon restart, and the write is
-//! refused until the file is read again ([testing strategy]).
+//! read or wrote it (I-103 S12c), or that it never opened (S12e), linked:
+//! what an earlier turn read is known to the next one, to a fork, and after a
+//! daemon restart, and the write is refused until the file is read ([testing
+//! strategy]).
 //!
 //! [testing strategy]: ../../../../docs/quality/testing-strategy.md#linked-tests
 
-use super::fixture_model::{COMMAND_PREFIX, READ_PROMPT, REPLACE_PROMPT};
-use super::{ASK_DEADLINE, append_marker};
+use koteli_application::project_context::ProjectContext;
+
+use super::fixture_model::{COMMAND_PREFIX, READ_PROMPT, REPLACE_PROMPT, RUN_PROMPT};
+use super::{ASK_DEADLINE, append_marker, settled_session, turn};
 use crate::harness::{Run, Scenario, UTIL_RS};
 
 const FILE: &str = "src/util.rs";
@@ -27,12 +30,12 @@ fn say(scenario: &Scenario, session: &str, prompt: &str) -> Run {
     run
 }
 
-/// A new session whose one turn read [`FILE`].
-fn session_that_read_the_file(scenario: &Scenario) -> String {
-    let read = super::ask(scenario, &format!("{READ_PROMPT} {FILE}"));
+/// A new session whose one turn, asked `prompt`, was shown [`FILE`].
+fn session_shown_the_file(scenario: &Scenario, prompt: &str) -> String {
+    let shown = super::ask(scenario, &format!("{prompt} {FILE}"));
     assert!(
-        read.stdout.contains(COMMAND_PREFIX) && read.stdout.contains("pub fn helper"),
-        "the turn read the file\n{read}\ndaemon log:\n{}",
+        shown.stdout.contains(COMMAND_PREFIX) && shown.stdout.contains("pub fn helper"),
+        "the turn was shown the file\n{shown}\ndaemon log:\n{}",
         scenario.daemon_log()
     );
     let list = scenario.cli(
@@ -48,14 +51,18 @@ fn on_disk(scenario: &Scenario) -> String {
     std::fs::read_to_string(scenario.project().join(FILE)).expect("the file")
 }
 
-/// Replacing [`FILE`] in `session` is refused and leaves it as it is.
-fn assert_refused(scenario: &Scenario, session: &str) {
+const CHANGED: &str = "changed since this conversation last read or wrote it";
+const UNREAD: &str = "exists and this conversation has not read it";
+
+/// Replacing [`FILE`] in `session` is refused for `why` and leaves it as it
+/// is.
+fn assert_refused(scenario: &Scenario, session: &str, why: &str) {
     let before = on_disk(scenario);
     let refused = say(scenario, session, &format!("{REPLACE_PROMPT} {FILE} mine"));
     assert!(
-        refused.stdout.contains(&format!(
-            "{FILE} changed since this conversation last read or wrote it, so nothing was written"
-        )),
+        refused
+            .stdout
+            .contains(&format!("{FILE} {why}, so nothing was written")),
         "{refused}\ndaemon log:\n{}",
         scenario.daemon_log()
     );
@@ -68,7 +75,7 @@ fn assert_refused(scenario: &Scenario, session: &str) {
 #[test]
 fn a_file_a_fork_changed_is_not_replaced_from_an_earlier_turns_read() {
     let scenario = Scenario::start(append_marker);
-    let source = session_that_read_the_file(&scenario);
+    let source = session_shown_the_file(&scenario, READ_PROMPT);
     let forked = || {
         let copy = scenario.fork_session(&source, None).expect("forked");
         copy.session_id
@@ -86,9 +93,9 @@ fn a_file_a_fork_changed_is_not_replaced_from_an_earlier_turns_read() {
     );
     assert_eq!(on_disk(&scenario), "the-forks\n");
 
-    assert_refused(&scenario, &source);
+    assert_refused(&scenario, &source, CHANGED);
     // A copy knows what its source read, though it read nothing itself.
-    assert_refused(&scenario, &second_fork);
+    assert_refused(&scenario, &second_fork, CHANGED);
 
     let read = say(&scenario, &source, &format!("{READ_PROMPT} {FILE}"));
     assert!(read.stdout.contains("the-forks"), "{read}");
@@ -109,11 +116,63 @@ fn a_file_a_fork_changed_is_not_replaced_from_an_earlier_turns_read() {
 #[test]
 fn a_restarted_daemon_knows_what_a_conversation_read() {
     let mut scenario = Scenario::start(append_marker);
-    let session = session_that_read_the_file(&scenario);
+    let session = session_shown_the_file(&scenario, READ_PROMPT);
 
     scenario.restart_daemon();
     let edited = format!("{UTIL_RS}// the user's line\n");
     std::fs::write(scenario.project().join(FILE), edited).unwrap();
 
-    assert_refused(&scenario, &session);
+    assert_refused(&scenario, &session, CHANGED);
+}
+
+/// A command's output is not a read: no tool knows which file it showed, nor
+/// at which version, so a file seen only so is read before it is replaced.
+#[test]
+fn a_file_seen_only_through_a_command_is_read_before_it_is_replaced() {
+    let scenario = Scenario::start(append_marker);
+    let session = session_shown_the_file(&scenario, &format!("{RUN_PROMPT} cat"));
+
+    assert_refused(&scenario, &session, UNREAD);
+
+    say(&scenario, &session, &format!("{READ_PROMPT} {FILE}"));
+    let written = say(
+        &scenario,
+        &session,
+        &format!("{REPLACE_PROMPT} {FILE} mine"),
+    );
+    assert!(
+        written.stdout.contains(&format!("wrote 1 lines to {FILE}")),
+        "{written}"
+    );
+    assert_eq!(on_disk(&scenario), "mine\n");
+}
+
+/// The TUI's `@file` sends the file's whole text with the message, so the
+/// turn has it and replaces the file without reading it again.
+#[test]
+fn a_file_attached_to_the_message_is_replaced_without_another_read() {
+    let scenario = Scenario::start(append_marker);
+    let project = ProjectContext::new(scenario.project());
+    let attached = project.file_attachment(FILE, &mut 0).message;
+    let mut asked = turn(
+        "attached",
+        Vec::new(),
+        &format!("{REPLACE_PROMPT} {FILE} mine"),
+    );
+    asked
+        .messages
+        .push(koteli_protocol::ChatMessage::untrusted_user(
+            attached.content,
+            attached.source.expect("the attachment's source"),
+        ));
+
+    scenario.start_turn(asked);
+
+    let said = settled_session(&scenario, 0);
+    assert_eq!(
+        on_disk(&scenario),
+        "mine\n",
+        "{said:?}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
 }

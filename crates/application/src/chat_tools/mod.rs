@@ -215,16 +215,23 @@ impl PartTools {
     /// reading tools, `write_file` and `edit_file` held to `files`, and a
     /// `bash` whose changes are kept only inside them, or, in place, kept
     /// and named in `kept` when outside them (I-098 S7).
-    pub(crate) fn for_files(&self, files: &[String], kept: &KeptOutside) -> Vec<Arc<dyn Tool>> {
+    ///
+    /// WHY `seen` is the agent's own, never the turn's: an agent has its own
+    /// conversation, and what it changes, the turn's has not seen (I-103
+    /// S12c).
+    pub(crate) fn for_files(
+        &self,
+        files: &[String],
+        kept: &KeptOutside,
+        seen: SeenFiles,
+    ) -> Vec<Arc<dyn Tool>> {
         let files: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
-        // WHY a record of its own: an agent has its own conversation, and
-        // what it changes, the turn's has not seen (I-103 S12c).
         let mut tools = koteli_agents::conversation_file_tools(
             self.repository.clone(),
             true,
             files.clone(),
             self.audit.clone(),
-            SeenFiles::default(),
+            seen,
         );
         if let Some(shell) = &self.shell {
             tools.push(shell(files, kept.clone()));
@@ -1912,12 +1919,15 @@ mod tests {
                 None,
             )
             .unwrap();
-            let agent = workspace
-                .part_tools()
-                .for_files(&["a.rs".into()], &KeptOutside::default());
+            let agent = workspace.part_tools().for_files(
+                &["a.rs".into()],
+                &KeptOutside::default(),
+                SeenFiles::default(),
+            );
             let read = serde_json::json!({ "path": "a.rs" });
 
             call(&workspace.tools, "read_file", read.clone()).await;
+            call(&agent, "read_file", read.clone()).await;
             for text in ["agent's\n", "agent's own\n"] {
                 let wrote = call(&agent, "write_file", write(text)).await;
                 assert!(matches!(wrote, ToolResult::Text(_)), "{wrote:?}");

@@ -19,10 +19,10 @@
 //!   hands reads to explorers, and its answer to the call's result is
 //!   [`AGENTS_PREFIX`] and that result on one line; otherwise it answers
 //!   [`ANSWER_PREFIX`] followed by that message; a message starting
-//!   `WRITE: <path>` instead makes the chat turn itself write that path
-//!   with [`CHAT_WRITE`], through its own `write_file` tool, and a message
-//!   starting [`CHAT_FIX_PROMPT`] makes a chat turn that has `write_file`
-//!   write [`CHAT_WRITE`] to `src/util.rs`, the file it found to change; one
+//!   `WRITE: <path>` instead makes the chat turn itself read that path and
+//!   write it with [`CHAT_WRITE`], through its own `write_file` tool, and a
+//!   message starting [`CHAT_FIX_PROMPT`] makes a chat turn that has
+//!   `write_file` do so to `src/util.rs`, the file it found to change; one
 //!   starting [`CHAT_COMMAND_PROMPT`] makes a chat turn that has `bash` run
 //!   `ls`, and its answer to the result is [`COMMAND_PREFIX`] and the
 //!   result, so a test reads from the reply whether it ran; one starting
@@ -1234,7 +1234,7 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
             return (
                 Answer {
                     content: String::new(),
-                    calls: vec![("write_file", json!({"path": path, "content": CHAT_WRITE}))],
+                    calls: read_then_write(path),
                 },
                 line,
             );
@@ -1278,10 +1278,7 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
             return (
                 Answer {
                     content: String::new(),
-                    calls: vec![(
-                        "write_file",
-                        json!({"path": CHAT_FIX_PATH, "content": CHAT_WRITE}),
-                    )],
+                    calls: read_then_write(CHAT_FIX_PATH),
                 },
                 format!("chat writes {CHAT_FIX_PATH:?}"),
             );
@@ -1530,16 +1527,27 @@ fn endless_calls(
     ))
 }
 
+/// A reply that writes [`CHAT_WRITE`] to `path`, which it reads first, since
+/// a turn does not replace a file it never opened (I-103 S12e).
+fn read_then_write(path: &str) -> Vec<(&'static str, Value)> {
+    vec![
+        ("read_file", json!({"path": path})),
+        ("write_file", json!({"path": path, "content": CHAT_WRITE})),
+    ]
+}
+
 /// The one call of a chat turn asked [`READ_PROMPT`] or [`REPLACE_PROMPT`],
 /// then its answer to the result.
 ///
 /// WHY from the last user message on: one conversation asks for both in
-/// turn, and the results of its earlier turns are not this turn's.
+/// turn, and the results of its earlier turns are not this turn's. A file
+/// attached to the message follows it as a user message of its own.
 fn one_file_call(
     messages: &[Value],
     role: &dyn Fn(&Value, &str) -> bool,
 ) -> Option<(Answer, String)> {
-    let at = messages.iter().rposition(|m| role(m, "user"))?;
+    let attached = |m: &Value| unwrapped(&text_of(m)) != text_of(m);
+    let at = (messages.iter()).rposition(|m| role(m, "user") && !attached(m))?;
     let asked = text_of(&messages[at]);
     // WHY words: the routing note may follow the prompt.
     let (tool, args) = if let Some(rest) = asked.trim().strip_prefix(READ_PROMPT) {
