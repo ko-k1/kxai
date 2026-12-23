@@ -183,9 +183,14 @@ pub const REPLACE_PROMPT: &str = "REPLACE:";
 /// stuck on one call does (I-087 S5, F1).
 pub const REPEAT_PROMPT: &str = "REPEAT:";
 
+/// `TURNS: <path>`: a chat turn writes [`CHAT_WRITE`] to `<path>`, then
+/// reads `<path>` and `src/lib.rs` in turn on every later request, as a model
+/// going back and forth between two calls does (I-103 S12d).
+pub const TURNS_PROMPT: &str = "TURNS:";
+
 /// `LIMIT: <path>`: a chat turn writes [`CHAT_WRITE`] to `<path>`, then
-/// reads `<path>` and `src/lib.rs` in turn on every later request, so no two
-/// calls in a row are equal and only the turn limit stops it (I-087 S5, F2).
+/// reads `<path>` on every later request with a `limit` one line higher, so
+/// no two calls are equal and only the turn limit stops it (I-087 S5, F2).
 pub const LIMIT_PROMPT: &str = "LIMIT:";
 
 /// What the answer to a request that asks for no tool call starts with,
@@ -1480,9 +1485,9 @@ fn explorer_answer(messages: &[Value], role: &dyn Fn(&Value, &str) -> bool) -> (
     (text(answer), format!("explorer answers about {path:?}"))
 }
 
-/// The calls of a chat turn asked [`REPEAT_PROMPT`] or [`LIMIT_PROMPT`]:
-/// the write first, then a read on every later request; `None` for any
-/// other turn.
+/// The calls of a chat turn asked [`REPEAT_PROMPT`], [`TURNS_PROMPT`], or
+/// [`LIMIT_PROMPT`]: the write first, then a read on every later request;
+/// `None` for any other turn.
 fn endless_calls(
     messages: &[Value],
     role: &dyn Fn(&Value, &str) -> bool,
@@ -1493,14 +1498,9 @@ fn endless_calls(
         .find(|m| role(m, "user"))
         .map(text_of)
         .unwrap_or_default();
-    let (path, repeat) = match (
-        asked.trim().strip_prefix(REPEAT_PROMPT),
-        asked.trim().strip_prefix(LIMIT_PROMPT),
-    ) {
-        (Some(rest), _) => (rest, true),
-        (_, Some(rest)) => (rest, false),
-        _ => return None,
-    };
+    let (prompt, path) = [REPEAT_PROMPT, TURNS_PROMPT, LIMIT_PROMPT]
+        .into_iter()
+        .find_map(|prompt| Some((prompt, asked.trim().strip_prefix(prompt)?)))?;
     // WHY the first word: the routing note may follow the prompt.
     let path = path.split_whitespace().next()?.to_owned();
     let results = messages.iter().filter(|m| role(m, "tool")).count();
@@ -1515,15 +1515,16 @@ fn endless_calls(
             line,
         ));
     }
-    let read = match repeat || results % 2 == 1 {
-        true => path,
-        false => "src/lib.rs".to_owned(),
+    let args = match prompt {
+        TURNS_PROMPT if results % 2 == 0 => json!({"path": "src/lib.rs"}),
+        LIMIT_PROMPT => json!({"path": path, "limit": results}),
+        _ => json!({"path": path}),
     };
-    let line = format!("chat reads {read:?}");
+    let line = format!("chat reads {}", args["path"]);
     Some((
         Answer {
             content: String::new(),
-            calls: vec![("read_file", json!({"path": read}))],
+            calls: vec![("read_file", args)],
         },
         line,
     ))

@@ -308,8 +308,8 @@ impl AgentTool {
             .with_repeat_stop(
                 refused,
                 format!(
-                    "This is your last reply: one call of yours was refused {refused} times in \
-                     a row as a repeat, and no tool will run. Answer now with {}.",
+                    "This is your last reply: your calls were refused {refused} times in a row \
+                     as repeats, and no tool will run. Answer now with {}.",
                     what_to_answer(agent)
                 ),
                 "",
@@ -756,7 +756,7 @@ enum WrapUp {
     Context,
     /// It neared, or reached, its turn limit.
     Turns,
-    /// It kept asking for one refused call (I-100 S2).
+    /// It kept repeating calls that were refused (I-100 S2).
     Repeats,
 }
 
@@ -767,7 +767,7 @@ impl WrapUp {
             WrapUp::Context => "its context window".into(),
             WrapUp::Turns => "its turn limit".into(),
             WrapUp::Repeats => format!(
-                "one call refused {} times in a row",
+                "repeated calls refused {} times in a row",
                 koteli_core::chat::MAX_REFUSED_REPEATS
             ),
         }
@@ -1151,16 +1151,16 @@ mod tests {
         );
     }
 
-    /// A model that reads `src/a.rs` on every request until one asks for
-    /// text, then answers with how many results it saw; it keeps what that
-    /// request told it last.
-    #[derive(Default)]
-    struct RereadsOneFile {
+    /// A model that reads `files` in turn, one on every request, until one
+    /// asks for text, then answers with how many results it saw; it keeps
+    /// what that request told it last.
+    struct RereadsFiles {
+        files: &'static [&'static str],
         told: std::sync::Mutex<String>,
     }
 
     #[async_trait]
-    impl ChatBackend for RereadsOneFile {
+    impl ChatBackend for RereadsFiles {
         async fn chat(
             &self,
             _messages: &[ChatMessage],
@@ -1203,7 +1203,7 @@ mod tests {
                     vec![ToolCall {
                         id: format!("call_{results}"),
                         name: "read_file".into(),
-                        args: json!({"path": "src/a.rs"}),
+                        args: json!({"path": self.files[results % self.files.len()]}),
                     }]
                 },
                 token_usage: 1,
@@ -1214,45 +1214,57 @@ mod tests {
 
     /// I-100 S2: an agent that asks for one refused read again and again
     /// answers after three refusals, not at its turn limit, and its report
-    /// says why it stopped.
+    /// says why it stopped; so does one whose reads take turns (I-103 S12d).
     #[tokio::test]
-    async fn an_explorer_that_rereads_one_file_answers_after_three_refusals() {
-        let backend = Arc::new(RereadsOneFile::default());
-        let tool = AgentTool {
-            backend: backend.clone(),
-            explore: Some(vec![Arc::new(LongFiles) as Arc<dyn Tool>]),
-            change: None,
-            at_once: Arc::new(Semaphore::new(1)),
-            progress: ProgressSink::default(),
-            max_turns: 50,
-            context_window: None,
-            spend: Arc::new(ToolSpend::default()),
-            usage: ChatUsageTotals::default(),
-            model: "stub-model".into(),
-            running: RunningChanges::default(),
-        };
+    async fn an_explorer_that_rereads_its_files_answers_after_three_refusals() {
+        // WHY each count: three reads are refused, after two of the one
+        // file, or five of the two: the first came once before the second,
+        // which was new, and twice after it.
+        for (files, results) in [
+            (&["src/a.rs"] as &'static [&'static str], 5),
+            (&["src/a.rs", "src/b.rs"], 8),
+        ] {
+            let backend = Arc::new(RereadsFiles {
+                files,
+                told: std::sync::Mutex::default(),
+            });
+            let tool = AgentTool {
+                backend: backend.clone(),
+                explore: Some(vec![Arc::new(LongFiles) as Arc<dyn Tool>]),
+                change: None,
+                at_once: Arc::new(Semaphore::new(1)),
+                progress: ProgressSink::default(),
+                max_turns: 50,
+                context_window: None,
+                spend: Arc::new(ToolSpend::default()),
+                usage: ChatUsageTotals::default(),
+                model: "stub-model".into(),
+                running: RunningChanges::default(),
+            };
 
-        let result = tool
-            .call(json!({"kind": "explore", "prompt": "find the count"}))
-            .await;
+            let result = tool
+                .call(json!({"kind": "explore", "prompt": "find the count"}))
+                .await;
 
-        let ToolResult::Text(answer) = result else {
-            panic!("the explorer failed: {result:?}");
-        };
-        // WHY 5 results: two reads ran and three were refused.
-        assert_eq!(
-            answer,
-            "src/a.rs holds the count; 5 results\n\n(The explorer stopped at one call refused 3 \
-             times in a row.)"
-        );
-        let told = backend.told.lock().unwrap().clone();
-        assert!(
-            told.starts_with(
-                "This is your last reply: one call of yours was refused 3 times in a row as a \
-                 repeat, and no tool will run."
-            ),
-            "{told}"
-        );
+            let ToolResult::Text(answer) = result else {
+                panic!("the explorer failed: {result:?}");
+            };
+            assert_eq!(
+                answer,
+                format!(
+                    "src/a.rs holds the count; {results} results\n\n(The explorer stopped at \
+                     repeated calls refused 3 times in a row.)"
+                )
+            );
+            let told = backend.told.lock().unwrap().clone();
+            assert!(
+                told.starts_with(
+                    "This is your last reply: your calls were refused 3 times in a row as \
+                     repeats, and no tool will run."
+                ),
+                "{told}"
+            );
+        }
     }
 
     /// A `read_file` whose every file is about 2,000 tokens long.

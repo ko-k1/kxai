@@ -1362,7 +1362,7 @@ async fn a_chat_turn_refuses_a_repeated_call_and_keeps_its_work() {
     assert_eq!(turn.transaction.rollbacks.load(Ordering::SeqCst), 0);
     assert!(
         turn.text.ends_with(&format!(
-            "{ENDLESS_ANSWER}\n\nStopped: this turn kept repeating one tool call, refused 3 \
+            "{ENDLESS_ANSWER}\n\nStopped: this turn kept repeating tool calls, refused 3 \
              times in a row. What it changed is kept; say \"go on\" to continue."
         )),
         "{}",
@@ -1372,7 +1372,7 @@ async fn a_chat_turn_refuses_a_repeated_call_and_keeps_its_work() {
     // WHY its start: the stop comes at the third refusal, before any call
     // after it, which the prompt once said the model had made (I-100 S4).
     assert!(
-        told.starts_with("One tool call of this turn was refused 3 times in a row as a repeat")
+        told.starts_with("This turn's tool calls were refused 3 times in a row as repeats")
             && told.contains("no tool will run"),
         "{told}"
     );
