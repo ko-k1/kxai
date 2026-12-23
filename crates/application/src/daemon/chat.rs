@@ -175,6 +175,11 @@ const AUTO_PERMISSIONS: ToolPermissions = ToolPermissions {
 /// use one for any question that needs many files read, the turn did so on
 /// P27 in two runs of three, waited about 300 s, and read the same code
 /// again itself; the run without one was the fastest.
+///
+/// WHY no line telling the turn to check, build, or test (I-103 S11, the
+/// user's pick): with "call run_checks or run the command, and answer with
+/// what it found" P12 ran 7–24 `bash` checks a run, without it 3–8; the
+/// turn keeps `run_checks` and `bash` and runs them when it needs to.
 const AUTO_PROMPT: &str = "You are koteli, a coding assistant. Answer questions by reading the \
 project yourself, even when that takes several files; only when a question needs more read than \
 fits in your context, hand the reading to an explorer with the agent tool's explore kind and \
@@ -182,9 +187,8 @@ answer from what it finds. Make changes yourself with the file \
 tools, and run commands when you need them: a small change, or a change of one part, is yours to \
 make. Hand a change to agents with the agent tool's change kind only when the user asks for \
 agents or the change has parts that can be made at the same time, each part with its own files. \
-Give every agent's prompt everything it needs, since it sees nothing of this conversation. To check, build, or test the project, call \
-run_checks or run the command, and answer with what it found. From the conversation, decide \
-which earlier messages belong to the new request.";
+Give every agent's prompt everything it needs, since it sees nothing of this conversation. \
+From the conversation, decide which earlier messages belong to the new request.";
 
 /// Decide what one agent turn may touch.
 ///
@@ -2232,6 +2236,24 @@ mod tests {
     /// explorer only when it would not fit beside the turn (ADR-0024), not
     /// for any question that needs many files read: on P27 an explorer read
     /// for about 300 s and the turn then read the same code again.
+    /// I-103 S11: with this sentence P12 ran 7–24 `bash` checks a run,
+    /// without it 3–8; the turn still runs commands when it needs them.
+    #[test]
+    fn the_auto_prompt_does_not_push_a_turn_to_check() {
+        assert!(
+            !AUTO_PROMPT.contains("To check, build, or test"),
+            "{AUTO_PROMPT}"
+        );
+        assert!(
+            !AUTO_PROMPT.contains("answer with what it found"),
+            "{AUTO_PROMPT}"
+        );
+        assert!(
+            AUTO_PROMPT.contains("run commands when you need them"),
+            "{AUTO_PROMPT}"
+        );
+    }
+
     #[test]
     fn reading_goes_to_an_explorer_only_when_it_would_not_fit() {
         let tool = crate::chat_tools::agent::definition(crate::chat_tools::agent::AgentKinds {

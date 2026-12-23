@@ -33,6 +33,10 @@ Highlights since 0.1.0:
 
 ### Added
 
+- **An auto turn is no longer told to check its work** (I-103 S11): the auto prompt drops "To
+  check, build, or test the project, call run_checks or run the command, and answer with what it
+  found."; the turn still has `run_checks` and `bash`. On P12 the sentence came with 7–24 `bash`
+  checks a run, against 3–8 without it.
 - **A refused repeat of a cut read says where to read on** (I-103 S10): when a turn or an agent
   repeats a `read_file` call whose result stopped before the end of the file, the refusal names
   the offset to read on from. A tool gains `repeat_hint` for this, `None` by default.
