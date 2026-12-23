@@ -1782,6 +1782,7 @@ read, then tried in a sandbox against its own help:
 
 | Finding | Evidence | Owner |
 |---|---|---|
+| P11's figures above are three dear runs, and its verdict is kind | Six more runs on this build the same day (for S12b, T-460): PASS in four, 70k–206k tokens; FAIL at 148k, one search (50 matches, so files only) asked again until the guard stopped the turn; and FAIL at 8,747k and 1,468 s, two searches taking turns, 119 times each, to the limit of 250 model calls, which the repeat guard does not stop since it counts only calls in a row. Over the nine runs the median is 154k, 91k more than pi's and not 184k, with two FAILs | I-103: the user's verdict |
 | A turn still checks its work without the sentence S11b took out | Outside P12, a build or test ran after the last code edit in 57 of the 57 runs that changed code, as in S6; P5 ran `cargo test` before and after its fix, and P9 `cargo build`, in three runs of three | Recorded |
 | Dropping S11b's sentence has shown no net gain | P12 over six runs a side, at S6's speed: with it (S8's and S11's runs) median 856 s · 160k and mean 989 s · 255k, without it (S11's and these) 683 s · 139k and 1,261 s · 234k, one run at the hour's limit. P18's median was 160 s lower with it (the losses above) | I-103: the user's verdict |
 | S10's hint works live | The repeat guard refused 3 calls in 90 runs, all in P11. The two that were `read_file` calls got the offset, and the next call read on from another line both times | Recorded |
