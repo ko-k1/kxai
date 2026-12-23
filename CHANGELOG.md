@@ -49,7 +49,8 @@ Highlights since 0.1.0:
   provider, whose reasoning models refuse the other). On LM Studio's `qwen4-35b-a3b` this cut the
   replies that reasoned for minutes. An answer cut at that limit is asked for again once without
   it, the cut part dropped from the client as after a provider retry, and both answers' tokens
-  counted; a limit the caller set still fails the call when reached.
+  counted. So is a request the server refuses with that limit, as one does that counts it against
+  the context window or caps the model's output lower. A limit the caller set still fails the call.
 - **`grep_code` lists files when many lines match** (I-103 S3, S12b): a search that finds at most
   20 matching lines answers with them as before; one that finds more answers with the files that
   match, each with its count (`src/a.rs: 2 matches`), and `max_results` then counts files.

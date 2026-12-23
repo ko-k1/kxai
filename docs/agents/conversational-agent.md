@@ -8,7 +8,7 @@ reading_order: 4
 
 # Conversational Agent
 
-Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-12-22.
+Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-12-24.
 
 ## Current implementation
 
@@ -1161,16 +1161,27 @@ in one commit, each file changed once.
 A request to an OpenAI-compatible provider whose caller sets no output
 limit asks for at most 8,192 tokens (I-103 S8): `max_tokens`, or
 `max_completion_tokens` on the `openai` provider, whose reasoning models
-refuse `max_tokens`. pi sends the same limit. On LM Studio's
-`qwen4-35b-a3b`, P12's planning call replayed ten times each way reasoned
-past 2,000 tokens in 8 of 20 calls without a limit (up to 10,770, 251 s a
-call on average) and in none of 20 with it (95 s). When an answer stops at
-that limit, the adapter logs it, sends a retry status with
-`reset_partial`, so a client drops the cut part as after a provider retry,
-and asks once more without a limit; the answer counts both calls' tokens.
+refuse `max_tokens`. The parity runs set pi's limit to the same; its own
+default is 16,384. On LM Studio's `qwen4-35b-a3b`, P12's planning call
+replayed ten times each way reasoned past 2,000 tokens in 8 of 20 calls
+without a limit (up to 10,770, 251 s a call on average) and in none of 20
+with it (95 s). When an answer stops at that limit, the adapter logs it,
+sends a retry status with `reset_partial`, so a client drops the cut part as
+after a provider retry, and asks once more without a limit; the answer counts
+both calls' tokens.
+
+A server may also refuse a request for that limit alone: vLLM and OpenRouter
+add it to the prompt and refuse what passes the context window, though the
+prompt fits, and some models' output is capped lower. So when a server says
+that a request with the limit is itself wrong (not the key, the quota, or
+the server's own state), the adapter logs it and asks once more without a
+limit, and what the server answers to that stands (I-103 S13). pi fits its
+limit into the context window instead; koteli's adapter is not told the
+window.
+
 A limit the caller set (`Conversation::max_tokens`) is its own: an answer
-cut there fails the call as before. Anthropic and Gemini requests keep
-their adapters' 4,000-token default.
+cut there, or a request refused with it, fails the call as before. Anthropic
+and Gemini requests keep their adapters' 4,000-token default.
 
 ## Known limits
 
