@@ -18,6 +18,15 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
+#### T-460: I-103 S12b — a search that finds little shows the lines
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `crates/agents/src/repository_tools.rs`, the tests that read a search's answer (`crates/application/src/chat_tools/mod.rs`, `apps/cli/tests/end_to_end/search.rs`), `docs/agents/conversational-agent.md`, `CHANGELOG.md`, `dev/gaps.md`, dev and plan records
+- **Desc**: S12b of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md), the user's pick after S12 (2026-12-23: "yes, add both fixes before the review"): `grep_code`, when no `output` is asked, answers with the matching lines if few match, instead of files and counts, which the model searched again after 10 times of 15 in P11.
+- **Plan** (2026-12-23, under the user's pick): with no `output`, the search counts as it does for files and keeps the lines while there are at most 20 and at most `max_results`; a search that ends within that answers as `output: "lines"` does, any other as `output: "files"` does. An explicit `output` is as before, and so are the arguments. The tool's and `output`'s descriptions say so. Why 20: replayed over S6's, S9's, S10's, and S12's files-only searches, 97 of the 107 that could be replayed matched at most 20 lines, their lines 612 characters at the median and 5,065 at the most, against 209 for files, while a further call sends about 12k tokens in P11. The references: pi searches with `rg -n` in `bash` and opencode's `grep` lists lines under their file (both seen in P11's kept runs of 2026-12-19); Claude Code's Grep defaults to files. Tests, seen failing first: few matches give lines; 21 give files; `max_results` below the count gives files; `output: "files"` gives files for one match; a search stopped at the read budget with few matches gives lines and says it stopped. Then the gate; then P11 six times and P27 three times on LM Studio.
+
+#### T-461: I-103 S12c — a turn does not overwrite a file that changed since its conversation read it
+- **Status**: ⏳ pending | **Priority**: high | **Area**: to be set by its plan
+- **Desc**: S12c of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md), the user's pick after S12 (2026-12-23: "yes, add both fixes before the review"): in P23's third run a turn replaced a file it had read only in an earlier turn, and a fork's change to it was lost unnoticed. The plan goes to the user before any code, since it may change what a session stores.
+
 ## Completed
 
 #### T-459: I-103 S12 — koteli rerun on P1–P30, three runs each
