@@ -1009,10 +1009,12 @@ run. A further call is not run, and no confirmation is asked for it; its
 result says how it repeated (`already ran 2 times in a row`, or `already ran
 2 times, and every call since only repeated earlier ones`) and tells the
 model to use the last result, change the call, or answer, followed by the
-tool's own hint when it has one (I-103 S10): a `read_file` whose window
-stopped before the end of the file adds `Its result stopped before line
+tool's own hint when it has one (I-103 S10): a `read_file` whose result
+stopped before the end of the file, at the end of its window or at the
+80,000 bytes one result holds, adds `Its result stopped before line
 201: to read on, call read_file with offset 201.`, worked out by reading
-that window again. Since S8's output limit, a model on LM Studio asked
+that window again; one cut within its first line, or refused for the file's
+size, adds nothing (S13). Since S8's output limit, a model on LM Studio asked
 for the same cut read again instead of reading on in 5 of 18 sessions,
 against 2 of 99 before it, and three of those turns ended on this guard.
 Until S12d only calls in a row counted, and twice a P11 run had two searches

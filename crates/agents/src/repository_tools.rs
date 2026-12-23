@@ -327,9 +327,11 @@ impl Tool for RepositoryReadFile {
             args.get("limit").and_then(Value::as_u64),
         );
         let data = self.repo.read_file(&path).await.ok()?;
-        let next = koteli_shared::text_window::next_offset(
-            &window.render(&String::from_utf8_lossy(&data)),
-        )?;
+        // WHY: no read of such a file is answered, whatever its offset.
+        if data.len() > MAX_REPOSITORY_TOOL_FILE_BYTES {
+            return None;
+        }
+        let next = read_on_from(&window, &String::from_utf8_lossy(&data))?;
         Some(format!(
             "Its result stopped before line {next}: to read on, call read_file with offset {next}."
         ))
@@ -1745,16 +1747,21 @@ fn render_svg_bar(title: &str, points: &[(String, f64)]) -> String {
     svg
 }
 
-fn truncate_bytes(text: String, max_bytes: usize) -> String {
+/// Where `text` is cut to hold at most `max_bytes`; `None` when it fits.
+fn cut_point(text: &str, max_bytes: usize) -> Option<usize> {
     if text.len() <= max_bytes {
-        return text;
+        return None;
     }
-    let split_at = text
-        .char_indices()
+    text.char_indices()
         .map(|(index, _)| index)
         .take_while(|index| *index <= max_bytes)
         .last()
-        .unwrap_or(0);
+}
+
+fn truncate_bytes(text: String, max_bytes: usize) -> String {
+    let Some(split_at) = cut_point(&text, max_bytes) else {
+        return text;
+    };
     format!(
         "{}...\n[truncated {} bytes]",
         &text[..split_at],
@@ -1768,10 +1775,29 @@ fn path_arg(args: &Value) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// The most of a file one `read_file` result holds.
+const MAX_READ_RESULT_BYTES: usize = 80_000;
+
 /// Bound a whole file read to what fits in one tool result.
 fn truncate_text(text: String) -> String {
-    const MAX_BYTES: usize = 80_000;
-    truncate_bytes(text, MAX_BYTES)
+    truncate_bytes(text, MAX_READ_RESULT_BYTES)
+}
+
+/// The line to read on from after `read_file` answered with `window` over
+/// `content`: where the result stopped, at the window's end or, before it,
+/// at [`MAX_READ_RESULT_BYTES`]. `None` when the result showed the last
+/// line, or stopped within its first, which reading on would show again.
+fn read_on_from(window: &LineWindow, content: &str) -> Option<usize> {
+    let rendered = window.render(content);
+    let window_end = koteli_shared::text_window::next_offset(&rendered);
+    let Some(cut) = cut_point(&rendered, MAX_READ_RESULT_BYTES) else {
+        return window_end;
+    };
+    // Every line break before the cut ends a line shown whole; one in the
+    // footer counts too much, which the window's own end corrects.
+    let cut_at = window.offset() + rendered[..cut].matches('\n').count();
+    let next = window_end.map_or(cut_at, |end| cut_at.min(end));
+    (next > window.offset() && next <= content.lines().count()).then_some(next)
 }
 
 #[cfg(test)]
@@ -1823,6 +1849,64 @@ mod tests {
             .repeat_hint(&serde_json::json!({"path": "../outside.rs"}))
             .await;
         assert_eq!(hint, None);
+    }
+
+    /// I-103 S13: the hint names the line the result itself stopped at, which
+    /// is before the asked window's end when the size of one result cut it. A
+    /// read that showed the last line, one cut within its first, and one
+    /// refused for the file's size name none: reading on shows nothing new.
+    #[tokio::test]
+    async fn a_read_cut_by_its_size_says_where_it_stopped() {
+        let repo = Arc::new(TestRepository::new());
+        // 400 bytes a line with its break, so one result shows 200 whole.
+        let wide = |lines: usize| -> String {
+            (1..=lines)
+                .map(|n| format!("{n:04} {}\n", "x".repeat(394)))
+                .collect()
+        };
+        for (path, content) in [
+            ("wide.rs", wide(900)),
+            // 50 bytes less in the first line.
+            ("footer.rs", wide(900).replacen(&"x".repeat(50), "", 1)),
+            ("end.rs", wide(200)),
+            ("one-line.rs", format!("{}\nlast\n", "x".repeat(90_000))),
+            ("huge.rs", wide(2_700)),
+        ] {
+            repo.write_file(Path::new(path), content.as_bytes())
+                .await
+                .unwrap();
+        }
+        let tool = RepositoryReadFile::new(repo);
+
+        let mut wrong = Vec::new();
+        for (path, offset, limit, next) in [
+            ("wide.rs", 1, 900, Some(201)),
+            ("wide.rs", 301, 500, Some(501)),
+            // WHY these: the cut falls just past the window, in the footer.
+            ("wide.rs", 1, 200, Some(201)),
+            ("footer.rs", 1, 200, Some(201)),
+            ("end.rs", 1, 200, None),
+            ("wide.rs", 701, 200, None),
+            ("one-line.rs", 1, 2, None),
+            ("huge.rs", 1, 200, None),
+        ] {
+            let args = serde_json::json!({"path": path, "offset": offset, "limit": limit});
+            let hint = tool.repeat_hint(&args).await;
+            let expected = next.map(|line| {
+                format!(
+                    "Its result stopped before line {line}: to read on, call read_file with offset {line}."
+                )
+            });
+            if hint != expected {
+                wrong.push(format!("{path} from {offset}, {limit} lines: {hint:?}"));
+            }
+            let (ToolResult::Text(shown), Some(line)) = (tool.call(args).await, next) else {
+                continue;
+            };
+            assert!(shown.contains(&format!("\n{:04} x", line - 1)), "{path}");
+            assert!(!shown.contains(&format!("\n{:04} x", line + 1)), "{path}");
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]
