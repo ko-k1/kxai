@@ -11,12 +11,13 @@ reading_order: 5
 
 Status: **Current — file-level behavior with per-turn stable reads for task
 workers, held against task commits, chat-turn commits, and chat undo, and a
-line merge of a task's change onto a written file that moved on; Future
+line merge of a task's change onto a written file that moved on, and a chat
+turn's whole-file writes checked against what its conversation saw; Future
 semantic design
 ([stable snapshot reads design](#stable-snapshot-reads-design),
 [commit conflict resolution design](#commit-conflict-resolution-design),
 [transitive impact design](#transitive-impact-design))**
-as of 2026-11-20.
+as of 2026-12-23.
 
 ## Current behavior
 
@@ -50,7 +51,17 @@ hands its files (path and new-content hash) to the runtime, which sends the
 stale-read notice described below, naming the chat session instead of a
 task. A daemon in memory mode, and chat outside the daemon, do not pin.
 
-A chat turn's overlay commits its own staged changes. Each change is based on
+What the paragraph above and the next one say of a chat turn holds for one that
+stages its writes, on a daemon with `[subagents] run_coding_task = true`. By
+default a chat turn writes in place
+([ADR-0025](../adr/0025-commands-and-writes-in-the-project.md)): it has no
+commit to check or pin for, and its check is at the write. `write_file` refuses
+to replace a file that changed since the conversation last read or wrote it, in
+that turn or an earlier one
+([conversational agent](../agents/conversational-agent.md#a-file-that-changed-since-it-was-read)).
+A staged turn's `write_file` refuses the same, before its commit would.
+
+A staged chat turn's overlay commits its own changes. Each change is based on
 the version of its file the overlay last read from the base; a file the turn
 never read is based on the version at its first write. The commit refuses a
 change whose file no longer holds that version, so a turn that rewrites a file
@@ -173,9 +184,11 @@ handled errors, not a durable cross-process transaction log.
 - an edit outside the daemon can land between the last read check and a
   task's commit, and so can a chat turn's commit or undo: it pins, but does
   not take the workflow's commit lock;
-- a chat turn's change is checked against the last version the turn read, not
-  the version its model reasoned from: a later read moves that version
+- a staged chat turn's change is checked against the last version the turn read,
+  not the version its model reasoned from: a later read moves that version
   forward;
+- a chat turn's `write_file` compares versions just before it writes, with no
+  lock between: a change that lands in that moment is still replaced;
 - rebase is a line merge of written files only
   ([conflict resolution design](#commit-conflict-resolution-design)): a task
   whose change was made from a version of a file it wrote that has since

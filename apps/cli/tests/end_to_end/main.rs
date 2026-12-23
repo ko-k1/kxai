@@ -27,6 +27,7 @@ mod search;
 mod semantic_world;
 mod side_questions;
 mod skills;
+mod stale_writes;
 mod status_words;
 mod subagents;
 mod taught_memory;

@@ -3,6 +3,7 @@ mod assume;
 mod check_change;
 pub mod coordinator;
 mod repository_tools;
+mod seen_files;
 pub(crate) mod task_shape;
 #[cfg(test)]
 mod test_support;
@@ -16,7 +17,10 @@ pub use assume::AssumptionTools;
 pub use check_change::{
     BackgroundChecks, CHECK_CHANGE_TOOL, CheckChange, FinishedCheck, MAX_CHECKS_PER_ATTEMPT,
 };
-pub use repository_tools::{code_repository_tools, code_repository_tools_recorded};
+pub use repository_tools::{
+    code_repository_tools, code_repository_tools_recorded, conversation_file_tools,
+};
+pub use seen_files::SeenFiles;
 pub use worker::{
     ChildSpend, CodeBehaviorFactory, CodeModelContext, CodeWorkerAgent, CodeWorkerBuildError,
     CodeWorkerInput, DisputeReview, SpawnSubtask, StagedWrites, SystemWorkerClock, WorkerClock,

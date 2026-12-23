@@ -1,5 +1,7 @@
 //! `conversation.*`: the conversations the daemon keeps (ADR-0015).
 
+use std::collections::BTreeMap;
+
 use koteli_protocol::{
     ChatAgentStartParams, ChatFailedTurn, ChatSessionStartResult, SessionCompactParams,
     SessionCompactResult, SessionCreateParams, SessionDeletedResult, SessionForkParams,
@@ -11,6 +13,30 @@ use tracing::warn;
 
 use super::session_store::{SessionError, TurnRecorder, TurnStart, valid_id};
 use super::{ChatService, ChatSessionError, TurnSource};
+
+/// What the stored conversation gives the turn that starts on it.
+pub(super) struct Recording {
+    /// Stores the turn's progress and end; `None` for a turn that runs
+    /// unrecorded.
+    pub recorder: Option<TurnRecorder>,
+    pub unattended: Option<UnattendedMode>,
+    /// The session's turns run destructive tools unasked.
+    pub destructive_allowed: bool,
+    /// The file versions its earlier turns saw.
+    pub seen_files: BTreeMap<String, String>,
+}
+
+impl Recording {
+    /// For a turn that runs unrecorded, in the mode it asked for.
+    fn none(unattended: Option<UnattendedMode>) -> Self {
+        Self {
+            recorder: None,
+            unattended,
+            destructive_allowed: false,
+            seen_files: BTreeMap::new(),
+        }
+    }
+}
 
 /// Run a store operation on the blocking pool: it reads and writes files.
 pub(super) async fn blocking<T: Send + 'static>(
@@ -343,7 +369,8 @@ impl ChatService {
         .await
     }
 
-    /// Record that a turn starts, and return what stores its end.
+    /// Record that a turn starts, and return what the stored conversation
+    /// gives it, with what stores its end.
     ///
     /// An import whose conversation cannot be stored (an id that cannot
     /// name a file, a record a newer daemon wrote) still runs, unrecorded,
@@ -353,7 +380,7 @@ impl ChatService {
         params: &ChatAgentStartParams,
         turn_id: &str,
         source: TurnSource,
-    ) -> Result<(Option<TurnRecorder>, Option<UnattendedMode>, bool), ChatSessionError> {
+    ) -> Result<Recording, ChatSessionError> {
         let history_len = u64::try_from(params.history.len()).unwrap_or(u64::MAX);
         // WHY the turn as its own replay: a cancel or a daemon stop leaves
         // the conversation before the turn, and this is how to rerun it.
@@ -378,7 +405,7 @@ impl ChatService {
             );
             // WHY the asked mode still: unrecorded, the turn has no stored
             // choice, but the client asked for this one.
-            return Ok((None, unattended, false));
+            return Ok(Recording::none(unattended));
         }
         let start = TurnStart {
             conversation_id: params.conversation_id.clone(),
@@ -394,25 +421,26 @@ impl ChatService {
         };
         let store = self.conversations.clone();
         match blocking(move || store.begin_turn(start)).await {
-            // WHY the stored mode: a conversation keeps the one it chose,
-            // whichever client starts its next turn.
-            Ok(record) => Ok((
-                Some(TurnRecorder {
+            Ok(record) => Ok(Recording {
+                recorder: Some(TurnRecorder {
                     store: self.conversations.clone(),
                     session_id: params.conversation_id.clone(),
                 }),
-                record.unattended,
+                // WHY the stored mode: a conversation keeps the one it chose,
+                // whichever client starts its next turn.
+                unattended: record.unattended,
                 // WHY the stored allow: an "allow for this session" the
                 // human gave in an earlier turn holds for this one.
-                record.destructive_allowed,
-            )),
+                destructive_allowed: record.destructive_allowed,
+                seen_files: record.seen_files,
+            }),
             Err(error) if importing => {
                 warn!(
                     conversation = %params.conversation_id,
                     %error,
                     "could not store the imported conversation; the turn runs unrecorded"
                 );
-                Ok((None, unattended, false))
+                Ok(Recording::none(unattended))
             }
             Err(error) => Err(error.into()),
         }
@@ -697,7 +725,7 @@ mod tests {
         let mut params = super::super::tests::start_params(project.path());
         params.conversation_id = id.clone();
         params.messages = vec![ChatMessage::user("long job")];
-        let (_, chosen, _) = chat
+        let recording = chat
             .begin_recording(
                 &params,
                 "running-turn",
@@ -708,7 +736,11 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(chosen, Some(UnattendedMode::Automate), "kept from create");
+        assert_eq!(
+            recording.unattended,
+            Some(UnattendedMode::Automate),
+            "kept from create"
+        );
         let running = Arc::new(ChatSession::new(
             "running-turn".into(),
             agent_turn_request(&params),
@@ -760,32 +792,32 @@ mod tests {
         params.conversation_id = id.clone();
         params.unattended = Some(UnattendedMode::Automate);
 
-        let (_, named, _) = chat
+        let named = chat
             .begin_recording(&params, "turn-1", TurnSource::Import)
             .await
             .unwrap();
         let (stored, _) = chat.conversations.load(&id).unwrap();
 
-        assert_eq!(named, Some(UnattendedMode::Automate));
+        assert_eq!(named.unattended, Some(UnattendedMode::Automate));
         assert_eq!(stored.unattended, Some(UnattendedMode::Automate));
 
         let mut unnamed = params.clone();
         unnamed.conversation_id = uuid::Uuid::now_v7().to_string();
         unnamed.unattended = None;
-        let (_, default, _) = chat
+        let default = chat
             .begin_recording(&unnamed, "turn-2", TurnSource::Import)
             .await
             .unwrap();
-        assert_eq!(default, None, "nothing named, nothing stored");
+        assert_eq!(default.unattended, None, "nothing named, nothing stored");
 
         let mut unstorable = params.clone();
         unstorable.conversation_id = "../not a file".into();
-        let (recorder, asked, _) = chat
+        let unrecorded = chat
             .begin_recording(&unstorable, "turn-3", TurnSource::Import)
             .await
             .unwrap();
-        assert!(recorder.is_none());
-        assert_eq!(asked, Some(UnattendedMode::Automate));
+        assert!(unrecorded.recorder.is_none());
+        assert_eq!(unrecorded.unattended, Some(UnattendedMode::Automate));
         runtime.shutdown().await.unwrap();
     }
 
@@ -807,7 +839,7 @@ mod tests {
         let mut params = super::super::tests::start_params(project.path());
         params.conversation_id = id.clone();
         params.messages = vec![ChatMessage::user("long job")];
-        let recorder = chat
+        let recording = chat
             .begin_recording(
                 &params,
                 "running-turn",
@@ -818,7 +850,7 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(recorder.0.is_some());
+        assert!(recording.recorder.is_some());
         let running = Arc::new(ChatSession::new(
             "running-turn".into(),
             agent_turn_request(&params),
@@ -918,6 +950,7 @@ mod tests {
                     failed_turn: None,
                     outcome: SessionOutcome::Completed,
                     previous_manifest: None,
+                    seen_files: BTreeMap::new(),
                 },
             )
         })
@@ -989,6 +1022,7 @@ mod tests {
                     failed_turn: None,
                     outcome: SessionOutcome::Completed,
                     previous_manifest: None,
+                    seen_files: BTreeMap::new(),
                 },
             )
         })
@@ -1036,7 +1070,7 @@ mod tests {
         params.conversation_id = id.to_owned();
         params.messages = vec![ChatMessage::user("again")];
         let revision = created_revision(chat, id).await;
-        let (_, _, allowed) = chat
+        let recording = chat
             .begin_recording(
                 &params,
                 turn,
@@ -1050,7 +1084,52 @@ mod tests {
         // WHY settled: begin_recording marks the record running, and the
         // next probe needs it idle again.
         chat.settle_cancelled(id).await;
-        allowed
+        recording.destructive_allowed
+    }
+
+    /// I-103 S12c: a turn starts from the file versions its conversation
+    /// saw, sent on or imported; one that runs unrecorded starts from none.
+    #[tokio::test]
+    async fn a_turn_starts_from_the_file_versions_its_conversation_saw() {
+        use super::super::session_store::TurnEnd;
+        let project = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let runtime = daemon(project.path(), home.path()).await;
+        let application = runtime.application();
+        let chat = application.chat();
+        let created = chat
+            .create_conversation(SessionCreateParams::default())
+            .await
+            .unwrap();
+        let seen = BTreeMap::from([("src/a.rs".to_owned(), "one".to_owned())]);
+        let end = TurnEnd {
+            messages: vec![ChatMessage::user("read it")],
+            failed_turn: None,
+            outcome: SessionOutcome::Completed,
+            previous_manifest: None,
+            seen_files: seen.clone(),
+        };
+        let id = created.session_id;
+        chat.conversations.finish_turn(&id, end).unwrap();
+        let mut params = super::super::tests::start_params(project.path());
+        params.conversation_id = id.clone();
+
+        let stored = TurnSource::Stored {
+            revision: created_revision(chat, &id).await,
+            unattended: None,
+        };
+        let sent = chat.begin_recording(&params, "t1", stored).await.unwrap();
+        assert_eq!(sent.seen_files, seen);
+        chat.settle_cancelled(&id).await;
+        let import = TurnSource::Import;
+        let imported = chat.begin_recording(&params, "t2", import).await.unwrap();
+        assert_eq!(imported.seen_files, seen);
+
+        params.conversation_id = "../not a file".into();
+        let import = TurnSource::Import;
+        let unrecorded = chat.begin_recording(&params, "t3", import).await.unwrap();
+        assert!(unrecorded.seen_files.is_empty());
+        runtime.shutdown().await.unwrap();
     }
 
     /// An allow kept with a session reaches its next turn and no other

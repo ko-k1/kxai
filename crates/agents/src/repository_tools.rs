@@ -7,7 +7,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use koteli_core::audit::DecisionRecorder;
-use koteli_core::repository::{Repository, validate_workspace_path};
+use koteli_core::repository::{Repository, content_hash, validate_workspace_path};
 use koteli_core::tool::{Tool, ToolConcurrency, ToolDef, ToolResult};
 use koteli_shared::context::truncate_chars;
 use koteli_shared::error::RepoError;
@@ -17,6 +17,8 @@ use koteli_shared::event::{
 use koteli_shared::task::target_includes_path;
 use koteli_shared::text_window::{DEFAULT_LINE_LIMIT, LineWindow, MAX_LINE_LIMIT};
 use serde_json::{Value, json};
+
+use crate::seen_files::SeenFiles;
 
 const MAX_REPOSITORY_TOOL_FILE_BYTES: usize = 1024 * 1024;
 const MAX_SEARCH_RESULTS: usize = 200;
@@ -73,10 +75,37 @@ pub fn code_repository_tools_recorded(
     writable_paths: Vec<PathBuf>,
     recorder: Option<DecisionRecorder>,
 ) -> Vec<Arc<dyn Tool>> {
+    file_tools(repo, allow_read, writable_paths, recorder, None)
+}
+
+/// [`code_repository_tools_recorded`] for a conversation: its tools note in
+/// `seen` which version of each file they read or wrote, and its
+/// `write_file` refuses to replace a file that holds another by now.
+pub fn conversation_file_tools(
+    repo: Arc<dyn Repository>,
+    allow_read: bool,
+    writable_paths: Vec<PathBuf>,
+    recorder: Option<DecisionRecorder>,
+    seen: SeenFiles,
+) -> Vec<Arc<dyn Tool>> {
+    file_tools(repo, allow_read, writable_paths, recorder, Some(seen))
+}
+
+fn file_tools(
+    repo: Arc<dyn Repository>,
+    allow_read: bool,
+    writable_paths: Vec<PathBuf>,
+    recorder: Option<DecisionRecorder>,
+    seen: Option<SeenFiles>,
+) -> Vec<Arc<dyn Tool>> {
+    // WHY only with `read_file`: a refused write asks for a fresh read, which
+    // a conversation without that tool could never make.
+    let seen = seen.filter(|_| allow_read);
     let mut tools: Vec<Arc<dyn Tool>> = Vec::new();
     if allow_read {
         let mut read = RepositoryReadFile::new(repo.clone());
         let mut analyze = RepositoryDataAnalyze::new(repo.clone());
+        read.seen = seen.clone();
         read.recorder = recorder.clone();
         analyze.recorder = recorder.clone();
         tools.extend([
@@ -89,6 +118,8 @@ pub fn code_repository_tools_recorded(
     if !writable_paths.is_empty() {
         let mut edit = RepositoryEditFile::new(repo.clone(), writable_paths.clone());
         let mut write = RepositoryWriteFile::new(repo, writable_paths);
+        edit.seen = seen.clone();
+        write.seen = seen;
         if let Some(recorder) = recorder {
             edit.recorder = Some(recorder.clone());
             write.recorder = Some(recorder);
@@ -199,6 +230,7 @@ async fn record_path_refusal(
 pub struct RepositoryReadFile {
     repo: Arc<dyn Repository>,
     recorder: Option<DecisionRecorder>,
+    seen: Option<SeenFiles>,
 }
 
 impl RepositoryReadFile {
@@ -206,6 +238,7 @@ impl RepositoryReadFile {
         Self {
             repo,
             recorder: None,
+            seen: None,
         }
     }
 }
@@ -253,14 +286,24 @@ impl Tool for RepositoryReadFile {
         );
 
         match self.repo.read_file(&path).await {
-            Ok(data) if data.len() > MAX_REPOSITORY_TOOL_FILE_BYTES => ToolResult::Error(format!(
-                "read_file error: {} exceeds the {}-byte tool limit",
-                path.display(),
-                MAX_REPOSITORY_TOOL_FILE_BYTES
-            )),
-            Ok(data) => ToolResult::Text(truncate_text(
-                window.render(&String::from_utf8_lossy(&data)),
-            )),
+            Ok(data) => {
+                // WHY also past the limit: `write_file` asks for this read
+                // before it replaces a file that changed, and a file no read
+                // can show could otherwise never be replaced.
+                if let Some(seen) = &self.seen {
+                    seen.read(&path, &data);
+                }
+                if data.len() > MAX_REPOSITORY_TOOL_FILE_BYTES {
+                    return ToolResult::Error(format!(
+                        "read_file error: {} exceeds the {}-byte tool limit",
+                        path.display(),
+                        MAX_REPOSITORY_TOOL_FILE_BYTES
+                    ));
+                }
+                ToolResult::Text(truncate_text(
+                    window.render(&String::from_utf8_lossy(&data)),
+                ))
+            }
             Err(e) => {
                 record_path_refusal(self.recorder.as_ref(), DecisionAction::Read, &path, &e).await;
                 ToolResult::Error(format!("read_file error: {e}"))
@@ -297,6 +340,7 @@ pub struct RepositoryEditFile {
     repo: Arc<dyn Repository>,
     writable_paths: Vec<PathBuf>,
     recorder: Option<DecisionRecorder>,
+    seen: Option<SeenFiles>,
 }
 
 impl RepositoryEditFile {
@@ -305,6 +349,7 @@ impl RepositoryEditFile {
             repo,
             writable_paths,
             recorder: None,
+            seen: None,
         }
     }
 }
@@ -430,6 +475,9 @@ impl Tool for RepositoryEditFile {
         };
         match self.repo.write_file(&path, edited.as_bytes()).await {
             Ok(()) => {
+                if let Some(seen) = &self.seen {
+                    seen.edited(&path, content.as_bytes(), edited.as_bytes());
+                }
                 let location = if source_lines.len() == 1 {
                     format!(" at line {}", source_lines[0])
                 } else {
@@ -462,6 +510,7 @@ pub struct RepositoryWriteFile {
     repo: Arc<dyn Repository>,
     writable_paths: Vec<PathBuf>,
     recorder: Option<DecisionRecorder>,
+    seen: Option<SeenFiles>,
 }
 
 impl RepositoryWriteFile {
@@ -470,6 +519,26 @@ impl RepositoryWriteFile {
             repo,
             writable_paths,
             recorder: None,
+            seen: None,
+        }
+    }
+
+    /// Whether `path` holds another version than the one the conversation
+    /// last read or wrote.
+    ///
+    /// WHY (I-103 S12c): a turn that writes in place has nothing under it
+    /// that compares versions, and live a turn replaced a file it had read in
+    /// an earlier one, so another session's change to it was lost unnoticed
+    /// (P23).
+    async fn changed_since_seen(&self, path: &Path) -> Result<bool, RepoError> {
+        let Some(version) = self.seen.as_ref().and_then(|seen| seen.version(path)) else {
+            return Ok(false);
+        };
+        match self.repo.read_file(path).await {
+            Ok(current) => Ok(content_hash(&current) != version),
+            // Gone since: there is nothing left to replace.
+            Err(RepoError::FileNotFound(_)) => Ok(false),
+            Err(error) => Err(error),
         }
     }
 }
@@ -529,12 +598,29 @@ impl Tool for RepositoryWriteFile {
             ));
         }
 
-        match self.repo.write_file(&path, content.as_bytes()).await {
-            Ok(()) => ToolResult::Text(format!(
-                "wrote {} lines to {}",
-                content.lines().count(),
-                path.display()
-            )),
+        let written = match self.changed_since_seen(&path).await {
+            Ok(true) => {
+                return ToolResult::Error(format!(
+                    "write_file error: {} changed since this conversation last read or wrote \
+                     it, so nothing was written; read it again with read_file and redo the \
+                     write on what it holds now",
+                    path.display()
+                ));
+            }
+            Ok(false) => self.repo.write_file(&path, content.as_bytes()).await,
+            Err(error) => Err(error),
+        };
+        match written {
+            Ok(()) => {
+                if let Some(seen) = &self.seen {
+                    seen.wrote(&path, content.as_bytes());
+                }
+                ToolResult::Text(format!(
+                    "wrote {} lines to {}",
+                    content.lines().count(),
+                    path.display()
+                ))
+            }
             Err(e) => {
                 record_path_refusal(self.recorder.as_ref(), DecisionAction::Write, &path, &e).await;
                 ToolResult::Error(format!("write_file error: {e}"))
@@ -1701,7 +1787,7 @@ mod tests {
     use super::{
         DecisionAction, DecisionPoint, DecisionRecorder, RepositoryDataAnalyze, RepositoryEditFile,
         RepositoryGrepCode, RepositoryReadFile, RepositorySearchFiles, RepositoryWriteFile,
-        code_repository_tools, code_repository_tools_recorded,
+        SeenFiles, code_repository_tools, code_repository_tools_recorded, conversation_file_tools,
     };
 
     /// I-103 S10: a repeat of a `read_file` call whose result was cut is
@@ -2502,6 +2588,167 @@ mod tests {
             .await;
 
         assert!(matches!(result, ToolResult::Error(message) if message.contains("tool limit")));
+    }
+
+    /// A conversation's file tools on `repo`, which may write any file.
+    fn conversation(repo: &Arc<TestRepository>) -> Vec<Arc<dyn Tool>> {
+        conversation_file_tools(
+            repo.clone(),
+            true,
+            vec![Path::new(".").to_path_buf()],
+            None,
+            SeenFiles::default(),
+        )
+    }
+
+    async fn call(tools: &[Arc<dyn Tool>], name: &str, args: serde_json::Value) -> ToolResult {
+        tools
+            .iter()
+            .find(|tool| tool.def().name == name)
+            .unwrap_or_else(|| panic!("no {name}"))
+            .call(args)
+            .await
+    }
+
+    async fn reads(tools: &[Arc<dyn Tool>], path: &str) {
+        let result = call(tools, "read_file", serde_json::json!({ "path": path })).await;
+        assert!(matches!(result, ToolResult::Text(_)), "{path}: {result:?}");
+    }
+
+    /// What `write_file` answers to replacing `path` with `content`: an
+    /// error's text, or `None` once it is written.
+    async fn refusal(tools: &[Arc<dyn Tool>], path: &str, content: &str) -> Option<String> {
+        let args = serde_json::json!({ "path": path, "content": content });
+        match call(tools, "write_file", args).await {
+            ToolResult::Text(_) => None,
+            ToolResult::Error(message) => Some(message),
+        }
+    }
+
+    async fn content(repo: &TestRepository, path: &str) -> String {
+        String::from_utf8(repo.read_file(Path::new(path)).await.unwrap()).unwrap()
+    }
+
+    /// Change `path` as another session, the user, or a command would.
+    async fn another_writes(repo: &TestRepository, path: &str, content: &str) {
+        repo.write_file(Path::new(path), content.as_bytes())
+            .await
+            .unwrap();
+    }
+
+    /// I-103 S12c: live, a turn replaced a file it had read earlier and lost
+    /// what another session had changed in it since (P23).
+    #[tokio::test]
+    async fn a_file_changed_since_it_was_read_is_not_replaced_until_it_is_read_again() {
+        let repo = repository_of(&[("a.rs", "one\n")]).await;
+        let tools = conversation(&repo);
+        reads(&tools, "a.rs").await;
+        another_writes(&repo, "a.rs", "another's\n").await;
+
+        assert_eq!(
+            refusal(&tools, "a.rs", "mine\n").await.as_deref(),
+            Some(
+                "write_file error: a.rs changed since this conversation last read or wrote it, \
+                 so nothing was written; read it again with read_file and redo the write on \
+                 what it holds now"
+            )
+        );
+        assert_eq!(content(&repo, "a.rs").await, "another's\n");
+        // A search shows a line of it, not the file, so it is still unread.
+        let found = call(
+            &tools,
+            "grep_code",
+            serde_json::json!({ "pattern": "another" }),
+        )
+        .await;
+        assert!(matches!(found, ToolResult::Text(text) if text.contains("a.rs:1:")));
+        assert!(refusal(&tools, "./a.rs", "mine\n").await.is_some());
+
+        reads(&tools, "a.rs").await;
+        assert_eq!(refusal(&tools, "a.rs", "mine\n").await, None);
+        assert_eq!(content(&repo, "a.rs").await, "mine\n");
+    }
+
+    /// What the conversation wrote or edited itself it has seen; an edit of a
+    /// file that changed since still applies, but does not count as having
+    /// read the change.
+    #[tokio::test]
+    async fn an_edit_counts_as_seen_only_on_the_version_the_conversation_knew() {
+        let repo = repository_of(&[("known.rs", "old\nrest\n"), ("moved.rs", "old\n")]).await;
+        let tools = conversation(&repo);
+        let edit = async |path: &str| {
+            let args = serde_json::json!({ "path": path, "old_text": "old", "new_text": "new" });
+            let result = call(&tools, "edit_file", args).await;
+            assert!(matches!(result, ToolResult::Text(_)), "{path}: {result:?}");
+        };
+
+        assert_eq!(refusal(&tools, "own.rs", "one\n").await, None);
+        assert_eq!(refusal(&tools, "own.rs", "two\n").await, None, "its own");
+        another_writes(&repo, "own.rs", "another's\n").await;
+        assert!(refusal(&tools, "own.rs", "three\n").await.is_some());
+
+        reads(&tools, "known.rs").await;
+        edit("known.rs").await;
+        assert_eq!(refusal(&tools, "known.rs", "whole\n").await, None);
+
+        reads(&tools, "moved.rs").await;
+        another_writes(&repo, "moved.rs", "old\nanother's\n").await;
+        edit("moved.rs").await;
+        assert!(refusal(&tools, "moved.rs", "whole\n").await.is_some());
+        assert_eq!(content(&repo, "moved.rs").await, "new\nanother's\n");
+    }
+
+    /// A file that grew past what `read_file` shows can still be replaced:
+    /// asked for the read the refusal wants, the conversation learns that it
+    /// is too large to show, and the write after that is made knowingly.
+    #[tokio::test]
+    async fn a_changed_file_too_large_to_read_is_replaced_once_that_is_known() {
+        let repo = repository_of(&[]).await;
+        let tools = conversation(&repo);
+        assert_eq!(refusal(&tools, "out.csv", "sample\n").await, None);
+        let large = "x".repeat(super::MAX_REPOSITORY_TOOL_FILE_BYTES + 1);
+        another_writes(&repo, "out.csv", &large).await;
+        assert!(refusal(&tools, "out.csv", "sample\n").await.is_some());
+
+        let read = call(
+            &tools,
+            "read_file",
+            serde_json::json!({ "path": "out.csv" }),
+        )
+        .await;
+        assert!(matches!(read, ToolResult::Error(message) if message.contains("tool limit")));
+        assert_eq!(refusal(&tools, "out.csv", "sample\n").await, None);
+        assert_eq!(content(&repo, "out.csv").await, "sample\n");
+    }
+
+    /// Nothing is refused where there is nothing to compare, nothing left to
+    /// lose, no way to read again, or, for a task's worker, a check of its
+    /// own when the task commits.
+    #[tokio::test]
+    async fn a_file_never_read_or_gone_since_is_written_as_before() {
+        let repo = repository_of(&[("never.rs", "one\n"), ("gone.rs", "one\n")]).await;
+        let tools = conversation(&repo);
+        assert_eq!(refusal(&tools, "never.rs", "two\n").await, None);
+        reads(&tools, "gone.rs").await;
+        repo.remove("gone.rs");
+        assert_eq!(refusal(&tools, "gone.rs", "two\n").await, None);
+
+        let anywhere = vec![Path::new(".").to_path_buf()];
+        let without_reads = conversation_file_tools(
+            repo.clone(),
+            false,
+            anywhere.clone(),
+            None,
+            SeenFiles::default(),
+        );
+        assert_eq!(refusal(&without_reads, "blind.rs", "one\n").await, None);
+        another_writes(&repo, "blind.rs", "another's\n").await;
+        assert_eq!(refusal(&without_reads, "blind.rs", "two\n").await, None);
+
+        let worker = code_repository_tools(repo.clone(), true, anywhere);
+        reads(&worker, "never.rs").await;
+        another_writes(&repo, "never.rs", "another's\n").await;
+        assert_eq!(refusal(&worker, "never.rs", "three\n").await, None);
     }
 
     #[tokio::test]

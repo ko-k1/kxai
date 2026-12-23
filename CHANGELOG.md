@@ -2627,6 +2627,13 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A turn no longer replaces a file that changed since its conversation read it**: `write_file`
+  over a file the conversation read, wrote, or edited, and which holds another version by now, is
+  refused, writes nothing, and asks for a fresh read, in the same turn or a later one, after a
+  daemon restart, and in a fork. A default turn, which writes in place, had no such check: live, a
+  session replaced a file from an earlier turn's read, and its fork's change to that file was lost
+  with nothing said. A session's record keeps the versions in a new optional field, `seen_files`,
+  which an older daemon ignores and drops (I-103 S12c, T-461).
 - **A stop ends the command it interrupts**: Ctrl+C during a running `bash` command on Unix
   showed its stop line only after the daemon's 10 s grace aborted the turn (`a stopped turn did
   not end in time; aborting it`), the command ran on to its timeout, and until it ended

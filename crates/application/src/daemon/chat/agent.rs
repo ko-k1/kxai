@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use koteli_agents::SeenFiles;
 use koteli_core::chat::{
     CHAT_STREAM_CHANNEL_CAPACITY, ChatConfig, ConfirmationAction, ConversationalAgent, FailedTurn,
 };
@@ -96,6 +97,8 @@ pub(super) struct PreparedAgentTurn {
     /// Where the turn's conversation is stored; `None` keeps no record (an
     /// imported conversation whose id cannot name a file).
     recorder: Option<TurnRecorder>,
+    /// What the turn's file tools saw, stored with its end.
+    seen: SeenFiles,
     /// What the turn's prompts do while no client can answer them, and
     /// where its mode is published for the coding-task approvals.
     unattended: Option<(UnattendedMode, Unattended)>,
@@ -179,6 +182,7 @@ impl PreparedAgentTurn {
             usage: ChatUsageTotals::default(),
             model: String::new(),
             recorder: None,
+            seen: SeenFiles::default(),
             unattended: None,
             parked_gates: None,
             ephemeral_from: None,
@@ -245,6 +249,11 @@ impl PreparedAgentTurn {
         Self { recorder, ..self }
     }
 
+    /// Store what the turn's file tools note in `seen` with its end.
+    pub(super) fn with_seen_files(self, seen: SeenFiles) -> Self {
+        Self { seen, ..self }
+    }
+
     /// Run the turn in `mode`, published in `unattended` while it runs.
     pub(super) fn with_unattended(self, mode: UnattendedMode, unattended: Unattended) -> Self {
         Self {
@@ -282,6 +291,7 @@ pub(super) async fn run_turn(
         usage,
         model,
         recorder,
+        seen,
         unattended,
         parked_gates,
         ephemeral_from,
@@ -486,6 +496,11 @@ pub(super) async fn run_turn(
     // turn end and reads the conversation must find this turn in it.
     let stopped = agent.was_stopped();
     if let Some(recorder) = &recorder {
+        let seen_files = if outcome.is_ok() {
+            seen.after_a_turn()
+        } else {
+            seen.after_a_stop()
+        };
         let outcome = if outcome.is_ok() {
             koteli_protocol::SessionOutcome::Completed
         } else if stopped && session.stopping_for_shutdown() {
@@ -505,6 +520,7 @@ pub(super) async fn run_turn(
                 failed_turn: failed_turn.clone(),
                 outcome,
                 previous_manifest: agent.conversation.request_context.previous_manifest.clone(),
+                seen_files,
             })
             .await;
     }
@@ -1748,6 +1764,100 @@ mod tests {
             "the allowed call ran"
         );
         store.load(&id).unwrap().0
+    }
+
+    /// Reads `notes.txt`, then answers or, with `fails`, is refused.
+    struct ReadsThen {
+        fails: bool,
+        calls: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl ChatBackend for ReadsThen {
+        async fn chat(
+            &self,
+            _messages: &[ChatMessage],
+            _system_prompt: Option<&str>,
+            _tools: &[ToolDef],
+        ) -> Result<ChatResponse, ChatFailure> {
+            let first = self.calls.fetch_add(1, Ordering::SeqCst) == 0;
+            if !first && self.fails {
+                return Err(ChatFailure::invalid("provider refused"));
+            }
+            let read = ToolCall {
+                id: "call-1".into(),
+                name: "read_file".into(),
+                args: serde_json::json!({"path": "notes.txt"}),
+            };
+            Ok(ChatResponse {
+                content: if first { "" } else { "read it" }.into(),
+                tool_calls: first.then_some(read).into_iter().collect(),
+                reasoning: String::new(),
+                reasoning_signature: None,
+                provider_state: None,
+                token_usage: 0,
+                telemetry: None,
+            })
+        }
+    }
+
+    /// I-103 S12c: a turn's end stores the file versions it saw; of a file it
+    /// read again, a turn that failed keeps the version known before, since
+    /// what it read last may have left the conversation with it.
+    #[tokio::test]
+    async fn a_turns_end_stores_the_file_versions_it_saw() {
+        use koteli_core::repository::content_hash;
+        for (fails, kept) in [(false, b"two"), (true, b"one")] {
+            let root = tempfile::tempdir().unwrap();
+            std::fs::write(root.path().join("notes.txt"), b"two").unwrap();
+            let state = tempfile::tempdir().unwrap();
+            let store = super::super::session_store::SessionStore::new(state.path().join("s"));
+            let id = store.create(None, None).unwrap().session_id;
+            let seen = SeenFiles::under("sub");
+            seen.restore([("sub/notes.txt".to_owned(), content_hash(b"one"))].into());
+            let tools = crate::chat_tools::turn_workspace(
+                &root.path().to_string_lossy(),
+                ToolPermissions::default(),
+                koteli_infrastructure::process::AgentShellMode::Disabled,
+                None,
+                crate::chat_tools::TurnBase {
+                    seen: seen.clone(),
+                    ..ChatWorkspaceStore::WorkingTreeOnly.into()
+                },
+                None,
+                None,
+            )
+            .unwrap()
+            .into_runtime();
+            let prepared = PreparedAgentTurn::with_chat_backend(
+                Arc::new(ReadsThen {
+                    fails,
+                    calls: AtomicUsize::new(0),
+                }),
+                tools,
+                ChatConfig::default(),
+                TurnHistory {
+                    messages: Vec::new(),
+                    conversation_id: id.clone(),
+                    previous_manifest: None,
+                },
+                AgentTurnInput::Fresh(vec![ChatMessage::user("read the notes")]),
+            )
+            .with_recorder(Some(TurnRecorder {
+                store: store.clone(),
+                session_id: id.clone(),
+            }))
+            .with_seen_files(seen);
+            let pending: PendingConfirmations = Arc::new(Mutex::new(HashMap::new()));
+
+            run_turn(prepared, session(), pending, CONFIRMATION_TIMEOUT).await;
+
+            assert_eq!(
+                store.load(&id).unwrap().0.seen_files,
+                [("sub/notes.txt".to_owned(), content_hash(kept))].into(),
+                "fails: {fails}"
+            );
+        }
     }
 
     /// "Allow for this session" is kept with the session, so its next turn

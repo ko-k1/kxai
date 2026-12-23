@@ -28,7 +28,8 @@
 //!   result, so a test reads from the reply whether it ran; one starting
 //!   [`RUN_PROMPT`] runs the command after it the same way, and one
 //!   starting [`GREP_PROMPT`] searches for the pattern after it with
-//!   `grep_code` and answers its result the same way;
+//!   `grep_code` and answers its result the same way; so does one starting
+//!   [`READ_PROMPT`] or [`REPLACE_PROMPT`], in any turn of a conversation;
 //! - a worker offered `write_file` writes each target its context shows,
 //!   rewritten by the scenario's [`WorkerEdit`]; shown only a directory
 //!   scope, it writes [`SCOPE_FILE`] in it from nothing. A change agent (its
@@ -167,6 +168,15 @@ pub const RUN_PROMPT: &str = "RUN:";
 /// `<pattern>`, and its answer to the result is [`COMMAND_PREFIX`] and the
 /// result on one line, as for [`RUN_PROMPT`] (I-099 S1).
 pub const GREP_PROMPT: &str = "GREP:";
+
+/// `READ: <path>`: a chat turn reads `<path>` with `read_file`, and its
+/// answer to the result is [`COMMAND_PREFIX`] and the result on one line, as
+/// for [`RUN_PROMPT`] (I-103 S12c).
+pub const READ_PROMPT: &str = "READ:";
+
+/// `REPLACE: <path> <word>`: a chat turn writes `<word>` and a newline as the
+/// whole of `<path>` with `write_file`, and answers as for [`READ_PROMPT`].
+pub const REPLACE_PROMPT: &str = "REPLACE:";
 
 /// `REPEAT: <path>`: a chat turn writes [`CHAT_WRITE`] to `<path>`, then
 /// reads `<path>` with the same arguments on every later request, as a model
@@ -999,6 +1009,9 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
         let answer = format!("{AGENTS_PREFIX}{}", explored.join(" / "));
         return (text(answer), "chat answers the explorers' result".into());
     }
+    if let Some(answer) = one_file_call(messages, &role) {
+        return answer;
+    }
     let commanded = messages.iter().any(|m| {
         role(m, "user") && {
             let text = text_of(m);
@@ -1514,6 +1527,51 @@ fn endless_calls(
         },
         line,
     ))
+}
+
+/// The one call of a chat turn asked [`READ_PROMPT`] or [`REPLACE_PROMPT`],
+/// then its answer to the result.
+///
+/// WHY from the last user message on: one conversation asks for both in
+/// turn, and the results of its earlier turns are not this turn's.
+fn one_file_call(
+    messages: &[Value],
+    role: &dyn Fn(&Value, &str) -> bool,
+) -> Option<(Answer, String)> {
+    let at = messages.iter().rposition(|m| role(m, "user"))?;
+    let asked = text_of(&messages[at]);
+    // WHY words: the routing note may follow the prompt.
+    let (tool, args) = if let Some(rest) = asked.trim().strip_prefix(READ_PROMPT) {
+        let path = rest.split_whitespace().next()?;
+        ("read_file", json!({"path": path}))
+    } else {
+        let mut words = asked
+            .trim()
+            .strip_prefix(REPLACE_PROMPT)?
+            .split_whitespace();
+        let (path, word) = (words.next()?, words.next()?);
+        (
+            "write_file",
+            json!({"path": path, "content": format!("{word}\n")}),
+        )
+    };
+    let result = messages[at..].iter().rev().find(|m| role(m, "tool"));
+    Some(match result.map(|m| unwrapped(&text_of(m))) {
+        Some(body) => {
+            let body = body.split_whitespace().collect::<Vec<_>>().join(" ");
+            (
+                text(format!("{COMMAND_PREFIX}{body}")),
+                format!("chat answers {tool}'s result"),
+            )
+        }
+        None => (
+            Answer {
+                content: String::new(),
+                calls: vec![(tool, args)],
+            },
+            format!("chat calls {tool}"),
+        ),
+    })
 }
 
 fn text(content: String) -> Answer {

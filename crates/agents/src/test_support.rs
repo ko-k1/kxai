@@ -56,6 +56,14 @@ impl TestRepository {
             .insert(path.into(), content.to_vec());
     }
 
+    /// Delete `path`, as another program would.
+    pub fn remove(&self, path: impl AsRef<Path>) {
+        self.files
+            .write()
+            .expect("test repository lock")
+            .remove(path.as_ref());
+    }
+
     /// How many times `read_file` was called.
     pub fn reads(&self) -> usize {
         self.reads.load(Ordering::SeqCst)
