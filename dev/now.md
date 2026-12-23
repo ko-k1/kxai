@@ -47,7 +47,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S11b | The user's pick after S11 (2026-12-23: "Drop it"): the auto prompt no longer has "To check, build, or test the project, call run_checks or run the command, and answer with what it found."; a test that the prompt does not carry it, seen failing first; the gate. S12's rerun is its evidence, P5's test fix running its checks included. | T-458 | done |
 | S12 | koteli rerun on P1–P30 on LM Studio, three runs each, against S6's koteli and pi. | T-459 | done |
 | S12b | The user's pick after S12 (2026-12-23: "yes, add both fixes before the review"): `grep_code`, when no `output` is asked, answers with the matching lines if at most 20 match and with files and counts above that; `output: "files"` and `"lines"` as before; tests seen failing first; P11 and P27 measured on LM Studio against S12's runs, no outcome lower. | T-460 | done |
-| S12c | The same pick: a chat turn no longer overwrites, unnoticed, a file that changed since its conversation last read it (P23 lost a fork's change so in S12). The plan is agreed with the user before any code, since it may change what a session stores; tests seen failing first; P23 run on LM Studio. | T-461 | pending |
+| S12c | The same pick: a chat turn no longer overwrites, unnoticed, a file that changed since its conversation last read it (P23 lost a fork's change so in S12). The plan is agreed with the user before any code, since it may change what a session stores; tests seen failing first; P23 run on LM Studio. | T-461 | done |
 | S13 | review-change over the second round's diff, S8–S12c; each verified finding fixed with a test seen failing first, or deferred by the user. | to create | pending |
 
 ## Last closed

@@ -608,11 +608,18 @@ fork. A turn that stopped or failed keeps the older version of a file it read
 at two, since what it read last may have left the conversation with it. After
 `/undo`, a file the undone turn wrote counts as changed. A session an older
 daemon wrote has no versions, so its writes are checked once it reads or
-writes a file again. Some changes can still be missed: one that lands between
-the comparison and the write, since no lock holds the file; one to a file read
-and written in a single model response, whose write was composed before the
-read answered; and one a turn had only read when `/undo` took it back, since
-the conversation loses that reading while the record keeps the version.
+writes a file again. Some changes can still be missed:
+
+- one to a file the conversation saw only through a command, such as `cat`:
+  for the check, that file was never read (1 of 60 whole-file writes in the
+  90 runs of [2026-12-23](../quality/parity-baseline.md#i-103-rerun-2026-12-23)
+  replaced a file seen only so in an earlier turn);
+- one that lands between the comparison and the write, since no lock holds the
+  file;
+- one to a file read and written in a single model response, whose write was
+  composed before the read answered;
+- one a turn had only read when `/undo` took it back, since the conversation
+  loses that reading while the record keeps the version.
 
 ## Undo
 
