@@ -18,6 +18,10 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
+#### T-458: I-103 S11b — the auto prompt drops its checks sentence
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `crates/application/src/daemon/chat.rs`, `CHANGELOG.md`, dev and plan records
+- **Desc**: S11b of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md), the user's pick after S11 (2026-12-23: "Drop it"): the auto prompt's "To check, build, or test the project, call run_checks or run the command, and answer with what it found." comes out; a test that the prompt does not carry it, seen failing first; the gate; S12's rerun of P1–P30 is the evidence.
+
 ## Completed
 
 #### T-457: I-103 S11 — does the prompt's checks sentence drive P12's checks
