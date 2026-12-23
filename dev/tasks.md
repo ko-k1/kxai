@@ -18,6 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
+#### T-459: I-103 S12 — koteli rerun on P1–P30, three runs each
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `docs/quality/parity-baseline.md`, dev and plan records
+- **Desc**: S12 of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md): koteli, with S8 (an output limit), S9 (a narrower explorer), S10 (the guard names the offset), and S11b (no checks sentence), rerun on P1–P30 on LM Studio, three runs each, against S6's koteli and pi; P12 judged by the rubric.
+- **Plan** (2026-12-23, under the Initiative's approval): S6's method with one harness: `run.py --harness koteli --runs 3`, the runner's defaults, from a clean worktree at this branch's head. pi is not rerun, so before its S6 times are compared with these, the model server's speed (generated tokens a second, the fixed time of a call) is read from both batches' `kotelid.log`. P5's and P9's commands are read for whether a turn still checks its work without the sentence S11b took out. Written to the parity baseline and the plan.
+
 ## Completed
 
 #### T-458: I-103 S11b — the auto prompt drops its checks sentence
