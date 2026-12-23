@@ -27,6 +27,15 @@ const DEFAULT_GREP_RESULTS: usize = 30;
 /// `search_files` keeps its listing to [`MAX_SEARCH_RESULTS`].
 const MAX_GREP_RESULTS: usize = MAX_SEARCH_RESULTS;
 const MAX_GREP_LINE_CHARS: usize = 500;
+/// The most matching lines a `grep_code` call that names no `output` is
+/// answered with; when more match, it is answered with the files.
+///
+/// WHY 20 (I-103 S12b): after an answer that named only files the model
+/// searched again for the lines 10 times of 15 in P11, each time a model
+/// call of about 12k tokens. Of 107 searches kept from I-103's runs, 97
+/// matched at most 20 lines, 612 characters at the median and 5,065 at
+/// the most.
+const FEW_GREP_MATCHES: usize = 20;
 /// How much `grep_code` reads before it stops and says so.
 ///
 /// WHY bytes and not a count of files: a count stopped the search at the
@@ -789,6 +798,20 @@ enum GrepOutput {
     Files,
     /// Each matching line, with its file and line number.
     Lines,
+    /// The lines when at most [`FEW_GREP_MATCHES`] match, and no more than
+    /// `max_results`; else the files.
+    LinesIfFew,
+}
+
+/// A match as `grep_code` lists it: `<path>:<line>: <text>`, the text cut
+/// at [`MAX_GREP_LINE_CHARS`].
+fn grep_match_line(path: &Path, index: usize, line: &str) -> String {
+    format!(
+        "{}:{}: {}",
+        path.display(),
+        index + 1,
+        truncate_chars(line.trim(), MAX_GREP_LINE_CHARS)
+    )
 }
 
 fn file_count(count: usize) -> String {
@@ -892,13 +915,15 @@ impl Tool for RepositoryGrepCode {
     fn def(&self) -> ToolDef {
         ToolDef {
             name: "grep_code".into(),
-            description: "Search the contents of every file in the project for a regex pattern. Returns the files that match, each with its count of matching lines; set output to \"lines\" for the lines with their line numbers. At most max_results files or lines; says when it stopped before reading every file; narrow path_glob to search part of the project.".into(),
+            description: format!(
+                "Search the contents of every file in the project for a regex pattern. Returns the matching lines with their line numbers when at most {FEW_GREP_MATCHES} match, else the files that match, each with its count of matching lines; set output to get one or the other whatever the count. At most max_results files or lines; says when it stopped before reading every file; narrow path_glob to search part of the project."
+            ),
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "pattern": { "type": "string", "description": "Regex pattern to search" },
                     "path_glob": { "type": "string", "description": "Optional file glob filter (e.g. '*.rs')" },
-                    "output": { "type": "string", "enum": ["files", "lines"], "description": "files (default): each matching file with its count; lines: each matching line" },
+                    "output": { "type": "string", "enum": ["files", "lines"], "description": "files: each matching file with its count; lines: each matching line; left out: the lines if few match, else the files" },
                     "max_results": { "type": "integer", "description": "Maximum files or lines to return (at most 200)", "default": DEFAULT_GREP_RESULTS }
                 },
                 "required": ["pattern"]
@@ -919,11 +944,11 @@ impl Tool for RepositoryGrepCode {
                     .map_or(MAX_GREP_RESULTS, |asked| asked.clamp(1, MAX_GREP_RESULTS))
             },
         );
-        // WHY files by default (I-103 S3): a search usually asks where
+        // WHY not always the lines (I-103 S3): a search usually asks where
         // something is, and whole lines of every match filled the history
         // every later call carries (P27, comparison of 2026-12-20).
         let output = match args.get("output") {
-            None | Some(Value::Null) => GrepOutput::Files,
+            None | Some(Value::Null) => GrepOutput::LinesIfFew,
             Some(Value::String(asked)) if asked == "files" => GrepOutput::Files,
             Some(Value::String(asked)) if asked == "lines" => GrepOutput::Lines,
             Some(other) => {
@@ -969,6 +994,9 @@ impl Tool for RepositoryGrepCode {
         paths.retain(|path| !ignores.ignores(path, &mut excluded));
 
         let mut results = Vec::new();
+        // The lines found so far, until they are more than a few.
+        let mut few_lines = (output == GrepOutput::LinesIfFew).then(Vec::new);
+        let few = FEW_GREP_MATCHES.min(max_results);
         let mut matches = 0usize;
         let mut tally = GrepTally {
             listed: paths.len(),
@@ -1032,24 +1060,31 @@ impl Tool for RepositoryGrepCode {
             tally.searched += 1;
             let content = String::from_utf8_lossy(&data);
             match output {
-                GrepOutput::Files => {
+                GrepOutput::Files | GrepOutput::LinesIfFew => {
                     // WHY the whole file: its count is what the answer says
                     // of it, so it is never cut short by `max_results`.
-                    let count = content.lines().filter(|line| re.is_match(line)).count();
+                    let mut count = 0usize;
+                    for (index, line) in content.lines().enumerate() {
+                        if !re.is_match(line) {
+                            continue;
+                        }
+                        count += 1;
+                        if matches + count > few {
+                            few_lines = None;
+                        }
+                        if let Some(lines) = &mut few_lines {
+                            lines.push(grep_match_line(path, index, line));
+                        }
+                    }
                     if count > 0 {
                         matches += count;
                         results.push(format!("{}: {}", path.display(), match_count(count)));
                     }
                 }
                 GrepOutput::Lines => {
-                    for (line_number, line) in content.lines().enumerate() {
+                    for (index, line) in content.lines().enumerate() {
                         if re.is_match(line) {
-                            results.push(format!(
-                                "{}:{}: {}",
-                                path.display(),
-                                line_number + 1,
-                                truncate_chars(line.trim(), MAX_GREP_LINE_CHARS)
-                            ));
+                            results.push(grep_match_line(path, index, line));
                             if results.len() >= max_results {
                                 break;
                             }
@@ -1067,7 +1102,8 @@ impl Tool for RepositoryGrepCode {
         }
         tally.not_reached = paths.len() - opened;
 
-        let files = (output == GrepOutput::Files).then_some(results.len());
+        let files = (output != GrepOutput::Lines && few_lines.is_none()).then_some(results.len());
+        let results = few_lines.unwrap_or(results);
         let mut output = tally.headline(matches, files, self.read_budget);
         if !results.is_empty() {
             output.push('\n');
@@ -2604,16 +2640,93 @@ mod tests {
         repo
     }
 
-    /// I-103 S3: by default the answer is the files that match, each with
-    /// its count, not the lines: one-pattern searches with whole lines were
-    /// most of P27's input (comparison of 2026-12-20).
+    /// I-103 S12b: a search that finds little answers with the lines, which
+    /// the model otherwise searched for again (P11, rerun of 2026-12-23).
     #[tokio::test]
-    async fn grep_lists_the_files_that_match_with_counts_by_default() {
+    async fn grep_shows_the_lines_when_few_match() {
         let tool = RepositoryGrepCode::new(three_files().await);
         assert_eq!(
             grep_answer(&tool, serde_json::json!({ "pattern": "needle" })).await,
+            "3 matches; searched all 3 files:\nsrc/a.rs:1: let needle = 1;\nsrc/a.rs:2: let x = needle;\nsrc/c.rs:1: fn needle() {}"
+        );
+    }
+
+    /// I-103 S3: a search that finds more answers with the files that match,
+    /// each with its count: one-pattern searches with whole lines were most
+    /// of P27's input (comparison of 2026-12-20). 20 matches are still few.
+    #[tokio::test]
+    async fn grep_lists_the_files_with_counts_when_more_match() {
+        let twenty = RepositoryGrepCode::new(numbered_files(2, |_| "needle\n".repeat(10)).await);
+        let answer = grep_answer(&twenty, serde_json::json!({ "pattern": "needle" })).await;
+        assert!(
+            answer.starts_with("20 matches; searched all 2 files:\nsrc/f0000.rs:1: needle\n")
+                && answer.ends_with("\nsrc/f0001.rs:10: needle"),
+            "{answer}"
+        );
+        assert_eq!(answer.lines().count(), 21);
+
+        let more = RepositoryGrepCode::new(numbered_files(3, |_| "needle\n".repeat(7)).await);
+        assert_eq!(
+            grep_answer(&more, serde_json::json!({ "pattern": "needle" })).await,
+            "21 matches in 3 files; searched all 3 files:\nsrc/f0000.rs: 7 matches\nsrc/f0001.rs: 7 matches\nsrc/f0002.rs: 7 matches"
+        );
+    }
+
+    /// More lines than `max_results` allows are never shown, nor cut to it:
+    /// the files say how many there are.
+    #[tokio::test]
+    async fn grep_lists_the_files_when_max_results_is_below_the_matches() {
+        let tool = RepositoryGrepCode::new(three_files().await);
+        assert_eq!(
+            grep_answer(
+                &tool,
+                serde_json::json!({ "pattern": "needle", "max_results": 2 })
+            )
+            .await,
             "3 matches in 2 files; searched all 3 files:\nsrc/a.rs: 2 matches\nsrc/c.rs: 1 match"
         );
+    }
+
+    #[tokio::test]
+    async fn grep_gives_the_files_when_asked() {
+        let tool = RepositoryGrepCode::new(three_files().await);
+        assert_eq!(
+            grep_answer(
+                &tool,
+                serde_json::json!({ "pattern": "fn needle", "output": "files" })
+            )
+            .await,
+            "1 match in 1 file; searched all 3 files:\nsrc/c.rs: 1 match"
+        );
+    }
+
+    /// A search that stopped early shows the few lines it found and still
+    /// says where it stopped, at `max_results` or at the read budget.
+    #[tokio::test]
+    async fn grep_shows_few_lines_and_names_its_stop() {
+        let repo = numbered_files(50, |_| format!("needle {}\n", "x".repeat(600))).await;
+        let args = serde_json::json!({ "pattern": "needle", "max_results": 2 });
+        let answer = grep_answer(&RepositoryGrepCode::new(repo.clone()), args).await;
+        assert!(
+            answer.starts_with(
+                "2 matches, stopped at max_results, so more may follow; searched 2 of 50 files, 48 not reached. Narrow path_glob or the pattern to see the rest:\nsrc/f0000.rs:1: needle x"
+            ),
+            "{answer}"
+        );
+        assert_eq!(answer.lines().count(), 3);
+
+        let small_budget = RepositoryGrepCode {
+            repo,
+            read_budget: 1024,
+        };
+        let answer = grep_answer(&small_budget, serde_json::json!({ "pattern": "needle" })).await;
+        assert!(
+            answer.starts_with(
+                "2 matches; stopped after reading 1 KiB, searched 2 of 50 files, 48 not reached. Narrow path_glob to search them:\nsrc/f0000.rs:1: needle x"
+            ),
+            "{answer}"
+        );
+        assert_eq!(answer.lines().count(), 3);
     }
 
     #[tokio::test]

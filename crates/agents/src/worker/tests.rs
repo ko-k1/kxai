@@ -984,7 +984,7 @@ async fn worker_executes_grep_code_tool() {
             &record.event,
             Event::AgentNodeToolCall { tool, result, .. }
                 if tool == "grep_code"
-                    && result.contains("src/lib.rs: 1 match")
+                    && result.contains("src/lib.rs:1: pub fn hello() {}")
         )
     }));
 }

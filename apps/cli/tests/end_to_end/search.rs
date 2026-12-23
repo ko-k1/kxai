@@ -57,8 +57,10 @@ fn a_turns_search_reads_the_whole_project_and_no_hidden_path() {
     assert!(
         searched
             .stdout
-            .contains(&format!("{COMMAND_PREFIX}1 match in 1 file; searched all"))
-            && searched.stdout.contains("zz/last.rs: 1 match"),
+            .contains(&format!("{COMMAND_PREFIX}1 match; searched all"))
+            && searched
+                .stdout
+                .contains(&format!("zz/last.rs:1: const {NEEDLE}")),
         "the one match, in the last file, after every file was searched\n{searched}\ndaemon log:\n{}",
         scenario.daemon_log()
     );
