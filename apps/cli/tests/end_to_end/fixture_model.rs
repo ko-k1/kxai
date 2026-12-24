@@ -1102,13 +1102,18 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
             format!("chat loads skill {name:?}"),
         );
     }
-    // WHY: a daemon turn names `remember` and `run_checks` in `load_tools`
-    // and sends them once loaded, so the script loads one before it calls
-    // it, as a model does (I-103 S2).
+    // WHY: a daemon turn names `remember`, `run_checks`, and `agent` in
+    // `load_tools` and sends them once loaded, so the script loads one before
+    // it calls it, as a model does (I-103 S2, S17).
+    let handing = [PARTS_PROMPT, PARTS_STRING_PROMPT, EXPLORE_PROMPT]
+        .iter()
+        .any(|marker| asked.trim().starts_with(marker));
     let wanted = if remembering.is_some() {
         Some("remember")
     } else if asked.trim().to_lowercase().starts_with("verify") {
         Some("run_checks")
+    } else if handing {
+        Some("agent")
     } else {
         None
     };
@@ -1221,7 +1226,8 @@ fn decide(request: &Value, edit: WorkerEdit) -> (Answer, String) {
             line,
         );
     }
-    if tools.contains(&"run_coding_task") || tools.contains(&"agent") {
+    // WHY `load_tools`: a chat turn has it, and no agent or worker does.
+    if tools.contains(&"load_tools") {
         let prompt = messages
             .iter()
             .rev()
