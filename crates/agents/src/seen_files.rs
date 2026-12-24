@@ -8,9 +8,9 @@ use koteli_core::repository::{content_hash, validate_workspace_path};
 
 /// The version (content hash) of each file a conversation last read or wrote
 /// with `read_file`, `write_file`, or `edit_file`, or was shown whole in a
-/// message, by which `write_file` tells a file that changed since (I-103
-/// S12c) from one the conversation never opened (S12e). Clones share one
-/// record.
+/// message or by a `bash` command, by which `write_file` tells a file that
+/// changed since (I-103 S12c) from one the conversation never opened (S12e).
+/// Clones share one record.
 ///
 /// WHY noted by the tools and not by the repository under them: `grep_code`
 /// reads every file through the repository and shows the model few of them.
@@ -75,7 +75,8 @@ impl SeenFiles {
     /// or was told that it is too large to show.
     ///
     /// WHY public: a message can show a file too, as an attachment and a
-    /// change agent's brief do, and whoever writes the message knows it.
+    /// change agent's brief do, and so can a command (S14), and whoever
+    /// writes the message or runs the command knows it.
     pub fn read(&self, path: &Path, content: &[u8]) {
         let Some(key) = self.key(path) else { return };
         let version = content_hash(content);

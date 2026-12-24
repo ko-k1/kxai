@@ -1836,10 +1836,11 @@ Highlights since 0.1.0:
 
 ### Changed
 - **A turn reads a file before it replaces it**: a chat turn's `write_file` over an existing file
-  that the conversation has not opened is refused, writes nothing, and asks for `read_file` first,
-  so a file seen only through a command such as `cat` is no longer replaced unchecked. A file
-  attached with the TUI's `@file` and one in a change agent's brief count as opened; new and empty
-  files, and a delegated task's writes, are as before (I-103 S12e, T-463).
+  that the conversation has not opened is refused, writes nothing, and asks for `read_file` first.
+  A file attached with the TUI's `@file` and one in a change agent's brief count as opened, and so
+  does one that a `bash` command such as `cat` showed whole, at the version it held when the command
+  ended: a change made to it since is refused as after a read. New and empty files, and a delegated
+  task's writes, are as before (I-103 S12e, S14, T-463, T-465).
 - **One set of `/undo` words**: `koteli-cli chat` and the TUI say what an undo took back, left, or
   refused in the same sentences, from `koteli_protocol::wording::undo` (`Took back the last turn and
   restored <files>.`, `Undo refused (<reason>); nothing was undone.`, `This daemon cannot undo file

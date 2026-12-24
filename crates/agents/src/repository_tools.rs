@@ -540,8 +540,9 @@ impl RepositoryWriteFile {
     /// WHY (I-103 S12c): a turn that writes in place has nothing under it
     /// that compares versions, and live a turn replaced a file it had read in
     /// an earlier one, so another session's change to it was lost unnoticed
-    /// (P23). A file seen only through a command such as `cat` has no known
-    /// version to compare, so it is read first too (S12e).
+    /// (P23). A file the conversation never opened, or of which a command
+    /// showed only a part, has no known version to compare, so it is read
+    /// first too (S12e, S14).
     async fn read_first(&self, path: &Path) -> Result<Option<ReadFirst>, RepoError> {
         let Some(seen) = &self.seen else {
             return Ok(None);

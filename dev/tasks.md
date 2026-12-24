@@ -18,6 +18,16 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
+#### T-465: I-103 S14 — a file a command showed whole counts as read
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `crates/infrastructure/src/tools/workspace_bash.rs`, `crates/application/src/chat_tools/mod.rs`, comments in `crates/agents/src/{repository_tools,seen_files}.rs`, `apps/cli/tests/end_to_end/stale_writes.rs`, `docs/agents/conversational-agent.md`, `CHANGELOG.md`, `dev/gaps.md`, dev and plan records
+- **Desc**: S14 of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md), the user's pick after S12e and the review (2026-12-24: "yes, build the write_file change", to the question whether `write_file` should accept a file whose whole current text an earlier command already showed). S12e refuses such a write, and in P14 that cost 17k–35k tokens a run and prevented nothing.
+- **Found while planning** (2026-12-24): the way T-463 described it, looking for the file's present text in the earlier outputs when it is written, has a hole. When another program takes away only a file's first or last lines, what is left still stands in the old output, so the write would put them back unnoticed. Of the files over six lines that commands showed whole in the kept runs, 254 of 254 would pass that check after losing three lines at either end. `read_file` has no such hole, since it notes the version.
+- **Plan** (2026-12-24, under the user's pick): when a conversation's `bash` command ends, each project file it showed whole counts as read at that version, as if `read_file` had read it. Everything S12c and S12e built then holds for it: a write over it goes through, a write after another program changed it is refused as changed, an edit of it counts, and the version goes with the session, its forks, and a restart. A file is shown whole when its text, as it is once the command has ended, stands in the command's result as whole lines. Which files to compare comes from names: the words of the command, its shell patterns, and the words of the output. In the kept runs that finds all 477 files that commands showed whole (369, 103, and 5). An agent's `bash` notes for the agent alone.
+  - **Not counted**: a part of a file, numbered lines, a file longer than the 4,000 characters a command's output is cut at, one with `\r\n` line ends (the output drops them), and one neither the command nor its output names. Each is read with `read_file` first, as now.
+  - **As before**: the refusals and their words, the tool descriptions, a task's worker. The session record keeps its shape: `seen_files` gets these files' versions too.
+  - **References**: Claude Code counts files viewed in Bash with `cat` or `sed -n` for its Edit since 2.1.89 (its changelog), found by the command's form; pi, Codex, and opencode have no such check.
+  - **Tests**, seen failing first: `bash` (what each kind of command showed whole and what it did not, in the project and in a copy); a turn's and an agent's `bash`, each to its own record; linked, a file shown by `cat` replaced in the next turn, and refused once another program took its last line away. Then the gate; then on LM Studio the case made on purpose, P14, and P23 against S12e's build.
+
 ## Completed
 
 #### T-463: I-103 S12e — a turn does not replace a file it never opened

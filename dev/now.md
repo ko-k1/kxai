@@ -51,6 +51,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S12d | The user's pick after S12c (2026-12-24: "yes, build both before the review"): the repeat guard refuses a call that keeps coming back while the turn learns nothing new, not only one repeated in a row, so two calls that take turns no longer run to the limit; the same call after an edit or a changed answer still runs; tests seen failing first; the loop made on purpose on LM Studio, before and after. | T-462 | done |
 | S12e | The same pick: `write_file` refuses to replace an existing file the conversation never opened with `read_file`; a new file is written as before; tests seen failing first; seen on LM Studio, with what it costs. | T-463 | done |
 | S13 | review-change over the second round's diff, S8–S12e; each verified finding fixed with a test seen failing first, or deferred by the user. | T-464 | done |
+| S14 | The user's pick after the review (2026-12-24: "yes, build the write_file change"): a file a command of the conversation showed whole counts as read, so `write_file` replaces it without another read and still refuses once it changed; tests seen failing first; seen on LM Studio, P14's needless refusals gone. | T-465 | in_progress |
 
 ## Last closed
 

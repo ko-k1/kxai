@@ -125,12 +125,49 @@ fn a_restarted_daemon_knows_what_a_conversation_read() {
     assert_refused(&scenario, &session, CHANGED);
 }
 
-/// A command's output is not a read: no tool knows which file it showed, nor
-/// at which version, so a file seen only so is read before it is replaced.
+/// [`FILE`] with a second line, which a program can take away or a command
+/// leave out.
+fn two_lines(scenario: &Scenario) -> String {
+    let text = format!("{UTIL_RS}// its last line\n");
+    std::fs::write(scenario.project().join(FILE), &text).unwrap();
+    text
+}
+
+/// A command that shows a file whole reads it (I-103 S14), and that is stored
+/// with the conversation: the next turn, after a restart of the daemon, does
+/// not replace the file once another program has taken a line away, though
+/// what is left was in what the command showed, and does while it holds what
+/// was shown.
 #[test]
-fn a_file_seen_only_through_a_command_is_read_before_it_is_replaced() {
-    let scenario = Scenario::start(append_marker);
+fn a_file_a_command_showed_whole_is_replaced_until_it_changes() {
+    let mut scenario = Scenario::start(append_marker);
+    let shown = two_lines(&scenario);
     let session = session_shown_the_file(&scenario, &format!("{RUN_PROMPT} cat"));
+    scenario.restart_daemon();
+
+    std::fs::write(scenario.project().join(FILE), UTIL_RS).unwrap();
+    assert_refused(&scenario, &session, CHANGED);
+
+    std::fs::write(scenario.project().join(FILE), shown).unwrap();
+    let written = say(
+        &scenario,
+        &session,
+        &format!("{REPLACE_PROMPT} {FILE} mine"),
+    );
+    assert!(
+        written.stdout.contains(&format!("wrote 1 lines to {FILE}")),
+        "{written}"
+    );
+    assert_eq!(on_disk(&scenario), "mine\n");
+}
+
+/// A command that shows a part of a file is no read of it: the file is read
+/// before it is replaced.
+#[test]
+fn a_file_a_command_showed_in_part_is_read_before_it_is_replaced() {
+    let scenario = Scenario::start(append_marker);
+    two_lines(&scenario);
+    let session = session_shown_the_file(&scenario, &format!("{RUN_PROMPT} head -n 1"));
 
     assert_refused(&scenario, &session, UNREAD);
 
