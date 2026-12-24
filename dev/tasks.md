@@ -18,6 +18,11 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
+#### T-467: I-103 S15 — what is left of the gap to pi, and the third round's fixes
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: dev and plan records
+- **Desc**: S15 of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md#s15-what-is-left-and-the-third-rounds-fixes), the third round (2026-12-24, the user: "start another round on I-103"): the time and tokens koteli still takes over pi, broken down by cause from the kept runs, and fixes proposed from it, each set against pi, Claude Code, opencode, and Codex. Done when the user's picks are recorded and queued.
+- **Found**: the parity runner does not count the tokens of agents that pi's model starts itself with `pi --print` (P28 in all three S6 runs, P29 in one), so pi's total was recorded as 1,161k for 1,248k. To be fixed, and the baseline corrected, before the rerun.
+
 ## Completed
 
 #### T-466: a host-shell command's output is read to its end
