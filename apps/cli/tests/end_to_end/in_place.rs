@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use super::fixture_model::{CHECKED_PREFIX, COMMAND_PREFIX, PARTS_PROMPT, RUN_PROMPT};
 use super::{MARKER, append_marker, ask, settled_session, turn};
@@ -81,6 +81,30 @@ fn a_command_runs_in_the_project_with_its_git_and_a_warm_build() {
     assert!(
         again.stdout.contains("Fresh fixture"),
         "the second build reuses the first's output\n{again}"
+    );
+}
+
+/// T-466: a process that a command leaves on its terminal, as a server
+/// started in the background is, does not hold the turn, which ends once
+/// nothing holds its event channel. With the terminal's echo off, only the
+/// process's end let go of it.
+#[cfg(unix)]
+#[test]
+fn a_process_a_command_leaves_running_does_not_hold_the_turn() {
+    let scenario = Scenario::start(append_marker);
+    let started = Instant::now();
+    let asked = ask(
+        &scenario,
+        &format!("{RUN_PROMPT} stty -echo; trap '' HUP; sleep 20 & echo started"),
+    );
+    let took = started.elapsed();
+
+    assert_eq!(asked.code, Some(0), "{asked}");
+    assert!(asked.stdout.contains("started"), "{asked}");
+    assert!(
+        took < Duration::from_secs(15),
+        "the turn was held for {took:?}\ndaemon log:\n{}",
+        scenario.daemon_log()
     );
 }
 

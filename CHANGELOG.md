@@ -2634,6 +2634,12 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A command's output is no longer lost when the command ends**: on Unix, the result of a host-mode
+  `bash` command could miss the end of what the command printed, or all of it, with `exit code: 0`
+  and no word of it, most often on a busy computer. It now holds all that was printed until the
+  command ended. A command that leaves a process running on its terminal, as `setsid server &` does,
+  no longer adds an empty line to its result, and no longer holds its turn open: with the terminal's
+  echo off, the turn had ended only with that process (T-466).
 - **Calls that take turns no longer run to the turn limit**: a turn, and each of its agents, refuses
   a call that keeps coming back while it learns nothing new, not only one repeated in a row. New is
   a call it had not made before, an answer that changed, or a message the user sends, so a check
