@@ -80,7 +80,8 @@ pub fn code_repository_tools_recorded(
 
 /// [`code_repository_tools_recorded`] for a conversation: its tools note in
 /// `seen` which version of each file they read or wrote, and its
-/// `write_file` refuses to replace a file that holds another by now.
+/// `write_file` refuses to replace a file that holds another by now, or that
+/// `seen` does not know.
 pub fn conversation_file_tools(
     repo: Arc<dyn Repository>,
     allow_read: bool,
@@ -508,6 +509,14 @@ impl Tool for RepositoryEditFile {
     }
 }
 
+/// Why a whole-file write waits for a read.
+enum ReadFirst {
+    /// The file holds another version than the conversation knows.
+    Changed,
+    /// The conversation never opened the file.
+    Unread,
+}
+
 pub struct RepositoryWriteFile {
     repo: Arc<dyn Repository>,
     writable_paths: Vec<PathBuf>,
@@ -525,22 +534,41 @@ impl RepositoryWriteFile {
         }
     }
 
-    /// Whether `path` holds another version than the one the conversation
-    /// last read or wrote.
+    /// Why the conversation must read `path` before it may replace it, if it
+    /// must.
     ///
     /// WHY (I-103 S12c): a turn that writes in place has nothing under it
     /// that compares versions, and live a turn replaced a file it had read in
     /// an earlier one, so another session's change to it was lost unnoticed
-    /// (P23).
-    async fn changed_since_seen(&self, path: &Path) -> Result<bool, RepoError> {
-        let Some(version) = self.seen.as_ref().and_then(|seen| seen.version(path)) else {
-            return Ok(false);
+    /// (P23). A file seen only through a command such as `cat` has no known
+    /// version to compare, so it is read first too (S12e).
+    async fn read_first(&self, path: &Path) -> Result<Option<ReadFirst>, RepoError> {
+        let Some(seen) = &self.seen else {
+            return Ok(None);
         };
-        match self.repo.read_file(path).await {
-            Ok(current) => Ok(content_hash(&current) != version),
-            // Gone since: there is nothing left to replace.
-            Err(RepoError::FileNotFound(_)) => Ok(false),
+        let known = seen.version(path);
+        let unseen = match &known {
+            Some(version) => {
+                (self.repo.read_file(path).await).map(|current| content_hash(&current) != *version)
+            }
+            // WHY not an empty file: replacing it loses nothing.
+            None => self.holds_something(path).await,
+        };
+        match unseen {
+            Ok(true) if known.is_some() => Ok(Some(ReadFirst::Changed)),
+            Ok(true) => Ok(Some(ReadFirst::Unread)),
+            // New, or gone since: there is nothing to replace.
+            Ok(false) | Err(RepoError::FileNotFound(_)) => Ok(None),
             Err(error) => Err(error),
+        }
+    }
+
+    /// Whether the file at `path` has any content; read only when the
+    /// repository cannot tell its size.
+    async fn holds_something(&self, path: &Path) -> Result<bool, RepoError> {
+        match self.repo.file_len(path).await? {
+            Some(bytes) => Ok(bytes > 0),
+            None => Ok(!self.repo.read_file(path).await?.is_empty()),
         }
     }
 }
@@ -548,9 +576,17 @@ impl RepositoryWriteFile {
 #[async_trait]
 impl Tool for RepositoryWriteFile {
     fn def(&self) -> ToolDef {
+        // WHY only where it is refused otherwise: a task's worker is not.
+        let read_first = if self.seen.is_some() {
+            " Replacing an existing file you have not read is refused: read it with read_file first."
+        } else {
+            ""
+        };
         ToolDef {
             name: "write_file".into(),
-            description: "Write content to a file, creating parent directories if needed. WARNING: overwrites existing files.".into(),
+            description: format!(
+                "Write content to a file, creating parent directories if needed. WARNING: overwrites existing files.{read_first}"
+            ),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -600,8 +636,8 @@ impl Tool for RepositoryWriteFile {
             ));
         }
 
-        let written = match self.changed_since_seen(&path).await {
-            Ok(true) => {
+        let written = match self.read_first(&path).await {
+            Ok(Some(ReadFirst::Changed)) => {
                 return ToolResult::Error(format!(
                     "write_file error: {} changed since this conversation last read or wrote \
                      it, so nothing was written; read it again with read_file and redo the \
@@ -609,7 +645,14 @@ impl Tool for RepositoryWriteFile {
                     path.display()
                 ));
             }
-            Ok(false) => self.repo.write_file(&path, content.as_bytes()).await,
+            Ok(Some(ReadFirst::Unread)) => {
+                return ToolResult::Error(format!(
+                    "write_file error: {} exists and this conversation has not read it, so \
+                     nothing was written; read it with read_file first, then write it",
+                    path.display()
+                ));
+            }
+            Ok(None) => self.repo.write_file(&path, content.as_bytes()).await,
             Err(error) => Err(error),
         };
         match written {
@@ -2754,11 +2797,16 @@ mod tests {
     }
 
     /// What the conversation wrote or edited itself it has seen; an edit of a
-    /// file that changed since still applies, but does not count as having
-    /// read the change.
+    /// file that changed since, or that it never read, still applies, but
+    /// does not count as having read the rest.
     #[tokio::test]
     async fn an_edit_counts_as_seen_only_on_the_version_the_conversation_knew() {
-        let repo = repository_of(&[("known.rs", "old\nrest\n"), ("moved.rs", "old\n")]).await;
+        let repo = repository_of(&[
+            ("known.rs", "old\nrest\n"),
+            ("moved.rs", "old\n"),
+            ("unread.rs", "old\nrest\n"),
+        ])
+        .await;
         let tools = conversation(&repo);
         let edit = async |path: &str| {
             let args = serde_json::json!({ "path": path, "old_text": "old", "new_text": "new" });
@@ -2780,42 +2828,105 @@ mod tests {
         edit("moved.rs").await;
         assert!(refusal(&tools, "moved.rs", "whole\n").await.is_some());
         assert_eq!(content(&repo, "moved.rs").await, "new\nanother's\n");
+
+        edit("unread.rs").await;
+        assert!(refusal(&tools, "unread.rs", "whole\n").await.is_some());
+        assert_eq!(content(&repo, "unread.rs").await, "new\nrest\n");
     }
 
-    /// A file that grew past what `read_file` shows can still be replaced:
-    /// asked for the read the refusal wants, the conversation learns that it
-    /// is too large to show, and the write after that is made knowingly.
+    /// A file past what `read_file` shows, grown so since or never read, can
+    /// still be replaced: asked for the read the refusal wants, the
+    /// conversation learns that it is too large to show, and the write after
+    /// that is made knowingly.
     #[tokio::test]
-    async fn a_changed_file_too_large_to_read_is_replaced_once_that_is_known() {
+    async fn a_file_too_large_to_read_is_replaced_once_that_is_known() {
+        for known_before in [true, false] {
+            let repo = repository_of(&[]).await;
+            let tools = conversation(&repo);
+            if known_before {
+                assert_eq!(refusal(&tools, "out.csv", "sample\n").await, None);
+            }
+            let large = "x".repeat(super::MAX_REPOSITORY_TOOL_FILE_BYTES + 1);
+            another_writes(&repo, "out.csv", &large).await;
+            assert!(refusal(&tools, "out.csv", "sample\n").await.is_some());
+
+            let args = serde_json::json!({ "path": "out.csv" });
+            let read = call(&tools, "read_file", args).await;
+            assert!(matches!(read, ToolResult::Error(message) if message.contains("tool limit")));
+            assert_eq!(refusal(&tools, "out.csv", "sample\n").await, None);
+            assert_eq!(content(&repo, "out.csv").await, "sample\n");
+        }
+    }
+
+    /// I-103 S12e: a file the conversation has not read is not replaced
+    /// until it is, though a search showed it a line of it. A repository that
+    /// cannot tell a file's size answers the same.
+    #[tokio::test]
+    async fn a_file_never_read_is_not_replaced_until_it_is_read() {
+        for repo in [TestRepository::new(), TestRepository::hiding_sizes()] {
+            let repo = Arc::new(repo);
+            another_writes(&repo, "a.rs", "another's\n").await;
+            let tools = conversation(&repo);
+
+            assert_eq!(
+                refusal(&tools, "a.rs", "mine\n").await.as_deref(),
+                Some(
+                    "write_file error: a.rs exists and this conversation has not read it, so \
+                     nothing was written; read it with read_file first, then write it"
+                )
+            );
+            let args = serde_json::json!({ "pattern": "another" });
+            let found = call(&tools, "grep_code", args).await;
+            assert!(matches!(found, ToolResult::Text(text) if text.contains("a.rs:1:")));
+            assert!(refusal(&tools, "./a.rs", "mine\n").await.is_some());
+            assert_eq!(content(&repo, "a.rs").await, "another's\n");
+
+            reads(&tools, "a.rs").await;
+            assert_eq!(refusal(&tools, "a.rs", "mine\n").await, None);
+            assert_eq!(content(&repo, "a.rs").await, "mine\n");
+        }
+    }
+
+    /// A conversation is told to read first, so that it need not learn it
+    /// from a refusal that costs it the whole write; a task's worker, which
+    /// is refused nothing, is not.
+    #[tokio::test]
+    async fn only_a_conversations_write_file_says_to_read_first() {
         let repo = repository_of(&[]).await;
-        let tools = conversation(&repo);
-        assert_eq!(refusal(&tools, "out.csv", "sample\n").await, None);
-        let large = "x".repeat(super::MAX_REPOSITORY_TOOL_FILE_BYTES + 1);
-        another_writes(&repo, "out.csv", &large).await;
-        assert!(refusal(&tools, "out.csv", "sample\n").await.is_some());
-
-        let read = call(
-            &tools,
-            "read_file",
-            serde_json::json!({ "path": "out.csv" }),
-        )
-        .await;
-        assert!(matches!(read, ToolResult::Error(message) if message.contains("tool limit")));
-        assert_eq!(refusal(&tools, "out.csv", "sample\n").await, None);
-        assert_eq!(content(&repo, "out.csv").await, "sample\n");
+        let anywhere = vec![Path::new(".").to_path_buf()];
+        let says_so = |tools: &[Arc<dyn Tool>]| {
+            let write = tools.iter().find(|tool| tool.def().name == "write_file");
+            let description = write.expect("write_file").def().description;
+            description.contains("read it with read_file")
+        };
+        assert!(says_so(&conversation(&repo)));
+        assert!(!says_so(&code_repository_tools(
+            repo.clone(),
+            true,
+            anywhere
+        )));
     }
 
-    /// Nothing is refused where there is nothing to compare, nothing left to
-    /// lose, no way to read again, or, for a task's worker, a check of its
-    /// own when the task commits.
+    /// Nothing is refused where there is nothing to lose, no way to read, or,
+    /// for a task's worker, a check of its own when the task commits.
     #[tokio::test]
-    async fn a_file_never_read_or_gone_since_is_written_as_before() {
-        let repo = repository_of(&[("never.rs", "one\n"), ("gone.rs", "one\n")]).await;
-        let tools = conversation(&repo);
-        assert_eq!(refusal(&tools, "never.rs", "two\n").await, None);
-        reads(&tools, "gone.rs").await;
-        repo.remove("gone.rs");
-        assert_eq!(refusal(&tools, "gone.rs", "two\n").await, None);
+    async fn a_new_an_empty_and_a_deleted_file_are_written_unread() {
+        for repo in [TestRepository::new(), TestRepository::hiding_sizes()] {
+            let repo = Arc::new(repo);
+            another_writes(&repo, "empty.rs", "").await;
+            another_writes(&repo, "gone.rs", "one\n").await;
+            let tools = conversation(&repo);
+            assert_eq!(refusal(&tools, "new.rs", "two\n").await, None);
+            assert_eq!(refusal(&tools, "empty.rs", "two\n").await, None);
+            reads(&tools, "gone.rs").await;
+            repo.remove("gone.rs");
+            assert_eq!(refusal(&tools, "gone.rs", "two\n").await, None);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_writer_that_cannot_read_and_a_tasks_worker_are_refused_nothing() {
+        let repo = repository_of(&[("blind.rs", "one\n"), ("never.rs", "one\n")]).await;
 
         let anywhere = vec![Path::new(".").to_path_buf()];
         let without_reads = conversation_file_tools(
@@ -2825,11 +2936,12 @@ mod tests {
             None,
             SeenFiles::default(),
         );
-        assert_eq!(refusal(&without_reads, "blind.rs", "one\n").await, None);
-        another_writes(&repo, "blind.rs", "another's\n").await;
         assert_eq!(refusal(&without_reads, "blind.rs", "two\n").await, None);
+        another_writes(&repo, "blind.rs", "another's\n").await;
+        assert_eq!(refusal(&without_reads, "blind.rs", "three\n").await, None);
 
         let worker = code_repository_tools(repo.clone(), true, anywhere);
+        assert_eq!(refusal(&worker, "never.rs", "two\n").await, None);
         reads(&worker, "never.rs").await;
         another_writes(&repo, "never.rs", "another's\n").await;
         assert_eq!(refusal(&worker, "never.rs", "three\n").await, None);

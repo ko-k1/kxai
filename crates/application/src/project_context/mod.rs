@@ -12,6 +12,7 @@ mod attachment;
 mod changes;
 
 pub use attachment::Attachment;
+pub(crate) use attachment::attached_file;
 pub use changes::{
     ChangeKind, ChangesError, FileDiff, MAX_CHANGES, MAX_DIFF_BYTES, WorkingTreeChange,
 };

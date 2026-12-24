@@ -7,8 +7,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use koteli_core::repository::{content_hash, validate_workspace_path};
 
 /// The version (content hash) of each file a conversation last read or wrote
-/// with `read_file`, `write_file`, or `edit_file`, by which `write_file`
-/// tells a file that changed since (I-103 S12c). Clones share one record.
+/// with `read_file`, `write_file`, or `edit_file`, or was shown whole in a
+/// message, by which `write_file` tells a file that changed since (I-103
+/// S12c) from one the conversation never opened (S12e). Clones share one
+/// record.
 ///
 /// WHY noted by the tools and not by the repository under them: `grep_code`
 /// reads every file through the repository and shows the model few of them.
@@ -64,14 +66,17 @@ impl SeenFiles {
     }
 
     /// The version of `path` the conversation knows; `None` for a file it
-    /// neither read nor wrote.
+    /// never opened.
     pub(crate) fn version(&self, path: &Path) -> Option<String> {
         self.versions().latest.get(&self.key(path)?).cloned()
     }
 
     /// The conversation was shown `path` holding `content`, or a part of it,
     /// or was told that it is too large to show.
-    pub(crate) fn read(&self, path: &Path, content: &[u8]) {
+    ///
+    /// WHY public: a message can show a file too, as an attachment and a
+    /// change agent's brief do, and whoever writes the message knows it.
+    pub fn read(&self, path: &Path, content: &[u8]) {
         let Some(key) = self.key(path) else { return };
         let version = content_hash(content);
         let mut versions = self.versions();
@@ -95,13 +100,11 @@ impl SeenFiles {
     /// holds `after`.
     ///
     /// WHY not always a write: an edit applies to the file as it is now, so
-    /// on one that changed since it proves nothing about the rest, and
-    /// noting it would let a later whole write drop that change.
+    /// on one that changed since, or that the conversation never opened, it
+    /// proves nothing about the rest, and noting it would let a later whole
+    /// write drop what the conversation never saw.
     pub(crate) fn edited(&self, path: &Path, before: &[u8], after: &[u8]) {
-        if self
-            .version(path)
-            .is_none_or(|version| version == content_hash(before))
-        {
+        if self.version(path) == Some(content_hash(before)) {
             self.wrote(path, after);
         }
     }

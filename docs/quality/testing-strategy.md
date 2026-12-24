@@ -109,7 +109,8 @@ harness: `semantic_world.rs` (I-082 S11) holds the Semantic World's.
 | a rejected change | no world version is made or credited to the task; its failed `Tests` check is kept as evidence at the version it read |
 
 A defect fixed on a user path gets a linked scenario next to its unit test,
-as a write over a changed file has in `stale_writes.rs` (I-103 S12c).
+as a write over a changed or unread file has in `stale_writes.rs` (I-103
+S12c, S12e).
 Each scenario was seen failing under a sabotaged daemon: stream text dropped,
 committed bytes emptied, and the `Tests` check skipped; each Semantic World
 scenario under the break it names: a task's commit, a chat session, or the

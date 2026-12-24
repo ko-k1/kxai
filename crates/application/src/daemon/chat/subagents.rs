@@ -10,9 +10,11 @@
 //! steps reach clients as progress lines under the call that started it,
 //! and only the call's result enters the conversation (Decision 7).
 
+use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use koteli_agents::SeenFiles;
 use koteli_core::chat::{
     ChatBackend, ChatFailure, ChatResponse, ConfirmationAction, Conversation, NOT_ALLOWED,
 };
@@ -442,9 +444,10 @@ impl AgentTool {
         let before = change.contents(&part.files).await;
         let mut conversation = Conversation::new(Some(CHANGE_AGENT_PROMPT.to_owned()));
         conversation.request_context.context_window = self.context_window;
-        conversation.messages = change.brief(index, parts, joins, &before).await;
+        let seen = SeenFiles::default();
+        conversation.messages = change.brief(index, parts, joins, &before, &seen).await;
         let kept = KeptOutside::default();
-        let tools = change.parts.for_files(&part.files, &kept);
+        let tools = change.parts.for_files(&part.files, &kept, seen);
         let mut observer = self.observer(
             Agent::Change {
                 number: index + 1,
@@ -524,7 +527,8 @@ impl ChangeTools {
 
     /// The messages a part's agent starts from: its prompt and grant, what
     /// it shares with the other parts, each of its files, and the code map
-    /// of its files.
+    /// of its files. A file it shows whole is noted in `seen`, so the agent
+    /// may replace it without reading it again (I-103 S12e).
     ///
     /// WHY one message per file, each opening `file: <path>`: the same
     /// shape a delegated worker's targets take, which a model and the test
@@ -535,6 +539,7 @@ impl ChangeTools {
         parts: &[Part],
         joins: &[TargetJoin],
         contents: &[Option<Vec<u8>>],
+        seen: &SeenFiles,
     ) -> Vec<ChatMessage> {
         let part = &parts[index];
         let mut messages = vec![ChatMessage::user(format!(
@@ -560,7 +565,10 @@ impl ChangeTools {
                     "file: {file} ({} bytes, too long to show; read it with read_file)",
                     bytes.len()
                 ),
-                Some(bytes) => format!("file: {file}\n{}", String::from_utf8_lossy(bytes)),
+                Some(bytes) => {
+                    seen.read(Path::new(file), bytes);
+                    format!("file: {file}\n{}", String::from_utf8_lossy(bytes))
+                }
             }));
         }
         if let Some(prefix) = &self.graph_prefix {
@@ -982,6 +990,80 @@ mod tests {
     use koteli_shared::context::{LlmCallTelemetry, LlmUsage};
 
     use super::*;
+
+    /// Files that share nothing, so a brief shows a part's own files only.
+    struct Unrelated;
+
+    #[async_trait]
+    impl TargetCoupling for Unrelated {
+        async fn coupling(&self, _targets: &[String]) -> koteli_core::task_policy::Coupling {
+            koteli_core::task_policy::Coupling::default()
+        }
+    }
+
+    /// I-103 S12e: an agent has seen each file its brief shows whole, so it
+    /// replaces one without reading it again, unless the file changed since;
+    /// one too long to show it reads first.
+    #[tokio::test]
+    async fn an_agent_has_seen_the_files_its_brief_shows_whole() {
+        let root = tempfile::tempdir().unwrap();
+        let put = |name: &str, text: &str| std::fs::write(root.path().join(name), text).unwrap();
+        put("shown.rs", "one\n");
+        put("moved.rs", "one\n");
+        put("long.rs", &"// one\n".repeat(MAX_BRIEF_FILE_BYTES / 7 + 1));
+        let workspace = crate::chat_tools::turn_workspace(
+            &root.path().to_string_lossy(),
+            koteli_shared::task::ToolPermissions::default(),
+            koteli_infrastructure::process::AgentShellMode::Disabled,
+            None,
+            crate::chat_tools::ChatWorkspaceStore::WorkingTreeOnly.into(),
+            None,
+            None,
+        )
+        .unwrap();
+        let change = ChangeTools {
+            parts: workspace.part_tools(),
+            checks: None,
+            coupling: Arc::new(Unrelated),
+            coupling_prefix: None,
+            code_graph: CodeGraphService::new(root.path().to_path_buf()),
+            graph_prefix: None,
+        };
+        let files = ["shown.rs", "moved.rs", "long.rs", "new.rs"].map(str::to_owned);
+        let part = Part {
+            prompt: "rewrite them".into(),
+            files: files.to_vec(),
+        };
+        let seen = SeenFiles::default();
+        let before = change.contents(&part.files).await;
+        let brief = change
+            .brief(0, std::slice::from_ref(&part), &[], &before, &seen)
+            .await;
+        assert!(brief.iter().any(|m| m.content == "file: shown.rs\none\n"));
+        put("moved.rs", "another's\n");
+
+        let tools = (change.parts).for_files(&part.files, &KeptOutside::default(), seen);
+        let write = tools.iter().find(|tool| tool.def().name == "write_file");
+        let write = write.expect("a write_file tool");
+        for (file, refused) in [
+            ("shown.rs", None),
+            (
+                "moved.rs",
+                Some("changed since this conversation last read"),
+            ),
+            ("long.rs", Some("this conversation has not read it")),
+            ("new.rs", None),
+        ] {
+            let result = write
+                .call(json!({ "path": file, "content": "two\n" }))
+                .await;
+            match (refused, &result) {
+                (None, ToolResult::Text(_)) => {}
+                (Some(why), ToolResult::Error(message)) if message.contains(why) => {}
+                _ => panic!("{file}: {result:?}"),
+            }
+        }
+    }
 
     fn observer(max_turns: u32) -> AgentObserver {
         AgentObserver {

@@ -21,6 +21,29 @@ const MAX_DIRECTORY_ENTRIES: usize = 2_000;
 /// Byte ceiling on the rendered tree itself.
 const MAX_DIRECTORY_BYTES: usize = 128 * 1024;
 
+/// What the `source` of a message that attaches a file starts with, before
+/// the file's path.
+const FILE_SOURCE: &str = "repository_file:";
+/// What stands between an attached file's description and its text.
+const CONTENTS_HEADING: &str = "\n\nContents:\n";
+
+/// The path and the whole text of the file a user's message with this
+/// `source` and `content` attaches, as [`ProjectContext::file_attachment`]
+/// writes it; `None` for any other message and for a file attached without
+/// its text.
+///
+/// WHY read back from the message: a client attaches files, and the daemon
+/// must know which ones the conversation was shown, and at which version
+/// (I-103 S12e).
+pub(crate) fn attached_file<'a>(
+    source: Option<&'a str>,
+    content: &'a str,
+) -> Option<(&'a str, &'a str)> {
+    let path = source?.strip_prefix(FILE_SOURCE)?;
+    let (_, text) = content.split_once(CONTENTS_HEADING)?;
+    Some((path, text))
+}
+
 /// A repository path rendered for a prompt.
 pub struct Attachment {
     /// The message to place in the conversation, always untrusted.
@@ -66,7 +89,7 @@ impl ProjectContext {
     /// caller attaching several files cannot exceed the turn ceiling by
     /// attaching each one individually.
     pub fn file_attachment(&self, target: &str, inline_total: &mut u64) -> Attachment {
-        let source = format!("repository_file:{target}");
+        let source = format!("{FILE_SOURCE}{target}");
         match self.read_file(target, *inline_total) {
             FileRead::Inline { size, content } => {
                 let metadata = attachment_metadata(
@@ -77,7 +100,7 @@ impl ProjectContext {
                 );
                 *inline_total = inline_total.saturating_add(size);
                 let inline = format!(
-                    "Repository file: {target}\nSize: {size} bytes\nType: UTF-8 text\n\nContents:\n{content}"
+                    "Repository file: {target}\nSize: {size} bytes\nType: UTF-8 text{CONTENTS_HEADING}{content}"
                 );
                 Attachment::new(ChatMessage::untrusted_user(inline, source), metadata)
             }
@@ -314,6 +337,27 @@ mod tests {
             attachment.message.source.as_deref(),
             Some("repository_file:src/lib.rs")
         );
+    }
+
+    /// I-103 S12e: the daemon tells from a message which file it shows whole;
+    /// one attached without its text, and words a user typed, show none.
+    #[test]
+    fn an_inlined_file_is_known_again_from_its_message() {
+        let text = "one\n\nContents:\ntwo\n";
+        let root = project(&[("notes.md", text.as_bytes()), ("blob.bin", &[0, 1])]);
+        let context = ProjectContext::new(root.path());
+        let attach = |target| context.file_attachment(target, &mut 0).message;
+
+        let shown = attach("notes.md");
+        let source = shown.source.as_deref();
+        assert_eq!(
+            attached_file(source, &shown.content),
+            Some(("notes.md", text))
+        );
+        assert_eq!(attached_file(None, &shown.content), None);
+        let summarized = attach("blob.bin");
+        let source = summarized.source.as_deref();
+        assert_eq!(attached_file(source, &summarized.content), None);
     }
 
     #[test]

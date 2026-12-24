@@ -543,7 +543,7 @@ The shell itself follows the daemon's configured `[agent_shell].mode`.
 | `module_graph` | `{ module, direction, max_results? }` | As `find_symbol`; `module` is a `.rs` path, a crate name, or a crate directory, `direction` is `dependencies` or `dependents`; files or crates with the lines naming each, outside crates by name |
 | `world_why` | `{ target, depth? }` | Daemon turns with a Semantic World, only under `[subagents] run_coding_task = true`; read-only; the chain `koteli-cli world why` prints for a definition (`<path>::<name>`), a path, or a task id ([causal queries](../semantic/causal-graph.md#built-so-far)), as untrusted data |
 | `edit_file` | `{ path, old_text, new_text, replace_all? }` | Replaces exact text in an existing UTF-8 file under the project; `old_text` must occur exactly once unless `replace_all` is set |
-| `write_file` | `{ path, content }` | Bounded content under the project, creating parent directories; overwrites, but not a file that [changed since the conversation last saw it](#a-file-that-changed-since-it-was-read) |
+| `write_file` | `{ path, content }` | Bounded content under the project, creating parent directories; overwrites, but not a file the conversation [never opened, or that changed since it did](#a-file-that-changed-since-it-was-read) |
 | `bash` | `{ command, timeout_secs?, workdir?, interactive? }` | Shell command in the project at the turn root, on the host: it sees the project's files as they are, its git repository and build output included, and what it changes lands at once, which the turn's [`/undo`](#undo) takes back (I-098 S4); under `[agent_shell] mode = "oci"`, in the OCI sandbox on a copy of the turn's workspace without the hidden files, what it changed written to the project when it ends, each file only if the project did not change it meanwhile, which `/undo` takes back too (I-098 S4b); under `[subagents] run_coding_task = true`, in a copy on the host or in the sandbox, its changes staged into the turn's overlay; an [agent's](#change-agents) command that changed a file outside its part keeps none of its changes; host mode runs in a real terminal so sudo/passwd/ssh/read -p prompts work; set `interactive: true` to type an answer into the running command; risky commands need confirmation, and on the host so does one whose words name a path the agent policy hides or `.git/` ([security model](../core/security-model.md#process-execution), I-098 S4b) |
 | `web_search` | `{ query, max_results? }` | Configured search backend; read-only, no project access |
 | `web_fetch` | `{ url, format?, max_chars?, offset? }` | Public http/https only; private, loopback, and link-local targets refused; page chrome stripped, returned as Markdown or JSON, cached by the daemon outside the project |
@@ -591,29 +591,34 @@ the conversation read the file in the same turn or in an earlier one: live, a
 turn had replaced a file it read in an earlier turn and dropped its fork's
 change to it ([P23](../quality/parity-baseline.md#i-103-rerun-2026-12-23)).
 
+A file the conversation never opened has no version to compare, so
+`write_file` over it is refused too, until the conversation reads it (I-103
+S12e); the tool's description says so. Neither a `grep_code` match nor a
+command's output, `cat`'s included, counts as opening a file: no tool knows
+which file a command showed, nor at which version. A file shown whole in a
+message does: one attached with the TUI's `@file` to the message that starts
+a turn, and each file in a change agent's brief. A new or empty file, and one
+deleted since, is written as before; a file a command made, as `cargo init`
+does, is read first.
+
 `edit_file` is not refused, since it replaces only text it finds in the file
-as it is now, but an edit of a file that changed does not count as having read
-the change. Neither does a `grep_code` match or a command's output. A file the
-conversation never read, a new one, and one deleted since are written as
-before, and so is whatever a command writes. A file that grew past what
-`read_file` shows (1 MiB) is written once the conversation asked to read it
-and was told so. An agent's conversation is its own: it knows what it read and
-wrote itself, while it runs. A task's worker under `run_coding_task` is
-checked when its task commits
-([consistency model](../core/consistency-model.md#current-behavior)).
+as it is now, but an edit of a file that changed, or that the conversation
+never opened, does not count as having read it. What a command writes is not
+checked. A file past what `read_file` shows (1 MiB) is written once the
+conversation asked to read it and was told so. An agent's conversation is its
+own: it knows what it was shown, read, and wrote itself, while it runs. A
+task's worker under `run_coding_task` is checked when its task commits
+([consistency model](../core/consistency-model.md#current-behavior)), and a
+conversation without `read_file` is not checked, since it could not read.
 
 The daemon keeps the versions on the session's record (`seen_files`, by path
 under the project root), so they hold after a daemon restart and go with a
 fork. A turn that stopped or failed keeps the older version of a file it read
 at two, since what it read last may have left the conversation with it. After
 `/undo`, a file the undone turn wrote counts as changed. A session an older
-daemon wrote has no versions, so its writes are checked once it reads or
-writes a file again. Some changes can still be missed:
+daemon wrote has no versions, so it reads a file again before it replaces it.
+Some changes can still be missed:
 
-- one to a file the conversation saw only through a command, such as `cat`:
-  for the check, that file was never read (1 of 60 whole-file writes in the
-  90 runs of [2026-12-23](../quality/parity-baseline.md#i-103-rerun-2026-12-23)
-  replaced a file seen only so in an earlier turn);
 - one that lands between the comparison and the write, since no lock holds the
   file;
 - one to a file read and written in a single model response, whose write was

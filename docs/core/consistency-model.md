@@ -57,7 +57,7 @@ default a chat turn writes in place
 ([ADR-0025](../adr/0025-commands-and-writes-in-the-project.md)): it has no
 commit to check or pin for, and its check is at the write. `write_file` refuses
 to replace a file that changed since the conversation last read or wrote it, in
-that turn or an earlier one
+that turn or an earlier one, or that it never opened
 ([conversational agent](../agents/conversational-agent.md#a-file-that-changed-since-it-was-read)).
 A staged turn's `write_file` refuses the same, before its commit would.
 
