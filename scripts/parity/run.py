@@ -1037,9 +1037,9 @@ def subagent_text(subagents: dict[str, int]) -> str:
 
 
 def recount(path: Path, koteli_bin: Path) -> int:
-    """Read each kept run's records again for its tool calls, subagents, and
-    largest request, and rewrite the results and their table, so a reader the
-    runner gains later applies to runs already made (I-091 S1)."""
+    """Read each kept run's records again for its tool calls, subagents,
+    largest request, and tokens, and rewrite the results and their table, so a
+    reader the runner gains later applies to runs already made (I-091 S1)."""
     data = json.loads(path.read_text())
     harnesses = all_harnesses(koteli_bin)
     for result in data["results"]:
@@ -1052,6 +1052,11 @@ def recount(path: Path, koteli_bin: Path) -> int:
         result["tool_calls"] = harness.tool_calls(ctx)
         result["subagents"] = harness.subagents(ctx)
         result["largest_request"] = harness.largest_request(ctx)
+        turns = sorted(run_dir.glob("turn*.out"), key=lambda out: (len(out.name), out.name))
+        ctx.outputs = [out.read_text(errors="replace") for out in turns]
+        # WHY only when counted: a run whose records are gone keeps its count.
+        if (tokens := harness.run_tokens(ctx)) is not None:
+            result["tokens"] = tokens
     write_results(path.parent, data["meta"], data["results"])
     print(table(data["results"]))
     return 0
@@ -1230,7 +1235,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--recount",
         metavar="RESULTS",
-        help="read each kept run of a results.json again for its tool calls, subagents, and largest request",
+        help="read each kept run of a results.json again for its tool calls, subagents, largest request, and tokens",
     )
     parser.add_argument("--harness", default="koteli,opencode", help="comma-separated harnesses")
     parser.add_argument("--scenario", help="comma-separated scenario ids (default: all)")
