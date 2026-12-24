@@ -18,7 +18,24 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
+#### T-469: I-103 S17 — `agent` loads on demand, and the prompt's agent rules are one sentence
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `crates/application/src/chat_tools/load_tools.rs`, `crates/application/src/chat_tools/mod.rs`, `crates/application/src/daemon/chat.rs`, `apps/cli/tests/end_to_end/`, `apps/tui/src/app/config.rs`, `docs/agents/conversational-agent.md`
+- **Desc**: S17 of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md#s15-what-is-left-and-the-third-rounds-fixes), fix I. The `agent` definition is 2,258 of the 6,391 characters of definitions every request carries, and no turn outside P28 and P29 called it in 142 runs since S9.
+- **Plan**: (1) `DEFERRED_TURN_TOOLS` gets `agent` with one line saying when it is worth loading, true for a turn that offers only `explore`; everything that holds a tool back already works by that list (the TUI's estimate, the loader's definition, a call by name before it is loaded). (2) `AUTO_PROMPT`'s four agent sentences become one; what they told a turn that uses agents stays in the tool's description, which it reads once it loads the tool. (3) Tests first: the default turn's first request names `agent` in `load_tools` and does not carry it; the prompt stays under a size; the end-to-end model loads it before it calls it, as a model does. (4) Docs, CHANGELOG, first request measured.
+
 ## Completed
+
+#### T-468: I-103 S16 — the parity runner counts the agents pi starts itself
+- **Status**: ✅ done | **Priority**: high | **Area**: `scripts/parity/harnesses.py`, `scripts/tests/test_parity.py`, `docs/quality/parity-baseline.md`
+- **Desc**: S16 of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md#s15-what-is-left-and-the-third-rounds-fixes). pi has no agent tool, and its model, asked for agents, starts `pi --print` in its shell. The runner adds up what the turn prints, so those agents' tokens are missing, while koteli's agents are counted. S6's P28 and P29 are corrected from the sessions kept with the runs.
+- **Done** (2026-12-24): `Pi.run_tokens` adds up the sessions pi keeps in its scratch home, each message once (a fork's session starts with a copy of its source's), and falls back to what the turns print where no session is kept. The new test fails on the old code (`300 != 347`); 273 Python tests pass.
+- **What it changes**: recounted over every pi run kept since 2026-12-19, only S6's P28 (119k, 108k, 143k for 51k, 73k, 49k) and P29's third run (45k for 26k) differ. pi's S6 total is 1,248k, not 1,161k, so S12's koteli used 32% more tokens than pi, not 42%, and was the cheaper one on 7 of 30 scenarios, not 6. Corrected in the [baseline](../docs/quality/parity-baseline.md#i-103-rerun-2026-12-22), both sections.
+- **Not counted**: an agent pi starts with `--no-session` leaves no record. S6's first P29 run started its agents that way, so its 58k is a lower bound; it is the highest of the three already, so the median stays 45k.
+
+#### T-467: I-103 S15 — what is left of the gap to pi, and the third round's fixes
+- **Status**: ✅ done | **Priority**: high | **Area**: dev and plan records
+- **Desc**: S15 of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md#s15-what-is-left-and-the-third-rounds-fixes), the third round (2026-12-24, the user: "start another round on I-103"): the time and tokens koteli still takes over pi, broken down by cause from the kept runs, and fixes proposed from it, each set against pi, Claude Code, opencode, and Codex. The user picked all four (2026-12-24: "Smaller requests, Cheaper edits, Short answers, Reads that continue"), queued as S16–S22.
+- **Found**: the parity runner does not count the tokens of agents that pi's model starts itself with `pi --print` (P28 in all three S6 runs, P29 in one), so pi's total was recorded as 1,161k for 1,248k. S16 fixes it.
 
 #### T-466: a host-shell command's output is read to its end
 - **Status**: ✅ done | **Priority**: high | **Area**: `crates/infrastructure/src/process/pty.rs`, `apps/cli/tests/end_to_end/in_place.rs`, `docs/agents/conversational-agent.md`, `CHANGELOG.md`, `dev/gaps.md`

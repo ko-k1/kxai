@@ -137,6 +137,104 @@ S2 builds A, S3 builds C, S4 builds B (after the tool set settles), S5
 measures D and fixes it if the cause is koteli's request. Then S6 reruns,
 and S7 reviews.
 
+## S15: what is left, and the third round's fixes
+
+Measured on 2026-12-24 (T-467) from the kept runs, none made again. koteli:
+every run since S12 (S12's three a scenario, and S12b–S14's on P11, P14,
+P23, and P27, without the cases put up on purpose). pi: S6's three and the
+comparison's one. Medians per scenario, summed over P1–P30. Scripts:
+`~/.cache/koteli-runs/2026-12-24-i103-s15-analysis/`.
+
+| | koteli | pi | More |
+|---|---|---|---|
+| Model calls | 296 | 272 | 24 |
+| Tokens sent | 1,530k | 1,164k | 367k |
+| Tokens written, reasoning included | 71.5k | 60.3k | 11.2k |
+| Model time at S6's speed | 5,794 s | 4,908 s | 886 s |
+
+**pi's tokens were recorded too low.** The runner adds up what a turn
+prints, so it misses the agents pi's model starts itself with
+`pi --print`: in all three of S6's P28 runs and one of its P29 runs. With
+them pi's S6 total is 1,248k, not 1,161k, and S12's koteli was 32% over it,
+not 42%. koteli's agents were always counted. Times and verdicts stand.
+
+### Where the tokens go now
+
+- The fixed part of each request: 1,983 tokens to pi's 1,439 on P1, so
+  about 140k over the calls outside P28 and P29. `agent`'s definition is
+  2,258 of the 6,391 characters of definitions. In the 142 runs made since
+  S9 outside P28 and P29, no turn called it.
+- P11, 199.6k to pi's 60.4k: after a `read_file` cut at 200 lines the model
+  asks for the same lines again. 7 of the 9 runs since S12b did, in 31
+  calls that sent 573k of the 1,802k tokens (32%). The repeats come with no
+  reasoning before them; S10's hint and S12d's refusal stop the loop, but
+  only after it has cost.
+- Replies that only edit: 53 to pi's 40, each sending the history again.
+
+### Where the time goes now
+
+By characters written (P28 and P29 left out, whose agents' text is not
+kept), at 3.6 characters a token and S6's speed:
+
+| | koteli | pi | More | In time |
+|---|---|---|---|---|
+| Reasoning | 56,820 | 38,012 | 18,808 | 388 s |
+| Edits | 53,886 | 47,446 | 6,440 | 133 s |
+| Answers, and text between calls | 35,834 | 29,363 | 6,471 | 134 s |
+| Whole files | 23,379 | 20,492 | 2,887 | 60 s |
+| Commands and the rest | 17,718 | 16,668 | 1,050 | 22 s |
+
+- Reasoning: all of it is in P12, P18, and P23. In the other 25 scenarios
+  koteli reasons 3% less than pi.
+- Edits: koteli's quote twice the unchanged lines inside the text they
+  replace (18,198 characters to 8,382 over 90 runs), each written twice, in
+  the old text and in the new. `edit_file` takes one replacement a call and
+  says nothing about length; pi's `edit` takes several, and asks for short
+  matches without "large unchanged regions".
+- Answers are longer than pi's in 23 of 30 scenarios.
+
+### Ideas the kept runs did not bear out
+
+- That the model does not see its earlier thoughts: a request grows by them
+  (P18: 2,332 tokens more after 2,153 of reasoning).
+- `read_file` showing 2,000 lines, as pi does: worked out over the kept
+  runs, calls fall (P11: 12 to 8, 16 to 10) but tokens do not (P11: 139k to
+  138k, 200k to 173k, 145k to 215k; P27: 92k to 140k), since the whole file
+  goes with every later call.
+- The envelope around tool results: 271 tokens for 1,000 characters to
+  pi's 255, and no more a step.
+- S11b's sentence put back: P18 reasons 3.5k characters with it and 16.8k
+  without (7 and 6 runs, one-sided p = 0.004), but P12 takes 853 s with it and 676 s
+  without (6 runs each, at S6's speed). No net gain.
+- A command's result cut at 4,000 characters: 10 of S12's 345, eight of
+  them read again. Too little to pick alone.
+
+### Fixes, each set against the references
+
+| # | Fix | The references | Expected | Ask first |
+|---|---|---|---|---|
+| I | `agent` is loaded on demand, as S2's five tools are, and the prompt's rules about agents shrink to one sentence | pi has no agents; Claude Code, opencode, and Codex offer theirs on every turn | About 600 tokens a call: 155k, and a first request smaller than pi's. P28 and P29 pay one call more | Yes: a tool off the default turn |
+| J | Edits that write less. Three forms measured on the model before one is built: today's, pi's (several short replacements a call), and an edit by line number, which quotes no old text | pi: several a call. Codex: a patch with several hunks. Claude Code and opencode: one a call. By line number: none of them | pi's form up to 155 s and 58k tokens. By line number up to 500 s, unproven, and reads would have to show line numbers | Yes: the tool's arguments |
+| K | The prompt asks for concise answers | All four do: "Be concise in your responses" (pi), "short and concise" (Claude Code), "concise, direct, and to the point" (opencode), "very concise" (Codex) | Up to 134 s. S4's sentences cost P27 four of six runs, so P11 and P27 are run first | No |
+| L | A `read_file` asked for again, when it was cut and the file has not changed, returns the lines that follow | None: they show 2,000 lines at once, which the kept runs do not favour here | P11: 30k to 64k tokens and a few calls | No |
+
+Together about 1,340k tokens to pi's 1,248k, and about 5,470 s to pi's
+4,908 s: nearer, and short of the bar unless the edit by line number holds
+or P18 falls back to where it was before S11b. P12, P18, and P23 make 551 s
+of the 886 s and vary by more than their gaps, so three runs cannot judge
+them: the rerun takes ten of each, on both harnesses. The runner counts
+pi's own agents before it.
+
+### The third round's picks
+
+2026-12-24, the user picked all four: "Smaller requests, Cheaper edits,
+Short answers, Reads that continue" (I, J, K, L). The question named
+`agent` leaving the default turn and the change to `edit_file`, so both
+ask-first items are approved with the pick. Slices: S16 counts pi's own
+agents, S17 builds I, S18 builds L, S19 measures and builds J, S20 builds
+K. Then S21 reruns, and S22 reviews. S16–S18 can be built without the model
+server; S19 and S20 begin with measurements on it.
+
 ## Feedback checkpoint
 
 After S1, the user picks which fixes to build, recorded here in their
@@ -182,3 +280,4 @@ words. After the rerun, the user judges again.
 - 2026-12-24: S12e done (T-463), built at `e8c5f2ce`: over a file that exists and holds something, `write_file` writes only if the conversation has opened it. Claude Code refuses the same way; pi, Codex, and opencode do not check. Live, a file seen only through `cat` and changed by another program between two turns: S12d's build lost that change in 3 of 3, this one in none. It costs on ordinary work: in P14 (PASS 3 of 3, median 624 s · 147k; S12: 584 s · 92k) it refused 4 writes of files a command had just shown whole, for 18–114 s and 17k–35k tokens a run, and prevented nothing there; P23 PASS 3 of 3, none refused. Found, for the user: counting a file as opened when an earlier command showed its whole present text would let those through and keep the protection. Every Slice is done; the user's verdict is next.
 - 2026-12-24: the user, asked whether `write_file` should also accept a file whose whole current text an earlier command already showed: "yes, build the write_file change". S14 (T-465).
 - 2026-12-24: S14 done (T-465), built at `7d2b0c7e`: when a `bash` command ends, each project file it showed whole counts as read at that version. Not as offered to the user, a search of the earlier outputs when the file is written: that would miss another program taking a file's first or last lines away, since what is left was shown too (254 of 254 kept files over six lines). Claude Code counts files viewed with `cat` for its Edit; pi, Codex, and opencode do not check at all. Live, S12e's case made on purpose: another program's change kept in 3 of 3, and a file left alone replaced at once in 3 of 3. P14 PASS 3 of 3 with no write refused, median 596 s · 181k (S12e: 624 s · 147k, 4 refused); P23 PASS in 3 of 3, median 418 s · 132k, none refused. P14's tokens rose with the model's own repairs and P23's fell where S12e's rule had refused nothing, so three runs a build show no saving in the totals. `~/.cache/koteli-runs/2026-12-24-i103-s14/`. Every Slice is done; the user's verdict is next.
+- 2026-12-24: third round (the user, asked whether to accept I-103 as it stands or start another round: "start another round on I-103"). S15 (T-467): the gap that is left, broken down from the kept runs. koteli sends 367k more tokens and takes 886 s more model time than pi, over all runs since S12. pi's token total was recorded too low, 1,161k for 1,248k. Four fixes, I–L, set against the references; the user picked all four: "Smaller requests, Cheaper edits, Short answers, Reads that continue". LM Studio's server was off that evening, so nothing was run on the model.

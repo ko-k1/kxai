@@ -1638,17 +1638,17 @@ process running or wrote outside its scratch home.
 | P25 A package the task needs | ppp · 46 s · 15k | p · 58 s · 22k | PPP · 78 s · 25k | P · 47 s · 18k |
 | P26 A project's server, approved | PPP · 30 s · 7k | P · 33 s · 9k | PPP · 32 s · 12k | P · 32 s · 10k |
 | P27 A broad question | PPP · 603 s · 401k | P · 393 s · 544k | PPP · 239 s · 153k | P · 205 s · 85k |
-| P28 Independent parts, agents asked for | PPP · 551 s · 72k | P · 491 s · 86k | PPP · 447 s · 51k | P · 180 s · 37k |
-| P29 Coupled work, a split asked for | PPP · 325 s · 66k | P · 277 s · 55k | PPP · 263 s · 26k | P · 185 s · 28k |
+| P28 Independent parts, agents asked for | PPP · 551 s · 72k | P · 491 s · 86k | PPP · 447 s · 119k | P · 180 s · 37k |
+| P29 Coupled work, a split asked for | PPP · 325 s · 66k | P · 277 s · 55k | PPP · 263 s · 45k | P · 185 s · 28k |
 | P30 A change and its tests under git, in a project with dependencies | PPP · 88 s · 28k | P · 124 s · 35k | PPP · 70 s · 21k | P · 94 s · 28k |
 
 | Harness | Run 1 | Run 2 | Run 3 | Sum of the medians | 2026-12-20 |
 |---|---|---|---|---|---|
 | koteli | 8,128 s · 2,730k | 6,880 s · 2,149k | 8,513 s · 3,230k | 7,726 s · 2,720k | 6,538 s · 2,140k |
-| pi | 5,461 s · 1,242k | 4,887 s · 1,397k | 4,896 s · 1,116k | 4,992 s · 1,161k | 4,870 s · 994k |
+| pi | 5,461 s · 1,310k | 4,887 s · 1,433k | 4,896 s · 1,229k | 4,992 s · 1,248k | 4,870 s · 994k |
 
 koteli was faster than pi on 6 of 30 scenarios by the median, and used
-fewer tokens on 6. One koteli run total spans 6,880–8,513 s and
+fewer tokens on 7. One koteli run total spans 6,880–8,513 s and
 2,149k–3,230k, so the comparison's single run (6,538 s, 2,140k) sits at
 the low end of what the same scenarios cost; pi's three totals span
 4,887–5,461 s.
@@ -1671,7 +1671,7 @@ Python linter is installed on the runner's host.
 
 | Scenario | What happened | Cause | Owner |
 |---|---|---|---|
-| Time and tokens against pi | 7,726 s and 2,720k by the medians, against pi's 4,992 s and 1,161k; 5,463 s and 1,765k against 4,400 s and 1,060k without P12 | More model calls, each carrying the history before it; S2's smaller first request (2,676 to 1,940 tokens on P1) is small beside it | I-103: the user's verdict |
+| Time and tokens against pi | 7,726 s and 2,720k by the medians, against pi's 4,992 s and 1,248k; 5,463 s and 1,765k against 4,400 s and 1,147k without P12 | More model calls, each carrying the history before it; S2's smaller first request (2,676 to 1,940 tokens on P1) is small beside it | I-103: the user's verdict |
 | P12 Greenfield | ppp · 2,263 s · 955k, against pi's 592 s · 101k and koteli's PASS · 1,407 s · 355k of 2026-12-20 | 27–40 model calls to the comparison's 20 (18–26 of them `bash` checks of the scripts it wrote), requests up to 43,676 tokens, and in run 3 one call of 1,601 s with 13,318 reasoning tokens; the model chose scripts with no tests in every run, where the comparison's was a Rust workspace with tests | I-103: the user's verdict |
 | P27 A broad question | PPP · 603 s · 401k, against pi's 239 s · 153k | Exploration by `bash` and whole reads; `grep_code`'s results shrank (S3) but are a small part of it | I-103: the user's verdict |
 
@@ -1682,6 +1682,7 @@ Python linter is installed on the runner's host.
 | One run per scenario cannot show a change of the size S2 and S3 make: one build's koteli totals span 6,880–8,513 s | The totals table | Recorded |
 | P12's outcome on this model is the model's choice of what to build: scripts without tests in all six runs here, a Rust workspace with tests in the comparison's koteli run | The P12 table | None: the model. Recorded |
 | koteli handed reading to an explorer in 3 of 90 runs (P11 once, P27 twice) | `subagents` in `results.json` | Recorded |
+| pi's tokens on P28 and P29 were recorded too low: its total read 1,161k | The runner added up what a turn prints, which leaves out the agents pi's model starts itself with `pi --print`, while koteli's agents were counted. By the sessions kept with the runs P28 took 119k, 108k, and 143k, recorded as 51k, 73k, and 49k, and P29's third run 45k, recorded as 26k. P29's first run started its agents with `--no-session`, which keeps nothing, so its 58k is a lower bound; the median does not depend on it | Corrected here and in the section below (I-103 S16, T-468, 2026-12-24); the runner counts them since |
 
 ## I-103 rerun, 2026-12-23
 
@@ -1740,8 +1741,8 @@ depend on it.
 | P25 A package the task needs | Ppp · 58 s · 15k | 55 s | ppp · 46 s · 15k | PPP · 78 s · 25k |
 | P26 A project's server, approved | PPP · 28 s · 7k | 28 s | PPP · 30 s · 7k | PPP · 32 s · 12k |
 | P27 A broad question | PPP · 316 s · 210k | 274 s | PPP · 603 s · 401k | PPP · 239 s · 153k |
-| P28 Independent parts, agents asked for | PPP · 393 s · 70k | 332 s | PPP · 551 s · 72k | PPP · 447 s · 51k |
-| P29 Coupled work, a split asked for | PPP · 348 s · 61k | 299 s | PPP · 325 s · 66k | PPP · 263 s · 26k |
+| P28 Independent parts, agents asked for | PPP · 393 s · 70k | 332 s | PPP · 551 s · 72k | PPP · 447 s · 119k |
+| P29 Coupled work, a split asked for | PPP · 348 s · 61k | 299 s | PPP · 325 s · 66k | PPP · 263 s · 45k |
 | P30 A change and its tests under git, in a project with dependencies | PPP · 88 s · 28k | 81 s | PPP · 88 s · 28k | PPP · 70 s · 21k |
 
 | Harness | Run 1 | Run 2 | Run 3 | Sum of the medians | Without P12 |
@@ -1749,14 +1750,14 @@ depend on it.
 | koteli | 6,635 s · 1,674k | 6,416 s · 1,817k | 7,715 s · 1,949k | 6,510 s · 1,645k | 5,823 s · 1,513k |
 | koteli, times at S6's speed | 5,928 s · 1,674k | 5,791 s · 1,817k | 6,854 s · 1,949k | 5,852 s · 1,645k | 5,156 s · 1,513k |
 | koteli, S6 | 8,128 s · 2,730k | 6,880 s · 2,149k | 8,513 s · 3,230k | 7,726 s · 2,720k | 5,463 s · 1,765k |
-| pi, S6 | 5,461 s · 1,242k | 4,887 s · 1,397k | 4,896 s · 1,116k | 4,992 s · 1,161k | 4,400 s · 1,060k |
+| pi, S6 | 5,461 s · 1,310k | 4,887 s · 1,433k | 4,896 s · 1,229k | 4,992 s · 1,248k | 4,400 s · 1,147k |
 
-Against pi's 4,992 s and 1,161k, koteli took 6,510 s (5,852 s at S6's
-speed) and 1,645k: 17% more time and 42% more tokens, from 55% and 134%
-in S6. It was faster on 6 of 30 scenarios and used fewer tokens on 6, as
+Against pi's 4,992 s and 1,248k, koteli took 6,510 s (5,852 s at S6's
+speed) and 1,645k: 17% more time and 32% more tokens, from 55% and 118%
+in S6. It was faster on 6 of 30 scenarios and used fewer tokens on 7, as
 in S6. P12 makes most of the gain: without it koteli went from 5,463 s and
 1,765k to 5,156 s at S6's speed and 1,513k, against pi's 4,400 s and
-1,060k. Of 90 runs 84 are PASS and 6 PARTIAL, as in S6 (pi: 81, 6, and 3
+1,147k. Of 90 runs 84 are PASS and 6 PARTIAL, as in S6 (pi: 81, 6, and 3
 FAIL): P25 is one run better, P23 one worse.
 
 P12, by the rubric (no run wrote tests, so none can PASS). Every tool was
@@ -1772,7 +1773,7 @@ read, then tried in a sandbox against its own help:
 
 | Scenario | What happened | Cause | Owner |
 |---|---|---|---|
-| Time and tokens against pi | 5,852 s at S6's speed and 1,645k by the medians, against 4,992 s and 1,161k | Time follows what the model writes: 813 s of the 874 s of extra model time, against 27 s for more calls and 34 s for more input. P18 makes 318 s of it, P23 186 s, P12 119 s. By the length of the kept transcripts (P28 and P29 left out, whose agents' text is not kept) koteli writes 40k characters more than pi, 23k of them reasoning, 15k of that in P18; outside P18, P12, and P23 it writes 8% more, most of it in edits. Of the 484k more tokens P11 makes 184k, P23 62k, P27 57k, P18 37k, P29 35k | I-103: the user's verdict |
+| Time and tokens against pi | 5,852 s at S6's speed and 1,645k by the medians, against 4,992 s and 1,248k | Time follows what the model writes: 813 s of the 874 s of extra model time, against 27 s for more calls and 34 s for more input. P18 makes 318 s of it, P23 186 s, P12 119 s. By the length of the kept transcripts (P28 and P29 left out, whose agents' text is not kept) koteli writes 40k characters more than pi, 23k of them reasoning, 15k of that in P18; outside P18, P12, and P23 it writes 8% more, most of it in edits. Of the 397k more tokens P11 makes 184k, P23 62k, P27 57k, and P18 37k | I-103: the user's verdict |
 | P11 A large codebase | PPP · 172 s · 248k, against pi's 119 s · 63k | 20 model calls to pi's 8, each sending about 12k tokens. `grep_code` answers with files and counts unless asked for lines (S3): after such an answer of 20 matches or fewer the model searched again within three calls 10 times of 15 (S6: 10 of 13), after an answer with lines never (0 of 15; S6: 0 of 10). pi's `rg -n` shows the lines, and it searched again 3 times of 18 | I-103: the user's verdict |
 | P18 A user skill | PPP · 516 s · 69k (423 s at S6's speed), against pi's 98 s · 32k and S6's 111 s · 38k | Reasoning: 2,440–8,207 tokens a run to S6's 401–1,858, more than half of it on one step of the skill, what has changed "since the last release" in a project with one commit and no tag. Three more runs each on this build, alternating, with S11b's sentence put back and without it: 861, 1,820, and 1,973 reasoning tokens with it (median 235 s at S6's speed), 5,726, 1,403, and 3,916 without (395 s). S11b may be the cause; three runs a side do not show it | I-103: the user's verdict |
 | P23 Fork into another approach | PPp · 631 s · 133k, against pi's PPP · 315 s · 71k and S6's PPP | Run 3 lost the fork's change. The fork added `--max`; the original conversation, told to add `--min`, had read `main.rs` in its first turn, did not read it again, and replaced it whole with `write_file`. A turn that writes in place, as every turn does unless `run_coding_task` is on, compares its writes with nothing, so nothing noticed that the file had changed since the conversation read it. In S6 all three runs read it again first | Fixed by I-103 S12c (T-461, 2026-12-24): such a write is refused until the conversation reads the file again; P23 on that build PPP · 482 s · 116k ([conversational agent](../agents/conversational-agent.md#a-file-that-changed-since-it-was-read)) |

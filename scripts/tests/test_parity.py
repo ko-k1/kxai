@@ -827,6 +827,23 @@ class SubagentsTest(unittest.TestCase):
         )
         self.assertEqual(pi.subagents(self.ctx), {"pi -p (shell)": 2}, "a help call and other programs are not agents")
 
+    def test_pi_counts_the_agents_its_model_started_in_its_shell(self) -> None:
+        pi = harnesses.Pi()
+        self.assertIsNone(pi.run_tokens(self.ctx), "no turn and no session, nothing to count")
+        answered = lambda tokens: {"role": "assistant", "content": [], "usage": {"totalTokens": tokens}}
+        self.ctx.outputs = [json.dumps({"type": "message_end", "message": answered(tokens)}) for tokens in (100, 200)]
+        self.assertEqual(pi.run_tokens(self.ctx), 300, "with no session kept, what its turns printed")
+        said = lambda name, tokens: {"type": "message", "id": name, "message": answered(tokens)}
+        asked = {"type": "message", "id": "u1", "message": {"role": "user", "content": []}}
+        self.write(".pi/agent/sessions/p/main.jsonl", [{"type": "session", "id": "s1"}, asked, said("a1", 100), said("a2", 200)])
+        self.assertEqual(pi.run_tokens(self.ctx), 300, "a run of its own model alone counts as before")
+        # P28: `pi --print` in its shell, whose tokens no turn prints.
+        self.write(".pi/agent/sessions/p/agent.jsonl", [{"type": "session", "id": "s2"}, said("b1", 40), said("b2", 7)])
+        self.assertEqual(pi.run_tokens(self.ctx), 347, "its agents' tokens, as koteli's agents are counted")
+        # P23: a fork's session starts with a copy of its source's messages.
+        self.write(".pi/agent/sessions/p/fork.jsonl", [{"type": "session", "id": "s3"}, asked, said("a1", 100), said("c1", 5)])
+        self.assertEqual(pi.run_tokens(self.ctx), 352, "a message two sessions hold was sent once")
+
     def test_a_run_records_its_subagents_and_largest_request(self) -> None:
         result = run.run_one(StandIn("print('see src/area.rs')"), run.SCENARIOS, QUESTION, self.base / "run", MODEL, 60)
         self.assertIsNone(result["subagents"], "a harness with no record reads none")
