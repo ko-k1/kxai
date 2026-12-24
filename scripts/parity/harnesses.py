@@ -1600,6 +1600,22 @@ class Pi(Harness):
             return None
         return sum(int(usage.get("totalTokens") or 0) for usage in usages)
 
+    def run_tokens(self, ctx: RunContext) -> int | None:
+        # WHY its sessions: asked for agents, its model starts `pi --print` in
+        # its shell (`subagents`), and no turn prints what those spend; a
+        # reference's total holds its subagents' work (I-103 S16). An agent
+        # started with `--no-session` leaves nothing to count.
+        counted: dict = {}
+        for path in self.transcripts(ctx):
+            for record in _records(path):
+                message = record.get("message")
+                if not isinstance(message, dict) or message.get("role") != "assistant" or not isinstance(message.get("usage"), dict):
+                    continue
+                # WHY by id: a fork's session starts with a copy of its
+                # source's messages, each sent once.
+                counted[record.get("id") or (path, len(counted))] = int(message["usage"].get("totalTokens") or 0)
+        return sum(counted.values()) if counted else super().run_tokens(ctx)
+
 
 def _resumed_reply(transcript: str) -> str:
     """The reply of the last turn a `koteli-cli chat --resume` transcript shows.
