@@ -1837,6 +1837,10 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **A turn is asked for a short final answer that leaves nothing out** (I-103 S20): the auto prompt
+  ends with "Keep your final answer short, but leave out nothing that was asked for." Over four
+  questions on a local model, turns took 12% less time and tokens with it, and all 22 answers were
+  complete. A named agent's own prompt is unchanged.
 - **`edit_file` changes several places in one call** (I-103 S19): a model is offered `path` and
   `edits`, a list of replacements, in place of one `old_text` and `new_text` a call. Each old text
   must occur exactly once in the file as it is before the call; when one does not fit, the result
