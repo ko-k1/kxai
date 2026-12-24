@@ -328,6 +328,7 @@ Pages: [Security model](../docs/core/security-model.md)
 |-----------|--------|---------|
 | Tool permissions (read/write) | 🟢 Done | `ToolPermissions` on `Task`, enforced by application-owned capability wrapping, permission-specific worker context/tools, and repository checks. |
 | Sandbox isolation (temp dir) | 🟡 Partial | Workers use an in-memory write overlay with file/capability scope enforcement; this is not OS-, temp-directory-, worktree-, or container-level isolation. |
+| Blocked shell commands | 🟡 Partial | On the host, `bash` refuses a command whose text contains `rm -rf /`, `mkfs`, or `dd if=/dev/zero`. It reads the text, not the target, so `rm -rf /tmp/x`, or any folder by its full path, is refused, and so is a small test file made with `dd`. All 30 refusals in the parity runs kept by 2026-12-25 were such, each costing the model another call (T-475). |
 | Sandbox (container) | 🟢 Done | OCI isolation covers `bash` (`[agent_shell].mode = "oci"`) and, with `[validation] sandbox = "oci"`, validation's cargo checks and `check_change` (I-019 S2, S3). Seen working under rootful Docker (I-023 S1) and rootless Podman 6.2 (I-051 S5). Repository operations stay on the host by decision (no project code runs in them). |
 | Sandbox (Firecracker microVM) | 🟡 Partial | I-058 S3: `[validation] sandbox = "firecracker"` runs each cargo check in a microVM booted from the user's kernel and rootfs, refused at start with each missing piece named. Missing: a real microVM run seen (no KVM on the build host), a provided rootfs, the agent shell in a microVM. |
 | Capability-based agent permissions | 🟢 Done | `CapabilityEnforcer` wraps worker overlays, denies empty grants by default, and checks proposal actions according to task file scopes. |
@@ -386,6 +387,7 @@ Pages: [Interaction model](../docs/agents/interaction-model.md)
 | `koteli-cli agent list/kill` | 🟢 Done | Typed daemon operations. |
 | `/undo` command | 🟡 Partial | The TUI takes back the last daemon turn (files through `chat_agent.undo`, then the transcript); `koteli-cli chat` has `/undo` too (files, then history); undo records survive a daemon restart under `~/.koteli/runtime/<project-hash>/undo/` (not for `koteli-cli chat`, whose in-process daemon has no koteli home and whose conversation id is new per process). |
 | `koteli-cli agent inspect` | 🟢 Done | Prints the agent's card and timeline from the daemon's graph (`graph.node`); `--output json` gives the detail unchanged; an agent the graph does not hold exits 2. |
+| A request on a link gone silent | 🟡 Partial | Heartbeats watch the connection a turn is followed on (I-092). A request on the control connection has no time limit. When only that one goes silent, `ask` prints the turn's answer, asks there for its tasks, and never ends; `--timeout` covers the turn alone. Seen when a test's link went silent before the client had opened the second connection (2026-12-14, 2026-12-25, T-475). |
 
 ## Compaction
 
