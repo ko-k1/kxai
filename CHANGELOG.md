@@ -1837,6 +1837,11 @@ Highlights since 0.1.0:
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **`edit_file` changes several places in one call** (I-103 S19): a model is offered `path` and
+  `edits`, a list of replacements, in place of one `old_text` and `new_text` a call. Each old text
+  must occur exactly once in the file as it is before the call; when one does not fit, the result
+  names it and nothing is changed. The TUI draws each place as a hunk of its own, at its own line.
+  A call in the old form still works, `replace_all` included.
 - **A turn reads a file before it replaces it**: a chat turn's `write_file` over an existing file
   that the conversation has not opened is refused, writes nothing, and asks for `read_file` first.
   A file attached with the TUI's `@file` and one in a change agent's brief count as opened, and so

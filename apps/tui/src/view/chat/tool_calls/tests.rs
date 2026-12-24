@@ -892,6 +892,56 @@ fn finished_edit_file_diff_uses_real_source_rows() {
     assert!(!lines_text(&lines).iter().any(|line| line.starts_with("1 ")));
 }
 
+/// I-103 S19: each replacement of a call is a hunk at its own line, in the
+/// file's order, and the lines a hunk adds move the new numbers below it.
+#[test]
+fn an_edit_of_several_places_draws_each_at_its_own_line() {
+    let args = serde_json::json!({
+        "path": "src/lib.rs",
+        "edits": [
+            {"old_text": "fn last() {}", "new_text": "fn end() {}"},
+            {"old_text": "use a;", "new_text": "use a;\nuse b;\nuse c;"},
+        ]
+    });
+    let call = format!("[edit_file] {args}");
+    let result = finished(
+        "edited src/lib.rs (2 replacements at lines 40, 7)",
+        true,
+        true,
+    );
+    let lines = unindented(render_tool_call_entry(&call, 44, Some(&result)));
+    let text = lines_text(&lines);
+    let row = |part: &str| {
+        text.iter()
+            .position(|line| line.contains(part))
+            .unwrap_or_else(|| panic!("no {part}: {text:#?}"))
+    };
+    let number = |part: &str| lines[row(part)].spans[0].content.trim().to_owned();
+
+    assert_eq!(number("use c;"), "9");
+    assert_eq!(number("fn last()"), "40");
+    assert_eq!(number("fn end()"), "42");
+    assert!(row("use c;") < row("fn last()"), "{text:#?}");
+    assert!(text[0].contains("+3 −1"), "{text:#?}");
+    // Wide enough for both sides, a changed line has both its numbers.
+    let wide = lines_text(&render_tool_call_entry(&call, 80, Some(&result)));
+    assert!(
+        wide.iter()
+            .any(|line| line.contains("40 - fn last() {}") && line.contains("42 + fn end() {}")),
+        "{wide:#?}"
+    );
+
+    // While the call runs its places are not known, so no number is made up.
+    let running = unindented(render_tool_call_entry(&call, 80, None));
+    for text in ["fn last()", "use c;"] {
+        let line = running
+            .iter()
+            .find(|line| line_text(line).contains(text))
+            .unwrap_or_else(|| panic!("no {text}: {:#?}", lines_text(&running)));
+        assert_eq!(line.spans[0].content.trim(), "", "{text}");
+    }
+}
+
 #[test]
 fn running_edit_file_diff_suppresses_synthetic_source_rows() {
     let args = serde_json::json!({
