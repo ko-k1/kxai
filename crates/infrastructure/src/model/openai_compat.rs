@@ -31,7 +31,10 @@ use super::{Conversation, MessageRole, Response, SamplingBackend, stream_parse_s
 /// reasoned for 3,000–13,000 tokens where one with this limit stayed under
 /// 2,000: replaying P12's planning call ten times each, 8 of 20 calls without
 /// a limit reasoned past 2,000 tokens and none of 20 with it, at 251 s a
-/// call against 95 s. pi sends this limit on every request.
+/// call against 95 s. The parity runs set pi's limit to the same.
+///
+/// A server may refuse a request for it, and is then asked again without it
+/// ([`Answer::DefaultLimitRefused`]).
 const DEFAULT_OUTPUT_LIMIT: u64 = 8_192;
 
 /// How a request bounds its output when its conversation sets no limit.
@@ -39,15 +42,25 @@ const DEFAULT_OUTPUT_LIMIT: u64 = 8_192;
 enum OutputLimit {
     /// [`DEFAULT_OUTPUT_LIMIT`].
     Default,
-    /// None: the request asked again after the default cut its answer.
+    /// None: the request asked again after the default cut its answer, or
+    /// the server refused it with the default.
     None,
 }
 
-/// One request's answer, or the tokens it spent before
-/// [`DEFAULT_OUTPUT_LIMIT`] cut it.
+/// What became of one request.
 enum Answer {
     Whole(Response),
+    /// [`DEFAULT_OUTPUT_LIMIT`] cut it, after it spent these tokens.
     CutAtDefaultLimit(LlmUsage),
+    /// The server refused a request that carried [`DEFAULT_OUTPUT_LIMIT`],
+    /// before any of an answer.
+    ///
+    /// WHY its own case (I-103 S13): the limit alone can be why. vLLM and
+    /// OpenRouter add it to the prompt and refuse what passes the context
+    /// window, though the prompt fits, and a server refuses more than its
+    /// model's output cap (4,096 tokens on some). pi fits its limit into the
+    /// window first; this adapter is not told the window.
+    DefaultLimitRefused,
 }
 
 pub(crate) struct OpenAiCompatConfig {
@@ -709,17 +722,17 @@ fn validate_finish_reason(reason: Option<&str>) -> Result<(), String> {
 #[async_trait]
 impl SamplingBackend for OpenAiCompatibleBackend {
     async fn think(&self, conversation: Conversation) -> Result<Response, LLMError> {
-        match self
-            .answer(&self.chat_request(&conversation, false))
-            .await?
-        {
-            Answer::Whole(response) => Ok(response),
+        let body = self.chat_request(&conversation, false);
+        let spent = match self.answer(&body).await? {
+            Answer::Whole(response) => return Ok(response),
             Answer::CutAtDefaultLimit(spent) => {
                 self.log_cut();
-                let body = self.limited_request(&conversation, false, OutputLimit::None);
-                self.after_cut(self.answer(&body).await?, &spent)
+                spent
             }
-        }
+            Answer::DefaultLimitRefused => LlmUsage::default(),
+        };
+        let body = self.limited_request(&conversation, false, OutputLimit::None);
+        self.without_limit(self.answer(&body).await?, &spent)
     }
 
     async fn think_stream(
@@ -728,8 +741,10 @@ impl SamplingBackend for OpenAiCompatibleBackend {
         stream_tx: Sender<ChatStreamDelta>,
     ) -> Result<Response, LLMError> {
         let body = self.chat_request(&conversation, true);
-        match self.stream_answer(&body, &stream_tx).await? {
-            Answer::Whole(response) => Ok(response),
+        let spent = match self.stream_answer(&body, &stream_tx).await? {
+            Answer::Whole(response) => return Ok(response),
+            // WHY no notice: the reader was sent nothing yet.
+            Answer::DefaultLimitRefused => LlmUsage::default(),
             Answer::CutAtDefaultLimit(spent) => {
                 self.log_cut();
                 // WHY reset: the reader holds the cut answer, which the
@@ -747,10 +762,11 @@ impl SamplingBackend for OpenAiCompatibleBackend {
                 if stream_tx.send(notice).await.is_err() {
                     tracing::debug!("model stream reader left before the retry was announced");
                 }
-                let body = self.limited_request(&conversation, true, OutputLimit::None);
-                self.after_cut(self.stream_answer(&body, &stream_tx).await?, &spent)
+                spent
             }
-        }
+        };
+        let body = self.limited_request(&conversation, true, OutputLimit::None);
+        self.without_limit(self.stream_answer(&body, &stream_tx).await?, &spent)
     }
 }
 
@@ -773,14 +789,20 @@ impl OpenAiCompatibleBackend {
                             .header("Authorization", format!("Bearer {}", self.api_key.expose()));
                     }
                     request = self.with_routing_headers(request);
-                    let resp = send_once(
+                    let sent = send_once(
                         &self.provider_name,
                         &self.model,
                         RESPONSE_HEADER_TIMEOUT,
                         attempt,
                         request,
                     )
-                    .await?;
+                    .await;
+                    let resp = match sent {
+                        Err(error) if self.may_refuse_the_limit(body, &error) => {
+                            return Ok(Answer::DefaultLimitRefused);
+                        }
+                        sent => sent?,
+                    };
                     let response_request_id = request_id(resp.headers());
                     let response_body = read_response_body_with_idle_timeout(
                         resp,
@@ -889,14 +911,20 @@ impl OpenAiCompatibleBackend {
                             .header("Authorization", format!("Bearer {}", self.api_key.expose()));
                     }
                     request = self.with_routing_headers(request);
-                    let resp = send_once(
+                    let sent = send_once(
                         &self.provider_name,
                         &self.model,
                         RESPONSE_HEADER_TIMEOUT,
                         attempt,
                         request,
                     )
-                    .await?;
+                    .await;
+                    let resp = match sent {
+                        Err(error) if self.may_refuse_the_limit(body, &error) => {
+                            return Ok(Answer::DefaultLimitRefused);
+                        }
+                        sent => sent?,
+                    };
                     let stream = StreamAttempt::new(
                         &self.provider_name,
                         "provider",
@@ -984,23 +1012,38 @@ impl OpenAiCompatibleBackend {
         );
     }
 
-    /// The answer asked for again after the default limit cut one, with the
-    /// tokens the cut one `spent` counted in.
-    fn after_cut(&self, answer: Answer, spent: &LlmUsage) -> Result<Response, LLMError> {
+    /// Whether the server may have refused `body` for the default limit it
+    /// carries: it said the request itself is wrong, not the key, the quota,
+    /// or the server's state.
+    fn may_refuse_the_limit(&self, body: &ChatRequest, refused: &ClassifiedProviderError) -> bool {
+        let may = body.default_limit
+            && refused.error.provider_kind() == ProviderErrorKind::InvalidRequest;
+        if may {
+            tracing::info!(
+                provider = %self.provider_name,
+                model = %self.model,
+                limit = DEFAULT_OUTPUT_LIMIT,
+                status = refused.error.status_code(),
+                "provider refused a request with the default output limit; asking again without it"
+            );
+        }
+        may
+    }
+
+    /// The answer asked for again without the default limit, with the tokens
+    /// a cut one `spent` counted in.
+    fn without_limit(&self, answer: Answer, spent: &LlmUsage) -> Result<Response, LLMError> {
         match answer {
             Answer::Whole(mut response) => {
                 add_usage(&mut response.usage, spent);
                 response.token_usage = response.usage.legacy_total();
                 Ok(response)
             }
-            // WHY: a request with no limit is never cut at the default one.
-            Answer::CutAtDefaultLimit(_) => Err(provider_response_error(
-                &self.provider_name,
-                &self.model,
-                None,
-                2,
-                TRUNCATED,
-            )),
+            // WHY: a request without the default limit is neither cut nor
+            // refused for it.
+            Answer::CutAtDefaultLimit(_) | Answer::DefaultLimitRefused => Err(
+                provider_response_error(&self.provider_name, &self.model, None, 2, TRUNCATED),
+            ),
         }
     }
 }
@@ -1605,6 +1648,133 @@ mod usage_tests {
         let bodies = server.await.unwrap();
         assert_eq!(bodies[0]["max_tokens"], 8192);
         assert!(bodies[1].get("max_tokens").is_none(), "{}", bodies[1]);
+    }
+
+    /// Whether a request carries an output limit, whichever field names it.
+    fn limited(body: &serde_json::Value) -> bool {
+        body.get("max_tokens").is_some() || body.get("max_completion_tokens").is_some()
+    }
+
+    /// What `backend` answers a conversation with `own_limit` (0: none),
+    /// streamed or not, from a server that answers each request with what
+    /// `answer` makes of its body; the text the reader was sent; and the
+    /// bodies the server got.
+    async fn ask_server(
+        answer: fn(&serde_json::Value) -> (u16, String),
+        own_limit: u64,
+        streamed: bool,
+    ) -> (
+        Result<Response, LLMError>,
+        Vec<String>,
+        Vec<serde_json::Value>,
+    ) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let bodies = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let got = bodies.clone();
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let body = read_request(&mut stream).await;
+                let (status, text) = answer(&body);
+                got.lock().unwrap().push(body);
+                write_response(&mut stream, status, &text).await;
+            }
+        });
+        let asked = Conversation::new(None, vec![crate::model::Message::user("hi")], own_limit);
+        let (tx, mut rx) =
+            tokio::sync::mpsc::channel(koteli_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
+        let result = if streamed {
+            limit_backend(address).think_stream(asked, tx).await
+        } else {
+            drop(tx);
+            limit_backend(address).think(asked).await
+        };
+        server.abort();
+        let mut read = Vec::new();
+        while let Some(delta) = rx.recv().await {
+            assert!(delta.retry.is_none(), "nothing was shown to take back");
+            read.push(delta.content);
+        }
+        let bodies = bodies.lock().unwrap().clone();
+        (result, read, bodies)
+    }
+
+    /// "whole", as a server answers `body`: a stream when it asks for one.
+    fn whole(body: &serde_json::Value) -> (u16, String) {
+        let text = if body["stream"] == true {
+            concat!(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"whole\"},\"finish_reason\":\"stop\"}]}\n\n",
+                "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}\n\n",
+                "data: [DONE]\n\n"
+            )
+        } else {
+            r#"{"choices":[{"message":{"role":"assistant","content":"whole"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}"#
+        };
+        (200, text.into())
+    }
+
+    /// I-103 S13: a server may refuse a request for koteli's own limit
+    /// alone. One counts it against the context window, as vLLM and
+    /// OpenRouter do, so a long prompt that fits is refused; one caps the
+    /// model's output lower. The request is asked again without it.
+    #[tokio::test]
+    async fn a_request_refused_with_the_default_limit_is_asked_again_without_it() {
+        let over_the_window: fn(&serde_json::Value) -> (u16, String) = |body| {
+            match limited(body) {
+            true => (400, r#"{"object":"error","message":"This model's maximum context length is 32768 tokens. However, you requested 33192 tokens (25000 in the messages, 8192 in the completion).","type":"BadRequestError","code":400}"#.into()),
+            false => whole(body),
+        }
+        };
+        let over_the_window_by_code: fn(&serde_json::Value) -> (u16, String) =
+            |body| match limited(body) {
+                true => (
+                    400,
+                    r#"{"error":{"message":"too long","code":"context_length_exceeded"}}"#.into(),
+                ),
+                false => whole(body),
+            };
+        for server in [over_the_window, over_the_window_by_code] {
+            for streamed in [true, false] {
+                let (answer, read, bodies) = ask_server(server, 0, streamed).await;
+                let answer = answer.unwrap_or_else(|error| panic!("streamed {streamed}: {error}"));
+                assert_eq!(answer.content, "whole", "streamed {streamed}");
+                assert_eq!(answer.usage.output_tokens, Some(5), "streamed {streamed}");
+                assert_eq!(read, vec!["whole".to_owned(); usize::from(streamed)]);
+                let limits: Vec<bool> = bodies.iter().map(limited).collect();
+                assert_eq!(limits, [true, false], "streamed {streamed}");
+            }
+        }
+    }
+
+    /// What the server refuses for another reason fails as before: a request
+    /// it refuses without the default limit too, with what it says of that
+    /// one; one that carries the conversation's own limit; and one it turns
+    /// away whatever it asks.
+    #[tokio::test]
+    async fn a_refusal_the_default_limit_does_not_explain_fails() {
+        let refuses_any: fn(&serde_json::Value) -> (u16, String) = |body| {
+            let which = if limited(body) { "with" } else { "without" };
+            let error = serde_json::json!({"error": {"message": format!("refused {which} it")}});
+            (400, error.to_string())
+        };
+        let locked: fn(&serde_json::Value) -> (u16, String) =
+            |_| (401, r#"{"error":{"message":"no key"}}"#.into());
+        for (server, own_limit, limits, why) in [
+            (refuses_any, 0, vec![true, false], "refused without it"),
+            (refuses_any, 100, vec![true], "refused with it"),
+            (locked, 0, vec![true], "no key"),
+        ] {
+            for streamed in [true, false] {
+                let (answer, _, bodies) = ask_server(server, own_limit, streamed).await;
+                let Err(error) = answer else {
+                    panic!("{why}, streamed {streamed}: answered");
+                };
+                assert!(error.to_string().contains(why), "{why}: {error}");
+                let got: Vec<bool> = bodies.iter().map(limited).collect();
+                assert_eq!(got, limits, "{why}, streamed {streamed}");
+            }
+        }
     }
 
     #[tokio::test]

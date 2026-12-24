@@ -2245,12 +2245,10 @@ mod tests {
         );
     }
 
-    /// I-103 S9: the prompt and the `agent` tool both send reading to an
-    /// explorer only when it would not fit beside the turn (ADR-0024), not
-    /// for any question that needs many files read: on P27 an explorer read
-    /// for about 300 s and the turn then read the same code again.
-    /// I-103 S11: with this sentence P12 ran 7–24 `bash` checks a run,
-    /// without it 3–8; the turn still runs commands when it needs them.
+    /// I-103 S11: told "To check, build, or test the project, call run_checks
+    /// or run the command, and answer with what it found", P12 ran 7–24
+    /// `bash` checks a run, without it 3–8; the turn still runs commands when
+    /// it needs them.
     #[test]
     fn the_auto_prompt_does_not_push_a_turn_to_check() {
         assert!(
@@ -2267,6 +2265,10 @@ mod tests {
         );
     }
 
+    /// I-103 S9: the prompt and the `agent` tool both send reading to an
+    /// explorer only when it would not fit beside the turn (ADR-0024), not
+    /// for any question that needs many files read: on P27 an explorer read
+    /// for about 300 s and the turn then read the same code again.
     #[test]
     fn reading_goes_to_an_explorer_only_when_it_would_not_fit() {
         let tool = crate::chat_tools::agent::definition(crate::chat_tools::agent::AgentKinds {
