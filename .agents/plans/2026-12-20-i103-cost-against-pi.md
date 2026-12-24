@@ -227,7 +227,13 @@ pi's own agents before it.
 
 ### The third round's picks
 
-With the user since 2026-12-24.
+2026-12-24, the user picked all four: "Smaller requests, Cheaper edits,
+Short answers, Reads that continue" (I, J, K, L). The question named
+`agent` leaving the default turn and the change to `edit_file`, so both
+ask-first items are approved with the pick. Slices: S16 counts pi's own
+agents, S17 builds I, S18 builds L, S19 measures and builds J, S20 builds
+K. Then S21 reruns, and S22 reviews. S16–S18 can be built without the model
+server; S19 and S20 begin with measurements on it.
 
 ## Feedback checkpoint
 
@@ -274,4 +280,4 @@ words. After the rerun, the user judges again.
 - 2026-12-24: S12e done (T-463), built at `e8c5f2ce`: over a file that exists and holds something, `write_file` writes only if the conversation has opened it. Claude Code refuses the same way; pi, Codex, and opencode do not check. Live, a file seen only through `cat` and changed by another program between two turns: S12d's build lost that change in 3 of 3, this one in none. It costs on ordinary work: in P14 (PASS 3 of 3, median 624 s · 147k; S12: 584 s · 92k) it refused 4 writes of files a command had just shown whole, for 18–114 s and 17k–35k tokens a run, and prevented nothing there; P23 PASS 3 of 3, none refused. Found, for the user: counting a file as opened when an earlier command showed its whole present text would let those through and keep the protection. Every Slice is done; the user's verdict is next.
 - 2026-12-24: the user, asked whether `write_file` should also accept a file whose whole current text an earlier command already showed: "yes, build the write_file change". S14 (T-465).
 - 2026-12-24: S14 done (T-465), built at `7d2b0c7e`: when a `bash` command ends, each project file it showed whole counts as read at that version. Not as offered to the user, a search of the earlier outputs when the file is written: that would miss another program taking a file's first or last lines away, since what is left was shown too (254 of 254 kept files over six lines). Claude Code counts files viewed with `cat` for its Edit; pi, Codex, and opencode do not check at all. Live, S12e's case made on purpose: another program's change kept in 3 of 3, and a file left alone replaced at once in 3 of 3. P14 PASS 3 of 3 with no write refused, median 596 s · 181k (S12e: 624 s · 147k, 4 refused); P23 PASS in 3 of 3, median 418 s · 132k, none refused. P14's tokens rose with the model's own repairs and P23's fell where S12e's rule had refused nothing, so three runs a build show no saving in the totals. `~/.cache/koteli-runs/2026-12-24-i103-s14/`. Every Slice is done; the user's verdict is next.
-- 2026-12-24: third round (the user, asked whether to accept I-103 as it stands or start another round: "start another round on I-103"). S15 (T-467): the gap that is left, broken down from the kept runs. koteli sends 367k more tokens and takes 886 s more model time than pi, over all runs since S12. pi's token total was recorded too low, 1,161k for 1,248k. Four fixes, I–L, set against the references; the picks are with the user. LM Studio's server was off that evening, so nothing was run on the model.
+- 2026-12-24: third round (the user, asked whether to accept I-103 as it stands or start another round: "start another round on I-103"). S15 (T-467): the gap that is left, broken down from the kept runs. koteli sends 367k more tokens and takes 886 s more model time than pi, over all runs since S12. pi's token total was recorded too low, 1,161k for 1,248k. Four fixes, I–L, set against the references; the user picked all four: "Smaller requests, Cheaper edits, Short answers, Reads that continue". LM Studio's server was off that evening, so nothing was run on the model.
