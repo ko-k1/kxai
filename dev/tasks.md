@@ -18,12 +18,15 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
+## Completed
+
 #### T-469: I-103 S17 — `agent` loads on demand, and the prompt's agent rules are one sentence
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `crates/application/src/chat_tools/load_tools.rs`, `crates/application/src/chat_tools/mod.rs`, `crates/application/src/daemon/chat.rs`, `apps/cli/tests/end_to_end/`, `apps/tui/src/app/config.rs`, `docs/agents/conversational-agent.md`
+- **Status**: ✅ done | **Priority**: high | **Area**: `crates/application/src/chat_tools/load_tools.rs`, `crates/application/src/chat_tools/mod.rs`, `crates/application/src/daemon/chat.rs`, `apps/cli/tests/end_to_end/`, `apps/tui/src/app/config.rs`, `docs/agents/conversational-agent.md`
 - **Desc**: S17 of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md#s15-what-is-left-and-the-third-rounds-fixes), fix I. The `agent` definition is 2,258 of the 6,391 characters of definitions every request carries, and no turn outside P28 and P29 called it in 142 runs since S9.
 - **Plan**: (1) `DEFERRED_TURN_TOOLS` gets `agent` with one line saying when it is worth loading, true for a turn that offers only `explore`; everything that holds a tool back already works by that list (the TUI's estimate, the loader's definition, a call by name before it is loaded). (2) `AUTO_PROMPT`'s four agent sentences become one; what they told a turn that uses agents stays in the tool's description, which it reads once it loads the tool. (3) Tests first: the default turn's first request names `agent` in `load_tools` and does not carry it; the prompt stays under a size; the end-to-end model loads it before it calls it, as a model does. (4) Docs, CHANGELOG, first request measured.
-
-## Completed
+- **Done** (2026-12-24, `1f7a0a16`): as planned. The first request of a turn is 1,400 tokens by LM Studio's count, from 1,983, against pi's 1,439. The two new unit tests were seen failing first; with `agent` put back in the default turn three end-to-end tests fail. Gate: 12 steps, 4,147 tests.
+- **Live** (LM Studio, one run each, `~/.cache/koteli-runs/2026-12-24-i103-s17-s18-first/`, a build with S18's first form): P1 PASS 23 s · 5.1k tokens (S12's median 40 s · 10.3k, pi's 33 s · 5.7k); P28 PASS 432 s · 87k (393 s · 70k, pi 447 s · 119k); P29 PASS 298 s · 78k (348 s · 61k, pi 263 s · 45k). In P28 and P29 the turn read the project, loaded `agent`, and handed out the parts, one call more than before.
+- **Open**: that no turn elsewhere needs the tool and lacks it is for S21's rerun.
 
 #### T-468: I-103 S16 — the parity runner counts the agents pi starts itself
 - **Status**: ✅ done | **Priority**: high | **Area**: `scripts/parity/harnesses.py`, `scripts/tests/test_parity.py`, `docs/quality/parity-baseline.md`
