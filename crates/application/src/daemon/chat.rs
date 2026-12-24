@@ -186,11 +186,17 @@ const AUTO_PERMISSIONS: ToolPermissions = ToolPermissions {
 /// user's pick): with "call run_checks or run the command, and answer with
 /// what it found" P12 ran 7–24 `bash` checks a run, without it 3–8; the
 /// turn keeps `run_checks` and `bash` and runs them when it needs to.
+///
+/// WHY the last sentence (I-103 S20): the user waits for every token of an
+/// answer, and koteli's were longer than pi's. WHY both halves: with pi's
+/// words, "Be concise in your responses.", the turn also looked less, and 4
+/// of 14 answers on P11 and P27 lacked something asked for; with these none
+/// of 16 did.
 const AUTO_PROMPT: &str = "You are koteli, a coding assistant. Answer questions by reading the \
 project yourself. Make changes yourself with the file tools, and run commands when you need them. \
 Use agents only when the user asks for them or a question needs more read than fits in your \
 context: load the agent tool first. From the conversation, decide which earlier messages belong \
-to the new request.";
+to the new request. Keep your final answer short, but leave out nothing that was asked for.";
 
 /// Decide what one agent turn may touch.
 ///
@@ -2288,8 +2294,9 @@ mod tests {
             "{about_agents:?}"
         );
         // WHY a size: pi's whole system prompt is about 1,000 characters,
-        // its tools' guidelines included.
-        assert!(AUTO_PROMPT.len() <= 420, "{}", AUTO_PROMPT.len());
+        // its tools' guidelines included. With the last sentence (S20) P1's
+        // first request is 1,428 tokens, 11 under pi's.
+        assert!(AUTO_PROMPT.len() <= 450, "{}", AUTO_PROMPT.len());
         // What the prompt said of using agents, the definition says.
         let tool = crate::chat_tools::agent::definition(crate::chat_tools::agent::AgentKinds {
             explore: true,
@@ -2304,6 +2311,18 @@ mod tests {
         ] {
             assert!(tool.contains(said), "{said:?} is not in {tool}");
         }
+    }
+
+    /// I-103 S20: every token of an answer is waited for, and a prompt that
+    /// asked for short ones alone, as pi's does, got incomplete ones.
+    #[test]
+    fn the_auto_prompt_asks_for_short_and_whole_answers() {
+        assert!(
+            AUTO_PROMPT.contains(
+                "Keep your final answer short, but leave out nothing that was asked for."
+            ),
+            "{AUTO_PROMPT}"
+        );
     }
 
     /// I-103 S9: the prompt and the `agent` tool both send reading to an
