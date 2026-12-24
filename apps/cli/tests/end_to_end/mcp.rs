@@ -119,6 +119,11 @@ fn a_configured_servers_tools_are_offered_and_with_no_server_none_are() {
             "mcp__fixture__slow"
         ]
     );
+    assert_eq!(
+        first.arguments["mcp__fixture__env"],
+        ["name", "default"],
+        "in the server's own order (I-103 S18)"
+    );
     assert_eq!(events(&logs.join("fixture.log"), "start"), 1);
 
     let plain = Scenario::start(append_marker);

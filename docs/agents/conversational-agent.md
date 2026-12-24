@@ -510,7 +510,13 @@ end of the turn, and a call of a held-back tool by name still runs (I-103
 S2; in the comparison of 2026-12-20 koteli sent 9,418 characters of
 definitions a request to pi's 2,956, and `web_search` and `web_fetch` had
 no call in 60 runs; `agent` since S17, a third of what was left, which in
-142 runs only the two scenarios whose user asks for agents called). A
+142 runs only the two scenarios whose user asks for agents called). What is
+sent keeps its order (I-103 S18): a model sees each tool's arguments as its
+definition lists them, `path` before `offset`, and its own earlier calls as
+it wrote them. The daemon had sorted both by name, so `path` came last
+wherever the model looked, and a local model that writes it first ended the
+call there: it meant to read on from line 401 and asked for the top of the
+file again, up to five times in a row. A
 present destructive tool still emits `ConfirmRequest` until the session authorizes it —
 confirmation never adds an omitted tool or overrides a profile permission.
 "Allow for this session" (`AllowSession`) authorizes the whole session, not

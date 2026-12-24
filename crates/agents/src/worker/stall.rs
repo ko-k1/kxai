@@ -23,7 +23,7 @@ pub struct StallWatch {
     turn_calls: u32,
     turn_failures: u32,
     failed_turns: u32,
-    last_call: Option<(String, String)>,
+    last_call: Option<(String, serde_json::Value)>,
     repeats: u32,
     revision: u64,
     turns_without_edit: u32,
@@ -41,11 +41,12 @@ impl StallWatch {
 
     /// A tool call the model made.
     pub fn on_call(&mut self, call: &ToolCall) {
-        let signature = (call.name.clone(), call.args.to_string());
-        if self.last_call.as_ref() == Some(&signature) {
+        // WHY not their text: it differs with the order of the arguments.
+        let made = (call.name.clone(), call.args.clone());
+        if self.last_call.as_ref() == Some(&made) {
             self.repeats += 1;
         } else {
-            self.last_call = Some(signature);
+            self.last_call = Some(made);
             self.repeats = 1;
         }
         if self.repeats >= REPEATED_CALLS && self.reason.is_none() {
@@ -155,6 +156,26 @@ mod tests {
         assert_eq!(watch.reason(), None);
         watch.on_call(&call("read_file", "src/a.rs"));
         watch.on_call(&call("read_file", "src/a.rs"));
+        assert_eq!(watch.reason(), Some("the same read_file call 3 times"));
+    }
+
+    /// A call keeps the order its arguments were written in (I-103 S18),
+    /// and a model does not always write them in the same one.
+    #[test]
+    fn the_same_arguments_in_another_order_are_the_same_call() {
+        let mut watch = StallWatch::new(false);
+        watch.on_turn(0);
+        for args in [
+            r#"{"path":"a.rs","limit":5}"#,
+            r#"{"limit":5,"path":"a.rs"}"#,
+            r#"{"path":"a.rs","limit":5}"#,
+        ] {
+            watch.on_call(&ToolCall {
+                id: "c".into(),
+                name: "read_file".into(),
+                args: serde_json::from_str(args).unwrap(),
+            });
+        }
         assert_eq!(watch.reason(), Some("the same read_file call 3 times"));
     }
 

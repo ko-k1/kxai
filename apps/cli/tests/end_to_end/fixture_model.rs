@@ -45,6 +45,7 @@
 //!   turn's or an agent's last allowed call) answers [`LAST_ANSWER_PREFIX`]
 //!   and the number of tool results it carries (I-100 S1).
 
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -288,12 +289,15 @@ pub const SKILLED_PREFIX: &str = "skill loaded";
 pub const SIDE_ANSWER_PREFIX: &str = "side answer: ";
 
 /// One chat request as the fixture saw it: its [`FixtureModel::seen`]
-/// line, the tools it offered, and its tool results as sent, untrusted
-/// ones still wrapped.
+/// line, the tools it offered, each with the names of its arguments in the
+/// order sent, the arguments of each tool call it carried, as sent, and its
+/// tool results as sent, untrusted ones still wrapped.
 #[derive(Debug, Clone)]
 pub struct SeenRequest {
     pub line: String,
     pub tools: Vec<String>,
+    pub arguments: BTreeMap<String, Vec<String>>,
+    pub calls: Vec<String>,
     pub tool_results: Vec<String>,
 }
 
@@ -535,6 +539,22 @@ fn serve(stream: TcpStream, edit: WorkerEdit, logs: &Logs) {
             .into_iter()
             .flatten()
             .filter_map(|tool| tool["function"]["name"].as_str().map(str::to_owned))
+            .collect(),
+        arguments: request["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|tool| {
+                let properties = tool["function"]["parameters"]["properties"].as_object()?;
+                let name = tool["function"]["name"].as_str()?;
+                Some((name.to_owned(), properties.keys().cloned().collect()))
+            })
+            .collect(),
+        calls: messages
+            .iter()
+            .filter_map(|message| message["tool_calls"].as_array())
+            .flatten()
+            .filter_map(|call| call["function"]["arguments"].as_str().map(str::to_owned))
             .collect(),
         tool_results: messages
             .iter()

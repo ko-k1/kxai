@@ -1946,6 +1946,54 @@ mod usage_tests {
         assert_eq!(text_only["tools"], auto["tools"], "the tools stay declared");
     }
 
+    /// I-103 S18: a model is shown a tool's arguments in the order its
+    /// definition gives them, and its own call as it wrote it. Sorted by
+    /// name, `path` came last in both, and a model that writes it first
+    /// ended its call there, without the `offset` it had just settled on.
+    #[test]
+    fn a_request_keeps_the_order_of_a_tools_arguments() {
+        let backend = zen_backend(&"127.0.0.1:1".parse().unwrap(), "openai");
+        let written = r#"{"path":"a.rs","offset":401,"limit":80}"#;
+        let call = parse_tool_call("call_1".into(), "read_file".into(), written).unwrap();
+        let mut conversation = Conversation::new(
+            None,
+            vec![
+                crate::model::Message::user("hi"),
+                crate::model::Message::assistant_with_tool_calls("", vec![call]),
+                crate::model::Message::tool("call_1", "the lines"),
+            ],
+            0,
+        );
+        conversation.tools = vec![koteli_core::model::ToolDef {
+            name: "read_file".into(),
+            description: "reads".into(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "offset": {"type": "integer"},
+                    "limit": {"type": "integer"},
+                },
+                "required": ["path"],
+            }),
+            is_destructive: false,
+        }];
+
+        let sent = serde_json::to_string(&backend.chat_request(&conversation, false)).unwrap();
+
+        let sent_back = serde_json::to_string(written).unwrap();
+        assert!(
+            sent.contains(&format!("\"arguments\":{sent_back}")),
+            "{sent}"
+        );
+        assert!(
+            sent.contains(
+                r#""properties":{"path":{"type":"string"},"offset":{"type":"integer"},"limit":{"type":"integer"}}"#
+            ),
+            "{sent}"
+        );
+    }
+
     #[test]
     fn requests_carry_tool_call_ids_only_on_tool_messages() {
         let backend = zen_backend(&"127.0.0.1:1".parse().unwrap(), "openai");

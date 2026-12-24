@@ -97,6 +97,43 @@ fn a_default_turn_sends_no_route_no_compiled_context_and_the_default_tools() {
     }
 }
 
+/// I-103 S18: a model is shown each tool's arguments in the order the
+/// definition gives them, and its own calls as it wrote them.
+///
+/// WHY linked: the GUI's toolkit makes JSON objects keep their order in any
+/// build it is part of, the workspace's among them, so a unit test passes
+/// there whatever the daemon does. This daemon is built without it, as the
+/// one people run is.
+#[test]
+fn a_model_is_shown_arguments_in_the_order_they_were_given() {
+    let scenario = Scenario::start(append_marker);
+
+    write_then_ask(&scenario);
+
+    let requests = scenario.model.requests();
+    let given: [(&str, &[&str]); 4] = [
+        ("read_file", &["path", "offset", "limit"]),
+        (
+            "grep_code",
+            &["pattern", "path_glob", "output", "max_results"],
+        ),
+        (
+            "edit_file",
+            &["path", "old_text", "new_text", "replace_all"],
+        ),
+        ("write_file", &["path", "content"]),
+    ];
+    for (tool, given) in given {
+        assert_eq!(requests[0].arguments[tool], given, "{tool}");
+    }
+    let wrote = requests
+        .iter()
+        .flat_map(|request| &request.calls)
+        .find(|call| call.contains("\"content\""))
+        .expect("the turn's write_file call, sent back with its result");
+    assert!(wrote.starts_with("{\"path\":"), "{wrote}");
+}
+
 /// A4: `[tools] extra` offers each tool it names again, and nothing else
 /// that left the default turn.
 #[test]
