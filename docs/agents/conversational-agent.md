@@ -958,6 +958,13 @@ may use network or host resources — use an external container/VM boundary for
 untrusted repositories. Confirmation authorizes the operation; it creates no
 filesystem, network, credential, or child-process isolation.
 
+A host-mode command has a terminal of its own, which closes when the command
+ends. Its result holds all that it printed by then, however busy the computer
+is, cut at 4,000 characters. Neither the call nor the turn waits for a process
+that the command leaves running (T-466). `server &` ends with the command. One
+that detaches, as `setsid server &` does, runs on, but what it writes to the
+closed terminal fails, so give it a file: `setsid server > server.log 2>&1 &`.
+
 ## Child-task workflow
 
 Worker writes land in a private `WorkspaceRepository` overlay; the workflow
