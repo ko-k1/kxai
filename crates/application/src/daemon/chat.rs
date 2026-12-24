@@ -173,6 +173,10 @@ const AUTO_PERMISSIONS: ToolPermissions = ToolPermissions {
 /// both to hand every change off and to make small edits itself, and could
 /// obey only one (I-087, F3).
 ///
+/// WHY one sentence on agents (I-103 S17): every request carries the
+/// prompt, and only a turn that uses agents loads their tool, whose
+/// definition says how.
+///
 /// WHY an explorer only for more than fits (I-103 S9, ADR-0024): told to
 /// use one for any question that needs many files read, the turn did so on
 /// P27 in two runs of three, waited about 300 s, and read the same code
@@ -183,14 +187,10 @@ const AUTO_PERMISSIONS: ToolPermissions = ToolPermissions {
 /// what it found" P12 ran 7–24 `bash` checks a run, without it 3–8; the
 /// turn keeps `run_checks` and `bash` and runs them when it needs to.
 const AUTO_PROMPT: &str = "You are koteli, a coding assistant. Answer questions by reading the \
-project yourself, even when that takes several files; only when a question needs more read than \
-fits in your context, hand the reading to an explorer with the agent tool's explore kind and \
-answer from what it finds. Make changes yourself with the file \
-tools, and run commands when you need them: a small change, or a change of one part, is yours to \
-make. Hand a change to agents with the agent tool's change kind only when the user asks for \
-agents or the change has parts that can be made at the same time, each part with its own files. \
-Give every agent's prompt everything it needs, since it sees nothing of this conversation. \
-From the conversation, decide which earlier messages belong to the new request.";
+project yourself. Make changes yourself with the file tools, and run commands when you need them. \
+Use agents only when the user asks for them or a question needs more read than fits in your \
+context: load the agent tool first. From the conversation, decide which earlier messages belong \
+to the new request.";
 
 /// Decide what one agent turn may touch.
 ///
@@ -2271,6 +2271,39 @@ mod tests {
             AUTO_PROMPT.contains("run commands when you need them"),
             "{AUTO_PROMPT}"
         );
+    }
+
+    /// I-103 S17: every request carries the prompt, and a turn loads the
+    /// `agent` tool only to use it, so the prompt says when to and leaves how
+    /// to the tool's definition.
+    #[test]
+    fn the_auto_prompt_spends_one_sentence_on_agents() {
+        let about_agents: Vec<&str> = AUTO_PROMPT
+            .split_inclusive(". ")
+            .filter(|sentence| sentence.contains("agent"))
+            .collect();
+        assert_eq!(about_agents.len(), 1, "{about_agents:?}");
+        assert!(
+            about_agents[0].contains("the user asks") && about_agents[0].contains("load"),
+            "{about_agents:?}"
+        );
+        // WHY a size: pi's whole system prompt is about 1,000 characters,
+        // its tools' guidelines included.
+        assert!(AUTO_PROMPT.len() <= 420, "{}", AUTO_PROMPT.len());
+        // What the prompt said of using agents, the definition says.
+        let tool = crate::chat_tools::agent::definition(crate::chat_tools::agent::AgentKinds {
+            explore: true,
+            change: true,
+        })
+        .description;
+        for said in [
+            "answer from it",
+            "from your `prompt` alone, not from this conversation",
+            "only when the user asks for agents or when a change has parts that can be made apart",
+            "make a small change, or a change of one part, yourself",
+        ] {
+            assert!(tool.contains(said), "{said:?} is not in {tool}");
+        }
     }
 
     /// I-103 S9: the prompt and the `agent` tool both send reading to an

@@ -23,7 +23,8 @@ user's choice of 2026-12-14), a change agent's command that changed a file
 outside its part keeps it, in the turn's `/undo` and named in its result and
 the call's, since a command's snapshots cannot tell its change from a file
 the user saved while it ran (Decision 4's refusal stays for its file tools
-and for a command in a copy)** as of 2026-12-14. D48–D52 of the
+and for a command in a copy); a turn's requests carry the `agent` tool once
+the turn loads it (I-103 S17)** as of 2026-12-24. D48–D52 of the
 [agentic core reset](../../.agents/plans/2026-12-06-agentic-core-reset.md#decisions-for-the-user)
 were decided by the user on 2026-12-13 and changed at S1's checkpoint the
 same day ("go ahead with the three changes"): change agents built first,

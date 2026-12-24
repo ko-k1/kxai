@@ -1141,6 +1141,14 @@ pub fn tool_definitions(
     root_dir: &str,
     permissions: ToolPermissions,
 ) -> Result<Vec<ToolDef>, ToolSetupError> {
+    composed_definitions(root_dir, permissions).map(load_tools::sent_definitions)
+}
+
+/// [`tool_definitions`] before any is held back: every tool the turn has.
+fn composed_definitions(
+    root_dir: &str,
+    permissions: ToolPermissions,
+) -> Result<Vec<ToolDef>, ToolSetupError> {
     // WHY in place, with no snapshots: a default turn's tools are what a
     // client counts (I-098 S4), and opening snapshots only to read
     // definitions would run `git`.
@@ -1157,23 +1165,21 @@ pub fn tool_definitions(
         None,
     )
     .map(TurnWorkspace::into_runtime)?;
-    Ok(load_tools::sent_definitions(
-        runtime
-            .tools()
-            .iter()
-            .map(|tool| tool.def())
-            .chain(
-                Some(agent::AgentKinds {
-                    explore: permissions.read,
-                    change: coding_task::delegation_granted(permissions),
-                })
-                .filter(|kinds| kinds.any())
-                .map(agent::definition),
-            )
-            .chain(coding_task::delegation_granted(permissions).then(run_checks::definition))
-            .chain(permissions.write.then(remember::definition))
-            .collect(),
-    ))
+    Ok(runtime
+        .tools()
+        .iter()
+        .map(|tool| tool.def())
+        .chain(
+            Some(agent::AgentKinds {
+                explore: permissions.read,
+                change: coding_task::delegation_granted(permissions),
+            })
+            .filter(|kinds| kinds.any())
+            .map(agent::definition),
+        )
+        .chain(coding_task::delegation_granted(permissions).then(run_checks::definition))
+        .chain(permissions.write.then(remember::definition))
+        .collect())
 }
 
 /// Read-only web access, enabled only when the profile grants network egress.
@@ -1569,6 +1575,7 @@ mod tests {
             "web_fetch",
             "run_checks",
             "remember",
+            "agent",
         ] {
             assert!(!names.contains(&held), "{held} sent in full: {names:?}");
         }
@@ -1578,6 +1585,15 @@ mod tests {
             .unwrap_or_else(|| panic!("no loader: {names:?}"));
         assert!(
             loader.description.contains("- remember: keep a line"),
+            "{}",
+            loader.description
+        );
+        // I-103 S17: no turn outside the scenarios that ask for agents
+        // called it in 142 runs, and its definition was a third of them all.
+        assert!(
+            loader
+                .description
+                .contains("- agent: hand work to agents that run beside this turn"),
             "{}",
             loader.description
         );
@@ -1595,13 +1611,13 @@ mod tests {
         };
         // The kinds the `agent` definition offers, or `None` without it.
         let kinds = |read, write, bash| {
-            tool_definitions(&root_text, grant(read, write, bash))
+            composed_definitions(&root_text, grant(read, write, bash))
                 .unwrap()
                 .into_iter()
                 .find(|def| def.name == agent::AGENT_TOOL)
                 .map(|def| def.input_schema["properties"]["kind"]["enum"].clone())
         };
-        let coding_task_defs = tool_definitions(&root_text, grant(true, true, true))
+        let coding_task_defs = composed_definitions(&root_text, grant(true, true, true))
             .unwrap()
             .into_iter()
             .filter(|def| def.name == coding_task::CODING_TASK_TOOL)

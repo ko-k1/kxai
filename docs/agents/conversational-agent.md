@@ -503,13 +503,15 @@ daemon's `[tools] extra` list names each it offers again, under the same
 grants (I-098 S2, A4; in 168 parity runs the seven tools had 21 of 2,942
 calls, and their schemas cost about 1,450 tokens a request). A daemon
 turn also holds back `search_files`, `web_search`, `web_fetch`,
-`run_checks`, and `remember` where it has them: their full definitions are
-not sent, and `load_tools` names each with one line; a `load_tools` call
-sends the named ones from the next model request to the end of the turn,
-and a call of a held-back tool by name still runs (I-103 S2; in the
-comparison of 2026-12-20 koteli sent 9,418 characters of definitions a
-request to pi's 2,956, and `web_search` and `web_fetch` had no call in 60
-runs). A present destructive tool still emits `ConfirmRequest` until the session authorizes it —
+`run_checks`, `remember`, and `agent` where it has them: their full
+definitions are not sent, and `load_tools` names each with one line; a
+`load_tools` call sends the named ones from the next model request to the
+end of the turn, and a call of a held-back tool by name still runs (I-103
+S2; in the comparison of 2026-12-20 koteli sent 9,418 characters of
+definitions a request to pi's 2,956, and `web_search` and `web_fetch` had
+no call in 60 runs; `agent` since S17, a third of what was left, which in
+142 runs only the two scenarios whose user asks for agents called). A
+present destructive tool still emits `ConfirmRequest` until the session authorizes it —
 confirmation never adds an omitted tool or overrides a profile permission.
 "Allow for this session" (`AllowSession`) authorizes the whole session, not
 the turn: the daemon keeps it on the session's record
@@ -550,7 +552,7 @@ The shell itself follows the daemon's configured `[agent_shell].mode`.
 | `create_image` | `{ prompt, path, size? }` | Daemon turns with an `[image]` endpoint only; destructive, so each call is confirmed (each costs money); prompt at most 4,000 characters; `path` must end in `.png` and lies under the turn root; `size` is `WIDTHxHEIGHT` or `auto`; written as the file tools write, so `/undo` takes it back; overwrites |
 | `mcp__<server>__<tool>` | the server's input schema | Daemon turns with `bash` and a server in `[mcp_servers]`, one of an enabled [extension](#extensions)'s, or one of the project's `.mcp.json` the user approved; the call goes to the server over stdio with its `timeout`; confirmed unless the server's `allow` names the tool, always for an extension's or a project's server; the result's text parts, at most 32 KiB, as untrusted data labelled `mcp:<server>:<tool>`, an `isError` result a tool error ([MCP servers](#mcp-servers)) |
 | `[[command_tool]]` entries | the declared parameters, all strings | Daemon turns with `bash` only; run like `bash` (in the project, or where `bash` runs in a copy, there with its changes staged) but as the declared program with argv, never a shell; a value starting with `-` or `@`, naming an absolute or parent path, holding NUL, or over 4,096 characters is refused; confirmed unless the entry sets `destructive = false` and, on the host, no value names a path the agent policy hides; output like `bash` |
-| `agent` | `{ kind, prompt }` or `{ kind, parts: [{ prompt, files }] }` | Daemon turns that may read; `kind` is one the turn offers: `explore` with a prompt of at most 16 KiB, never confirmed, one explorer that reads and answers ([explorers](#explorers)); or, where the workspace writes and has `bash`, `change`, destructive, with 2–8 parts, each a prompt of at most 16 KiB and 1–32 files relative to the turn root, never a directory, git metadata, or a file another part names, one change agent per part ([change agents](#change-agents)) |
+| `agent` | `{ kind, prompt }` or `{ kind, parts: [{ prompt, files }] }` | Daemon turns that may read, sent once `load_tools` loads it; `kind` is one the turn offers: `explore` with a prompt of at most 16 KiB, never confirmed, one explorer that reads and answers ([explorers](#explorers)); or, where the workspace writes and has `bash`, `change`, destructive, with 2–8 parts, each a prompt of at most 16 KiB and 1–32 files relative to the turn root, never a directory, git metadata, or a file another part names, one change agent per part ([change agents](#change-agents)) |
 | `run_checks` | `{ directory? }` | Destructive, offered to a turn granted `write` and `bash`; runs validation's enabled Cargo checks (`TypeCheck`, `Lint`, `Tests`, the [current checks](../core/workflow.md#current-checks)' command lines) on the project's files as they are, where the turn's `bash` runs: in the project with its own build output, so a check after the model's own build is warm, or in the OCI sandbox (I-098 S4b); under `[subagents] run_coding_task = true`, with the turn's uncommitted files in validation's warm slot or sandbox; with no task, no worker, and no commit; `directory`, inside the turn root, names the crate to build when the project root has no `Cargo.toml` (a turn rooted below the repository defaults to its own root), and with none found the crates below the root are named; returns each check's outcome, time, command, and up to 40 lines of its output; a failed check is the result, not an error (I-085 S3) |
 | `remember` | `{ scope, text }` | Daemon turns only; destructive, so confirmed as a write; `scope` is `user` (`~/.koteli/MEMORY.md`, every project) or `project` (the project's `MEMORY.md` under its runtime directory), anything else refused; `text` is one line of at most 500 characters; appended as `- <text> (session <id>, <date>)`, an item the file already holds not written twice ([taught memory](#taught-memory)) |
 | `load_tools` | `{ names }` | Daemon turns that hold a tool back; its description names each such tool with one line; offers the named tools' definitions from the next request to the end of the turn; reads nothing, so not confirmed; a name it cannot load refuses the whole call, naming the ones it can |
@@ -775,13 +777,15 @@ the returned text as `.json` or `.svg`.
 
 A daemon turn that may read can hand a broad read to an explorer with the
 `agent` tool, `kind` `explore` and a `prompt`
-([ADR-0024](../adr/0024-subagents.md), I-091 S2). The auto prompt and the
-tool's description tell the model to read the project itself, even several
-files, and to hand the reading off only when a question needs more read
-than fits in its context, then to answer from what the explorer finds
-(I-103 S9). Told before to hand off any question that needs many files
-read, the turn did so on P27 in two runs of three, waited about 300 s for
-the explorer, and read the same code again itself.
+([ADR-0024](../adr/0024-subagents.md), I-091 S2). The auto prompt tells
+the model to read the project itself and to load the tool
+([on demand](#tool-availability-and-authorization), I-103 S17) only when
+the user asks for agents or a question needs more read than fits in its
+context; the tool's description, which the turn then reads, says the same
+of an explorer, and to answer from what it finds (I-103 S9). Told before
+to hand off any question that needs many files read, the turn did so on
+P27 in two runs of three, waited about 300 s for the explorer, and read
+the same code again itself.
 
 - **Its brief** is the prompt alone, never the conversation; the project's
   instructions and the user's taught memory go ahead of each of its
@@ -828,8 +832,10 @@ the explorer, and read the same code again itself.
 A daemon turn whose workspace writes and has `bash` can hand two or more
 parts of one change to change agents with the `agent` tool, `kind` `change`
 ([ADR-0024](../adr/0024-subagents.md), I-091 S3). The auto prompt tells the
-model to do so only when the user asks for agents or the change has parts
-that can be made at the same time, and to make a small change itself.
+model to load the tool only when the user asks for agents (or for a read
+that would not fit); its description, which the turn then reads, says to
+use `change` only then or for parts that can be made apart, and to make a
+small change itself.
 
 - **Refused before any agent starts**: fewer than two parts (the turn's own
   change), a part with no file or naming a directory, or two parts naming

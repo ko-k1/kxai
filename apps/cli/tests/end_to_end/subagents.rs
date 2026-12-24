@@ -134,9 +134,18 @@ fn an_explorer_reads_in_a_context_of_its_own_and_its_answer_is_the_calls_result(
         .model
         .requests()
         .into_iter()
-        .filter(|request| request.tools.iter().any(|tool| tool == "agent"))
+        .filter(|request| request.tools.iter().any(|tool| tool == "load_tools"))
         .collect();
-    assert_eq!(root.len(), 2, "the call, then the answer: {root:?}");
+    let has_agent: Vec<bool> = root
+        .iter()
+        .map(|request| request.tools.iter().any(|tool| tool == "agent"))
+        .collect();
+    // I-103 S17: the turn's requests carry the tool once it loaded it.
+    assert_eq!(
+        has_agent,
+        [false, true, true],
+        "the tool loaded, the call, then the answer: {root:?}"
+    );
     for request in &root {
         assert!(
             !request
@@ -703,8 +712,9 @@ fn one_undo_takes_back_every_agents_writes() {
     assert_eq!(read(&scenario, "notes/a.md"), None);
 }
 
-/// ADR-0024 Decision 6: a default turn is offered `agent` and not
-/// `run_coding_task`, which `[subagents] run_coding_task` brings back.
+/// ADR-0024 Decision 6: a default turn has `agent`, which it loads when it
+/// uses it (I-103 S17), and not `run_coding_task`, which `[subagents]
+/// run_coding_task` brings back.
 #[test]
 fn run_coding_task_is_offered_only_under_its_setting() {
     for (scenario, offered) in [
@@ -720,7 +730,12 @@ fn run_coding_task_is_offered_only_under_its_setting() {
             .into_iter()
             .find(|request| request.line.starts_with("chat answers"))
             .unwrap_or_else(|| panic!("no chat request: {:?}", scenario.model.seen()));
-        assert!(chat.tools.contains(&"agent".to_owned()), "{:?}", chat.tools);
+        assert!(
+            chat.tools.contains(&"load_tools".to_owned())
+                && !chat.tools.contains(&"agent".to_owned()),
+            "{:?}",
+            chat.tools
+        );
         assert_eq!(
             chat.tools.contains(&"run_coding_task".to_owned()),
             offered,

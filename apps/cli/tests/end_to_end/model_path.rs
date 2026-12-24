@@ -86,9 +86,14 @@ fn a_default_turn_sends_no_route_no_compiled_context_and_the_default_tools() {
                 "{request:?}"
             );
         }
-        for tool in ["read_file", "grep_code", "edit_file", "bash", "agent"] {
+        for tool in ["read_file", "grep_code", "edit_file", "bash", "load_tools"] {
             assert!(request.tools.iter().any(|name| name == tool), "{request:?}");
         }
+        // I-103 S17: a turn that uses no agent does not carry their tool.
+        assert!(
+            !request.tools.iter().any(|name| name == "agent"),
+            "{request:?}"
+        );
     }
 }
 

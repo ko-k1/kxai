@@ -68,10 +68,10 @@ impl AgentKinds {
 const EXPLORE_DESCRIPTION: &str = "`explore`: hand a broad read to an explorer. It starts from \
     your `prompt` alone, not from this conversation, reads the project with read_file, \
     search_files, grep_code, and the code-graph tools, and cannot change files or run commands; \
-    its final answer is the call's result, and what it read never enters your context. Use it \
-    only when answering needs more read than fits in your context; read the files yourself \
-    otherwise, even several. Say in the prompt what to find out and what the answer \
-    must name. Several explore calls in one response run at the same time.";
+    its final answer is the call's result: answer from it, since what it read never enters your \
+    context. Use it only when answering needs more read than fits in your context; read the files \
+    yourself otherwise, even several. Say in the prompt what to find out and what the answer must \
+    name. Several explore calls in one response run at the same time.";
 
 const CHANGE_DESCRIPTION: &str = "`change`: hand two or more parts of one change to change \
     agents, one agent per part. Each agent starts from a brief koteli writes for it (your \

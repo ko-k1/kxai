@@ -583,22 +583,19 @@ mod tests {
             assert!(!names(&read_only).contains(&write_tool));
         }
         assert!(names(&read_only).contains(&"read_file"));
-        // The daemon offers explorers to every turn that may read and
-        // change agents to turns that may also write and execute, so the
-        // estimate counts the tool with the kinds the turn has;
-        // `run_coding_task` waits for a daemon setting the client cannot
-        // see, and the client-side tool stays gone.
-        let kinds = |defs: &[koteli_core::tool::ToolDef]| {
-            defs.iter()
-                .find(|def| def.name == "agent")
-                .map(|def| def.input_schema["properties"]["kind"]["enum"].clone())
-        };
-        assert_eq!(
-            kinds(&with_shell),
-            Some(serde_json::json!(["explore", "change"]))
-        );
-        assert_eq!(kinds(&without_shell), Some(serde_json::json!(["explore"])));
-        assert_eq!(kinds(&read_only), Some(serde_json::json!(["explore"])));
+        // A turn sends the `agent` tool only once it loads it (I-103 S17),
+        // so the estimate counts its line in the loader; `run_coding_task`
+        // waits for a daemon setting the client cannot see, and the
+        // client-side tool stays gone.
+        for defs in [&with_shell, &without_shell, &read_only] {
+            assert!(!names(defs).contains(&"agent"));
+            assert!(
+                defs.iter()
+                    .any(|def| def.name == "load_tools" && def.description.contains("- agent: ")),
+                "{:?}",
+                names(defs)
+            );
+        }
         assert!(!names(&with_shell).contains(&"run_coding_task"));
         assert!(!names(&with_shell).contains(&"run_agent_task"));
         // I-098 A4: the tools only `[tools] extra` offers are not counted;

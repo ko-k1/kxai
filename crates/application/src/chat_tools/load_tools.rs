@@ -26,7 +26,11 @@ pub const LOAD_TOOLS_TOOL: &str = "load_tools";
 /// WHY these: in the comparison of 2026-12-20 `web_search` and `web_fetch`
 /// had no call in 60 koteli runs, `search_files` is a glob `bash` also
 /// answers, and `remember` and `run_checks` are asked for by name ("remember
-/// …", "run the tests"); the file tools, `bash`, and `agent` stay in full.
+/// …", "run the tests"); the file tools and `bash` stay in full.
+///
+/// WHY `agent` too (I-103 S17): its definition was 2,258 of the 6,391
+/// characters a request still carried, and in 142 runs only the two
+/// scenarios whose user asks for agents called it.
 pub const DEFERRED_TURN_TOOLS: &[(&str, &str)] = &[
     (
         "search_files",
@@ -42,6 +46,13 @@ pub const DEFERRED_TURN_TOOLS: &[(&str, &str)] = &[
         "remember",
         "keep a line the user wants remembered in later sessions (\"remember …\", \
          \"from now on …\", \"always …\")",
+    ),
+    // WHY no kind named: a turn that may only read has explorers and no
+    // change agents, and its line must hold for it too.
+    (
+        "agent",
+        "hand work to agents that run beside this turn, when the user asks for agents or a \
+         read would not fit in your context",
     ),
 ];
 
