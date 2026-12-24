@@ -16,7 +16,7 @@ use crate::process::{
     CommandPolicy, OciSandboxRunner, ProcessError, ProcessOutput, ProcessRunner, ShellPolicy,
 };
 use crate::project_path::ProjectPathResolver;
-use koteli_core::repository::content_hash;
+use koteli_core::repository::{content_hash, validate_workspace_path};
 use koteli_core::turn_checks::{TurnCheckRun, TurnChecks};
 use koteli_core::turn_ledger::TurnLedger;
 use koteli_shared::error::RepoError;
@@ -35,7 +35,13 @@ pub struct WorkspaceBash {
     /// Interactive capability for this turn, or `None` when the turn did not
     /// request an interactive shell. Only host mode uses it.
     interactive: Option<super::InteractiveTurn>,
+    /// Who is told of the files a command showed whole.
+    shown: Option<ShownWhole>,
 }
+
+/// Hears of a project file that a command showed whole: its path below the
+/// turn root, and its content once the command has ended.
+pub type ShownWhole = Arc<dyn Fn(&Path, &[u8]) + Send + Sync>;
 
 /// What a [`WorkspaceExecutor`] runs.
 pub enum Invocation {
@@ -251,6 +257,7 @@ impl WorkspaceBash {
         Self {
             executor: WorkspaceExecutor::oci(workspace, policy, runner),
             interactive: None,
+            shown: None,
         }
     }
 
@@ -261,6 +268,7 @@ impl WorkspaceBash {
         Self {
             executor: WorkspaceExecutor::untrusted_host(workspace, policy),
             interactive: None,
+            shown: None,
         }
     }
 
@@ -276,6 +284,7 @@ impl WorkspaceBash {
         Self {
             executor: WorkspaceExecutor::oci_in_place(workspace, policy, runner, place),
             interactive: None,
+            shown: None,
         }
     }
 
@@ -288,6 +297,7 @@ impl WorkspaceBash {
         Self {
             executor: WorkspaceExecutor::in_place(workspace, policy, place),
             interactive,
+            shown: None,
         }
     }
 
@@ -301,6 +311,7 @@ impl WorkspaceBash {
         Self {
             executor: WorkspaceExecutor::untrusted_host(workspace, policy),
             interactive: Some(interactive),
+            shown: None,
         }
     }
 
@@ -328,6 +339,12 @@ impl WorkspaceBash {
     /// files; see [`WorkspaceExecutor::with_kept_outside`].
     pub fn with_kept_outside(mut self, kept: KeptOutside) -> Self {
         self.executor = self.executor.with_kept_outside(kept);
+        self
+    }
+
+    /// Tell `shown` of each project file a command showed whole.
+    pub fn with_shown(mut self, shown: ShownWhole) -> Self {
+        self.shown = Some(shown);
         self
     }
 }
@@ -1231,6 +1248,7 @@ impl WorkspaceBash {
             Err(error) => return ToolResult::Error(error),
         };
         let mut text = render_process_output(&executed.output);
+        self.tell_shown(command, workdir, &text).await;
         if self.executor.writes_in_place() {
             for warning in &executed.staging_warnings {
                 text.push_str("\n\n");
@@ -1245,6 +1263,55 @@ impl WorkspaceBash {
             text.push_str("\nSome changes were not staged for the turn.");
         }
         ToolResult::Text(text)
+    }
+
+    /// Tell of each project file whose whole text, as it is now that
+    /// `command` has ended, stands in `printed` as whole lines (I-103 S14).
+    ///
+    /// WHY by the text: what a command shows cannot be told from its words;
+    /// `cat` of a long file shows a part, as its output is cut. The words of
+    /// the command and of its output only say which files to compare, so a
+    /// file they do not name is not told of, and has to be read.
+    ///
+    /// WHY now and not when the file is written: only the version now is the
+    /// one shown. What another program leaves of the file when it takes its
+    /// last lines away stands in `printed` too.
+    async fn tell_shown(&self, command: &str, workdir: Option<&Path>, printed: &str) {
+        let Some(shown) = &self.shown else { return };
+        let (workspace, policy) = (&self.executor.workspace, &self.executor.policy);
+        let bases = bases(workdir);
+        let mut named = BTreeSet::new();
+        for piece in pieces([command, printed]) {
+            named.extend(bases.iter().map(|base| base.join(piece)));
+        }
+        for piece in pieces([command]).collect::<BTreeSet<_>>() {
+            let matched = bases
+                .iter()
+                .filter_map(|base| named_paths(policy.root(), base, piece));
+            named.extend(matched.flatten());
+        }
+        let files: BTreeSet<PathBuf> = named
+            .iter()
+            .filter_map(|path| validate_workspace_path(path).ok())
+            .filter(|path| policy.allows(path, false))
+            .collect();
+        let lines = format!("\n{printed}\n");
+        for path in files {
+            // WHY the size first: a name in a listing may be any large file's.
+            let size = workspace.file_len(&path).await;
+            if !matches!(size, Ok(Some(bytes)) if (1..=printed.len() as u64).contains(&bytes)) {
+                continue;
+            }
+            let Ok(content) = workspace.read_unrecorded(&path).await else {
+                continue;
+            };
+            let whole = std::str::from_utf8(&content).is_ok_and(|text| {
+                lines.contains(&format!("\n{}\n", text.strip_suffix('\n').unwrap_or(text)))
+            });
+            if whole {
+                shown(&path, &content);
+            }
+        }
     }
 }
 
@@ -1319,8 +1386,8 @@ fn segment_requires_confirmation(segment: &str) -> bool {
     }
 }
 
-/// The most directory entries a word's globs are matched against before the
-/// word is taken to name a hidden path.
+/// The most directory entries a word's globs are matched against; one that
+/// meets more is taken to name a hidden path, and no file that was shown.
 const GLOB_ENTRIES: usize = 4096;
 
 /// Whether one of `words`, split as a shell splits them, names a path
@@ -1335,14 +1402,30 @@ fn names_hidden_path<'a>(
     words: impl IntoIterator<Item = &'a str>,
     workdir: Option<&str>,
 ) -> bool {
+    let bases = bases(workdir.map(Path::new));
+    pieces(words).any(|piece| {
+        bases
+            .iter()
+            .any(|base| piece_names_hidden_path(policy, base, piece))
+    })
+}
+
+/// Where a command's relative paths may start: the turn's root and, when it
+/// is inside the root, `workdir`.
+fn bases(workdir: Option<&Path>) -> Vec<PathBuf> {
     let mut bases = vec![PathBuf::new()];
-    if let Some(workdir) = workdir.map(Path::new)
+    if let Some(workdir) = workdir
         && workdir
             .components()
             .all(|component| matches!(component, Component::Normal(_) | Component::CurDir))
     {
         bases.push(workdir.components().collect());
     }
+    bases
+}
+
+/// `words` cut where a shell cuts them and at quotes, without the options.
+fn pieces<'a>(words: impl IntoIterator<Item = &'a str>) -> impl Iterator<Item = &'a str> {
     words
         .into_iter()
         .flat_map(|word| {
@@ -1366,25 +1449,30 @@ fn names_hidden_path<'a>(
             })
         })
         .filter(|piece| !piece.is_empty() && !piece.starts_with('-'))
-        .any(|piece| {
-            bases
-                .iter()
-                .any(|base| piece_names_hidden_path(policy, base, piece))
-        })
 }
 
-/// Whether `piece`, read from `base`, names a path `policy` hides, each of
-/// its globs matched against the directory it is in.
+/// Whether `piece`, read from `base`, names a path `policy` hides.
 fn piece_names_hidden_path(policy: &AgentIgnorePolicy, base: &Path, piece: &str) -> bool {
+    // WHY asked when it cannot be told: a parent or rooted path already asks,
+    // and the policy can say nothing of a path outside its root.
+    named_paths(policy.root(), base, piece).is_none_or(|paths| {
+        paths.iter().any(|path| {
+            !path.as_os_str().is_empty() && !policy.allows(path, policy.root().join(path).is_dir())
+        })
+    })
+}
+
+/// The paths under `root` that `piece` names from `base`, each of its globs
+/// matched against the directory it is in, or `None` for a parent or rooted
+/// path and for globs that meet more than [`GLOB_ENTRIES`] entries.
+fn named_paths(root: &Path, base: &Path, piece: &str) -> Option<Vec<PathBuf>> {
     let mut paths = vec![base.to_path_buf()];
     let mut entries = 0;
     for component in Path::new(piece).components() {
         let Component::Normal(name) = component else {
             match component {
                 Component::CurDir => continue,
-                // WHY asked: a parent or rooted path already asks, and the
-                // policy can say nothing of a path outside its root.
-                _ => return true,
+                _ => return None,
             }
         };
         let name = name.to_string_lossy();
@@ -1396,13 +1484,13 @@ fn piece_names_hidden_path(policy: &AgentIgnorePolicy, base: &Path, piece: &str)
         }
         let mut matched = Vec::new();
         for path in &paths {
-            let Ok(listing) = std::fs::read_dir(policy.root().join(path)) else {
+            let Ok(listing) = std::fs::read_dir(root.join(path)) else {
                 continue;
             };
             for entry in listing.flatten() {
                 entries += 1;
                 if entries > GLOB_ENTRIES {
-                    return true;
+                    return None;
                 }
                 let entry = entry.file_name().to_string_lossy().into_owned();
                 if glob_matches(&name, &entry) {
@@ -1412,9 +1500,7 @@ fn piece_names_hidden_path(policy: &AgentIgnorePolicy, base: &Path, piece: &str)
         }
         paths = matched;
     }
-    paths.iter().any(|path| {
-        !path.as_os_str().is_empty() && !policy.allows(path, policy.root().join(path).is_dir())
-    })
+    Some(paths)
 }
 
 /// Whether the shell glob `pattern` (`*`, `?`, `[...]`) matches `name`; as
@@ -2067,6 +2153,87 @@ mod tests {
             ("[ain", "[ain", true),
         ] {
             assert_eq!(glob_matches(pattern, name), matched, "{pattern} {name}");
+        }
+    }
+
+    /// The files a command told of, each with its content.
+    type Told = Arc<Mutex<Vec<(String, String)>>>;
+
+    /// `bash`, and what it tells of.
+    fn telling(bash: WorkspaceBash) -> (WorkspaceBash, Told) {
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let heard = told.clone();
+        let bash = bash.with_shown(Arc::new(move |path: &Path, content: &[u8]| {
+            let content = String::from_utf8_lossy(content).into_owned();
+            let path = path.to_string_lossy().into_owned();
+            heard.lock().unwrap().push((path, content));
+        }));
+        (bash, told)
+    }
+
+    /// I-103 S14: a command tells of each project file it showed whole, as
+    /// the file is once the command has ended, whether its own words, a
+    /// pattern in them, or its output names the file, in the project as on a
+    /// copy of it. It tells of none it only named or did not show whole.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_command_tells_of_the_files_it_showed_whole() {
+        let (project, _state, _ledger, _place, in_place) = in_place_bash(true).await;
+        let (copied, _workspace, on_a_copy) = host_bash();
+        for (root, bash) in [(project, in_place), (copied, on_a_copy)] {
+            std::fs::create_dir(root.path().join("src")).unwrap();
+            for (name, text) in [
+                ("src/a.rs", "fn a() {}\n\nfn more() {}\n"),
+                ("src/b.rs", "fn b() {}\n"),
+                ("bare.txt", "no last newline"),
+                ("[id].txt", "of no pattern\n"),
+                ("dos.txt", "one\r\ntwo\r\n"),
+                ("empty.txt", ""),
+                (".env", "KEY=1\n"),
+                ("long.txt", &"ten chars\n".repeat(401)),
+            ] {
+                std::fs::write(root.path().join(name), text).unwrap();
+            }
+            let (bash, told) = telling(bash);
+            let both = ["src/a.rs", "src/b.rs"];
+            for (command, workdir, shown) in [
+                ("cat seed.txt", None, &["seed.txt"][..]),
+                ("cat ./src/a.rs src/b.rs", None, &both),
+                ("cat src/*.rs", None, &both),
+                ("cat a.rs", Some("src"), &["src/a.rs"]),
+                ("find src -type f; cat $(find src -type f)", None, &both),
+                ("cat bare.txt", None, &["bare.txt"]),
+                ("cat [id].txt", None, &["[id].txt"]),
+                ("cat seed.txt; false", None, &["seed.txt"]),
+                (
+                    "echo 'fn c() {}' > src/b.rs; cat src/b.rs",
+                    None,
+                    &["src/b.rs"],
+                ),
+                ("echo seed.txt", None, &[]),
+                ("head -n 1 src/a.rs", None, &[]),
+                ("cat -n seed.txt", None, &[]),
+                ("cat long.txt", None, &[]),
+                ("cat bare.txt seed.txt", None, &[]),
+                ("cat dos.txt empty.txt", None, &[]),
+                ("cat .env", None, &[]),
+                ("cat seed.txt; echo more >> seed.txt", None, &[]),
+            ] {
+                let mut args = json!({ "command": command });
+                if let Some(workdir) = workdir {
+                    args["workdir"] = json!(workdir);
+                }
+                let result = bash.call(args).await;
+                let ToolResult::Text(text) = &result else {
+                    panic!("{command}: {result:?}");
+                };
+                let told = std::mem::take(&mut *told.lock().unwrap());
+                let paths: Vec<&str> = told.iter().map(|(path, _)| path.as_str()).collect();
+                assert_eq!(paths, shown, "{command}: {text}");
+                for (path, content) in &told {
+                    assert!(text.contains(content.as_str()), "{command}: {path}: {text}");
+                }
+            }
         }
     }
 

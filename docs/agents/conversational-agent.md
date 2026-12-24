@@ -582,24 +582,34 @@ retired tool names — renderer compatibility never makes those tools available.
 ### A file that changed since it was read
 
 A conversation remembers which version (content hash) of each file it last
-read or wrote with `read_file`, `write_file`, or `edit_file`. `write_file`
-over a file that holds another version by now is refused and writes nothing;
-its error tells the model to read the file again and redo the write on what it
-holds now (I-103 S12c). So what the user, another session, a fork, one of the
-turn's agents, or a command changed meanwhile is not lost unnoticed, whether
-the conversation read the file in the same turn or in an earlier one: live, a
-turn had replaced a file it read in an earlier turn and dropped its fork's
-change to it ([P23](../quality/parity-baseline.md#i-103-rerun-2026-12-23)).
+read or wrote with `read_file`, `write_file`, or `edit_file`, or was shown
+whole. `write_file` over a file that holds another version by now is refused
+and writes nothing; its error tells the model to read the file again and redo
+the write on what it holds now (I-103 S12c). So what the user, another session,
+a fork, one of the turn's agents, or a command changed meanwhile is not lost
+unnoticed, whether the conversation read the file in the same turn or in an
+earlier one: live, a turn had replaced a file it read in an earlier turn and
+dropped its fork's change to it
+([P23](../quality/parity-baseline.md#i-103-rerun-2026-12-23)).
 
 A file the conversation never opened has no version to compare, so
 `write_file` over it is refused too, until the conversation reads it (I-103
-S12e); the tool's description says so. Neither a `grep_code` match nor a
-command's output, `cat`'s included, counts as opening a file: no tool knows
-which file a command showed, nor at which version. A file shown whole in a
-message does: one attached with the TUI's `@file` to the message that starts
-a turn, and each file in a change agent's brief. A new or empty file, and one
-deleted since, is written as before; a file a command made, as `cargo init`
-does, is read first.
+S12e); the tool's description says so. A file shown whole in a message counts
+as opened: one attached with the TUI's `@file` to the message that starts a
+turn, and each file in a change agent's brief. A new or empty file, and one
+deleted since, is written as before.
+
+A file that a `bash` command showed whole counts as opened too, at the version
+it holds when the command ends (I-103 S14). It was shown whole when its text
+stands in the command's output as whole lines. Only the files that the command
+or its output names are compared, shell patterns such as `src/*.rs` in the
+command included, from the turn root and from `workdir`. So these are read
+with `read_file` before they are replaced: a file of which a command showed a
+part or numbered lines, one longer than the 4,000 characters an output is cut
+at, one with `\r\n` line ends, which an output drops, one that neither the
+command nor its output names, as after `cd`, and one a command made without
+showing it, as `cargo init` does. A `grep_code` match does not count, nor does
+the output of a `[[command_tool]]` or an MCP server.
 
 `edit_file` is not refused, since it replaces only text it finds in the file
 as it is now, but an edit of a file that changed, or that the conversation
@@ -621,8 +631,10 @@ Some changes can still be missed:
 
 - one that lands between the comparison and the write, since no lock holds the
   file;
-- one to a file read and written in a single model response, whose write was
-  composed before the read answered;
+- one to a file read, or shown by a command, and written in a single model
+  response, whose write was composed before the answer;
+- one that takes away only a file's first or last lines while the command that
+  showed them still runs, since what is left was shown too;
 - one a turn had only read when `/undo` took it back, since the conversation
   loses that reading while the record keeps the version.
 

@@ -193,8 +193,9 @@ pub(crate) struct TurnWorkspace {
     parts: PartTools,
 }
 
-/// Builds a `bash` that may change only the given files.
-type ScopedShell = Arc<dyn Fn(Vec<PathBuf>, KeptOutside) -> Arc<dyn Tool> + Send + Sync>;
+/// Builds a `bash` that may change only the given files and notes the files
+/// it shows whole for the agent it is given to.
+type ScopedShell = Arc<dyn Fn(Vec<PathBuf>, KeptOutside, SeenFiles) -> Arc<dyn Tool> + Send + Sync>;
 
 /// What an agent's tools are made of: the root turn's own repository (its
 /// overlay, with the turn's write checks) and, when the turn has `bash`, a
@@ -231,10 +232,10 @@ impl PartTools {
             true,
             files.clone(),
             self.audit.clone(),
-            seen,
+            seen.clone(),
         );
         if let Some(shell) = &self.shell {
-            tools.push(shell(files, kept.clone()));
+            tools.push(shell(files, kept.clone(), seen));
         }
         tools
     }
@@ -572,8 +573,15 @@ fn with_audit(executor: WorkspaceExecutor, (audit, checks): &ShellRecords) -> Wo
     }
 }
 
-/// `bash`, recording as [`with_audit`] does.
-fn bash_with_audit(bash: WorkspaceBash, (audit, checks): &ShellRecords) -> WorkspaceBash {
+/// `bash`, recording as [`with_audit`] does, and noting in `seen` each file
+/// a command showed whole, as `read_file` notes the ones it reads (I-103
+/// S14).
+fn bash_with_audit(
+    bash: WorkspaceBash,
+    (audit, checks): &ShellRecords,
+    seen: SeenFiles,
+) -> WorkspaceBash {
+    let bash = bash.with_shown(Arc::new(move |path, content| seen.read(path, content)));
     let bash = match audit {
         Some(recorder) => bash.with_recorder(recorder.clone()),
         None => bash,
@@ -697,7 +705,7 @@ pub(crate) fn turn_workspace(
         has(TurnTool::ReadFile),
         writable_paths,
         audit.clone(),
-        seen,
+        seen.clone(),
     );
     // WHY by name, as `PartTools::reading` keeps its tools: the reading set
     // is the workers' too, and they keep `data_analyze` (I-098 A4).
@@ -757,12 +765,15 @@ pub(crate) fn turn_workspace(
                     }
                 };
                 shell = Some(with_audit(executor, &records));
-                tools.push(Arc::new(bash_with_audit(oci_bash(), &records)));
+                tools.push(Arc::new(bash_with_audit(oci_bash(), &records, seen)));
                 let records = records.clone();
-                scoped_shell = Some(Arc::new(move |files: Vec<PathBuf>, _: KeptOutside| {
-                    Arc::new(bash_with_audit(oci_bash(), &records).with_write_scope(files))
-                        as Arc<dyn Tool>
-                }));
+                scoped_shell = Some(Arc::new(
+                    move |files: Vec<PathBuf>, _: KeptOutside, seen| {
+                        Arc::new(
+                            bash_with_audit(oci_bash(), &records, seen).with_write_scope(files),
+                        ) as Arc<dyn Tool>
+                    },
+                ));
             }
             AgentShellMode::Host if let Some(place) = place.clone() => {
                 shell = Some(with_audit(
@@ -777,25 +788,29 @@ pub(crate) fn turn_workspace(
                         interactive.clone(),
                     ),
                     &records,
+                    seen,
                 )));
                 let (workspace, policy, records) =
                     (workspace.clone(), policy.clone(), records.clone());
                 // WHY never interactive: as `host_scoped_shell`'s.
-                scoped_shell = Some(Arc::new(move |files: Vec<PathBuf>, kept: KeptOutside| {
-                    Arc::new(
-                        bash_with_audit(
-                            WorkspaceBash::in_place(
-                                workspace.clone(),
-                                policy.clone(),
-                                place.clone(),
-                                None,
-                            ),
-                            &records,
-                        )
-                        .with_write_scope(files)
-                        .with_kept_outside(kept),
-                    ) as Arc<dyn Tool>
-                }));
+                scoped_shell = Some(Arc::new(
+                    move |files: Vec<PathBuf>, kept: KeptOutside, seen| {
+                        Arc::new(
+                            bash_with_audit(
+                                WorkspaceBash::in_place(
+                                    workspace.clone(),
+                                    policy.clone(),
+                                    place.clone(),
+                                    None,
+                                ),
+                                &records,
+                                seen,
+                            )
+                            .with_write_scope(files)
+                            .with_kept_outside(kept),
+                        ) as Arc<dyn Tool>
+                    },
+                ));
             }
             AgentShellMode::Host => match &interactive {
                 Some(turn) => {
@@ -810,6 +825,7 @@ pub(crate) fn turn_workspace(
                             turn.clone(),
                         ),
                         &records,
+                        seen,
                     )));
                     scoped_shell = Some(host_scoped_shell(&workspace, &policy, &records));
                 }
@@ -821,6 +837,7 @@ pub(crate) fn turn_workspace(
                     tools.push(Arc::new(bash_with_audit(
                         WorkspaceBash::untrusted_host(workspace.clone(), policy.clone()),
                         &records,
+                        seen,
                     )));
                     scoped_shell = Some(host_scoped_shell(&workspace, &policy, &records));
                 }
@@ -842,9 +859,11 @@ pub(crate) fn turn_workspace(
     // WHY confirmed as the turn's are: an agent's commands run with the
     // same authority (ADR-0024 Decision 4).
     let scoped_shell = match (scoped_shell, confirm_each_command) {
-        (Some(inner), true) => Some(Arc::new(move |files: Vec<PathBuf>, kept: KeptOutside| {
-            Arc::new(ConfirmEachCall(inner(files, kept))) as Arc<dyn Tool>
-        }) as ScopedShell),
+        (Some(inner), true) => Some(
+            Arc::new(move |files: Vec<PathBuf>, kept: KeptOutside, seen| {
+                Arc::new(ConfirmEachCall(inner(files, kept, seen))) as Arc<dyn Tool>
+            }) as ScopedShell,
+        ),
         (scoped, _) => scoped,
     };
     Ok(TurnWorkspace {
@@ -874,11 +893,12 @@ fn host_scoped_shell(
     records: &ShellRecords,
 ) -> ScopedShell {
     let (workspace, policy, records) = (workspace.clone(), policy.clone(), records.clone());
-    Arc::new(move |files: Vec<PathBuf>, _: KeptOutside| {
+    Arc::new(move |files: Vec<PathBuf>, _: KeptOutside, seen| {
         Arc::new(
             bash_with_audit(
                 WorkspaceBash::untrusted_host(workspace.clone(), policy.clone()),
                 &records,
+                seen,
             )
             .with_write_scope(files),
         ) as Arc<dyn Tool>
@@ -1943,6 +1963,94 @@ mod tests {
             call(&workspace.tools, "read_file", read).await;
             let wrote = call(&workspace.tools, "write_file", write("turn's\n")).await;
             assert!(matches!(wrote, ToolResult::Text(_)), "{wrote:?}");
+        }
+    }
+
+    /// I-103 S14: a file a command showed whole counts as read by the
+    /// conversation whose command it was, the turn's or an agent's, staged or
+    /// in place: `write_file` replaces it, but not once another program has
+    /// changed it, though all that is left of it was in what was shown. A
+    /// staged turn's commit takes the write over the version last shown.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_file_a_command_showed_whole_is_replaced_until_it_changes() {
+        use koteli_core::tool::ToolResult;
+        for in_place in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let state = tempfile::tempdir().unwrap();
+            let put = |name: &str, text: &str| std::fs::write(root.path().join(name), text);
+            put("turns.rs", "one\ntwo\n").unwrap();
+            put("agents.rs", "one\ntwo\n").unwrap();
+            // WHY with snapshots: an agent's command in place needs them.
+            let excludes = koteli_infrastructure::tools::policy_text(root.path()).unwrap();
+            let snapshots =
+                ProjectSnapshots::open(root.path(), &state.path().join("snapshots"), &excludes)
+                    .await
+                    .unwrap();
+            let workspace = turn_workspace(
+                &root.path().to_string_lossy(),
+                ToolPermissions {
+                    bash: true,
+                    ..ToolPermissions::default()
+                },
+                AgentShellMode::Host,
+                None,
+                TurnBase {
+                    in_place: in_place.then(|| TurnInPlace {
+                        snapshots: Some(Arc::new(snapshots)),
+                    }),
+                    ..ChatWorkspaceStore::WorkingTreeOnly.into()
+                },
+                None,
+                None,
+            )
+            .unwrap();
+            let agent = workspace.part_tools().for_files(
+                &["agents.rs".into()],
+                &KeptOutside::default(),
+                SeenFiles::default(),
+            );
+            let (turn, writer) = (workspace.tools.clone(), workspace.writer());
+            let runtime = workspace.into_runtime();
+            let transaction = runtime.transaction().unwrap();
+            transaction.begin().await.unwrap();
+            let call = async |tools: &[Arc<dyn Tool>], name: &str, args: serde_json::Value| {
+                let tool = tools.iter().find(|tool| tool.def().name == name).unwrap();
+                match tool.call(args).await {
+                    ToolResult::Text(text) => text,
+                    ToolResult::Error(message) => format!("refused: {message}"),
+                }
+            };
+            for (tools, file) in [(&agent, "agents.rs"), (&turn, "turns.rs")] {
+                let write = serde_json::json!({ "path": file, "content": "mine\n" });
+                let cat = serde_json::json!({ "command": format!("cat {file}") });
+                let of = format!("{file}, in place {in_place}");
+
+                let unread = call(tools, "write_file", write.clone()).await;
+                assert!(unread.contains("has not read it"), "{of}: {unread}");
+
+                let shown = call(tools, "bash", cat.clone()).await;
+                assert!(shown.contains("one\ntwo"), "{of}: {shown}");
+                put(file, "one\n").unwrap();
+                let changed = call(tools, "write_file", write.clone()).await;
+                assert!(changed.contains("changed since"), "{of}: {changed}");
+                let kept = writer.read_file(Path::new(file)).await;
+                assert_eq!(kept.unwrap(), b"one\n", "{of}");
+
+                put(file, "one\nthree\n").unwrap();
+                call(tools, "bash", cat).await;
+                if file == "agents.rs" {
+                    let turns = call(&turn, "write_file", write.clone()).await;
+                    assert!(turns.contains("has not read it"), "{of}: {turns}");
+                }
+                let wrote = call(tools, "write_file", write).await;
+                assert!(wrote.starts_with("wrote"), "{of}: {wrote}");
+            }
+            transaction.commit().await.unwrap();
+            for file in ["agents.rs", "turns.rs"] {
+                let landed = std::fs::read_to_string(root.path().join(file)).unwrap();
+                assert_eq!(landed, "mine\n", "{file}, in place {in_place}");
+            }
         }
     }
 
