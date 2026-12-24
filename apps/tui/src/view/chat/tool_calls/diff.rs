@@ -217,7 +217,10 @@ fn build_edit_diff_rows(path: &str, edits: &[TextEdit], lines: &[usize]) -> Vec<
     hunks.sort_by_key(|(line, _)| *line);
 
     let mut rows = diff_file_headers(path);
-    // How far the hunks above moved the lines below them.
+    // How far the hunks above moved the lines below them. WHY line breaks and
+    // not lines: `}` and `}` with a break after it are one line each to
+    // `str::lines`, and the second makes a line more of the file.
+    let breaks = |text: &str| text.matches('\n').count();
     let (mut added, mut removed) = (0usize, 0usize);
     for (index, (line, edit)) in hunks.into_iter().enumerate() {
         if index > 0 {
@@ -229,8 +232,8 @@ fn build_edit_diff_rows(path: &str, edits: &[TextEdit], lines: &[usize]) -> Vec<
             line,
             line.map(|line| line.saturating_add(added).saturating_sub(removed)),
         ));
-        added = added.saturating_add(edit.new_text.lines().count());
-        removed = removed.saturating_add(edit.old_text.lines().count());
+        added = added.saturating_add(breaks(&edit.new_text));
+        removed = removed.saturating_add(breaks(&edit.old_text));
     }
     push_no_changes_row(&mut rows);
     rows

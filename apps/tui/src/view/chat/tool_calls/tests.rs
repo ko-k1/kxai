@@ -942,6 +942,43 @@ fn an_edit_of_several_places_draws_each_at_its_own_line() {
     }
 }
 
+/// A hunk moves the lines below it by the line breaks it adds and removes,
+/// which are not the lines its texts hold (I-103 S22).
+#[test]
+fn an_edit_that_adds_or_removes_a_line_break_moves_the_numbers_below_it() {
+    for (old_text, new_text, below) in [
+        ("}", "}\n", "41"),
+        ("use b;\n", "", "39"),
+        ("\nuse b;", "", "39"),
+        ("use b;", "", "40"),
+        ("use b;", "use c;", "40"),
+    ] {
+        let args = serde_json::json!({
+            "path": "src/lib.rs",
+            "edits": [
+                {"old_text": old_text, "new_text": new_text},
+                {"old_text": "fn last() {}", "new_text": "fn end() {}"},
+            ]
+        });
+        let result = finished(
+            "edited src/lib.rs (2 replacements at lines 3, 40)",
+            true,
+            true,
+        );
+        let call = format!("[edit_file] {args}");
+        let lines = unindented(render_tool_call_entry(&call, 44, Some(&result)));
+        let number = |part: &str| {
+            let line = lines
+                .iter()
+                .find(|line| line_text(line).contains(part))
+                .unwrap_or_else(|| panic!("no {part}: {:#?}", lines_text(&lines)));
+            line.spans[0].content.trim().to_owned()
+        };
+        assert_eq!(number("fn last()"), "40", "{old_text:?} to {new_text:?}");
+        assert_eq!(number("fn end()"), below, "{old_text:?} to {new_text:?}");
+    }
+}
+
 #[test]
 fn running_edit_file_diff_suppresses_synthetic_source_rows() {
     let args = serde_json::json!({
