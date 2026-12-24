@@ -2636,6 +2636,14 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A model's call keeps the arguments it meant to give** (I-103 S18): the daemon showed a model the
+  arguments of every tool sorted by name, `limit, offset, path` for `read_file` and the new text
+  before the old one for `edit_file`, and sent the model's own calls back sorted as well. A local
+  model that writes `path` first ended the call there. Meaning to read on from line 401, it asked
+  for the top of the file again, up to five times in a row. A tool's arguments now keep the order
+  of its definition, an MCP server's tools included, and a call the order it was written in. The
+  fields of `koteli-cli --output json` are no longer sorted by name either. Builds that include the
+  GUI already did all this.
 - **A command's output is no longer lost when the command ends**: on Unix, the result of a host-mode
   `bash` command could miss the end of what the command printed, or all of it, with `exit code: 0`
   and no word of it, most often on a busy computer. It now holds all that was printed until the

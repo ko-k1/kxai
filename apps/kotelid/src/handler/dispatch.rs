@@ -306,10 +306,6 @@ mod tests {
                 RpcMethod::WorkspaceOpen.as_str(),
                 json!({"task_id": "nope"}),
             ),
-            // WHY keys in sorted order: the line prints `params`, and
-            // serde_json keeps insertion order when a crate of the workspace
-            // build turns on its `preserve_order`, and sorts the keys
-            // otherwise; written sorted, both builds print the same line.
             (
                 RpcMethod::WorkspaceCall.as_str(),
                 json!({"arguments": {}, "tool": "read", "workspace_id": "nope"}),

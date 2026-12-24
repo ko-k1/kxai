@@ -51,7 +51,13 @@ opt-level = 1
 tokio = { version = "1", features = ["full"] }
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# WHY preserve_order: a model is shown each tool's arguments in the order the
+# definition gives them, and its own calls as it wrote them. Sorted by name,
+# `path` came last in both, and calls lost the `offset` the model had just
+# settled on (I-103 S18). The GUI's toolkit turns it on too, for whatever is
+# built with it, so without this line only builds without the GUI sorted, the
+# released daemon among them.
+serde_json = { version = "1", features = ["preserve_order"] }
 uuid = { version = "1", features = ["v7", "serde"] }
 thiserror = "2"
 anyhow = "1"

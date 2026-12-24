@@ -2,7 +2,7 @@
 
 Tools: `codename` (a fixed answer), `fail` (an error result), `crash` (it
 answers, then exits), `slow` (it answers after 3 s), and `env` (whether a
-variable is set). Flags: `--log` appends
+variable is set, and what to answer when it is not). Flags: `--log` appends
 each event (start, call, cancelled) as a JSON line; `--fail-start` exits
 before answering anything; `--pages` splits `tools/list` into two pages.
 Standard library only.
@@ -21,7 +21,7 @@ TOOLS = [
     {"name": "fail", "description": "Always fails.", "inputSchema": {"type": "object"}},
     {"name": "crash", "description": "Answers, then exits.", "inputSchema": {"type": "object"}},
     {"name": "slow", "description": "Answers after 3 s.", "inputSchema": {"type": "object"}},
-    {"name": "env", "description": "Whether a variable is set.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}}},
+    {"name": "env", "description": "Whether a variable is set.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "default": {"type": "string"}}}},
 ]
 
 
@@ -79,7 +79,7 @@ def main() -> int:
                 reply(request_id, {"content": [{"type": "text", "text": "crashing"}]})
                 return 0
             elif name == "env":
-                reply(request_id, {"content": [{"type": "text", "text": "set" if arguments.get("name") in os.environ else "unset"}]})
+                reply(request_id, {"content": [{"type": "text", "text": "set" if arguments.get("name") in os.environ else arguments.get("default", "unset")}]})
             elif name == "slow":
                 time.sleep(3)
                 reply(request_id, {"content": [{"type": "text", "text": "slow answer"}]})
