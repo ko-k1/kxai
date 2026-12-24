@@ -15,6 +15,7 @@ use koteli_shared::event::{
     DecidedBy, DecisionAction, DecisionOutcome, DecisionPoint, SecurityDecision,
 };
 use koteli_shared::task::target_includes_path;
+use koteli_shared::text_edits::{EditMisfit, EditedText, apply_edits, requested_edits};
 use koteli_shared::text_window::{DEFAULT_LINE_LIMIT, LineWindow, MAX_LINE_LIMIT};
 use serde_json::{Value, json};
 
@@ -362,16 +363,28 @@ impl Tool for RepositoryEditFile {
     fn def(&self) -> ToolDef {
         ToolDef {
             name: "edit_file".into(),
-            description: "Replace exact text in an existing UTF-8 file. By default old_text must occur exactly once; set replace_all to replace every occurrence.".into(),
+            // WHY no more words (I-103 S19): every request carries them. A definition
+            // that also ruled out overlaps and unchanged lines between two changes, and
+            // described each argument, was 61 tokens longer, and a model given it wrote
+            // no less.
+            description: "Replace exact text in an existing UTF-8 file, in one or more places at once. Each old_text must occur exactly once in the file as it is before the call; keep it short, just enough to be unique. Put all changes to one file in one call, each its own edit.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "path": { "type": "string", "description": "Relative path to the existing file" },
-                    "old_text": { "type": "string", "description": "Exact text to replace; must be non-empty" },
-                    "new_text": { "type": "string", "description": "Replacement text" },
-                    "replace_all": { "type": "boolean", "description": "Replace every occurrence instead of requiring exactly one", "default": false }
+                    "edits": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "old_text": { "type": "string" },
+                                "new_text": { "type": "string" }
+                            },
+                            "required": ["old_text", "new_text"]
+                        }
+                    }
                 },
-                "required": ["path", "old_text", "new_text"]
+                "required": ["path", "edits"]
             }),
             is_destructive: true,
         }
@@ -381,11 +394,9 @@ impl Tool for RepositoryEditFile {
         let Some(path) = path_arg(&args) else {
             return ToolResult::Error("missing 'path' argument".into());
         };
-        let Some(old_text) = args.get("old_text").and_then(Value::as_str) else {
-            return ToolResult::Error("missing 'old_text' argument".into());
-        };
-        let Some(new_text) = args.get("new_text").and_then(Value::as_str) else {
-            return ToolResult::Error("missing 'new_text' argument".into());
+        let edits = match requested_edits(&args) {
+            Ok(edits) => edits,
+            Err(missing) => return ToolResult::Error(missing),
         };
         // WHY before the scope check: a path that is not a project path is
         // refused as such, whatever the task's writable scope.
@@ -399,9 +410,8 @@ impl Tool for RepositoryEditFile {
         {
             return refused;
         }
-        if old_text.is_empty() {
-            return ToolResult::Error("'old_text' must not be empty".into());
-        }
+        // Not in the definition: the form with one replacement had it, and
+        // 752 calls of parity runs never set it (I-103 S19).
         let replace_all = args
             .get("replace_all")
             .and_then(Value::as_bool)
@@ -435,69 +445,31 @@ impl Tool for RepositoryEditFile {
                 ));
             }
         };
-        let occurrences = content.matches(old_text).count();
-        if occurrences == 0 {
-            return ToolResult::Error(format!(
-                "edit_file error: old_text was not found in {}",
-                path.display()
-            ));
-        }
-        if !replace_all && occurrences != 1 {
-            return ToolResult::Error(format!(
-                "edit_file error: old_text occurs {occurrences} times in {}; provide more context or set replace_all",
-                path.display()
-            ));
-        }
-        let replacement_count = if replace_all { occurrences } else { 1 };
-        let source_lines = content
-            .match_indices(old_text)
-            .take(replacement_count)
-            .map(|(byte_index, _)| {
-                content[..byte_index]
-                    .bytes()
-                    .filter(|byte| *byte == b'\n')
-                    .count()
-                    + 1
-            })
-            .collect::<Vec<_>>();
-        let edited_len = content
-            .len()
-            .checked_sub(old_text.len().saturating_mul(replacement_count))
-            .and_then(|length| length.checked_add(new_text.len().checked_mul(replacement_count)?));
-        if edited_len.is_none_or(|length| length > MAX_REPOSITORY_TOOL_FILE_BYTES) {
-            return ToolResult::Error(format!(
-                "edit_file error: {} exceeds the {}-byte tool limit after editing",
-                path.display(),
-                MAX_REPOSITORY_TOOL_FILE_BYTES
-            ));
-        }
-        let edited = if replace_all {
-            content.replace(old_text, new_text)
-        } else {
-            content.replacen(old_text, new_text, 1)
+        let EditedText {
+            text: edited,
+            lines,
+        } = match apply_edits(
+            &content,
+            &edits,
+            replace_all,
+            MAX_REPOSITORY_TOOL_FILE_BYTES,
+        ) {
+            Ok(edited) => edited,
+            Err(misfit) => return ToolResult::Error(edit_misfit(misfit, edits.len(), &path)),
         };
         match self.repo.write_file(&path, edited.as_bytes()).await {
             Ok(()) => {
                 if let Some(seen) = &self.seen {
                     seen.edited(&path, content.as_bytes(), edited.as_bytes());
                 }
-                let location = if source_lines.len() == 1 {
-                    format!(" at line {}", source_lines[0])
-                } else {
-                    format!(
-                        " at lines {}",
-                        source_lines
-                            .iter()
-                            .map(usize::to_string)
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
-                };
+                let places = lines.iter().map(usize::to_string).collect::<Vec<_>>();
                 ToolResult::Text(format!(
-                    "edited {} ({} replacement{}{location})",
+                    "edited {} ({} replacement{} at line{} {})",
                     path.display(),
-                    occurrences,
-                    if occurrences == 1 { "" } else { "s" }
+                    places.len(),
+                    if places.len() == 1 { "" } else { "s" },
+                    if places.len() == 1 { "" } else { "s" },
+                    places.join(", ")
                 ))
             }
             Err(error) => {
@@ -506,6 +478,40 @@ impl Tool for RepositoryEditFile {
                 ToolResult::Error(format!("edit_file write error: {error}"))
             }
         }
+    }
+}
+
+/// What an `edit_file` call of `count` edits is told when one does not fit
+/// the file at `path`. A call of one edit names it by its argument, as the
+/// form with one replacement does.
+fn edit_misfit(misfit: EditMisfit, count: usize, path: &Path) -> String {
+    let path = path.display();
+    let which = |edit: usize| match count {
+        1 => "old_text".to_owned(),
+        _ => format!("old_text of edit {} of {count}", edit + 1),
+    };
+    // WHY said only of several: the model may take the others for made.
+    let none = if count == 1 { "" } else { "; no edit was made" };
+    match misfit {
+        EditMisfit::Empty { edit } => format!("{} must not be empty{none}", which(edit)),
+        EditMisfit::Missing { edit } => {
+            format!(
+                "edit_file error: {} was not found in {path}{none}",
+                which(edit)
+            )
+        }
+        EditMisfit::Ambiguous { edit, times } => format!(
+            "edit_file error: {} occurs {times} times in {path}; give more of the lines around it{none}",
+            which(edit)
+        ),
+        EditMisfit::Overlap { first, second } => format!(
+            "edit_file error: edits {} and {} of {count} change some of the same text in {path}; make them one edit{none}",
+            first + 1,
+            second + 1
+        ),
+        EditMisfit::TooLong => format!(
+            "edit_file error: {path} exceeds the {MAX_REPOSITORY_TOOL_FILE_BYTES}-byte tool limit after editing"
+        ),
     }
 }
 
@@ -2977,6 +2983,61 @@ mod tests {
         assert_eq!(
             repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
             b"fn new() {}\n"
+        );
+    }
+
+    /// I-103 S19: one call makes several replacements in a file, each looked
+    /// for in the file as it was. When one does not fit, the call names it
+    /// and makes none.
+    #[tokio::test]
+    async fn an_edit_call_makes_all_its_replacements_or_none() {
+        let repo = Arc::new(TestRepository::new());
+        let path = Path::new("src/lib.rs");
+        let content = b"use a;\n\nfn old() {}\n\nfn kept() {}\n\nfn last() {}\n";
+        repo.write_file(path, content).await.unwrap();
+        let tool = RepositoryEditFile::new(repo.clone(), vec![path.to_path_buf()]);
+        let call = async |edits: serde_json::Value| {
+            let args = serde_json::json!({"path": "src/lib.rs", "edits": edits});
+            tool.call(args).await
+        };
+        let edit = |old: &str, new: &str| serde_json::json!({"old_text": old, "new_text": new});
+
+        for (edits, says) in [
+            (
+                vec![edit("old", "new"), edit("gone", "x")],
+                "edit_file error: old_text of edit 2 of 2 was not found in src/lib.rs; no edit was made",
+            ),
+            (
+                vec![edit("fn", "pub fn"), edit("old", "new")],
+                "edit_file error: old_text of edit 1 of 2 occurs 3 times in src/lib.rs; give more of the lines around it; no edit was made",
+            ),
+            (
+                vec![edit("old", "new"), edit("fn old() {}", "")],
+                "edit_file error: edits 1 and 2 of 2 change some of the same text in src/lib.rs; make them one edit; no edit was made",
+            ),
+        ] {
+            let refused = call(edits.into()).await;
+            assert!(
+                matches!(&refused, ToolResult::Error(message) if message == says),
+                "{refused:?}"
+            );
+            assert_eq!(repo.read_file(path).await.unwrap(), content);
+        }
+
+        let edits = vec![
+            edit("last", "end"),
+            edit("use a;", "use a;\nuse b;"),
+            edit("old", "new"),
+        ];
+        let made = call(edits.into()).await;
+        assert!(
+            matches!(&made, ToolResult::Text(message)
+                if message == "edited src/lib.rs (3 replacements at lines 7, 1, 3)"),
+            "{made:?}"
+        );
+        assert_eq!(
+            String::from_utf8(repo.read_file(path).await.unwrap()).unwrap(),
+            "use a;\nuse b;\n\nfn new() {}\n\nfn kept() {}\n\nfn end() {}\n"
         );
     }
 

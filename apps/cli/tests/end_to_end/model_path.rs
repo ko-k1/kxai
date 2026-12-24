@@ -117,10 +117,7 @@ fn a_model_is_shown_arguments_in_the_order_they_were_given() {
             "grep_code",
             &["pattern", "path_glob", "output", "max_results"],
         ),
-        (
-            "edit_file",
-            &["path", "old_text", "new_text", "replace_all"],
-        ),
+        ("edit_file", &["path", "edits"]),
         ("write_file", &["path", "content"]),
     ];
     for (tool, given) in given {

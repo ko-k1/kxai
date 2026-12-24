@@ -29,7 +29,8 @@
 //!   [`RUN_PROMPT`] runs the command after it the same way, and one
 //!   starting [`GREP_PROMPT`] searches for the pattern after it with
 //!   `grep_code` and answers its result the same way; so does one starting
-//!   [`READ_PROMPT`] or [`REPLACE_PROMPT`], in any turn of a conversation;
+//!   [`READ_PROMPT`], [`REPLACE_PROMPT`], or [`EDIT_PROMPT`], in any turn of
+//!   a conversation;
 //! - a worker offered `write_file` writes each target its context shows,
 //!   rewritten by the scenario's [`WorkerEdit`]; shown only a directory
 //!   scope, it writes [`SCOPE_FILE`] in it from nothing. A change agent (its
@@ -178,6 +179,10 @@ pub const READ_PROMPT: &str = "READ:";
 /// `REPLACE: <path> <word>`: a chat turn writes `<word>` and a newline as the
 /// whole of `<path>` with `write_file`, and answers as for [`READ_PROMPT`].
 pub const REPLACE_PROMPT: &str = "REPLACE:";
+
+/// `EDIT: <path> <edits>`: a chat turn calls `edit_file` on `<path>` with the
+/// JSON list `<edits>`, and answers as for [`READ_PROMPT`] (I-103 S19).
+pub const EDIT_PROMPT: &str = "EDIT:";
 
 /// `REPEAT: <path>`: a chat turn writes [`CHAT_WRITE`] to `<path>`, then
 /// reads `<path>` with the same arguments on every later request, as a model
@@ -1562,8 +1567,8 @@ fn read_then_write(path: &str) -> Vec<(&'static str, Value)> {
     ]
 }
 
-/// The one call of a chat turn asked [`READ_PROMPT`] or [`REPLACE_PROMPT`],
-/// then its answer to the result.
+/// The one call of a chat turn asked [`READ_PROMPT`], [`REPLACE_PROMPT`], or
+/// [`EDIT_PROMPT`], then its answer to the result.
 ///
 /// WHY from the last user message on: one conversation asks for both in
 /// turn, and the results of its earlier turns are not this turn's. A file
@@ -1579,6 +1584,13 @@ fn one_file_call(
     let (tool, args) = if let Some(rest) = asked.trim().strip_prefix(READ_PROMPT) {
         let path = rest.split_whitespace().next()?;
         ("read_file", json!({"path": path}))
+    } else if let Some(rest) = asked.trim().strip_prefix(EDIT_PROMPT) {
+        let (path, edits) = rest.trim().split_once(' ')?;
+        let mut edits = serde_json::Deserializer::from_str(edits).into_iter::<Value>();
+        (
+            "edit_file",
+            json!({"path": path, "edits": edits.next()?.ok()?}),
+        )
     } else {
         let mut words = asked
             .trim()

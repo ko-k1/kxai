@@ -1,6 +1,7 @@
 //! `write_file` and `edit_file` calls drawn as diffs: the rows a change
 //! makes, compacted to its context, unified or side by side.
 
+use koteli_shared::text_edits::{TextEdit, requested_edits};
 use ratatui::{
     style::{Color, Style},
     text::{Line, Span},
@@ -27,41 +28,33 @@ pub(super) fn build_file_mutation_body(
     let args = parsed.args.as_ref()?;
     let path = args.get("path").and_then(|value| value.as_str())?;
     let finished = !matches!(action_state, Some(ToolActionState::Running { .. }));
-    let (verb, before, content) = if parsed.name == "edit_file" {
+    let (verb, diff_rows) = if parsed.name == "edit_file" {
         (
             tense(finished, "Editing", "Edited"),
-            Some(
-                args.get("old_text")
-                    .and_then(|value| value.as_str())?
-                    .to_string(),
+            build_edit_diff_rows(
+                path,
+                &requested_edits(args).ok()?,
+                &edit_result_source_lines(action_state),
             ),
-            args.get("new_text").and_then(|value| value.as_str())?,
         )
     } else {
         let historical = matches!(
             action_state,
             Some(ToolActionState::Finished { duration: None, .. })
         );
+        let content = args.get("content").and_then(|value| value.as_str())?;
+        let before = (!historical)
+            .then(|| write_file_before_content(args))
+            .flatten()
+            .filter(|before| before != content);
         (
             tense(finished, "Writing", "Wrote"),
-            (!historical)
-                .then(|| write_file_before_content(args))
-                .flatten(),
-            args.get("content").and_then(|value| value.as_str())?,
+            match before {
+                Some(before) => build_modify_diff_rows(path, &before, content),
+                None => build_create_diff_rows(path, content),
+            },
         )
     };
-
-    let diff_rows = before
-        .as_deref()
-        .filter(|old| *old != content)
-        .map(|old| {
-            if parsed.name == "edit_file" {
-                build_edit_diff_rows(path, old, content, &edit_result_source_lines(action_state))
-            } else {
-                build_modify_diff_rows(path, old, content)
-            }
-        })
-        .unwrap_or_else(|| build_create_diff_rows(path, content));
     let summary = diff_rows_summary(&diff_rows);
     let parts = if render {
         vec![ToolPart::Lines(render_write_file_diff_block(
@@ -211,42 +204,33 @@ fn build_modify_diff_rows(path: &str, before: &str, after: &str) -> Vec<ToolDiff
     build_modify_diff_rows_at(path, before, after, Some(1))
 }
 
-fn build_edit_diff_rows(
-    path: &str,
-    before: &str,
-    after: &str,
-    source_lines: &[usize],
-) -> Vec<ToolDiffRow> {
+/// The hunks of an edit's replacements, in the file's order. `lines` are
+/// where they start, as the tool's result lists them: one for each of
+/// `edits`, or every place that one edit replaced. Without them, as while the
+/// call runs, the hunks have no line numbers and the call's order.
+fn build_edit_diff_rows(path: &str, edits: &[TextEdit], lines: &[usize]) -> Vec<ToolDiffRow> {
+    let mut hunks: Vec<(Option<usize>, &TextEdit)> = match edits {
+        [edit] if !lines.is_empty() => lines.iter().map(|line| (Some(*line), edit)).collect(),
+        _ if lines.len() == edits.len() => lines.iter().copied().map(Some).zip(edits).collect(),
+        _ => edits.iter().map(|edit| (None, edit)).collect(),
+    };
+    hunks.sort_by_key(|(line, _)| *line);
+
     let mut rows = diff_file_headers(path);
-    if source_lines.is_empty() {
-        rows.extend(build_line_diff_rows_at(before, after, None, None));
-    } else {
-        let before_line_count = before.lines().count();
-        let after_line_count = after.lines().count();
-        for (index, source_line) in source_lines.iter().copied().enumerate() {
-            if index > 0 {
-                rows.push(ToolDiffRow::Omitted);
-            }
-            let new_source_line = if after_line_count >= before_line_count {
-                source_line.saturating_add(
-                    after_line_count
-                        .saturating_sub(before_line_count)
-                        .saturating_mul(index),
-                )
-            } else {
-                source_line.saturating_sub(
-                    before_line_count
-                        .saturating_sub(after_line_count)
-                        .saturating_mul(index),
-                )
-            };
-            rows.extend(build_line_diff_rows_at(
-                before,
-                after,
-                Some(source_line),
-                Some(new_source_line),
-            ));
+    // How far the hunks above moved the lines below them.
+    let (mut added, mut removed) = (0usize, 0usize);
+    for (index, (line, edit)) in hunks.into_iter().enumerate() {
+        if index > 0 {
+            rows.push(ToolDiffRow::Omitted);
         }
+        rows.extend(build_line_diff_rows_at(
+            &edit.old_text,
+            &edit.new_text,
+            line,
+            line.map(|line| line.saturating_add(added).saturating_sub(removed)),
+        ));
+        added = added.saturating_add(edit.new_text.lines().count());
+        removed = removed.saturating_add(edit.old_text.lines().count());
     }
     push_no_changes_row(&mut rows);
     rows

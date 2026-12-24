@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime};
 
-use super::fixture_model::{CHECKED_PREFIX, COMMAND_PREFIX, PARTS_PROMPT, RUN_PROMPT};
+use super::fixture_model::{CHECKED_PREFIX, COMMAND_PREFIX, EDIT_PROMPT, PARTS_PROMPT, RUN_PROMPT};
 use super::{MARKER, append_marker, ask, settled_session, turn};
 use crate::harness::{Scenario, UTIL_RS};
 
@@ -48,6 +48,41 @@ fn commit_all(scenario: &Scenario) {
 
 fn read(scenario: &Scenario, path: &str) -> Option<String> {
     std::fs::read_to_string(scenario.project().join(path)).ok()
+}
+
+/// I-103 S19: one `edit_file` call replaces text in several places of a
+/// file. When one of its edits does not fit, the model is told which, and the
+/// file is left as it was.
+#[test]
+fn an_edit_changes_a_file_in_all_its_places_or_in_none() {
+    let scenario = Scenario::start(append_marker);
+    let edit = |edits: serde_json::Value, says: &str| {
+        let turn = ask(&scenario, &format!("{EDIT_PROMPT} src/util.rs {edits}"));
+        assert!(
+            turn.stdout.contains(says),
+            "{turn}\ndaemon log:\n{}",
+            scenario.daemon_log()
+        );
+        read(&scenario, "src/util.rs").expect("the file")
+    };
+
+    let made = edit(
+        serde_json::json!([
+            {"old_text": "x + 1", "new_text": "x + 2"},
+            {"old_text": "helper", "new_text": "aid"},
+        ]),
+        "edited src/util.rs (2 replacements at lines 1, 1)",
+    );
+    assert_eq!(made, "pub fn aid(x: u32) -> u32 { x + 2 }\n");
+
+    let refused = edit(
+        serde_json::json!([
+            {"old_text": "aid", "new_text": "helper"},
+            {"old_text": "x + 1", "new_text": "x + 3"},
+        ]),
+        "old_text of edit 2 of 2 was not found in src/util.rs; no edit was made",
+    );
+    assert_eq!(refused, made);
 }
 
 /// ADR-0025 Decision 1: a command sees the project as it is, the turn's
