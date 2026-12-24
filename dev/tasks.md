@@ -18,7 +18,20 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
+#### T-471: I-103 S18b — a cut read asked for again reads on
+- **Status**: ⛔ blocked (on the user's decision, 2026-12-24) | **Priority**: low | **Area**: `crates/shared/src/text_window.rs`, `crates/agents/src/repository_tools.rs`, `crates/protocol/src/tool_summary.rs`, `apps/tui/src/view/chat/tool_calls/output.rs`, `apps/cli/tests/end_to_end/`
+- **Desc**: Fix L as the user picked it: while the file has not changed, a cut `read_file` asked for again returns the lines that follow, then is refused. Built, tested, and gated (12 steps, 4,156 tests) at `2d5d5898`, on the branch `feat/i103-s18-cut-reads-read-on`, before the loop's cause was found (T-470).
+- **For the decision**: alone it helps. Twelve loops from kept runs, replayed: 23 repeats and 283k tokens, from 29 and 360k; P11 PASS 6 of 6 at a median of 109 s · 88k, one of them still in the loop (312 s · 184k). With T-470 no read came twice in six live runs, nor in 20 replayed turns, so on this model it would have nothing to do. It is 417 lines, its tests included, and a call whose answer depends on the calls before it.
+
 ## Completed
+
+#### T-470: I-103 S18 — a model is shown a tool's arguments in the order they are given
+- **Status**: ✅ done | **Priority**: high | **Area**: `Cargo.toml`, `crates/infrastructure/src/model/openai_compat.rs` (test), `crates/agents/src/worker/stall.rs`, `apps/cli/tests/end_to_end/`, `docs/agents/conversational-agent.md`, `CHANGELOG.md`
+- **Desc**: S18 of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md#s15-what-is-left-and-the-third-rounds-fixes), fix L. P11's model asks for a cut `read_file` result again, up to five times in a row: 573k of the 1,802k tokens of nine runs.
+- **Cause**: the model means to read on, and its thoughts name the line ("let me try reading with offset 401"), but the call has no `offset`. The daemon showed it `read_file`'s arguments as `limit, offset, path`, and its own calls in that order too, so `path` came last, and a model that writes it first ended the call there. After a thought that names lines, 17 of 28 koteli calls carried them, and 4 of 4 of pi's. `serde_json` sorts an object's keys unless its `preserve_order` feature is on. GPUI turns that on for a workspace build, so the gate always tested the right order, and the daemon people run is built without it (T-410 met the same trap).
+- **Done** (2026-12-24, `a6061e98`): the workspace turns the feature on (no new package: `indexmap` was in the build), and the worker's stall watch compares a call's arguments as values, not as text. Every hash over JSON was checked: grants and MCP approvals hash arrays, the prefix hash sorts by itself. Visible elsewhere: the fields of `koteli-cli --output json` are in the order the code writes them.
+- **Evidence**: 20 kept turns, each just before the same read was asked for again, asked once in each order (LM Studio, `~/.cache/koteli-runs/2026-12-24-i103-argorder/`): sorted, the same read again in 15 of 20; in order, in none, and 17 read elsewhere in the file. Four tests seen failing without the change: a request, a turn on the daemon built without the GUI, an MCP server's tool, and the stall watch. Gate: 12 steps, 4,150 tests.
+- **Live** (LM Studio, P11 six times, `~/.cache/koteli-runs/2026-12-24-i103-order-p11/`): PASS 6 of 6, median 120 s · 89k tokens, the dearest run 140 s · 104k; S12b–S12d's nine: 215 s · 195k, the dearest 304 s · 341k; pi's three: 119 s · 63k. No read came twice (31 did in the nine). `read_file` calls that give an `offset`: 77%, from 20%; `grep_code` calls that give a `path_glob`: 69%, from 16%, and an `output`: all, from 5%.
 
 #### T-469: I-103 S17 — `agent` loads on demand, and the prompt's agent rules are one sentence
 - **Status**: ✅ done | **Priority**: high | **Area**: `crates/application/src/chat_tools/load_tools.rs`, `crates/application/src/chat_tools/mod.rs`, `crates/application/src/daemon/chat.rs`, `apps/cli/tests/end_to_end/`, `apps/tui/src/app/config.rs`, `docs/agents/conversational-agent.md`
