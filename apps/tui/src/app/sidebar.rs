@@ -118,12 +118,12 @@ impl App {
 
     /// Insert a sidebar path into the composer as an `@` mention and focus
     /// the chat. WHY the conversion: the sidebar lists paths below the
-    /// opened directory, but mentions resolve against the project root,
-    /// which can be an ancestor of it.
+    /// opened directory, but on a remote daemon mentions are named from the
+    /// project root, which can be an ancestor of it.
     fn mention_from_sidebar(&mut self, root: &Path, target: &str, is_directory: bool) {
-        let project_root = self.mention_project_root();
+        let folder = self.mention_folder();
         let absolute = root.join(target);
-        let mentioned = absolute.strip_prefix(&project_root).ok().map(|relative| {
+        let mentioned = absolute.strip_prefix(&folder).ok().map(|relative| {
             relative
                 .components()
                 .map(|part| part.as_os_str().to_string_lossy())

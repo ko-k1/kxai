@@ -51,6 +51,15 @@ impl DaemonHandle {
         Self::finish_connect(client).await
     }
 
+    /// A remote daemon's handle with no connection, for tests of the app.
+    #[cfg(test)]
+    pub(crate) fn disconnected_remote() -> Self {
+        Self {
+            remote: true,
+            ..Self::disconnected()
+        }
+    }
+
     async fn finish_connect(
         mut client: DaemonClient,
     ) -> Result<(Self, Vec<TaskSummary>), ClientError> {

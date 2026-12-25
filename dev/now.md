@@ -33,7 +33,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 | Slice | Observable acceptance | Task | State |
 |---|---|---|---|
-| S1 | In a TUI started below the root of a project with its own `.koteli/koteli.toml`, a file picked with `@` is read by the model under the name it was attached with; a test seen failing first; seen on a real terminal. | to create | pending |
+| S1 | In a TUI started below the root of a project with its own `.koteli/koteli.toml`, a file picked with `@` is read by the model under the name it was attached with; a test seen failing first; seen on a real terminal. | T-479 | done |
 | S2 | Every Partial row is Done or deferred in the release scope with the user's approval and a reason that holds today; rows with out-of-date text corrected against the code. | to create | pending |
 | S3 | The `[Unreleased]` highlights describe what runs by default, each drawn from an existing entry; the Status line of each page changed since I-101 matches the code. | to create | pending |
 | S4 | A run of the release workflow leaves a Linux tarball whose three programs start; the macOS workflow is run once, or its state accepted by the user. | to create | pending |

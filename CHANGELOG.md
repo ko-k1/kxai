@@ -2645,6 +2645,13 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A file attached with `@` can be read again when the TUI was started below the project's root**: in a
+  project with its own `.koteli/koteli.toml`, the TUI named files from the project's root while the turn
+  worked in the folder it was started in, so the model's `read_file` of an attached file answered `File not
+  found`. In a git worktree kept under `.claude/`, `@` offered the main checkout's files instead of the
+  worktree's. `@` and the sidebar now name files from the folder the TUI was started in, as they did in a
+  project without that file, so files above that folder are no longer offered. The project's ignore rules
+  still decide what is (I-104 S1, T-479).
 - **`bash` runs harmless commands it refused**: on the host it refused every command whose text contained
   `rm -rf /`, `mkfs`, or `dd if=/dev/zero`, so also `rm -rf /tmp/x`, a small test file made with `dd`, and
   `grep mkfs`. It now looks at what a command would destroy: a recursive `rm` is refused for `/`, a

@@ -20,6 +20,18 @@ Task execution and history. Which capability to work on comes from
 
 ## Completed
 
+### I-104: the first pre-release
+
+#### T-479: I-104 S1 — a file attached with `@` is read by its name
+- **Status**: ✅ done | **Priority**: high | **Area**: `crates/application/src/project_context/`, `apps/tui/src/app/{chat/turn,project_context,sidebar}.rs`, `docs/agents/interaction-model.md`, `dev/gaps.md`, `CHANGELOG.md`
+- **Desc**: S1 of [I-104](../.agents/plans/2026-12-25-i104-pre-release.md): the TUI, started below the root of a project with its own `.koteli/koteli.toml`, named an attached file from that root, while the turn's tools work in the folder it was started in, so `read_file` of that name answered `File not found` (found in T-464).
+- **Done** (2026-12-25): `@` and the sidebar name files from the folder the TUI sends as the turn's root, by the same function, so a remote daemon's turns still get names from the project's root. The project's ignore rules still decide what is offered and attached; a folder they hide themselves, as a git worktree under `.claude/`, is taken as a project of its own, as the turn takes it.
+- **Evidence**: the tests of the name and of the sidebar seen failing on the old code; four deliberate breaks (the folder's own rules in place of the project's, no exception for a hidden folder, a policy that does not load, the remote case), each caught. On a real terminal with a real daemon and a stand-in model, before and after: started in `sub/`, `✗ Read sub/notes.txt … File not found` before, `✓ Read notes.txt` after; `@private` finds nothing; at the root nothing changed; in a worktree under `.claude/`, the main checkout's file was attached before and the worktree's is after.
+- **What changes for a user**: files above the starting folder are no longer offered in such a project, as they never were in one without that configuration file.
+- **Older, not fixed, for the user**: a turn started below the project's root does not apply the project's own `.agentignore` in its tools (a row in [gaps](gaps.md#daemon-kotelid)). The default rules (`.env`, keys) do apply. A fix changes the security boundary, so it was not made here.
+
+### Older defects fixed after I-103
+
 #### T-478: `bash` refuses a command by what it would destroy
 - **Status**: ✅ done | **Priority**: medium | **Area**: `crates/infrastructure/src/process.rs`, `process/refused.rs`, `tools/workspace_bash.rs`, `docs/core/security-model.md`, `dev/gaps.md`, `CHANGELOG.md`
 - **Desc**: The last of the three older defects the user asked to have fixed (2026-12-25, see T-476). On the host `bash` refused any command whose text contained `rm -rf /`, `mkfs`, or `dd if=/dev/zero`, whatever it was aimed at: all 41 refusals in the parity runs were harmless, and each cost the model another call.
