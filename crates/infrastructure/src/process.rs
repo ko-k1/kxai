@@ -2,9 +2,10 @@ pub mod firecracker;
 mod oci;
 #[cfg(unix)]
 mod pty;
+mod refused;
 
 use std::collections::BTreeSet;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::process::ExitStatus;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -94,7 +95,9 @@ impl CommandPolicy {
 pub struct ShellPolicy {
     allow_shell: bool,
     max_timeout: Duration,
-    blocked_commands: Vec<String>,
+    /// Directories a recursive `rm` may not take, by their own path or a
+    /// parent's: the user's home and the project.
+    kept: Vec<PathBuf>,
     sandboxed: bool,
 }
 
@@ -103,7 +106,7 @@ impl ShellPolicy {
         Self {
             allow_shell: false,
             max_timeout: Duration::from_secs(60),
-            blocked_commands: Vec::new(),
+            kept: Vec::new(),
             sandboxed: false,
         }
     }
@@ -112,9 +115,16 @@ impl ShellPolicy {
         Self {
             allow_shell: true,
             max_timeout: Duration::from_secs(120),
-            blocked_commands: vec!["rm -rf /".into(), "mkfs".into(), "dd if=/dev/zero".into()],
+            kept: koteli_shared::config_dir::home_root().into_iter().collect(),
             sandboxed: true,
         }
+    }
+
+    /// This policy, refusing also a recursive `rm` of `project` or of a
+    /// directory that holds it.
+    pub fn keeping(mut self, project: &Path) -> Self {
+        self.kept.push(project.to_path_buf());
+        self
     }
 
     pub fn with_sandbox(mut self, sandboxed: bool) -> Self {
@@ -134,12 +144,10 @@ impl ShellPolicy {
         if !self.allow_shell {
             return Err(ProcessError::ShellDenied);
         }
-        for blocked in &self.blocked_commands {
-            if command.contains(blocked.as_str()) {
-                return Err(ProcessError::BlockedCommand(blocked.clone()));
-            }
+        match refused::refused(command, &self.kept) {
+            Some(pattern) => Err(ProcessError::BlockedCommand(pattern.to_owned())),
+            None => Ok(()),
         }
-        Ok(())
     }
 }
 
@@ -952,7 +960,8 @@ mod tests {
         );
 
         let error = runner
-            .run_shell("rm -rf /", None, Duration::from_secs(1))
+            // WHY not `rm -rf /`: a broken check would run it.
+            .run_shell("mkfs /dev/null", None, Duration::from_secs(1))
             .await
             .unwrap_err();
 

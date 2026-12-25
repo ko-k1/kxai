@@ -20,6 +20,14 @@ Task execution and history. Which capability to work on comes from
 
 ## Completed
 
+#### T-478: `bash` refuses a command by what it would destroy
+- **Status**: ✅ done | **Priority**: medium | **Area**: `crates/infrastructure/src/process.rs`, `process/refused.rs`, `tools/workspace_bash.rs`, `docs/core/security-model.md`, `dev/gaps.md`, `CHANGELOG.md`
+- **Desc**: The last of the three older defects the user asked to have fixed (2026-12-25, see T-476). On the host `bash` refused any command whose text contained `rm -rf /`, `mkfs`, or `dd if=/dev/zero`, whatever it was aimed at: all 41 refusals in the parity runs were harmless, and each cost the model another call.
+- **Done** (2026-12-25): the words after the program decide. Refused: a recursive `rm`, however its options are spelled, of `/`, a directory directly under it, or one that is or holds the home or project directory; `dd if=/dev/zero` onto a device or without `count=`; `mkfs` where it is run, not where it is named.
+- **Evidence**: tables of 35 commands refused and 17 that run for `rm`, 5 and 5 for `dd`, 6 and 3 for `mkfs`; a turn's `bash` removes a folder in a scratch directory by its full path, and is refused the project's own. The same seen on the real daemon before and after, with a file made by `dd`, and the home refused in both. Of the 3,136 different commands in the kept parity runs the old check matched 72, the new one none.
+- **Tried and left out**: `~` and `$HOME` read as the home directory. A real turn set `HOME` to a scratch folder and cleared it, which that refused; both pass, as before.
+- **What it opens**: a folder outside the project and not above it or the home (`/home/<user>/Documents`) can be removed by its full path, which the old check refused by accident. It is asked for as any command, and runs unasked under `--yes`.
+
 #### T-477: a request does not wait forever on a link gone silent
 - **Status**: ✅ done | **Priority**: high | **Area**: `crates/client/src/client.rs`, `apps/cli/tests/end_to_end/interruptions.rs`, `docs/agents/interaction-model.md`, `dev/gaps.md`, `CHANGELOG.md`
 - **Desc**: The second of the three older defects the user asked to have fixed (2026-12-25, see T-476). A turn is followed on a connection of its own, with heartbeats; every request goes on another, idle while the turn runs. When only that one went silent, `ask` printed the answer, asked there for the turn's tasks, and never ended.
