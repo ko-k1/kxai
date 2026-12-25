@@ -18,11 +18,6 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-471: I-103 S18b — a cut read asked for again reads on
-- **Status**: ⛔ blocked (on the user's decision, 2026-12-24) | **Priority**: low | **Area**: `crates/shared/src/text_window.rs`, `crates/agents/src/repository_tools.rs`, `crates/protocol/src/tool_summary.rs`, `apps/tui/src/view/chat/tool_calls/output.rs`, `apps/cli/tests/end_to_end/`
-- **Desc**: Fix L as the user picked it: while the file has not changed, a cut `read_file` asked for again returns the lines that follow, then is refused. Built, tested, and gated (12 steps, 4,156 tests) at `2d5d5898`, on the branch `feat/i103-s18-cut-reads-read-on`, before the loop's cause was found (T-470).
-- **For the decision**: alone it helps. Twelve loops from kept runs, replayed: 23 repeats and 283k tokens, from 29 and 360k; P11 PASS 6 of 6 at a median of 109 s · 88k, one of them still in the loop (312 s · 184k). With T-470 no read came twice in six live runs, nor in 20 replayed turns, so on this model it would have nothing to do. It is 417 lines, its tests included, and a call whose answer depends on the calls before it.
-
 ## Completed
 
 #### T-474: I-103 S21 — koteli rerun on P1–P30 after the third round
@@ -3211,6 +3206,14 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 422 filtered out; fi
   version 0; future response and endpoint versions fail clearly.
 
 ## Cancelled
+
+### I-103 koteli's time and tokens against pi
+
+#### T-471: I-103 S18b — a cut read asked for again reads on
+- **Status**: ❌ cancelled | **Priority**: low | **Area**: `crates/shared/src/text_window.rs`, `crates/agents/src/repository_tools.rs`, `crates/protocol/src/tool_summary.rs`, `apps/tui/src/view/chat/tool_calls/output.rs`, `apps/cli/tests/end_to_end/`
+- **Desc**: Fix L as the user picked it: while the file has not changed, a cut `read_file` asked for again returns the lines that follow, then is refused. Built, tested, and gated (12 steps, 4,156 tests) at `2d5d5898`, on the branch `feat/i103-s18-cut-reads-read-on`, before the loop's cause was found (T-470).
+- **For the decision**: alone it helps. Twelve loops from kept runs, replayed: 23 repeats and 283k tokens, from 29 and 360k; P11 PASS 6 of 6 at a median of 109 s · 88k, one of them still in the loop (312 s · 184k). With T-470 no read came twice in six live runs, nor in 20 replayed turns, so on this model it would have nothing to do. It is 417 lines, its tests included, and a call whose answer depends on the calls before it.
+- **Cancelled** (2026-12-25): left out. The round's result was reported with it left out, and the user accepted it (asked "Shall I close I-103 with this result, then fix these three bugs, each in its own pull request?", the user: "merged both, continue"). The branch `feat/i103-s18-cut-reads-read-on` keeps it, local and not pushed.
 
 ### I-050 Pre-release 0.2.0-rc.1
 
