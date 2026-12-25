@@ -2645,6 +2645,12 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A running daemon that is slow to answer is waited for**: `koteli-cli`, the TUI, and the GUI gave a
+  daemon 250 ms for a new connection and its first answer. On a busy computer that was too short: the
+  daemon was "not found", or the client went on to the next one it knew of, so that a command run in
+  one project was answered by another project's daemon with nothing said. A remote daemon with a round
+  trip of 60 ms or more could never be reached. A daemon now has 5 s to answer; a port of this machine
+  that takes no connection is still passed over after 250 ms (T-476).
 - **A model's call keeps the arguments it meant to give** (I-103 S18): the daemon showed a model the
   arguments of every tool sorted by name, `limit, offset, path` for `read_file` and the new text
   before the old one for `edit_file`, and sent the model's own calls back sorted as well. A local
