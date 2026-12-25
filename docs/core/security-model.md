@@ -184,10 +184,13 @@ two files, then the project's rules as they read from there. The last match
 decides, so a folder's own file can hide more and never shows what the
 project hides. A folder the project's rules hide themselves, as a git
 worktree under `.claude/`, has only the defaults and its own files. The
-project is the directory `kotelid` was started in; policy files above it, or
-between it and the folder, are not read. The snapshots kept for `/undo` are
-made under the same lines, and a file an earlier build recorded against them
-is dropped from their index when the daemon first opens them.
+project is the directory `kotelid`, or a `koteli-cli chat` without `--resume`,
+was started in; policy files above it, or between it and the folder, are not
+read. The snapshots kept for `/undo` are made under the same lines, a rule with
+braces spelled out in them, since Git knows none (I-104 S5). Git goes on
+recording a file it holds, so one that an earlier build recorded, or that a
+rule added while the daemon runs hides, is dropped from their index when a
+daemon first opens them.
 
 The policy is enforced by the repository decorator for explicit
 read/write/exists, discovery, snapshots, proposals, diffs, commits, and shell

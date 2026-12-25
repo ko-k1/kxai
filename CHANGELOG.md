@@ -3372,8 +3372,12 @@ Highlights since 0.1.0:
   project's rules now hold for the turn's file tools, searches, agents, and snapshots, for the check that
   asks before a command names a hidden path, for what a container is given, and for the TUI's `@` and
   sidebar. A folder's own `.agentignore` can hide more, and no longer shows what the project hides. A
-  folder the project hides itself, as a git worktree under `.claude/`, keeps only its own rules (I-104 S2,
-  T-481).
+  folder the project hides itself, as a git worktree under `.claude/`, keeps only its own rules. The project
+  is the folder that `kotelid`, or a plain `koteli-cli chat`, was started in (I-104 S2, T-481).
+- **An `.agentignore` rule with braces holds for the `/undo` snapshots too**: `secret.{txt,md}` hid both files
+  from a turn's tools, but Git, which records the snapshots, reads braces as plain characters, so their
+  content was kept under `~/.koteli/runtime/`. It is no longer recorded, and what was is dropped at the
+  daemon's next start (I-104 S5, T-484).
 - **A command naming a hidden path is asked first (I-098 S4b)**: on the host, a `bash` command one
   of whose words names a path the agent policy hides, or `.git/` (`cat .env`, `ls target`), opens
   the confirmation, as does a `[[command_tool]]` whose values name one, even one declared
