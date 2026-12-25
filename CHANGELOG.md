@@ -2645,6 +2645,12 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **`bash` runs harmless commands it refused**: on the host it refused every command whose text contained
+  `rm -rf /`, `mkfs`, or `dd if=/dev/zero`, so also `rm -rf /tmp/x`, a small test file made with `dd`, and
+  `grep mkfs`. It now looks at what a command would destroy: a recursive `rm` is refused for `/`, a
+  directory directly under it, and one that holds the home or project directory; `dd if=/dev/zero` onto a
+  device or without `count=`; `mkfs` where it is run. Any other folder can now be removed by its full path,
+  and with `--yes` nothing asks first (T-478).
 - **A request no longer waits forever on a link gone silent**: `koteli-cli ask` followed a turn on one
   connection and sent its requests on another, which carried nothing while the turn ran. When a network
   forgot that one, `ask` printed the answer and never ended, and neither `--timeout` nor Ctrl+C could stop

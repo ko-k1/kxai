@@ -260,6 +260,13 @@ Decision 6): a word is split at the shell's separators, `=`, `,`, and
 braces, read from the turn root and from the call's `workdir`, and its
 globs matched against the directory they are in; a `[[command_tool]]`
 asks the same of its values, even one declared `destructive = false`.
+On the host, `bash` also refuses a few commands outright, `--yes` or not
+(T-478): a recursive `rm` of `/`, of a directory directly under it (`/usr`,
+`/usr/*`), or of one that is or holds the user's home or the project, by its
+full path; `dd if=/dev/zero` onto a device or without `count=`; and `mkfs`
+where it is run. It reads the command's words, so it catches a slip, not
+intent: a script, a variable, `~`, and a relative path pass it, and so does any
+other folder by its full path, inside the project or not.
 The known-command classifier is a usability policy, not an OS security
 boundary: build and test commands can execute repository-supplied scripts with
 the user's permissions, and a command can read a hidden file without naming

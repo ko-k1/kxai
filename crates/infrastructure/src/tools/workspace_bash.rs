@@ -651,6 +651,7 @@ impl WorkspaceExecutor {
             (WorkspaceShellRunner::UntrustedHost, invocation) => {
                 Self::run_on_host(
                     materialization.path(),
+                    self.policy.root(),
                     invocation,
                     workdir,
                     timeout,
@@ -690,10 +691,12 @@ impl WorkspaceExecutor {
         })
     }
 
-    /// Run `invocation` on the host in `root`. The outer error is a run
-    /// that could not be set up; the inner one the process's own.
+    /// Run `invocation` on the host in `root`, `project` itself or a copy of
+    /// it. The outer error is a run that could not be set up; the inner one
+    /// the process's own.
     async fn run_on_host(
         root: &Path,
+        project: &Path,
         invocation: Invocation,
         workdir: Option<&Path>,
         timeout: Duration,
@@ -705,7 +708,9 @@ impl WorkspaceExecutor {
             Invocation::Shell(command) => {
                 let runner = ProcessRunner::new_shell(
                     paths,
-                    ShellPolicy::development_tools().with_sandbox(false),
+                    ShellPolicy::development_tools()
+                        .with_sandbox(false)
+                        .keeping(project),
                 );
                 match (sink, input) {
                     (Some(sink), Some(input)) => {
@@ -796,8 +801,16 @@ impl WorkspaceExecutor {
         // `/undo` then says it cannot take back (I-098 S7).
         place.ledger.note_command();
         place.set_running(before.clone());
-        let result =
-            Self::run_on_host(&place.root, invocation, workdir, timeout, sink, input).await;
+        let result = Self::run_on_host(
+            &place.root,
+            &place.root,
+            invocation,
+            workdir,
+            timeout,
+            sink,
+            input,
+        )
+        .await;
         place.set_running(None);
         // WHY settled whatever the run's result: a command that timed out
         // may have changed files before it was killed.
@@ -1663,6 +1676,34 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// The check once read the text `rm -rf /`, so a turn could not clear a
+    /// scratch folder it named by its full path (T-478).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_folder_is_removed_by_its_full_path_and_the_project_is_not() {
+        let (root, _workspace, bash) = host_bash();
+        let scratch = tempfile::tempdir().unwrap();
+        let folder = scratch.path().join("made");
+        std::fs::create_dir(&folder).unwrap();
+
+        let removed = bash
+            .call(json!({ "command": format!("rm -rf {}", folder.display()) }))
+            .await;
+
+        assert!(matches!(removed, ToolResult::Text(_)), "{removed:?}");
+        assert!(!folder.exists(), "the folder is gone");
+
+        let refused = bash
+            .call(json!({ "command": format!("rm -rf {}", root.path().display()) }))
+            .await;
+
+        let ToolResult::Error(error) = refused else {
+            panic!("removing the project is refused: {refused:?}");
+        };
+        assert!(error.contains("home or project directory"), "{error}");
+        assert!(root.path().join("seed.txt").exists(), "the project stays");
     }
 
     #[cfg(unix)]
