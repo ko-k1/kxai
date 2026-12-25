@@ -8,7 +8,7 @@ reading_order: 4
 
 # Conversational Agent
 
-Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-12-24.
+Status: **Current — CLI, TUI, and GUI chat behavior** as of 2026-12-25.
 
 ## Current implementation
 
@@ -23,8 +23,10 @@ tool loop), `core/tool.rs` (transport-neutral `Tool` interface),
 Provider-native calls convert to shared `ToolCall`/`ChatEvent` before any UI
 renders them.
 
-The loop runs in the daemon for every client. A client starts a turn over
-`chat_agent.start` and only renders it: the loop, its tools, and its workspace
+The loop runs in the daemon for every client but a `koteli-cli chat` without
+`--resume`, which runs it in its own process, so the daemon neither keeps nor
+lists that conversation. Any other client starts a turn over
+`session.send` or `chat_agent.start` and only renders it: the loop, its tools, and its workspace
 writes execute behind the daemon boundary, confined to the daemon's project
 root. Confirmations are answered by id over `chat_agent.confirm`, from any
 attached client. Every turn ends with a transcript the client sends back next
@@ -77,8 +79,10 @@ when the daemon's copy has the tab's length and last message, and imports
 otherwise (no stored copy, an older daemon, a copy that differs, a retry); it
 compacts through `session.compact` and applies the same cut to its local
 session, compacting locally only when the daemon cannot. It reads the stored
-session to catch up after a quit (S3a). `koteli-cli` and the GUI still
-send `history` (S4c, S4d). Nothing is evicted; a client deletes a
+session to catch up after a quit (S3a). The GUI and `koteli-cli chat --resume`
+send a session the daemon keeps only the new message (S4c, S4d); the GUI
+imports a new session's first turn, and `koteli-cli ask`, which always opens a
+new session, imports its one turn. Nothing is evicted; a client deletes a
 session.
 
 Each session has an unattended mode (I-045 S3b), chosen with

@@ -9,7 +9,7 @@ reading_order: 7
 
 # Testing Strategy
 
-Status: **Current — repository policy** as of 2026-12-01.
+Status: **Current — repository policy** as of 2026-12-25.
 
 ## Design Principle
 
@@ -97,6 +97,20 @@ own package's binaries.
 | a delegated change merges | `run_coding_task` → worker → validation → commit puts the bytes on disk; `task status`, `world entity`, and `memory list` agree on the task |
 | a breaking change is rejected | a change failing the project's test is retried, ends `FAILED` with only `Tests` failed, `ask` exits 5, and the file is unchanged |
 
+The last two run with `[subagents] run_coding_task = true`, as everything about
+delegated tasks does. What a default daemon does is held by files of their own,
+each named for its subject, whose first lines say what it proves:
+
+| Subject | Files |
+|---|---|
+| what a default daemon starts, and what a turn sends its model | `default_daemon.rs`, `model_path.rs` |
+| a turn's commands, writes, and `/undo`, in the project | `in_place.rs`, `stale_writes.rs` |
+| what a turn reads, and what stays hidden from it | `search.rs`, `hidden_files.rs` |
+| a turn that is stopped, fails, or repeats itself | `interruptions.rs`, `loop_guards.rs` |
+| agents, and the project's own checks | `subagents.rs`, `project_checks.rs` |
+| skills, MCP servers, extensions, and taught memory | `skills.rs`, `mcp.rs`, `extensions.rs`, `taught_memory.rs` |
+| `/fork` and `/btw` | `forks.rs`, `side_questions.rs` |
+
 Scenarios about one part of [Adaptive Orchestration](../core/adaptive-orchestration.md#responsibilities)
 live in a file of that part's own, a child module of `main.rs` sharing its
 harness: `semantic_world.rs` (I-082 S11) holds the Semantic World's.
@@ -111,7 +125,8 @@ harness: `semantic_world.rs` (I-082 S11) holds the Semantic World's.
 A defect fixed on a user path gets a linked scenario next to its unit test,
 as a write over a changed or unread file has in `stale_writes.rs` (I-103
 S12c, S12e, S14).
-Each scenario was seen failing under a sabotaged daemon: stream text dropped,
+Each scenario in the first and third tables was seen failing under a sabotaged
+daemon: stream text dropped,
 committed bytes emptied, and the `Tests` check skipped; each Semantic World
 scenario under the break it names: a task's commit, a chat session, or the
 outside-edit observation left out of the world, and the `Tests` check
@@ -132,11 +147,15 @@ does with whatever the model answers, never the quality of its code.
 | Live scenario | Proves |
 |---|---|
 | a question on the picked model | the picked model answers, with no model of the daemon's to fall back on, and no file changes |
-| a change on the picked model | the router delegates it, every attempt runs on the picked model with no daemon restart (I-082 F21), and the exit code, the disk, and `world entity` agree with the task's end state, `helper` uncredited (F18) |
+| a change on the picked model | its task's every attempt runs on the picked model with no daemon restart (I-082 F21), and the exit code, the disk, and `world entity` agree with the task's end state, `helper` uncredited (F18) |
 | a cancelled delegation | `task cancel` stops a running real-model task within a minute, it ends `Cancelled`, and the file is unchanged |
 
 The change scenario was seen failing with F21 undone (its attempts ran on
 `mock`).
+
+The last two cannot pass today (seen 2026-12-25): they start a default daemon
+and wait for the task its router made of a change until I-087, and a default
+daemon makes no task since I-098. No gate step runs them.
 
 ### Level 3: AI Quality Evaluation (Manual / Not in CI)
 

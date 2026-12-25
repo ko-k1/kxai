@@ -4,32 +4,36 @@
 
 Highlights since 0.1.0:
 
-- **Conversations live in the daemon**: a turn outlives the client that started it, several
-  clients follow one conversation and see who sent and answered what, and unattended modes keep a
-  conversation waiting or answer by policy while no one watches.
-- **Remote sessions**: client tokens, `--daemon` remotes in every client, and an opt-in TLS
-  listener with pinned certificates.
-- **Orchestration**: tasks routed by risk, tier, and cost; a worker can ask the human who
-  delegated it; running tasks are told about changes that reach what they read; delegated tasks
-  export as OpenTelemetry traces.
-- **One product across clients**: one name for a conversation, the same wording for the same event,
-  a GUI that works without a mouse, and one `default_agent` every client starts with.
-- **A Semantic World of the project**: a versioned world of files and Rust definitions, with evidence
-  and causes for each change, edits made outside koteli observed, and a merge refused over a definition
-  that changed under it; project memory follows definitions and supersedes what later tasks decided.
-- **Compiled context for every model call**: workers, the reviewer, the policy gateway, and each chat
-  turn get the memory, world facts, and recent events of the files they touch under one budget with a
-  header; a conversation's ledger of its delegated tasks survives compaction.
-- **Verification you can read per criterion**: a Tester writes tests named for the acceptance criteria,
-  each criterion's claim is `proven` only by a passing check, and a falsifier challenges what only a
-  model found met, sending the attempt back with the quoted line.
-- **A scheduler that shares files safely**: tasks on different definitions of one file run together,
-  consistency levels choose how a moved file is committed, domain limits share the slots, and
-  `koteli-cli task waits` says why the queue is stuck.
-- **Work that survives**: delegated tasks resume after a daemon restart, a provider outage suspends a
-  task instead of failing it, steering asks and idempotency keys survive restarts, and a message about
-  a running task joins it.
-- **Two kotelis together**: paired daemons, over TLS across machines, run and follow each other's tasks.
+- **koteli does the work itself, in your project**: with no agent named, a turn reads, edits, and runs
+  commands in the project's own folder, and asks before each write and command. `/undo` takes a turn
+  back, its commands' changes included, and names what it could not. A stopped or failed turn keeps its
+  work, and "go on" continues it.
+- **Any model you log in to**: `koteli-cli login` or `/login` keeps a provider's key, `/models` lists what
+  your providers serve, and `ask --model provider/model` picks one, which later turns keep.
+- **Fewer tokens a request**: a turn sends six tools, a few more with skills or MCP servers, and names the
+  rest in one line each, to be loaded when needed; a search with many matches lists files, and a cut read
+  asked for again says where to read on.
+- **Your changes are not overwritten unseen**: a turn's `write_file` refuses to replace a file that the
+  conversation has not read, or that changed since it did.
+- **Skills, MCP servers, and extensions**: koteli reads `SKILL.md` skills, your MCP servers and a project's
+  `.mcp.json` once you approve it, and installs Claude Code plugin folders.
+- **Agents when you ask for them**: explorers read a large part of a project outside the turn's context, and
+  change agents each write their own part of a change.
+- **Sessions the daemon keeps**: a turn started in the TUI or the GUI goes on when you close it, and the TUI,
+  the GUI, and `koteli-cli chat --resume` can each open any session, those of `koteli-cli ask` included. A
+  message typed in the TUI joins the running turn, `/fork` goes on in a copy, and `/btw` asks on the side.
+  A plain `koteli-cli chat` runs in its own process, and the daemon does not keep it.
+- **It remembers what you tell it to**: "remember …" keeps a line in a Markdown file you can edit, which
+  every later session reads.
+- **A tighter boundary**: the daemon answers only clients that hold its token, and the files the project's
+  `.agentignore` hides stay hidden from the file tools of a turn in any folder of it.
+- **Off until you turn it on**: `[remote] listen` serves other machines over TLS, with a token for each
+  client. `[subagents] run_coding_task = true` brings delegated coding tasks, with their scheduler, checks and
+  review, project memory, and Semantic World, and lets paired daemons run each other's tasks.
+- **Before you upgrade**: `koteli.toml` no longer names a model, `mock` answers only when named, and turns
+  write in the project instead of a copy: see the [model](docs/migrations/2026-12-models-leave-koteli-toml.md),
+  [mock](docs/migrations/2026-12-no-mock-by-default.md), and
+  [writes](docs/migrations/2026-12-commands-and-writes-in-the-project.md) guides.
 
 ### Added
 
