@@ -22,6 +22,14 @@ Task execution and history. Which capability to work on comes from
 
 ### I-104: the first pre-release
 
+#### T-483: I-104 S4 — a release has a Linux tarball, and each packed program is started
+- **Status**: ✅ done | **Priority**: high | **Area**: `.github/workflows/macos-binaries.yml`, `scripts/check_release_binaries.py`, `docs/operations/{release,self-contained}.md`
+- **Desc**: S4 of [I-104](../.agents/plans/2026-12-25-i104-pre-release.md): the release workflow also builds `x86_64-unknown-linux-gnu` on the self-hosted runner, and one manual run shows that the macOS builds still work.
+- **Done** (2026-12-26): each job unpacks its tarball and starts the three programs, the TUI on a terminal made for it, before it uploads; the script names a program that does not start (2 tests). The Linux job prints the newest glibc symbol each program needs.
+- **Evidence**: run 51803612835. Linux: three programs start, 16,639,830 bytes, glibc 2.39 for each, so Ubuntu 24.04 or Debian 13 and newer. Intel Mac: three programs start, 15,365,145 bytes.
+- **UNVERIFIED**: the Apple Silicon build. GitHub cancelled its job twice, each time after 15 minutes with no machine free ("The job was not acquired by Runner of type hosted"); its label, `macos-15`, is a current one.
+- **Accepted by the user** (2026-12-26), asked with each limit in a table: "yes, accept the limits, merge S4 and S5, prepare rc.1".
+
 #### T-482: I-104 S3 — what a reader sees first matches what runs by default
 - **Status**: ✅ done | **Priority**: high | **Area**: `CHANGELOG.md`, `docs/agents/{conversational-agent,interaction-model}.md`, `docs/core/security-model.md`, `docs/quality/testing-strategy.md`, `docs/operations/release.md`
 - **Desc**: S3 of [I-104](../.agents/plans/2026-12-25-i104-pre-release.md): the `[Unreleased]` highlights describe what runs by default, each drawn from an existing entry; the Status line of each page changed since I-101 matches the code.
