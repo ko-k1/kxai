@@ -18,15 +18,22 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
-#### T-480: I-104 S2 — the release scope for the pre-release
-- **Status**: in_progress | **Priority**: high | **Area**: `dev/gaps.md`, `docs/operations/release.md`
-- **Desc**: S2 of [I-104](../.agents/plans/2026-12-25-i104-pre-release.md): every Partial row is Done or deferred with the user's approval and a reason that holds today.
-- **Done so far** (2026-12-25): the 15 deferrals the user approved are in the [release scope](gaps.md#release-scope), each with its reason; the 30 older ones were read against their rows. Two rows had out-of-date text: interaction routing (cut reads asked again) and code search (P11's cost).
-- **Waits for the user**, two rows no deferral covers: (1) [ignore rules of a turn started below the project's root](gaps.md#daemon-kotelid), found in T-479; (2) [file-level snapshot isolation](gaps.md#consistency-model), whose deferral of 2026-11-28 predates the four small gaps I-103 S12c to S14 listed there: no lock between the comparison and the write; a read and a write of a file in one model response; a file that lost its first or last lines while a command showed it; an undone turn that had only read a changed file again.
-
 ## Completed
 
 ### I-104: the first pre-release
+
+#### T-481: I-104 S2 — the project's ignore rules hold in every folder of it
+- **Status**: ✅ done | **Priority**: high | **Area**: `crates/infrastructure/src/tools/ignore_policy.rs`, `crates/infrastructure/src/repository/snapshots.rs`, `crates/application/src/{chat_tools/mod,daemon/chat,daemon/chat/turn_snapshots}.rs`, `crates/application/src/project_context/`, `apps/tui/src/{app/chat/turn,app/sidebar,sidebar/mod,daemon/connect}.rs`, `apps/cli/tests/end_to_end/`, `docs/core/security-model.md`, `docs/agents/interaction-model.md`, `dev/gaps.md`, `CHANGELOG.md`
+- **Desc**: found in T-479, a security boundary; the user's pick (2026-12-25: "yes, fix the ignore rules and defer the four gaps"). A turn started below the project's root loaded the ignore files of that folder alone.
+- **Done** (2026-12-25): one text is the policy of a folder: the defaults, the folder's own files, then the project's lines put as they read from the folder. The turn's tools, `bash`'s check, container copies, and snapshots are all built from it, and the TUI's `@` and sidebar, which take the project from the daemon they are connected to. A folder the project hides keeps only its own rules. T-479's mapping of names went with it.
+- **Found on the way**: the hidden file's content was in the turn's snapshots too, under `~/.koteli/runtime/`. A file recorded so is dropped from the index when the snapshots are first opened; its old objects go with the usual pruning.
+- **Evidence**: 37 rules on 15 names from two folders decide as at the project's root, and git reads the rewritten lines the same (1,095 cases, run once, not kept). A linked test asks the real daemon from the root, a folder, and a worktree. 13 deliberate breaks, each caught; one only after a case was added to the table. Real daemon before and after, from `sub/`: `hidden words` before, `path is unavailable` after; the snapshots held `made.txt notes.txt private.txt` before and `made.txt notes.txt` after.
+- **Limits**: a command allowed to run on the host can still read a hidden file, as before ([security model](../docs/core/security-model.md#process-execution)). A daemon started below the root of a repository takes that folder as its project. UNVERIFIED: Windows, a container run from a folder.
+
+#### T-480: I-104 S2 — the release scope for the pre-release
+- **Status**: ✅ done | **Priority**: high | **Area**: `dev/gaps.md`, `docs/operations/release.md`
+- **Desc**: S2 of [I-104](../.agents/plans/2026-12-25-i104-pre-release.md): every Partial row is Done or deferred with the user's approval and a reason that holds today.
+- **Done** (2026-12-25): the 15 deferrals the user approved are in the [release scope](gaps.md#release-scope), each with its reason; the 30 older ones were read against their rows. Two rows had out-of-date text: interaction routing (cut reads asked again) and code search (P11's cost). Of the two rows no deferral covered, the user picked: "yes, fix the ignore rules and defer the four gaps". The ignore rules are T-481; the four gaps are deferred with [file-level snapshot isolation](gaps.md#consistency-model).
 
 #### T-479: I-104 S1 — a file attached with `@` is read by its name
 - **Status**: ✅ done | **Priority**: high | **Area**: `crates/application/src/project_context/`, `apps/tui/src/app/{chat/turn,project_context,sidebar}.rs`, `docs/agents/interaction-model.md`, `dev/gaps.md`, `CHANGELOG.md`

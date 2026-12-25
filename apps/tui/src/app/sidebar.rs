@@ -81,12 +81,13 @@ impl App {
     /// Carry out what a sidebar key or click asked for.
     pub fn run_sidebar_action(&mut self, action: SidebarAction) {
         let root = self.sidebar_root();
+        let project = self.mention_project_root();
         match action {
             SidebarAction::None => {}
             SidebarAction::Load(tab) => {
                 let request = match tab {
-                    SidebarTab::Files => SidebarRequest::Files { root },
-                    SidebarTab::Changes => SidebarRequest::Changes { root },
+                    SidebarTab::Files => SidebarRequest::Files { project, root },
+                    SidebarTab::Changes => SidebarRequest::Changes { project, root },
                 };
                 if self.sidebar.service.request(request) {
                     self.sidebar.model.begin_load(tab);
@@ -95,11 +96,11 @@ impl App {
                 }
             }
             SidebarAction::LoadDiff(target) => {
-                if !self
-                    .sidebar
-                    .service
-                    .request(SidebarRequest::Diff { root, target })
-                {
+                if !self.sidebar.service.request(SidebarRequest::Diff {
+                    project,
+                    root,
+                    target,
+                }) {
                     self.sidebar.model.changes.diff = None;
                     self.notify_focused_chat("The sidebar is busy; try again in a moment.");
                 }

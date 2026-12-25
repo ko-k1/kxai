@@ -18,12 +18,23 @@ const REQUEST_CAPACITY: usize = 8;
 /// Results waiting for the UI to poll; the worker blocks past this.
 const RESULT_CAPACITY: usize = 8;
 
-/// What to load, and for which directory.
+/// What to load, and for which directory `root` of which `project`, whose
+/// ignore rules hold in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SidebarRequest {
-    Files { root: PathBuf },
-    Changes { root: PathBuf },
-    Diff { root: PathBuf, target: String },
+    Files {
+        project: PathBuf,
+        root: PathBuf,
+    },
+    Changes {
+        project: PathBuf,
+        root: PathBuf,
+    },
+    Diff {
+        project: PathBuf,
+        root: PathBuf,
+        target: String,
+    },
 }
 
 /// A finished load, tagged with what it was for so a result for a root or
@@ -128,16 +139,16 @@ impl Drop for Worker {
 
 fn load(request: SidebarRequest) -> SidebarResult {
     match request {
-        SidebarRequest::Files { root } => {
-            let entries = ProjectContext::new(&root)
+        SidebarRequest::Files { project, root } => {
+            let entries = ProjectContext::in_folder(&project, &root)
                 .entries()
                 .into_iter()
                 .map(|entry| (entry.target, entry.is_directory))
                 .collect();
             SidebarResult::Files { root, entries }
         }
-        SidebarRequest::Changes { root } => {
-            let result = ProjectContext::new(&root)
+        SidebarRequest::Changes { project, root } => {
+            let result = ProjectContext::in_folder(&project, &root)
                 .working_tree_changes()
                 .map(|changes| {
                     changes
@@ -148,8 +159,12 @@ fn load(request: SidebarRequest) -> SidebarResult {
                 .map_err(|error| error.to_string());
             SidebarResult::Changes { root, result }
         }
-        SidebarRequest::Diff { root, target } => {
-            let result = ProjectContext::new(&root)
+        SidebarRequest::Diff {
+            project,
+            root,
+            target,
+        } => {
+            let result = ProjectContext::in_folder(&project, &root)
                 .file_diff(&target)
                 .map(|diff| (diff.text, diff.truncated))
                 .map_err(|error| error.to_string());
@@ -186,7 +201,8 @@ mod tests {
         let mut service = SidebarService::default();
 
         assert!(service.request(SidebarRequest::Files {
-            root: root.path().to_path_buf()
+            project: root.path().to_path_buf(),
+            root: root.path().to_path_buf(),
         }));
         let SidebarResult::Files {
             root: loaded,
@@ -210,6 +226,7 @@ mod tests {
         let mut service = SidebarService::default();
 
         service.request(SidebarRequest::Changes {
+            project: root.path().to_path_buf(),
             root: root.path().to_path_buf(),
         });
 
@@ -228,6 +245,7 @@ mod tests {
         let mut service = SidebarService::default();
         for _ in 0..REQUEST_CAPACITY {
             service.request(SidebarRequest::Files {
+                project: root.path().to_path_buf(),
                 root: root.path().to_path_buf(),
             });
         }

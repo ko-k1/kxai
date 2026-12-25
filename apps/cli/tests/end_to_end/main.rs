@@ -14,6 +14,7 @@ mod extensions;
 mod fixture_model;
 mod forks;
 mod harness;
+mod hidden_files;
 // WHY unix only: its commands are `sh` command lines.
 #[cfg(unix)]
 mod in_place;

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use koteli_infrastructure::repository::{ProjectSnapshots, SnapshotError};
-use koteli_infrastructure::tools::policy_text;
+use koteli_infrastructure::tools::policy_text_in;
 use tokio::sync::OnceCell;
 use tracing::{info, warn};
 
@@ -23,15 +23,16 @@ pub(crate) struct TurnSnapshots(Arc<Mutex<HashMap<PathBuf, Opening>>>);
 type Opening = Arc<OnceCell<Arc<ProjectSnapshots>>>;
 
 impl TurnSnapshots {
-    /// The snapshots of `root`, leaving out what its agent policy hides as
-    /// that policy is now; `None` without `git`, or when they cannot be
+    /// The snapshots of `root`, leaving out what the agent policy of the
+    /// project at `project_root` hides there, as that policy is now; `None` without `git`, or when they cannot be
     /// opened, which a log line says.
     pub(crate) async fn for_root(
         &self,
         state: &StateRoot,
+        project_root: &Path,
         root: &Path,
     ) -> Option<Arc<ProjectSnapshots>> {
-        let excludes = match policy_text(root) {
+        let excludes = match policy_text_in(project_root, root) {
             Ok(excludes) => excludes,
             Err(error) => {
                 warn!(root = %root.display(), %error, "no snapshots for this turn: the agent policy cannot be read; /undo takes back only its file tools' writes");
@@ -88,10 +89,13 @@ mod tests {
         let snapshots = TurnSnapshots::default();
 
         let first = snapshots
-            .for_root(&state, project.path())
+            .for_root(&state, project.path(), project.path())
             .await
             .expect("git is available");
-        let second = snapshots.for_root(&state, project.path()).await.unwrap();
+        let second = snapshots
+            .for_root(&state, project.path(), project.path())
+            .await
+            .unwrap();
 
         assert!(Arc::ptr_eq(&first, &second), "one index per root");
         assert!(
@@ -106,5 +110,39 @@ mod tests {
             excludes.contains(".env") && excludes.contains("target/"),
             "the agent policy is what snapshots leave out: {excludes}"
         );
+    }
+
+    /// I-104 S2: a turn's snapshots hold no file its tools may not read, one
+    /// an earlier build's snapshots held included.
+    #[tokio::test]
+    async fn snapshots_of_a_folder_leave_out_what_the_project_hides() {
+        let project = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let state = StateRoot::home(home.path());
+        let sub = project.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        for name in ["note.md", "private.txt"] {
+            std::fs::write(sub.join(name), name).unwrap();
+        }
+        let held = |snapshots: Arc<ProjectSnapshots>| async move {
+            let tree = snapshots.snapshot().await.unwrap();
+            let mut held = Vec::new();
+            for name in ["note.md", "private.txt"] {
+                let content = snapshots.read(&tree, Path::new(name)).await.unwrap();
+                held.extend(content.map(|_| name));
+            }
+            held
+        };
+        let open = || async {
+            TurnSnapshots::default()
+                .for_root(&state, project.path(), &sub)
+                .await
+                .expect("git is available")
+        };
+        assert_eq!(held(open().await).await, ["note.md", "private.txt"]);
+
+        std::fs::write(project.path().join(".agentignore"), "/sub/private.txt\n").unwrap();
+
+        assert_eq!(held(open().await).await, ["note.md"]);
     }
 }

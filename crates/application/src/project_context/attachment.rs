@@ -90,7 +90,7 @@ impl ProjectContext {
     /// attaching each one individually.
     pub fn file_attachment(&self, target: &str, inline_total: &mut u64) -> Attachment {
         let source = format!("{FILE_SOURCE}{target}");
-        match self.read_file(&self.named_from.join(target), *inline_total) {
+        match self.read_file(target, *inline_total) {
             FileRead::Inline { size, content } => {
                 let metadata = attachment_metadata(
                     target,
@@ -114,8 +114,8 @@ impl ProjectContext {
         }
     }
 
-    fn read_file(&self, relative: &Path, inline_total: u64) -> FileRead {
-        let Some(path) = self.validated_repository_path(relative) else {
+    fn read_file(&self, target: &str, inline_total: u64) -> FileRead {
+        let Some(path) = self.validated_repository_path(Path::new(target)) else {
             return FileRead::omitted(
                 None,
                 "unavailable file",
@@ -187,7 +187,7 @@ impl ProjectContext {
     /// Render `target` as an indented tree, bounded by entry count and bytes.
     pub fn directory_attachment(&self, target: &str) -> Attachment {
         let source = format!("repository_directory:{target}");
-        let relative = &self.named_from.join(target.trim_end_matches(['/', '\\']));
+        let relative = Path::new(target.trim_end_matches(['/', '\\']));
         if !self.policy_allows(relative, true) {
             return metadata_only(
                 target,

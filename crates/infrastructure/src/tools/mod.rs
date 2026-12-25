@@ -18,6 +18,7 @@ pub use edit_fs::EditFile;
 pub use file_ops::ReadFile;
 pub use ignore_policy::{
     AgentIgnoreError, AgentIgnorePolicy, AgentIgnoreRepository, DEFAULT_AGENTIGNORE, policy_text,
+    policy_text_in,
 };
 pub use interactive::{InteractiveInputs, InteractiveTurn};
 pub use run_cmd::RunCommand;

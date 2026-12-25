@@ -1260,7 +1260,9 @@ impl ChatService {
                 Some(crate::chat_tools::TurnInPlace { snapshots: None })
             }
             (false, _) => Some(crate::chat_tools::TurnInPlace {
-                snapshots: self.snapshots.for_root(&self.workspace.state, &root).await,
+                snapshots: (self.snapshots)
+                    .for_root(&self.workspace.state, &self.workspace.project_root, &root)
+                    .await,
             }),
         };
         // WHY the project root's store and staging directory for every
@@ -1289,6 +1291,7 @@ impl ChatService {
             self.workspace.shell_mode,
             self.workspace.sandbox.as_ref(),
             TurnBase {
+                project_root: Some(self.workspace.project_root.clone()),
                 store: ChatWorkspaceStore::Project,
                 store_dir,
                 staging_root: Some(self.workspace.project_root.clone()),

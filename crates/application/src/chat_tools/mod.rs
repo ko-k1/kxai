@@ -81,6 +81,9 @@ pub(crate) struct ChatPins {
 /// What a turn's workspace commits to: the store, and the daemon's pins
 /// when a daemon runs the turn.
 pub(crate) struct TurnBase {
+    /// The project whose ignore rules hold for the turn, its root or a
+    /// directory above it, or `None` for the turn root itself.
+    pub project_root: Option<PathBuf>,
     pub store: ChatWorkspaceStore,
     /// Where a [`ChatWorkspaceStore::Project`] store keeps its objects, or
     /// `None` for beside the files, which only a caller that owns the
@@ -129,6 +132,7 @@ pub(crate) struct TurnInPlace {
 impl From<ChatWorkspaceStore> for TurnBase {
     fn from(store: ChatWorkspaceStore) -> Self {
         Self {
+            project_root: None,
             store,
             store_dir: None,
             staging_root: None,
@@ -604,6 +608,7 @@ pub(crate) fn turn_workspace(
     interactive: Option<koteli_infrastructure::tools::InteractiveTurn>,
 ) -> Result<TurnWorkspace, ToolSetupError> {
     let TurnBase {
+        project_root,
         store,
         store_dir,
         staging_root,
@@ -663,8 +668,11 @@ pub(crate) fn turn_workspace(
         None => base,
     };
     let policy = Arc::new(
-        AgentIgnorePolicy::load(std::path::Path::new(root_dir))
-            .map_err(|error| ToolSetupError::Ignore(error.to_string()))?,
+        AgentIgnorePolicy::load_in(
+            project_root.as_deref().unwrap_or(Path::new(root_dir)),
+            Path::new(root_dir),
+        )
+        .map_err(|error| ToolSetupError::Ignore(error.to_string()))?,
     );
     let filtered: Arc<dyn Repository> = Arc::new(AgentIgnoreRepository::new(base, policy.clone()));
     let workspace = Arc::new(WorkspaceRepository::new(filtered.clone()));
@@ -2146,6 +2154,7 @@ mod tests {
             AgentShellMode::Disabled,
             None,
             TurnBase {
+                project_root: None,
                 store: ChatWorkspaceStore::WorkingTreeOnly,
                 store_dir: None,
                 staging_root: None,
@@ -2222,6 +2231,7 @@ mod tests {
                 AgentShellMode::Host,
                 None,
                 TurnBase {
+                    project_root: None,
                     store: ChatWorkspaceStore::WorkingTreeOnly,
                     store_dir: None,
                     staging_root: None,
