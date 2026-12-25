@@ -506,7 +506,7 @@ does is the pre-release scope, and the rest of its Reality is deferred.
 | Evidence-based completion (AO6) | [Adaptive Orchestration](#adaptive-orchestration) | Escalation of the mode, asking a human mid-task (stretch; built by I-041 S2, and a typed reply from the GUI and `koteli-cli` by I-045 S5, except from the dashboard), more re-plans. |
 | Full Orchestrated specialists (AO7) | [Adaptive Orchestration](#adaptive-orchestration) | Specialists, a falsifier on its own model (I-070 S3 runs it on the review's), other conflict resolution. |
 | Evaluation (AO8) | [Adaptive Orchestration](#adaptive-orchestration) | Re-plan and staged-work numbers, trends, threshold tuning. |
-| File-level snapshot isolation | [Consistency Model](#consistency-model) | Pins across a whole attempt, and outside edits read live. |
+| File-level snapshot isolation | [Consistency Model](#consistency-model) | Pins across a whole attempt, and outside edits read live. Since 2026-12-25 (I-104, "defer the four gaps") also what a chat turn's check of a changed file still misses: no lock between the comparison and the write, a read and a write of a file in one model response, a file that lost only its first or last lines while the command that showed it ran, an undone turn that had only read a changed file again. Each needs another program to change the file in a narrow moment. |
 | Durable or distributed event journal | [Event System](#event-system) | Distributed or shared journals only. |
 | Reasoning log viewer | [Observability](#observability) | A dedicated queryable product. |
 | Sandbox isolation (temp dir) | [Security Model](#security-model) | OS-level isolation, which the container row covers. |
