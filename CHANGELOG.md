@@ -3374,6 +3374,11 @@ Highlights since 0.1.0:
   sidebar. A folder's own `.agentignore` can hide more, and no longer shows what the project hides. A
   folder the project hides itself, as a git worktree under `.claude/`, keeps only its own rules. The project
   is the folder that `kotelid`, or a plain `koteli-cli chat`, was started in (I-104 S2, T-481).
+- **Started in a subfolder, koteli keeps hidden what the git repository's `.agentignore` hides**: a plain
+  `koteli-cli chat` and a `kotelid` take the folder they start in for the project, so they read files that
+  the rules at the repository's top hide. Those rules now hold there too, and only hide: a `!` line of theirs
+  shows nothing that was hidden before. A git worktree and a nested repository follow their own top
+  (I-104 S5, T-484).
 - **An `.agentignore` rule with braces holds for the `/undo` snapshots too**: `secret.{txt,md}` hid both files
   from a turn's tools, but Git, which records the snapshots, reads braces as plain characters, so their
   content was kept under `~/.koteli/runtime/`. It is no longer recorded, and what was is dropped at the

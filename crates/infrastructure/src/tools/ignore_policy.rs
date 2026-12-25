@@ -138,10 +138,11 @@ pub fn policy_text(project_root: &Path) -> Result<String, AgentIgnoreError> {
 
 /// [`policy_text`] over the paths of `folder` in the project: the defaults,
 /// the folder's own policy files, then the project's, whose lines are put as
-/// they read from `folder`.
+/// they read from `folder`, then what the git repository around them hides.
 ///
-/// WHY the project's last: in Git's order the last match decides, so a
-/// folder's own file can hide more, and never shows what the project hides.
+/// WHY the project's after the folder's: in Git's order the last match
+/// decides, so a folder's own file can hide more, and never shows what the
+/// project hides.
 ///
 /// WHY a folder the project's policy hides has only its own: that policy
 /// would leave nothing of it, and it can be a checkout of its own, as a git
@@ -153,20 +154,81 @@ pub fn policy_text_in(project_root: &Path, folder: &Path) -> Result<String, Agen
     let mut text = String::from(DEFAULT_AGENTIGNORE);
     let below = below(project_root, folder)?;
     text.push_str(&own_lines(folder)?);
-    if below.is_empty() {
-        return Ok(text);
+    if !below.is_empty() {
+        let project = own_lines(project_root)?;
+        let within: PathBuf = below.iter().collect();
+        let matcher = build_matcher(project_root, &format!("{DEFAULT_AGENTIGNORE}{project}"))?;
+        let hidden = reserved(&within)
+            || matcher
+                .matched_path_or_any_parents(&within, true)
+                .is_ignore();
+        if !hidden {
+            text.push_str(&lines_below(&project, &below)?);
+        }
     }
-    let project = own_lines(project_root)?;
-    let within: PathBuf = below.iter().collect();
-    let matcher = build_matcher(project_root, &format!("{DEFAULT_AGENTIGNORE}{project}"))?;
-    let hidden = reserved(&within)
-        || matcher
-            .matched_path_or_any_parents(&within, true)
-            .is_ignore();
-    if !hidden {
-        text.push_str(&lines_below(&project, &below)?);
-    }
+    let around = repository_lines(project_root, folder, &text)?;
+    text.push_str(&around);
     Ok(text)
+}
+
+/// What the policy files at the top of the git repository that holds `folder`
+/// add to `text`, the policy without them; nothing when that top is `folder`
+/// or the project's root, whose files `text` has.
+///
+/// WHY: a `kotelid` or a plain chat started below that top has its own folder
+/// for its project, and read what the repository hides (I-104 S5).
+///
+/// WHY not all of its `!` lines: added last, one would show a file that
+/// `text` hides. Only a name `text` shows anyway is taken, as `/init` writes
+/// `!.env.example` for the default beside it.
+fn repository_lines(
+    project_root: &Path,
+    folder: &Path,
+    text: &str,
+) -> Result<String, AgentIgnoreError> {
+    let canonical = |path: &Path| {
+        path.canonicalize()
+            .map_err(|_| AgentIgnoreError::Unavailable)
+    };
+    let folder = canonical(folder)?;
+    // A git worktree and a submodule have a `.git` file, and are their own.
+    let top = folder.ancestors().find(|top| top.join(".git").exists());
+    let Some(top) = top.filter(|top| *top != folder) else {
+        return Ok(String::new());
+    };
+    if top == canonical(project_root)? {
+        return Ok(String::new());
+    }
+    let mut lines = String::new();
+    for line in own_lines(top)?.lines() {
+        let Some(rule) = Rule::parse(line) else {
+            continue;
+        };
+        if !rule.negated || shows_name(text, &rule)? {
+            lines.push_str(line);
+            lines.push('\n');
+        }
+    }
+    lines_below(&lines, &below(top, &folder)?)
+}
+
+/// Whether the policy `text` shows each file that `exception`, a `!` rule,
+/// names: it has the same rule, and none after it hides a file of that name.
+fn shows_name(text: &str, exception: &Rule) -> Result<bool, AgentIgnoreError> {
+    let name = exception.pattern;
+    if exception.anchored || exception.directory || name.contains(['*', '?', '[', '\\']) {
+        return Ok(false);
+    }
+    let mut shown = false;
+    for rule in text.lines().filter_map(Rule::parse) {
+        if rule.negated {
+            shown |= !rule.anchored && !rule.directory && rule.pattern == name;
+        } else if shown {
+            let last = segments(rule.pattern).pop().unwrap_or_default();
+            shown = !names_directory(last, name)?;
+        }
+    }
+    Ok(shown)
 }
 
 /// The names of the directories from `project_root` down to `folder`; none
@@ -841,6 +903,126 @@ mod tests {
                 own,
                 "{folder:?}"
             );
+        }
+    }
+
+    /// I-104 S5: a `kotelid` or a plain chat started below the top of a git
+    /// repository has that folder for its project, and hides what the
+    /// repository's own files hide.
+    #[test]
+    fn the_repositorys_rules_hold_in_a_project_below_its_top() {
+        let root = project(&[
+            (".git/HEAD", ""),
+            (
+                ".agentignore",
+                "/app/private.txt\n/app/web/far.txt\n*.log\n/hidden/\n",
+            ),
+            (".koteli/.agentignore", "legacy.txt\n"),
+            (
+                "app/.agentignore",
+                "own.txt\n/web/near.txt\n!private.txt\n!far.txt\n",
+            ),
+            ("app/web/.agentignore", "!near.txt\n"),
+            ("hidden/note.md", ""),
+            // A repository of its own, as a git worktree has a `.git` file.
+            ("nested/.git", "gitdir: elsewhere"),
+            ("nested/.agentignore", "/app/theirs.txt\n"),
+            ("nested/app/note.md", ""),
+        ]);
+        let shown = |project: &str, folder: &str, name: &str| {
+            let at = |below: &str| root.path().join(below);
+            let policy = AgentIgnorePolicy::load_in(&at(project), &at(folder)).unwrap();
+            assert_eq!(policy.root(), at(folder));
+            policy.allows(Path::new(name), false)
+        };
+
+        for (project, folder, name, allowed) in [
+            ("app", "app", "note.md", true),
+            // Hidden by the repository, whatever the project's file says.
+            ("app", "app", "private.txt", false),
+            ("app", "app", "web/far.txt", false),
+            ("app", "app", "a.log", false),
+            ("app", "app", "legacy.txt", false),
+            // By the project's own, which the repository says nothing of.
+            ("app", "app", "own.txt", false),
+            ("app", "app", "web/near.txt", false),
+            ("app", "app/web", "note.md", true),
+            ("app", "app/web", "far.txt", false),
+            ("app", "app/web", "near.txt", false),
+            // A folder outside the project is in a repository too.
+            ("nested", "app", "private.txt", false),
+            // The rule that hides the folder itself leaves nothing in it.
+            ("hidden", "hidden", "note.md", true),
+            ("hidden", "hidden", "a.log", false),
+            // A project at the top has its say in `policy_text_in` alone.
+            ("", "hidden", "a.log", true),
+            ("", "app", "private.txt", false),
+            // A repository of its own follows its own top, not the outer one.
+            ("nested", "nested", "a.log", true),
+            ("nested/app", "nested/app", "a.log", true),
+            ("nested/app", "nested/app", "theirs.txt", false),
+        ] {
+            assert_eq!(
+                shown(project, folder, name),
+                allowed,
+                "{name} from {folder} in the project {project}"
+            );
+        }
+
+        // A repository's file that cannot be read hides everything below.
+        let policy = AgentIgnorePolicy::load(&root.path().join("app")).unwrap();
+        std::fs::remove_file(root.path().join(".agentignore")).unwrap();
+        std::fs::create_dir(root.path().join(".agentignore")).unwrap();
+        assert!(policy.reload().is_err());
+        assert!(AgentIgnorePolicy::load(&root.path().join("app")).is_err());
+        assert!(AgentIgnorePolicy::load(&root.path().join("nested")).is_ok());
+    }
+
+    /// The user agreed to more hidden files than before I-104 S5, never to
+    /// fewer: no `!` line of the repository shows what was hidden without it.
+    #[test]
+    fn the_repositorys_exceptions_show_nothing_hidden_without_them() {
+        let names = [
+            "note.md",
+            "keep.md",
+            "secret/keep.md",
+            "own.txt",
+            ".env",
+            ".env.local",
+            ".env.example",
+            "web/.env.sample",
+            "test.pem",
+            "local.pem",
+            "a.log",
+            "keep.log",
+        ];
+        let theirs = format!(
+            "{DEFAULT_AGENTIGNORE}*.log\n!keep.log\n!keep.md\n!own.txt\n!.env.local\n!*.pem\n!.env*\n"
+        );
+        let own = [
+            "",
+            "own.txt\nsecret/\n",
+            ".env.example\n",
+            ".env*\n!.env.example\n",
+            "/web/*\n",
+            "!*.pem\nlocal.pem\n",
+            DEFAULT_AGENTIGNORE,
+        ];
+        for own in own {
+            let root = project(&[(".agentignore", theirs.as_str()), ("app/.agentignore", own)]);
+            let app = root.path().join("app");
+            let before = AgentIgnorePolicy::load(&app).unwrap();
+            std::fs::create_dir(root.path().join(".git")).unwrap();
+            let after = AgentIgnorePolicy::load(&app).unwrap();
+            for name in names.map(Path::new) {
+                let (was, is) = (before.allows(name, false), after.allows(name, false));
+                assert!(was || !is, "{name:?} is shown with {own:?}");
+                // What `/init` writes hides nothing more than the defaults.
+                if own.is_empty() || own == DEFAULT_AGENTIGNORE {
+                    let log = name.extension() == Some("log".as_ref());
+                    assert_eq!(is, was && !log, "{name:?} with {own:?}");
+                }
+            }
         }
     }
 

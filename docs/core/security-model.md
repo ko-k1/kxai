@@ -185,8 +185,18 @@ decides, so a folder's own file can hide more and never shows what the
 project hides. A folder the project's rules hide themselves, as a git
 worktree under `.claude/`, has only the defaults and its own files. The
 project is the directory `kotelid`, or a `koteli-cli chat` without `--resume`,
-was started in; policy files above it, or between it and the folder, are not
-read. The snapshots kept for `/undo` are made under the same lines, a rule with
+was started in.
+
+What the two files at the top of the git repository around the folder hide is
+hidden too, last of all, when that top is neither the folder nor the project's
+root (I-104 S5). The top is the nearest directory with a `.git`, so a git
+worktree, a submodule, and a nested repository follow their own. These files
+only hide: a `!` line of theirs is followed only for a plain file name that the
+rules before them show anyway, as the `!.env.example` that `/init` writes. A
+file they hide by one rule and show by another therefore stays hidden from a
+folder below that top. Policy files anywhere else are not read.
+
+The snapshots kept for `/undo` are made under the same lines, a rule with
 braces spelled out in them, since Git knows none (I-104 S5). Git goes on
 recording a file it holds, so one that an earlier build recorded, or that a
 rule added while the daemon runs hides, is dropped from their index when a

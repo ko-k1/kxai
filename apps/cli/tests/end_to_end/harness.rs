@@ -728,10 +728,21 @@ impl Scenario {
     /// Run `koteli-cli <args>` in the project with `typed` on its stdin,
     /// closed after it as a user's end of input; killed after `deadline`.
     pub fn cli_typed(&self, args: &[&str], typed: &str, deadline: Duration) -> Run {
+        self.cli_typed_in(&self.project(), args, typed, deadline)
+    }
+
+    /// [`Self::cli_typed`], started in `directory`.
+    pub fn cli_typed_in(
+        &self,
+        directory: &Path,
+        args: &[&str],
+        typed: &str,
+        deadline: Duration,
+    ) -> Run {
         let mut command = Command::new(env!("CARGO_BIN_EXE_koteli-cli"));
         command
             .args(args)
-            .current_dir(self.project())
+            .current_dir(directory)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
