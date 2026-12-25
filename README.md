@@ -17,9 +17,10 @@
 </div>
 
 koteli is a single-process Rust AI orchestration runtime. You **talk to AI in chat**,
-and AI decomposes your intent into orchestrated agent tasks behind the scenes. Agent
-activity is emitted as graph events and drawn live as a node graph in the TUI, the
-web dashboard, and the GUI.
+and it reads, edits, and runs commands in your project, asking before each write and
+command. Ask for agents, and it hands them parts of the work. Delegated coding tasks,
+planned, checked, and reviewed by the runtime and drawn live as a node graph, are there
+when you [turn them on](docs/architecture/configuration.md#kotelitoml).
 
 > [!IMPORTANT]
 > **Deterministic parts belong to the system; non-deterministic parts go to AI.**
@@ -51,8 +52,8 @@ cargo run -p koteli
 
 ```bash
 cargo run -p koteli-cli -- chat                    # explicit chat subcommand
-cargo run -p koteli-cli -- task list               # tasks come from agents; watch and control them
-cargo run -p koteli-cli -- ask --yes "add input validation to src/parse.rs"  # one scripted turn (--yes allows delegation; its `build` profile runs on the daemon's model unless ~/.koteli/agents.toml gives it a provider: with no model set up it exits 3 and says how to set one up)
+cargo run -p koteli-cli -- ask --yes "add input validation to src/parse.rs"  # one scripted turn (--yes allows its writes and commands; with no model set up it exits 3 and says how to set one up)
+cargo run -p koteli-cli -- task list               # delegated tasks, with `[subagents] run_coding_task = true` in ~/.koteli/koteli.toml
 cargo run -p koteli-cli -- --output json status    # machine-readable (trace and log use NDJSON; chat/start are text-only)
 ```
 
@@ -92,15 +93,15 @@ flowchart LR
 | Packages | Provider-neutral ports in `koteli-core`, daemon framing in `koteli-protocol`, adapters in `koteli-infrastructure`, composition in `koteli-application` |
 | LLMs | OpenAI-compatible, Anthropic/Claude, Google Gemini, OpenCode Zen, and other presets; the `mock` selector uses the deterministic `OfflineBackend` |
 | Storage | Content-addressed blob store (blake3) or in-memory |
-| Security | Agent paths pass a Git-compatible `.agentignore` boundary; commands run on transactional materializations, unknown or escaping ones need confirmation, OCI isolation is optional |
+| Security | Agent paths pass a Git-compatible `.agentignore` boundary; writes and commands happen in the project after a confirmation, and `/undo` takes a turn back; OCI isolation of commands is optional |
 
 ## Self-Contained
 
 koteli runs offline with no external service on the mock provider when it is named
 (`kotelid --llm-provider mock`); a real model needs a login and a pick. The real project
 is the default repository; volatile in-memory mode is explicit. Remote providers need
-their endpoint and credentials. Shell-enabled profiles default to transactional host
-materialization; Docker/Podman is an optional hardened mode.
+their endpoint and credentials. Commands run on the host, in the project; Docker/Podman
+is an optional hardened mode.
 
 | Requirement | Status |
 |-------------|--------|
