@@ -141,21 +141,24 @@ OpenAI-compatible server: the home logs in to `lm-studio` at
 `lm-studio/<KOTELI_LIVE_MODEL>` with `ask --model`, as a user does. They are
 `#[ignore]`, so the gate never needs the server; run them with
 `cargo test -p koteli-cli --test end_to_end live_ -- --ignored --test-threads 1`
-(about 2 minutes on LM Studio's qwen3.6-35b). They assert what the system
+(about 6 minutes on LM Studio). They assert what the system
 does with whatever the model answers, never the quality of its code.
 
 | Live scenario | Proves |
 |---|---|
 | a question on the picked model | the picked model answers, with no model of the daemon's to fall back on, and no file changes |
-| a change on the picked model | its task's every attempt runs on the picked model with no daemon restart (I-082 F21), and the exit code, the disk, and `world entity` agree with the task's end state, `helper` uncredited (F18) |
+| a change on the picked model | every attempt of the step that changes it runs on the picked model with no daemon restart (I-082 F21), and the exit code, the disk, and `world entity` agree with the task's end state, `helper` uncredited (F18) |
 | a cancelled delegation | `task cancel` stops a running real-model task within a minute, it ends `Cancelled`, and the file is unchanged |
 
 The change scenario was seen failing with F21 undone (its attempts ran on
 `mock`).
 
-The last two cannot pass today (seen 2026-12-25): they start a default daemon
-and wait for the task its router made of a change until I-087, and a default
-daemon makes no task since I-098. No gate step runs them.
+The last two start a daemon with `[subagents] run_coding_task = true` and ask
+for the tool by name, with two files that use nothing of each other, since a
+default daemon makes no task and a change of one file is refused. All three
+passed on 2026-12-26 on LM Studio's `unsloth/qwen4-35b-a3b`, set with
+`KOTELI_LIVE_MODEL`; the default model did not load there. No gate step runs
+them.
 
 ### Level 3: AI Quality Evaluation (Manual / Not in CI)
 

@@ -116,6 +116,11 @@ enum Wiring {
     Mock,
 }
 
+/// The edit of a scenario whose fixture model no worker reaches.
+fn unchanged(_path: &str, content: &str) -> String {
+    content.to_owned()
+}
+
 /// `koteli.toml` that offers `run_coding_task` in chat turns, which a
 /// default turn no longer has since I-091 S3 (ADR-0024 Decision 6).
 pub const DELEGATING: &str = "[subagents]\nrun_coding_task = true\n";
@@ -230,10 +235,12 @@ impl Scenario {
     /// ([`live_base_url`]), as a user's daemon is before they pick a model.
     /// The fixture model runs but nothing points at it.
     pub fn live() -> Self {
-        fn unchanged(_path: &str, content: &str) -> String {
-            content.to_owned()
-        }
         Self::launch(unchanged, Wiring::Live, None)
+    }
+
+    /// As [`Self::live`], with [`DELEGATING`].
+    pub fn live_delegating() -> Self {
+        Self::launch(unchanged, Wiring::Live, Some(DELEGATING))
     }
 
     /// Start a daemon as a user's first run does: an empty home, no

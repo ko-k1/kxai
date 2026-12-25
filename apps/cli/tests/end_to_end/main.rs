@@ -70,19 +70,6 @@ fn ask(scenario: &Scenario, prompt: &str) -> Run {
     )
 }
 
-/// The only task the daemon knows, from `task list --output json`.
-fn only_task(scenario: &Scenario) -> serde_json::Value {
-    let run = scenario.cli(&["--output", "json", "task", "list"], READ_DEADLINE);
-    assert_eq!(run.code, Some(0), "task list failed\n{run}");
-    let list = run.json();
-    let tasks = list
-        .as_array()
-        .or_else(|| list["tasks"].as_array())
-        .unwrap_or_else(|| panic!("task list holds no task array: {list}"));
-    assert_eq!(tasks.len(), 1, "expected one task: {list}");
-    tasks[0].clone()
-}
-
 /// The task the turn delegated, when its plan made steps (and a Tester
 /// step) tasks of their own.
 fn root_task(scenario: &Scenario) -> serde_json::Value {

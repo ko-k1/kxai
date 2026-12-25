@@ -16,16 +16,21 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::harness::{Run, Scenario, UTIL_RS, live_model};
-use crate::{READ_DEADLINE, only_task, task_status};
+use crate::{READ_DEADLINE, root_task, step_changing, task_status};
 
 /// A real model's delegation may take minutes, with a retry.
 const LIVE_ASK_TIMEOUT_SECS: &str = "840";
 const LIVE_ASK_DEADLINE: Duration = Duration::from_secs(900);
 
-/// A change request with a change verb and a file, which the router
-/// delegates without a model call.
-const CHANGE: &str = "Add a public function sub(a: u32, b: u32) -> u32 to src/util.rs \
-     that returns a - b saturating at zero, with a unit test.";
+/// A change request that names the tool to make it with: since I-098 the
+/// model chooses to delegate, and only where `run_coding_task` is offered.
+/// Two files that use nothing of each other, as in [`crate::TWO_GROUPS`]: a
+/// change of one file is refused as the turn's own (I-087 S3).
+const CHANGE: &str = "Call the run_coding_task tool once, with the targets src/util.rs and \
+     notes/sub.md, and edit no file yourself. The task: add a public function \
+     sub(a: u32, b: u32) -> u32 to src/util.rs that returns a - b saturating at zero, with a \
+     unit test, and write one sentence about saturating subtraction in the new file \
+     notes/sub.md. Then report how the task ended.";
 
 fn ask_on_live_model(scenario: &Scenario, extra: &[&str], prompt: &str) -> Run {
     let model = live_model();
@@ -87,16 +92,19 @@ fn live_a_question_is_answered_by_the_picked_model() {
 #[test]
 #[ignore = "calls the local LM Studio model"]
 fn live_a_change_on_the_picked_model_runs_through_the_pipeline() {
-    let scenario = Scenario::live();
+    let scenario = Scenario::live_delegating();
 
     let run = ask_on_live_model(&scenario, &["--yes"], CHANGE);
 
-    let task = only_task(&scenario);
-    let id = task["id"].as_str().expect("task id").to_owned();
+    let root = root_task(&scenario);
+    let id = root["id"].as_str().expect("task id").to_owned();
+    let step = step_changing(&scenario, &root, "src/util.rs");
+    let step_id = step["id"].as_str().expect("step id").to_owned();
+    let step_status = task_status(&scenario, &step_id);
     let status = task_status(&scenario, &id);
-    let attempts = status["timing"]["attempts"]
+    let attempts = step_status["timing"]["attempts"]
         .as_array()
-        .unwrap_or_else(|| panic!("no attempts: {status:#}\n{run}"));
+        .unwrap_or_else(|| panic!("no attempts: {step_status:#}\n{run}"));
     assert!(!attempts.is_empty(), "the task never ran\n{run}");
     for attempt in attempts {
         assert_eq!(
@@ -154,7 +162,7 @@ fn live_a_change_on_the_picked_model_runs_through_the_pipeline() {
 #[test]
 #[ignore = "calls the local LM Studio model"]
 fn live_a_cancelled_delegation_leaves_the_project_untouched() {
-    let scenario = Scenario::live();
+    let scenario = Scenario::live_delegating();
     let model = live_model();
     let asked = scenario.spawn_cli(&[
         "ask",
@@ -194,10 +202,11 @@ fn wait_for_running_task(scenario: &Scenario) -> String {
     loop {
         let run = scenario.cli(&["--output", "json", "task", "list"], READ_DEADLINE);
         let list: Value = run.json();
-        if let Some(task) = list
-            .as_array()
-            .and_then(|tasks| tasks.iter().find(|task| task["state"] == "Running"))
-        {
+        if let Some(task) = list.as_array().and_then(|tasks| {
+            tasks
+                .iter()
+                .find(|task| task["state"] == "Running" && task["parent_id"].is_null())
+        }) {
             return task["id"].as_str().expect("task id").to_owned();
         }
         assert!(
