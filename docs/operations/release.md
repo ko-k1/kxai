@@ -34,6 +34,9 @@ reset](../../.agents/plans/2026-12-06-agentic-core-reset.md) comes first.
 | Feedback and operational testing | after the pre-release | Fix what user feedback and real-world runs find. No new systems: a row deferred past the official release stays deferred. |
 | Official release | after feedback and testing | Cut the first version that is not a pre-release. |
 
+The user judged koteli comparable on 2026-12-25, at 3,080 commits, after I-103
+brought its time and tokens to pi's.
+
 The pre-release is ready when:
 
 - the user has judged koteli comparable to opencode, Claude Code, pi, and

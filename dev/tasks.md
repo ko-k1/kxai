@@ -18,6 +18,12 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
+#### T-480: I-104 S2 — the release scope for the pre-release
+- **Status**: in_progress | **Priority**: high | **Area**: `dev/gaps.md`, `docs/operations/release.md`
+- **Desc**: S2 of [I-104](../.agents/plans/2026-12-25-i104-pre-release.md): every Partial row is Done or deferred with the user's approval and a reason that holds today.
+- **Done so far** (2026-12-25): the 15 deferrals the user approved are in the [release scope](gaps.md#release-scope), each with its reason; the 30 older ones were read against their rows. Two rows had out-of-date text: interaction routing (cut reads asked again) and code search (P11's cost).
+- **Waits for the user**, two rows no deferral covers: (1) [ignore rules of a turn started below the project's root](gaps.md#daemon-kotelid), found in T-479; (2) [file-level snapshot isolation](gaps.md#consistency-model), whose deferral of 2026-11-28 predates the four small gaps I-103 S12c to S14 listed there: no lock between the comparison and the write; a read and a write of a file in one model response; a file that lost its first or last lines while a command showed it; an undone turn that had only read a changed file again.
+
 ## Completed
 
 ### I-104: the first pre-release
