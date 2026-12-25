@@ -16,16 +16,16 @@ are evidenced, this section returns to `None` and the queue is removed.
 ## Initiative
 
 - **ID**: I-104
-- **Status**: proposed (2026-12-25)
+- **Status**: approved (2026-12-25, asked "Is koteli now comparable to opencode, Claude Code, pi and Codex in your judgement, and shall I start I-104 with the `@` fix and the 15 deferrals as recommended?", the user: "yes, start I-104 as recommended")
 - **Outcome**: **the first pre-release, `0.2.0-rc.1`, is ready to tag**: every condition of the [readiness checklist](../docs/operations/release.md#readiness-checklist) met, or accepted by the user by name. [Plan](../.agents/plans/2026-12-25-i104-pre-release.md).
-- **Why now**: the pre-release waited on the comparison ([milestones](../docs/operations/release.md#release-milestones)); I-103 closed the gap to pi that postponed it on 2026-12-20, and `dev` is past 3,000 commits. It starts only with the user's verdict that koteli is comparable. Skipped: the [session task list](gaps.md#session-task-list), the only Design row, whose build the user deferred on 2026-12-08 and which no run has missed since; no row is Not Yet Documented.
+- **Why now**: the pre-release waited on the comparison ([milestones](../docs/operations/release.md#release-milestones)); I-103 closed the gap to pi that postponed it on 2026-12-20, and `dev` is past 3,000 commits. The user judged koteli comparable (2026-12-25, above). Skipped: the [session task list](gaps.md#session-task-list), the only Design row, whose build the user deferred on 2026-12-08 and which no run has missed since; no row is Not Yet Documented.
 - **Source gaps**: the 16 Partial rows no deferral in the [release scope](gaps.md#release-scope) covers; [attached files](gaps.md#tui-koteli).
 - **Scope**: the `@` file defect; a deferral or a build for each of the other 15 rows, as the user picks; the changelog highlights and Status lines; binaries for Linux; the cut, without the tag.
 - **Non-goals**: new systems; parity work on P12, P19, or P24; Windows binaries; publishing a GitHub Release.
 - **First Vertical Slice**: S1, a file attached with `@` below the project's root is read.
-- **Dependencies**: the user's verdict and picks; a Windows host for the Windows-only checks, or the user's word to go without.
+- **Dependencies**: a Windows host for the Windows-only checks, or the user's word to go without.
 - **Verification**: S1 on a real terminal, its test seen failing first; the nine conditions run again at the end, each result dated; the gate on the bumped version.
-- **Feedback checkpoint**: after S2, the user confirms the release scope; after S5, whether to cut.
+- **Feedback checkpoint**: **picks** (2026-12-25, with the approval): the `@` defect fixed, the missing parts of the other 15 rows deferred; after S2, the user confirms the release scope as written; after S5, whether to cut.
 - **Exit criteria**: S1–S6 done; `0.2.0-rc.1` on `dev` with a green gate, for the user to tag; the review done.
 - **Deferred**: the build of the [session task list](gaps.md#session-task-list).
 
