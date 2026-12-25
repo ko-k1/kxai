@@ -20,6 +20,15 @@ Task execution and history. Which capability to work on comes from
 
 ## Completed
 
+#### T-477: a request does not wait forever on a link gone silent
+- **Status**: ✅ done | **Priority**: high | **Area**: `crates/client/src/client.rs`, `apps/cli/tests/end_to_end/interruptions.rs`, `docs/agents/interaction-model.md`, `dev/gaps.md`, `CHANGELOG.md`
+- **Desc**: The second of the three older defects the user asked to have fixed (2026-12-25, see T-476). A turn is followed on a connection of its own, with heartbeats; every request goes on another, idle while the turn runs. When only that one went silent, `ask` printed the answer, asked there for the turn's tasks, and never ended.
+- **Also found**: the stop goes on the same connection, so past its own `--timeout` `ask` waited forever too, and Ctrl+C, which sends the same stop, could not end it. And a request dropped before its answer left that answer to be read as the next request's (`response ID mismatch`).
+- **Done** (2026-12-25): before a request, a connection whose last answer is more than 1 s old is asked for the daemon's status; none within 5 s, and the client connects again and sends the request there. Asked before, not limited after: a stop or a peer's task may rightly take long, and a request left unanswered may have run, so it is never sent twice. A connection with an answer still due is replaced before the next request. It is in `DaemonClient`, so the CLI, the TUI, and the GUI have it.
+- **Evidence**: two end-to-end tests on the real binaries, `ask` through a forwarder that makes only that connection silent: before the fix it had to be killed after 40 s with `slow done` printed, and ran on past `--timeout 8`; now it exits 0, and 3 with the turn cancelled. Four unit tests, each seen failing with its part of the fix taken out: a silent connection is replaced and never carries the request, one that answers is kept, a closed one still fails the request, and a late answer is not read as the next one.
+- **Cost**: one round trip more for a request after a pause.
+- **Left**: a link that goes silent while a request waits for its answer is not noticed ([gaps](gaps.md#cli-koteli-cli)).
+
 #### T-476: a client waits for a daemon that is held up
 - **Status**: ✅ done | **Priority**: high | **Area**: `crates/client/src/client.rs`, `docs/agents/interaction-model.md`, `CHANGELOG.md`
 - **Desc**: The first of three older defects found during I-103, fixed on the user's word (2026-12-25; asked "Shall I close I-103 with this result, then fix these three bugs, each in its own pull request?", the user: "merged both, continue"). A client gave a daemon 250 ms for all of a new connection: TCP, TLS for a remote one, the token, and the first status request. Why it was so short is not written down (`875d46ff`, `7837c6f9`).

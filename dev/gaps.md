@@ -387,7 +387,7 @@ Pages: [Interaction model](../docs/agents/interaction-model.md)
 | `koteli-cli agent list/kill` | 🟢 Done | Typed daemon operations. |
 | `/undo` command | 🟡 Partial | The TUI takes back the last daemon turn (files through `chat_agent.undo`, then the transcript); `koteli-cli chat` has `/undo` too (files, then history); undo records survive a daemon restart under `~/.koteli/runtime/<project-hash>/undo/` (not for `koteli-cli chat`, whose in-process daemon has no koteli home and whose conversation id is new per process). |
 | `koteli-cli agent inspect` | 🟢 Done | Prints the agent's card and timeline from the daemon's graph (`graph.node`); `--output json` gives the detail unchanged; an agent the graph does not hold exits 2. |
-| A request on a link gone silent | 🟡 Partial | Heartbeats watch the connection a turn is followed on (I-092). A request on the control connection has no time limit. When only that one goes silent, `ask` prints the turn's answer, asks there for its tasks, and never ends; `--timeout` covers the turn alone. Seen when a test's link went silent before the client had opened the second connection (2026-12-14, 2026-12-25, T-475). |
+| A request on a link gone silent | 🟡 Partial | A turn is followed on a connection with heartbeats (I-092). The one requests go on is checked before a request when it was quiet for more than 1 s, and replaced when it stays silent for 5 s (T-477). Left: a link that goes silent while a request waits for its answer is not noticed; it matters for a request that rightly takes long, as `peer run`. |
 
 ## Compaction
 

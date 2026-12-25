@@ -432,6 +432,18 @@ impl LinkCutter {
         open.len()
     }
 
+    /// Make only the link a client sends its requests on silent, the first of
+    /// the `opened` ones: it opens the turn's own once its start was answered.
+    fn freeze_control(&self) {
+        let started = Instant::now();
+        while self.freezes.lock().unwrap().len() < 2 {
+            assert!(started.elapsed() < ASK_DEADLINE, "the turn's link opened");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let control = self.freezes.lock().unwrap().remove(0);
+        control.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
     /// Close every open link and refuse new ones for `down`; returns how
     /// many sockets it closed.
     fn cut_for(&self, down: Duration) -> usize {
@@ -614,6 +626,65 @@ fn ask_notices_a_link_gone_silent_and_reconnects() {
         1,
         "one line says so: {run}"
     );
+}
+
+/// Only the connection a turn is followed on has heartbeats. `ask` sends its
+/// requests on another, idle while the turn runs: gone silent, it left `ask`
+/// waiting for the turn's tasks forever, the answer already printed (T-475).
+#[test]
+fn ask_ends_when_only_the_link_of_its_requests_went_silent() {
+    let scenario = Scenario::start(append_marker);
+    let cutter = remote_through_a_cutter(&scenario);
+    let child = scenario.spawn_cli(&["--daemon", "cut", "ask", "--yes", SLOW_PROMPT]);
+    wait_for_model(&scenario, "chat slow");
+
+    cutter.freeze_control();
+    let run = finished(child, ASK_DEADLINE);
+
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert!(run.stdout.contains(SLOW_DONE), "the answer arrived: {run}");
+    assert!(
+        !run.stderr.contains("reconnecting"),
+        "the turn's own link stayed: {run}"
+    );
+}
+
+/// The same silent link once kept `ask` from stopping its turn: it waited
+/// past its own timeout for the stop to be answered.
+#[test]
+fn ask_stops_its_turn_at_the_timeout_when_the_link_of_its_requests_went_silent() {
+    let scenario = Scenario::start(append_marker);
+    let cutter = remote_through_a_cutter(&scenario);
+    let child = scenario.spawn_cli(&[
+        "--daemon",
+        "cut",
+        "ask",
+        "--yes",
+        "--timeout",
+        "8",
+        HANG_PROMPT,
+    ]);
+    wait_for_model(&scenario, "chat stalls");
+
+    cutter.freeze_control();
+    let run = finished(child, ASK_DEADLINE);
+
+    assert_eq!(
+        run.code,
+        Some(3),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert!(
+        run.stderr.contains("did not finish within 8s"),
+        "it says why: {run}"
+    );
+    assert_eq!(only_session(&scenario)["last_outcome"], "cancelled");
 }
 
 /// A turn quiet for longer than a client waits without a word is not a

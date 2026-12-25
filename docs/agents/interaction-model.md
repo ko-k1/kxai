@@ -113,6 +113,14 @@ this machine that takes no connection within 250 ms is passed over. A
 program that is no daemon and holds the port of an old record without ever
 answering costs each command those 5 s.
 
+A client keeps its connection and sends its requests on it one at a time.
+When the last answer is more than 1 s old, it first asks for the daemon's
+status: a link can go silent without closing, and a request sent into it
+would wait forever. No answer within 5 s, and the client connects again and
+sends the request there; that failing too, the request fails as when no
+daemon answers. A connection that closed fails the request at once. A link
+that goes silent while a request waits for its answer is not noticed.
+
 #### Remote daemons
 
 `--daemon <name>` on `koteli-cli`, `koteli`, and `koteli-gui`, or
@@ -428,7 +436,9 @@ that goes silent without closing, as a dropped network can leave one, is
 noticed by the daemon's heartbeats (I-092 S3b,
 [ADR-0017](../adr/0017-interrupted-work-resumes.md)): a client that hears
 nothing for 45 s on an attach that asked for them takes the link as
-dropped and reconnects the same way. Exit status: 0 when the turn
+dropped and reconnects the same way. Heartbeats watch the turn's own
+connection only; the one a client sends its requests on is checked when it
+is used ([endpoint discovery](#endpoint-discovery)). Exit status: 0 when the turn
 completed and none of its tasks failed, 2 for an empty prompt or bad root,
 3 when no daemon answers, the timeout passes, or no model is set up, 5 when the turn failed or
 one of its tasks did. A turn the daemon stopped (its turn limit, or tool

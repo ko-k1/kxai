@@ -2645,6 +2645,11 @@ Highlights since 0.1.0:
   out of `apps/` and `crates/client`.
 
 ### Fixed
+- **A request no longer waits forever on a link gone silent**: `koteli-cli ask` followed a turn on one
+  connection and sent its requests on another, which carried nothing while the turn ran. When a network
+  forgot that one, `ask` printed the answer and never ended, and neither `--timeout` nor Ctrl+C could stop
+  the turn. `koteli-cli`, the TUI, and the GUI now check a connection that was quiet for more than 1 s
+  before they send a request on it, and connect again when it stays silent for 5 s (T-477).
 - **A running daemon that is slow to answer is waited for**: `koteli-cli`, the TUI, and the GUI gave a
   daemon 250 ms for a new connection and its first answer. On a busy computer that was too short: the
   daemon was "not found", or the client went on to the next one it knew of, so that a command run in
