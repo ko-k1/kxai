@@ -33,7 +33,18 @@ use crate::discovery::{self, DaemonDiscovery, DiscoveredDaemon, DiscoveryReport}
 use crate::error::{ClientError, ProtocolViolation};
 use crate::subscription::{EventStream, SubscriptionCheckpoint};
 
-const DAEMON_HANDSHAKE_TIMEOUT: Duration = Duration::from_millis(250);
+/// How long connecting to a port of this machine may take.
+///
+/// WHY short: a port something listens on takes a connection at once, however
+/// busy that program is, while Windows needs about 2 s to refuse one nothing
+/// listens on, and discovery tries every stale record in turn.
+const LOCAL_CONNECT_TIMEOUT: Duration = Duration::from_millis(250);
+/// How long a daemon may take to answer a new connection, and a remote one to
+/// be reached.
+///
+/// WHY seconds: a busy machine holds a running daemon up for longer than a
+/// moment, and a remote one has answered only after four round trips.
+const DAEMON_ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
 const CHAT_SESSION_CHANNEL_CAPACITY: usize = 64;
 
 /// Single-flight request client for one fully identified daemon endpoint.
@@ -145,6 +156,13 @@ impl DaemonClient {
 
     /// Connect to a complete endpoint and retain it for every extra stream.
     pub async fn connect_endpoint(endpoint: DaemonEndpoint) -> Result<Self, ClientError> {
+        Self::connect_within(endpoint, DAEMON_ANSWER_TIMEOUT).await
+    }
+
+    async fn connect_within(
+        endpoint: DaemonEndpoint,
+        limit: Duration,
+    ) -> Result<Self, ClientError> {
         discovery::validate_endpoint(&endpoint)?;
         let authority = endpoint.authority();
         let connect = async {
@@ -198,9 +216,9 @@ impl DaemonClient {
             Ok(client)
         };
 
-        tokio::time::timeout(DAEMON_HANDSHAKE_TIMEOUT, connect)
-            .await
-            .map_err(|_| ClientError::DaemonNotFound(format!("{authority}: handshake timed out")))?
+        tokio::time::timeout(limit, connect).await.map_err(|_| {
+            ClientError::DaemonNotFound(format!("{authority}: handshake timed out after {limit:?}"))
+        })?
     }
 
     /// Whether the daemon runs coding tasks, and with them tasks, agents,
@@ -1464,11 +1482,12 @@ impl DaemonClient {
             ))
         };
 
-        tokio::time::timeout(DAEMON_HANDSHAKE_TIMEOUT, handshake)
+        tokio::time::timeout(DAEMON_ANSWER_TIMEOUT, handshake)
             .await
             .map_err(|_| {
                 ClientError::DaemonNotFound(format!(
-                    "{authority}: subscription handshake timed out"
+                    "{authority}: subscription handshake timed out after \
+                     {DAEMON_ANSWER_TIMEOUT:?}"
                 ))
             })?
     }
@@ -1480,8 +1499,19 @@ impl DaemonClient {
 /// requests, subscriptions, and chat streams each use their own.
 async fn open_socket(endpoint: &DaemonEndpoint) -> Result<Transport, ClientError> {
     let authority = endpoint.authority();
-    let stream = TcpStream::connect(&authority)
-        .await
+    let connect = TcpStream::connect(&authority);
+    let connected = if crate::remotes::is_loopback(&endpoint.host) {
+        tokio::time::timeout(LOCAL_CONNECT_TIMEOUT, connect)
+            .await
+            .map_err(|_| {
+                ClientError::ConnectionRefused(format!(
+                    "{authority}: no connection within {LOCAL_CONNECT_TIMEOUT:?}"
+                ))
+            })?
+    } else {
+        connect.await
+    };
+    let stream = connected
         .map_err(|error| ClientError::ConnectionRefused(format!("{authority}: {error}")))?;
     // WHY TLS only with a fingerprint: a remote stored with one is reached
     // over the daemon's TLS listener; every other endpoint is loopback.
@@ -2152,20 +2182,24 @@ mod tests {
         assert_eq!(deltas.recv().await.unwrap().session_id, "r1");
     }
 
-    async fn closed_port(host: &str) -> u16 {
-        let listener = TcpListener::bind((host, 0)).await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
-        port
+    /// A port that refuses every connection while the socket is kept.
+    /// WHY bound but not listening: a port given back can be the next one the
+    /// system hands out, as it was to this test's own live daemon in CI.
+    fn closed_port() -> (tokio::net::TcpSocket, u16) {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let port = socket.local_addr().unwrap().port();
+        (socket, port)
     }
 
     #[tokio::test]
     async fn stale_project_and_user_endpoints_fall_through_to_default() {
         let root = test_dir("stale-fallback");
         let user_path = root.join("user").join("daemon.json");
-        let project_endpoint =
-            persisted_endpoint("127.0.0.1", closed_port("127.0.0.1").await, "project");
-        let user_endpoint = persisted_endpoint("127.0.0.1", closed_port("127.0.0.1").await, "user");
+        let (_project_socket, project_port) = closed_port();
+        let (_user_socket, user_port) = closed_port();
+        let project_endpoint = persisted_endpoint("127.0.0.1", project_port, "project");
+        let user_endpoint = persisted_endpoint("127.0.0.1", user_port, "user");
         stage_endpoint(&discovery::daemon_endpoint_path(&root), &project_endpoint);
         stage_endpoint(&user_path, &user_endpoint);
 
@@ -2192,7 +2226,8 @@ mod tests {
         let path = discovery::daemon_endpoint_path(&root);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, "{not-json").unwrap();
-        let fallback = DaemonEndpoint::loopback(closed_port("127.0.0.1").await);
+        let (_socket, port) = closed_port();
+        let fallback = DaemonEndpoint::loopback(port);
         let discovery = DaemonDiscovery::new(None, fallback);
 
         let error = match DaemonClient::connect_with_discovery(&root, &discovery).await {
@@ -2209,6 +2244,91 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
+    /// A daemon held up for longer than a moment is waited for: CI's busy
+    /// machine made running daemons "not found".
+    #[tokio::test]
+    async fn a_daemon_that_answers_late_is_still_reached() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            send_status(&mut stream).await;
+        });
+
+        let client = DaemonClient::connect_endpoint(endpoint.clone())
+            .await
+            .unwrap();
+
+        assert_eq!(client.endpoint(), &endpoint);
+        server.await.unwrap();
+    }
+
+    /// With the 250 ms a daemon once had, a client in a project went to
+    /// another project's daemon while its own was held up.
+    #[tokio::test]
+    async fn a_daemon_that_answers_late_is_not_passed_over_for_the_next_one() {
+        let root = test_dir("late-first");
+        let own = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let other = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let own_port = own.local_addr().unwrap().port();
+        let own_endpoint = persisted_endpoint("127.0.0.1", own_port, "own");
+        stage_endpoint(&discovery::daemon_endpoint_path(&root), &own_endpoint);
+        let late = tokio::spawn(async move {
+            let (mut stream, _) = own.accept().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            send_status(&mut stream).await;
+        });
+        let fallback = DaemonEndpoint::loopback(other.local_addr().unwrap().port());
+        let at_once = tokio::spawn(async move {
+            let (mut stream, _) = other.accept().await.unwrap();
+            send_status(&mut stream).await;
+        });
+        let discovery = DaemonDiscovery::new(None, fallback);
+
+        let client = DaemonClient::connect_with_discovery(&root, &discovery)
+            .await
+            .unwrap();
+
+        assert_eq!(client.endpoint(), &own_endpoint);
+        late.await.unwrap();
+        at_once.abort();
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// WHY a full backlog: it leaves a local connection waiting, as Windows
+    /// does for about 2 s on a port nothing listens on.
+    #[tokio::test]
+    async fn a_local_port_that_takes_no_connection_is_passed_over_at_once() {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let listener = socket.listen(1).unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut waiting = Vec::new();
+        while waiting.len() < 64 {
+            let connect = TcpStream::connect(address);
+            match tokio::time::timeout(Duration::from_millis(100), connect).await {
+                Ok(Ok(stream)) => waiting.push(stream),
+                _ => break,
+            }
+        }
+
+        let endpoint = DaemonEndpoint::new("127.0.0.1", address.port());
+        let error = match DaemonClient::connect_endpoint(endpoint).await {
+            Ok(_) => panic!("a port with a full backlog takes no connection"),
+            Err(error) => error,
+        };
+
+        assert!(
+            matches!(
+                &error,
+                ClientError::ConnectionRefused(message)
+                    if message.contains("no connection within 250ms")
+            ),
+            "{error}"
+        );
+    }
+
     #[tokio::test]
     async fn tcp_listener_without_daemon_protocol_times_out() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2218,7 +2338,7 @@ mod tests {
             std::future::pending::<()>().await;
         });
 
-        let error = match DaemonClient::connect_endpoint(endpoint).await {
+        let error = match DaemonClient::connect_within(endpoint, Duration::from_millis(100)).await {
             Ok(_) => panic!("listener without a daemon response must time out"),
             Err(error) => error,
         };
@@ -2226,7 +2346,7 @@ mod tests {
         assert!(matches!(
             error,
             ClientError::DaemonNotFound(message)
-                if message.contains("handshake timed out")
+                if message.contains("handshake timed out after 100ms")
         ));
         server.abort();
     }
@@ -2271,6 +2391,36 @@ mod tests {
         assert_eq!(stream.endpoint(), &endpoint);
         assert_eq!(stream.subscription_id, 9);
         assert_eq!(stream.start_cursor, 12);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_subscription_answered_late_is_still_opened() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            let (mut requests, _) = listener.accept().await.unwrap();
+            send_status(&mut requests).await;
+            let (mut events, _) = listener.accept().await.unwrap();
+            let request = receive_request(&mut events).await;
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            let opened = serde_json::to_value(SubscribeResult {
+                subscription_id: 3,
+                start_cursor: 0,
+            })
+            .unwrap();
+            connection::send_frame(&mut events, &ResponseEnvelope::ok(request.id, opened))
+                .await
+                .unwrap();
+        });
+
+        let client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
+        let stream = client
+            .subscribe_events(SubscribeFilter::all())
+            .await
+            .unwrap();
+
+        assert_eq!(stream.subscription_id, 3);
         server.await.unwrap();
     }
 

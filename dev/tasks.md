@@ -20,6 +20,16 @@ Task execution and history. Which capability to work on comes from
 
 ## Completed
 
+#### T-476: a client waits for a daemon that is held up
+- **Status**: ✅ done | **Priority**: high | **Area**: `crates/client/src/client.rs`, `docs/agents/interaction-model.md`, `CHANGELOG.md`
+- **Desc**: The first of three older defects found during I-103, fixed on the user's word (2026-12-25; asked "Shall I close I-103 with this result, then fix these three bugs, each in its own pull request?", the user: "merged both, continue"). A client gave a daemon 250 ms for all of a new connection: TCP, TLS for a remote one, the token, and the first status request. Why it was so short is not written down (`875d46ff`, `7837c6f9`).
+- **What it did**, on the real binaries: a daemon held up for 300 ms or more was "not found"; a remote one with a round trip of 60 ms or more was never reached (3 of 3 each at 60, 80, 120, and 200 ms); and found while fixing it, with two projects' daemons running, `koteli-cli status` in the first, whose daemon was held up for 400 ms, exited 0 with the answer of the second's. In CI, `handshake timed out` is in 36 of the last 60 failed runs (2026-11-30 to 2026-12-25).
+- **Done** (2026-12-25): two limits in place of one. A daemon has 5 s to answer. A TCP connection to a port of this machine keeps the 250 ms: the system takes it at once however busy the program behind it is, and on Windows a port nothing listens on is refused only after about 2 s, which discovery would pay for every old record.
+- **Evidence**: four new tests, each seen failing on the old limit: a daemon and a subscription answered after 600 ms are reached, the late daemon is not passed over for the next record, and a local port with a full backlog is given up at once. The same reproduction with the new binaries: held up for 300, 500, and 1,000 ms, reached in as long; round trips of 60 to 200 ms, reached 3 of 3 each in 0.4 to 1.1 s; the first project's own daemon answers after 400 and 1,000 ms (`~/.cache/koteli-runs/2026-12-25-client-handshake-limit/`).
+- **Also**: `stale_project_and_user_endpoints_fall_through_to_default`, which failed twice in CI (2026-12-01, 2026-12-17), was the test's own fault: it gave back the ports it wanted closed, and the system handed one of them to the test's live daemon. It keeps them now.
+- **Cost**: a program that is no daemon, holds the port of an old record, and never answers makes each command wait 5 s, not 250 ms.
+- **UNVERIFIED**: Windows, for which the 250 ms on a local port are kept; only Linux was checked.
+
 #### T-474: I-103 S21 — koteli rerun on P1–P30 after the third round
 - **Status**: ✅ done | **Priority**: high | **Area**: `docs/quality/parity-baseline.md`, `scripts/parity/`, dev and plan records
 - **Desc**: S21 of [I-103](../.agents/plans/2026-12-20-i103-cost-against-pi.md): koteli, with S17 (`agent` loaded on demand), S18 (arguments in their order), S19 (several edits in a call), and S20 (a short, whole answer), rerun on P1–P30 on LM Studio, three runs each, against S6's pi and S12's koteli; P12, P18, and P23, the dearest and the least even, seven times more on koteli and on pi; P12 judged by the rubric.

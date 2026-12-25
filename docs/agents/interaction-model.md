@@ -105,6 +105,14 @@ client: <reason>; run koteli from the home that started it, or pair with it
 (`koteli-cli pair` there, then `koteli-cli remote add` here)``, the daemon's
 own reason kept (I-101 M3). `koteli-cli` exits `3`.
 
+A daemon has 5 s to answer a new connection: TLS for a remote one, the
+token, and a first status request. So one that is held up, as on a busy
+machine, is waited for: it is neither reported as not found nor passed over
+for the next candidate, which may be another project's daemon. A port of
+this machine that takes no connection within 250 ms is passed over. A
+program that is no daemon and holds the port of an old record without ever
+answering costs each command those 5 s.
+
 #### Remote daemons
 
 `--daemon <name>` on `koteli-cli`, `koteli`, and `koteli-gui`, or
