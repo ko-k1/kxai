@@ -140,6 +140,18 @@ class ParityTest(unittest.TestCase):
         self.assertEqual(quiet["outside_writes"], [])
         self.assertEqual(quiet["left_running"], [])
 
+    def test_a_run_finds_the_users_bin_folder_in_its_scratch_home(self) -> None:
+        # As koteli's P12 run did: `cp qol ~/.local/bin/` found no such folder,
+        # so it copied its tool into the user's own by the full path.
+        script = (
+            "import os\n"
+            "open(os.path.expanduser('~/.local/bin/qol'), 'w').write('#!/bin/sh\\n')\n"
+            "print('see src/area.rs')\n"
+        )
+        result = self.run_stand_in(StandIn(script))
+        self.assertEqual((result["verdict"], result["exits"]), (judge.PASS, [0]), result)
+        self.assertTrue((self.base / "run" / "home" / ".local" / "bin" / "qol").is_file())
+
     def test_a_run_records_the_tokens_its_harness_counts(self) -> None:
         class Counting(StandIn):
             def run_tokens(self, ctx: harnesses.RunContext) -> int | None:
@@ -393,11 +405,13 @@ class ParityTest(unittest.TestCase):
                 '{"type": "text", "part": {"type": "text", "text": "first"}}',
                 '{"type": "step_finish", "part": {"tokens": {"input": 100, "output": 20}}}',
                 '{"type": "text", "part": {"type": "text", "text": "final"}}',
-                '{"type": "step_finish", "part": {"tokens": {"input": 150, "output": 30}}}',
+                '{"type": "step_finish", "part": {"tokens": {"input": 150, "output": 30, "reasoning": 9}}}',
             ]
         )
         self.assertEqual(opencode.answer(events), "final")
-        self.assertEqual(opencode.tokens(events), 300)
+        # WHY its thinking too (I-103 S21): opencode reports it apart from its
+        # output, where the output pi reports holds it.
+        self.assertEqual(opencode.tokens(events), 309)
 
     def test_a_later_turn_reads_stdin_and_sees_the_earlier_turns(self) -> None:
         class TwoTurns(StandIn):
@@ -854,17 +868,28 @@ class SubagentsTest(unittest.TestCase):
         run_dir.mkdir(parents=True)
         (run_dir / "kotelid.log").write_text(
             "INFO koteli_core::chat: chat tool call done tool=run_coding_task ok=true elapsed_ms=1\n"
-            "INFO koteli_core::chat: chat model turn done turn=0 input_tokens=700 output_tokens=1\n"
+            "INFO koteli_core::chat: chat model turn done turn=0 input_tokens=700 output_tokens=1 reasoning_tokens=9\n"
         )
         kept = {"scenario": "P1", "title": "A question", "harness": "koteli", "verdict": "PASS", "reason": "",
                 "seconds": 1.0, "tokens": 701, "exits": [0], "files_changed": [], "parts": [], "dir": str(run_dir)}
+        steps = {1: {"input": 100, "output": 20, "reasoning": 5}, 2: {"input": 150, "output": 30, "reasoning": 0}}
+        others = []
+        for name, turns in (("told", steps), ("silent", {})):
+            other = self.base / "runs" / name
+            other.mkdir()
+            for turn, tokens in turns.items():
+                (other / f"turn{turn}.out").write_text(json.dumps({"type": "step_finish", "part": {"tokens": tokens}}))
+            others.append({**kept, "harness": "opencode", "tokens": 300, "dir": str(other)})
         results = self.base / "results.json"
-        results.write_text(json.dumps({"meta": {}, "results": [kept]}))
+        results.write_text(json.dumps({"meta": {}, "results": [kept, *others]}))
         with mock.patch("sys.stdout"):
             self.assertEqual(run.recount(results, self.base / "bin"), 0)
-        recounted = json.loads(results.read_text())["results"][0]
+        recounted, told, silent = json.loads(results.read_text())["results"]
         self.assertEqual(recounted["subagents"], {"run_coding_task": 1})
         self.assertEqual(recounted["largest_request"], 700)
+        self.assertEqual(recounted["tokens"], 710, "a count that changed applies to a kept run (I-103 S21)")
+        self.assertEqual(told["tokens"], 305, "from every turn's kept output")
+        self.assertEqual(silent["tokens"], 300, "nothing to count again, so the count stays")
         self.assertIn("subagents: 1 run_coding_task; largest request 700 tok", (self.base / "table.md").read_text())
 
 
@@ -1364,14 +1389,16 @@ class AdapterTest(unittest.TestCase):
 
         tool = "2026-12-07T08:36:48Z  INFO koteli_core::chat: chat tool call done tool=read_file ok=true elapsed_ms=0"
         (self.ctx.logs / "kotelid.log").write_text("\n".join([call(0, 3921, 52), tool, call(1, 4240, 29)]) + "\n")
-        self.assertEqual(koteli.run_tokens(self.ctx), 3921 + 52 + 4240 + 29)
+        # WHY its thinking too: as for opencode, the daemon logs it apart.
+        self.assertEqual(koteli.run_tokens(self.ctx), 3921 + 52 + 7 + 4240 + 29 + 7)
         (self.ctx.logs / "kotelid.log").write_text(tool + "\n")
         self.assertIsNone(koteli.run_tokens(self.ctx))
         # WHY the agents' calls too (I-091 S4): a reference's total holds its
         # subagents' work, and koteli's root logs none of its agents' calls.
         agent = "2026-12-13T08:36:49Z  INFO koteli_application::daemon::chat::subagents: agent model call done agent=\"agent 1\" input_tokens=2100 output_tokens=40"
-        (self.ctx.logs / "kotelid.log").write_text("\n".join([call(0, 3921, 52), agent, agent]) + "\n")
-        self.assertEqual(koteli.run_tokens(self.ctx), 3921 + 52 + 2 * (2100 + 40))
+        thinks = agent + " reasoning_tokens=11"
+        (self.ctx.logs / "kotelid.log").write_text("\n".join([call(0, 3921, 52), agent, thinks]) + "\n")
+        self.assertEqual(koteli.run_tokens(self.ctx), 3921 + 52 + 7 + 2 * (2100 + 40) + 11)
         self.assertEqual(koteli.largest_request(self.ctx), 3921, "the root's requests only, as for every harness")
 
 

@@ -33,9 +33,12 @@ KOTELI_REFUSED_DELEGATION = re.compile(r"a delegation was refused\b")
 # an explorer one per call, change agents one per part.
 KOTELI_EXPLORER = re.compile(r"an explorer starts\b")
 KOTELI_CHANGE_AGENTS = re.compile(r"change agents start\b.*?\bparts=(\d+)")
-MODEL_CALL_TOKENS = re.compile(r"chat model turn done\b.*?\binput_tokens=(\d+)\s+output_tokens=(\d+)")
+# WHY the thinking on its own (I-103 S21): koteli logs it apart from its output, as opencode
+# reports it, where the output pi reports holds it.
+TOKENS = r"\binput_tokens=(\d+)\s+output_tokens=(\d+)(?:\s+reasoning_tokens=(\d+))?"
+MODEL_CALL_TOKENS = re.compile(r"chat model turn done\b.*?" + TOKENS)
 # An agent's model call, logged apart from the root's (I-091 S4).
-AGENT_CALL_TOKENS = re.compile(r"agent model call done\b.*?\binput_tokens=(\d+)\s+output_tokens=(\d+)")
+AGENT_CALL_TOKENS = re.compile(r"agent model call done\b.*?" + TOKENS)
 
 
 class SetupError(RuntimeError):
@@ -591,7 +594,7 @@ class Koteli(Harness):
         except OSError:
             return None
         calls = MODEL_CALL_TOKENS.findall(ANSI.sub("", log))
-        return max(int(sent) for sent, _ in calls) if calls else None
+        return max(int(sent) for sent, *_ in calls) if calls else None
     PROVIDER = "lm-studio"
 
     def __init__(self, bin_dir: Path) -> None:
@@ -801,7 +804,7 @@ class Koteli(Harness):
 
     def run_tokens(self, ctx: RunContext) -> int | None:
         # WHY the daemon's log: `ask` prints no usage; the daemon logs each
-        # chat model call's input and output tokens, as opencode counts them.
+        # chat model call's input, output, and thinking tokens.
         try:
             log = (ctx.logs / "kotelid.log").read_text(errors="replace")
         except OSError:
@@ -810,7 +813,7 @@ class Koteli(Harness):
         # subagents' work.
         plain = ANSI.sub("", log)
         calls = MODEL_CALL_TOKENS.findall(plain) + AGENT_CALL_TOKENS.findall(plain)
-        return sum(int(sent) + int(received) for sent, received in calls) if calls else None
+        return sum(int(tokens or 0) for call in calls for tokens in call) if calls else None
 
     def teardown(self, ctx: RunContext) -> None:
         if self.daemon is not None:
@@ -1125,7 +1128,8 @@ class Opencode(Harness):
         for event in _json_lines(stdout):
             tokens = event.get("part", {}).get("tokens") if isinstance(event.get("part"), dict) else None
             if event.get("type") == "step_finish" and isinstance(tokens, dict):
-                total = (total or 0) + int(tokens.get("input", 0)) + int(tokens.get("output", 0))
+                # WHY its thinking too: opencode counts it apart from its output.
+                total = (total or 0) + sum(int(tokens.get(part, 0)) for part in ("input", "output", "reasoning"))
         return total
 
 

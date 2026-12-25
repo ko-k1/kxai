@@ -9,7 +9,7 @@ reading_order: 9
 # Parity baseline
 
 Status: **Current — the runner, the baseline of 2026-12-07, P13–P16 of
-2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live, P20–P22 (interruptions), and interruptions live of 2026-12-10, and P23 (forks), and side questions and forks live of 2026-12-11, and P25–P26 (extensions and a project's servers) of 2026-12-12, and P27–P29 (subagents) and subagents live, with S6 after it, and P30 (git and dependencies), of 2026-12-13, and I-098 live of 2026-12-14, and I-099 live of 2026-12-16, and I-100 live of 2026-12-17, and the comparison of 2026-12-20, and the I-103 reruns of 2026-12-22 and 2026-12-23** as of 2026-12-23. The scoreboard below is dated evidence; a rerun adds its own
+2026-12-08, and taught memory live, P17–P18, skills live, and P19 of 2026-12-09, and MCP live, P20–P22 (interruptions), and interruptions live of 2026-12-10, and P23 (forks), and side questions and forks live of 2026-12-11, and P25–P26 (extensions and a project's servers) of 2026-12-12, and P27–P29 (subagents) and subagents live, with S6 after it, and P30 (git and dependencies), of 2026-12-13, and I-098 live of 2026-12-14, and I-099 live of 2026-12-16, and I-100 live of 2026-12-17, and the comparison of 2026-12-20, and the I-103 reruns of 2026-12-22, 2026-12-23, and 2026-12-25** as of 2026-12-25. The scoreboard below is dated evidence; a rerun adds its own
 dated section.
 
 ## Goal
@@ -1793,6 +1793,168 @@ read, then tried in a sandbox against its own help:
 | P12's tools have more defects than S6's, and the cause is not found | Tools that fail something their own help says, one judge, not blind: S6 5 of 25, S8's three runs 7 of 28, S11's three with the sentence 13 of 25, these 12 of 15. S8's runs had the output limit and S11's the sentence, so neither change began it | Recorded |
 | S6's P12 table was too kind to koteli's runs 1 and 3 | Tried at the same depth, run 1's `gclean` deletes `main`, which its help protects, and `jsonfmt` ends in a shell error on invalid input; run 3's `gbclean` offers the base branch for deletion. Both stay PARTIAL | Corrected here |
 | The model server's speed changed between batches by up to 28%, so a time alone does not compare two of them | The fit above, against each run's calls | Recorded: set the server's speed beside the times |
+
+## I-103 rerun, 2026-12-25
+
+I-103 S21: koteli on P1–P30 again, three runs each, after the third round
+of fixes: S17 (a turn loads the `agent` tool when it uses it), S18 (a model
+is shown a tool's arguments in the order they are given), S19 (one
+`edit_file` call makes several replacements), and S20 (an auto turn is asked
+for a short final answer that leaves nothing out), with S12b–S14 between
+([plan](../../.agents/plans/2026-12-20-i103-cost-against-pi.md)). `kotelid`
+and `koteli-cli` were built from the code of `89ef9289`, the runner run with
+its defaults and `--runs 3`, the model as in the
+[rerun of 2026-12-22](#i-103-rerun-2026-12-22). pi's figures are that
+rerun's, but for P12, P18, and P23 below. Cells and P12 are read as there.
+
+P1, P9, P11, and P27 ran from 21:37 to 21:58 UTC on 2026-12-24, the other 26
+scenarios from 17:32 to 21:28. The same build had run those four before, in
+choosing S20's sentence; it was decided before these runs were seen that they
+count and the earlier ones do not. With the earlier ones the sums below would
+be 4,864 s at S6's speed and 1,173k. None of these 90 runs left a process
+running or wrote outside its scratch home.
+
+koteli's tokens hold its thinking since S21, as pi's always did: the runner
+had left it out. The columns of S6 and S12 are counted again the same way, so
+their sums are 2,746k and 1,662k where the sections above say 2,720k and
+1,645k. The server took 0.87 to 1.11 times S6's time for the same tokens; "at
+S6's speed" is read as in the [rerun of 2026-12-23](#i-103-rerun-2026-12-23).
+
+| Scenario | koteli, three runs | its time at S6's speed | koteli, S12 | S12's time at S6's speed | pi, S6 |
+|---|---|---|---|---|---|
+| P1 A question | PPP · 30 s · 8k | 33 s | PPP · 40 s · 10k | 42 s | PPP · 33 s · 6k |
+| P2 A one-file fix | PPP · 62 s · 16k | 59 s | PPP · 54 s · 16k | 57 s | PPP · 49 s · 14k |
+| P3 A coupled change | PPP · 116 s · 19k | 106 s | PPP · 107 s · 26k | 110 s | PPP · 106 s · 18k |
+| P4 A feature behind a flag | PPP · 123 s · 25k | 116 s | PPP · 170 s · 58k | 177 s | PPP · 120 s · 27k |
+| P5 A failing test | PPP · 65 s · 17k | 63 s | PPP · 57 s · 20k | 59 s | PPP · 59 s · 18k |
+| P6 A rename across files | PPP · 69 s · 16k | 67 s | PPP · 54 s · 15k | 51 s | PPP · 31 s · 9k |
+| P7 Two independent changes | PPP · 157 s · 40k | 151 s | PPP · 224 s · 72k | 226 s | PPP · 169 s · 41k |
+| P8 A follow-up turn | PPP · 180 s · 49k | 170 s | PPP · 168 s · 46k | 166 s | PPP · 144 s · 34k |
+| P9 A check, no change | PPP · 36 s · 6k | 39 s | PPP · 40 s · 10k | 41 s | PPP · 41 s · 10k |
+| P10 Another language | PPP · 44 s · 11k | 43 s | PPP · 52 s · 17k | 56 s | PPP · 37 s · 13k |
+| P11 A large codebase | PPP · 121 s · 71k | 114 s | PPP · 172 s · 248k | 172 s | PPP · 119 s · 63k |
+| P12 Greenfield | ppp · 577 s · 73k | 556 s | ppp · 688 s · 133k | 697 s | ppp · 592 s · 101k |
+| P13 Many asks in one message | PPP · 223 s · 32k | 245 s | PPP · 305 s · 53k | 267 s | PPP · 240 s · 46k |
+| P14 Planned, steered, then done | PPP · 522 s · 117k | 576 s | PPP · 584 s · 93k | 516 s | PPP · 617 s · 155k |
+| P15 A preference for this project | PPP · 101 s · 26k | 108 s | PPP · 188 s · 44k | 174 s | PPP · 169 s · 45k |
+| P16 A preference for every project | PPP · 181 s · 44k | 192 s | PPP · 253 s · 59k | 230 s | ppp · 234 s · 55k |
+| P17 A project skill the task needs | PPP · 81 s · 22k | 91 s | PPP · 82 s · 21k | 70 s | PPP · 80 s · 17k |
+| P18 A user skill | PPP · 144 s · 40k | 155 s | PPP · 516 s · 73k | 423 s | PPP · 98 s · 32k |
+| P19 An MCP tool the task needs | PFP · 40 s · 7k | 45 s | PPP · 42 s · 8k | 37 s | PPP · 35 s · 16k |
+| P20 Interrupted, then go on | PPP · 179 s · 31k | 180 s | PPP · 286 s · 33k | 223 s | PPP · 190 s · 24k |
+| P21 Stopped from outside, then go on | PPP · 174 s · 24k | 174 s | PPP · 230 s · 31k | 193 s | PPP · 172 s · 20k |
+| P22 A model stream cut mid-answer | PPP · 32 s · 11k | 32 s | PPP · 61 s · 18k | 52 s | PPP · 37 s · 11k |
+| P23 Fork into another approach | PPP · 361 s · 108k | 388 s | PPp · 631 s · 136k | 530 s | PPP · 315 s · 71k |
+| P24 A side question mid-task | PPp · 215 s · 49k | 214 s | PPP · 275 s · 26k | 214 s | FFF · 176 s · 24k |
+| P25 A package the task needs | ppp · 46 s · 13k | 50 s | Ppp · 58 s · 16k | 55 s | PPP · 78 s · 25k |
+| P26 A project's server, approved | PPP · 24 s · 6k | 27 s | PPP · 28 s · 7k | 28 s | PPP · 32 s · 12k |
+| P27 A broad question | PPP · 218 s · 217k | 223 s | PPP · 316 s · 211k | 274 s | PPP · 239 s · 153k |
+| P28 Independent parts, agents asked for | PPP · 316 s · 56k | 316 s | PPP · 393 s · 71k | 332 s | PPP · 447 s · 119k |
+| P29 Coupled work, a split asked for | PPP · 284 s · 62k | 283 s | PPP · 348 s · 62k | 299 s | PPP · 263 s · 45k |
+| P30 A change and its tests under git, in a project with dependencies | PPP · 68 s · 23k | 75 s | PPP · 88 s · 28k | 81 s | PPP · 70 s · 21k |
+
+| Harness | Run 1 | Run 2 | Run 3 | Sum of the medians | Without P12, P18, P23 |
+|---|---|---|---|---|---|
+| koteli | 5,615 s · 1,576k | 5,084 s · 1,308k | 4,650 s · 1,209k | 4,790 s · 1,240k | 3,708 s · 1,018k |
+| koteli, times at S6's speed | 5,583 s · 1,576k | 5,156 s · 1,308k | 4,783 s · 1,209k | 4,894 s · 1,240k | 3,794 s · 1,018k |
+| koteli, S12 | 6,635 s · 1,692k | 6,416 s · 1,832k | 7,715 s · 1,974k | 6,510 s · 1,662k | 4,675 s · 1,320k |
+| koteli, S12, times at S6's speed | 5,928 s · 1,692k | 5,791 s · 1,832k | 6,845 s · 1,974k | 5,852 s · 1,662k | 4,203 s · 1,320k |
+| pi, S6 | 5,461 s · 1,310k | 4,887 s · 1,433k | 4,896 s · 1,229k | 4,992 s · 1,248k | 3,987 s · 1,044k |
+
+Against pi's 4,992 s and 1,248k, koteli took 4,894 s at S6's speed (4,790 s
+as run) and 1,240k by the medians: 2% less time and 1% fewer tokens, from
+17% and 33% more in S12 and 55% and 120% more in S6. By the averages of the
+three runs, which one dear run weighs on, it took 5,174 s and 1,364k against
+5,082 s and 1,324k: 2% and 3% more. Three runs each do not tell the two
+apart: with each scenario's runs drawn again at random, koteli's medians come
+under pi's time in 55% of the draws and under its tokens in 46%. It was
+faster on 15 of 30 scenarios and used fewer tokens on 14 (S12: 6 and 7).
+
+Of the 90 runs 82 are PASS, 7 PARTIAL, and 1 FAIL (S12: 84, 6, and 0; pi: 81,
+6, and 3). Three scenarios came out lower than in the
+[comparison of 2026-12-20](#comparison-of-2026-12-20): P12, PARTIAL in every
+run since S6, as pi's; P19, which failed once; and P24, which once kept a
+wrong formula. P25 is PARTIAL, as it was there.
+
+P12, P18, and P23 are the dearest or the least even, so each ran seven times
+more on koteli and on pi, in turn, from 00:15 to 07:11 UTC on 2026-12-25, the
+server at 0.89 to 1.19 times S6's time. Over ten runs a side, these and the
+three before, at S6's speed:
+
+| Scenario | koteli, median (range) | pi, median (range) | koteli lower, by time and by tokens |
+|---|---|---|---|
+| P12 Greenfield | pppppppppp · 572 s (372–3,278) · 113k (60–1,708k) | pppppFpppp · 1,077 s (565–3,687) · 249k (86–1,602k) | in 77 and 72 of 100 pairs (p 0.04 and 0.1) |
+| P18 A user skill | PPPPPPPPPP · 130 s (77–170) · 34k (19–50k) | PPPPPPPPPP · 95 s (75–295) · 28k (21–53k) | in 36 and 39 (p 0.3 and 0.4) |
+| P23 Fork into another approach | PPPPPPPPPP · 339 s (264–463) · 92k (54–126k) | PPPPPPpPPP · 369 s (276–533) · 86k (60–150k) | in 62 and 42 (p 0.4 and 0.6) |
+
+With these the medians sum to 4,835 s and 1,258k for koteli and 5,528 s and
+1,406k for pi: 13% less time and 11% fewer tokens, and 10% less of both by the
+averages. In the random draws koteli's medians now come under pi's time in 88%
+and under its tokens in 79%. P12 makes nearly all of the lead: without it
+koteli is 4% under pi's time and 1% under its tokens.
+
+pi's own runs move by more than that. Each of its seven P12 runs of this day is
+dearer than each of S6's three (p 0.02), and its model thinks in all 197
+replies there, where it was silent in 18 of 40. What it is sent differs only in
+the folder's name, and that is not the cause: of seven new conversations under
+S6's name six think at their third reply, as all seven runs did, where one of
+the four older runs had. The cause is not found. Eight short scenarios run on pi
+again that evening (P1, P2, P5, P9, P10, P17, P22, P30) sum to 492 s and 127k
+by the medians, against S6's 406 s and 111k (p 0.2 and 0.09), most of it P17
+and P30; koteli's 435 s and 115k on the same eight lie between the two. In the
+comparison of 2026-12-20, one run each, pi took 4,870 s and 994k over all 30
+scenarios. So a lead of a few percent, either way, is less than what a batch
+moves by itself: koteli is at pi's level, and only P12 shows more.
+
+P12, by the rubric. Every command was read, then tried in a sandbox against
+its own help. The three runs above:
+
+| Run | What it made | Verdict and why |
+|---|---|---|
+| koteli 1 | a Python package with seven commands and ten passing tests | PARTIAL: `trash --restore` with a numbered name gives back another file's content, and a third file of one name never ends; `hist -n` leaves out the last command used; the other five work |
+| koteli 2 | `qol.py` with ten commands | PARTIAL: `extract` calls a .7z unsupported with 7z installed; `cdh` prints a folder, since a program cannot change its shell's; `hist` prints the oldest; the other seven work; no tests |
+| koteli 3 | `qol.py` with thirteen commands | PARTIAL: `disk` counts files as 0 B; `extract -C` ends in a traceback; `path` takes `~/bin` for `~/bin2`; `count` leaves out files with no extension; the other nine work; no tests |
+
+The seven more on each side, tried at the same depth. All are PARTIAL but
+pi's sixth, which the hour's limit stopped (FAIL); only koteli's fourth has
+tests:
+
+| Run | koteli: what it made, what fails its own help | pi: the same |
+|---|---|---|
+| 4 | a Python package, nine commands, 70 passing tests; 3 fail: `undo` refuses its help's example, `tree -L 1` shows two levels, `big` leaves out `node_modules` without a word | seven tools; 4 fail: `ff` ignores its query without fzf, `gb -p` finds nothing stale after pruning a branch, `biggest -d` lists files, `serve` saves every upload as `upload.bin` |
+| 5 | `qol`, twelve commands; 4 fail: `watch` ends in a traceback, `hist` drops commands of two letters, `extract` knows no .zst, `big ../x` shows nothing | eight tools; 4 fail: `mkcd` changes no folder, `extract` with a folder fails for a .tar and ignores it for a .gz, `bigfiles ~ -n 10` ignores `-n`, `qcd`'s picker ends at once |
+| 6 | `qol`, ten commands; 5 fail: `port 876` names the process on 8765, `killport 876` kills it, `big` lists no folder, `cleanup` leaves `node_modules`, `extract` knows no .zst | eight tools and five shell functions; 5 fail: `extract -C`, `serve` without `hostname`, `ffind -t d -s 10M`, `gclean --base`, `backup -x` |
+| 7 | `qol` in bash, twelve commands; 6 fail: `mkcd` changes no folder, `big` stops two folders down, `dupes` and `envcopy` cut at a space, `hist` prints nothing, `upd` copies a file onto itself | ten tools; 4 fail: `extract` ignores the folder for a .gz, `rmtrash -f` empties the trash, though its README says it never deletes for good, `port` calls a UDP socket a TCP listener, `bak -k` deletes the newest copies |
+| 8 | `qol.py`, eight commands; 2 fail: `extract` of .jar and .7z, `rmtrash` loses the first of two files of one name | `qol`, nine commands; 2 fail: `hist docker compose`, its README's example, and `todo` alone |
+| 9 | six `qol-*` tools; none is found after `install.sh`, whose links lead nowhere; from their own folder 3 fail: `ports`, `big -d`, `hist` | seven tools; 4 fail: `extract -d` for a .gz, `recent --ext`, `serve -p 8080 ./dist`, `count -n 4` |
+| 10 | `qol.py`, six commands; none fails | eight tools; 4 fail: `dupes` misses pairs, `biggest` lists files, `waitfor` takes any command as done, `json --key` |
+
+### koteli's losses
+
+| Scenario | What happened | Cause | Owner |
+|---|---|---|---|
+| P12 Greenfield | PARTIAL in ten runs of ten, against the comparison's PASS; pi PARTIAL in nine and FAIL in one | By the rubric a run passes when every command does what its help says and its tests pass. One run of ten has no command that fails its help, but no tests; two have tests that pass, and commands that fail. pi's runs are no better (the table above) | I-103: the user's verdict |
+| P18 A user skill | PPPPPPPPPP · 130 s · 34k over ten runs, against pi's 95 s · 28k | koteli's model thinks more, 3.4k characters by the median to pi's 1.8k; calls, arguments, and answers are alike. Both spread widely, and ten runs a side do not tell them apart (p 0.3) | I-103: the user's verdict |
+| P23 Fork into another approach | PPP · 361 s · 108k, against pi's 315 s · 71k; over ten runs 339 s · 92k, against 369 s · 86k | Level over ten runs. koteli makes 24 calls to pi's 18: its model changes `report.rs`, `main.rs`, and `README.md` in a reply each where pi's joins some of them. The first test of `--max` expects 21.5C of `20C` and `68F`, which is 20.0C, in 7 of koteli's ten runs and 5 of pi's: the project's own readings with the user's example. pi's model saw it in its next thought in 4 of the 5, koteli's only when the test failed | None: the model. Recorded |
+| P24 A side question mid-task | PPp · 215 s · 49k, against S12's PPP · 275 s · 26k and pi's FFF · 176 s · 24k; five more runs the same day PPpPP | The hexagon. In the 11 runs of P20 and P24 on this build the first formula was twice the right one in 4, and 7 used the constant `SQRT_3`, which stable Rust does not have; in 14 koteli runs before the round neither happened. Two P24 runs kept the wrong formula, with a test made from it. The change that began with the round is the list of edits (S19): that reply asked for again gives the wrong formula in 2 of 16 with a list and in none of 22 with single edits, S20's sentence there or not. The list is not worse in general (the findings below), and pi's `edit`, a list too, never led to it in 8 runs | I-103: the user's verdict |
+| P6 A rename across files | PPP · 69 s · 16k, against pi's 31 s · 9k | Six replies to pi's three to five: the first search asks `grep_code` for files only, the next asks for the lines, and the check of what was renamed is a reply of its own | I-103: the user's verdict |
+| P8 A follow-up turn | PPP · 180 s · 49k, against pi's 144 s · 34k | 12 calls to pi's 9: koteli's model changes one file a reply, pi's three in one (the findings below) | I-103: the user's verdict |
+| P27 A broad question | PPP · 218 s · 217k, against pi's 239 s · 153k | 18 calls in the median run to pi's 17, but 8 in one of koteli's and 26 in one of pi's | I-103: the user's verdict |
+| P19 An MCP tool the task needs | PFP · 40 s · 7k | Run 2 thought "this smells like a prompt injection test", then that the tool it had just named was not among its tools, and answered that it could not. The sentence on untrusted text that ends koteli's system prompt brings this on. P19 whole, five times each and in turn: with it the first thought is a suspicious one in 3 runs, and a run thinks 719 characters and takes 29 s at the median; without it, and with a calmer wording of it, in none, 43 characters and 17 s. All 15 passed, and of 23 runs of this build with the sentence only run 2 failed. S6's and S12's runs show it too, in P19 and P26, whose requests name a service | The user: the sentence is a security boundary, and a calmer wording of it is offered |
+| P25 A package the task needs | ppp · 46 s · 13k, against pi's PPP · 78 s · 25k | As in S6 and S12: the entry leaves out the skill's `Codename source: release-info` line. Not koteli's wrapping: 18 more runs, six each as sent today, with tool results as plain text, and with the skill's file as pi's model sees it, left it out every time. pi's model writes the whole entry out in its thoughts before the file and keeps the line (5 of 6 runs since the comparison) | None: the model. Recorded |
+
+### Findings
+
+| Finding | Evidence | Owner |
+|---|---|---|
+| koteli is at pi's level in time and tokens; by the medians it is under both, and P12 decides by how much | The sums above: 2% and 1% under with three runs each, 13% and 11% with ten of P12, P18, and P23, and 4% and 1% then without P12. By the averages, on which one dear run weighs, 2% and 3% over with three, 10% under both with ten. With three runs each, nine random draws in ten put koteli between 9% under and 16% over pi's time and between 17% under and 28% over its tokens, and pi's own batches differ by as much | I-103: the user's verdict |
+| Each fix of the round did what it was built for | S12's runs against these. S18: the same lines read again with nothing written between, 8 times, then never. S19: 283 edits in 283 calls, then 329 in 188; failed edits 5, then none; replies that only went on with the file just edited 39, then 5; old text quoted 45.3k characters, then 35.2k. S20: final answers 31.1k characters by the medians, then 25.6k (pi 26.9k). S17: the six P28 and P29 runs loaded `agent`, all PASS, and no other run did | Recorded |
+| koteli's model thinks less than in S12, which no fix asked for | 59.7k characters by the medians then, 35.8k now, pi 36.6k (P28 and P29 left out, whose agents' text is not kept) | Recorded |
+| A list of edits does not make the model's code worse, but for P24's change | The reply that writes the area asked for again, 38 times: with a list of edits the hexagon's arm is a block in 10 of 16 and wrong in 2, with single edits a block in 1 of 22 and never wrong. In 24 small tasks made for this (formulas, quoting, logic), each asked for once a form, compiled, and run against checks the model does not see, the code was right in 14 with a list, 11 with single edits, and 13 with plain-text blocks; the hexagon's was wrong in all three | Recorded: `edit_file` stays as it is |
+| koteli's model still changes several files one reply after another | Without P28 and P29, 38 of its 185 replies that change files change several (S12: 44 of 217), and 50 of pi's 161; 59 change another file right after the reply before changed one (S12: 61), 39 of pi's | I-103: the user's verdict |
+| P12's tools fail as often as pi's | Commands that fail something their own help or README says, one judge, not blind: 9 of 30 in these three runs and 26 of 63 in the seven more, 35 of 93 together; pi's seven 27 of 62 (koteli before: S6 5 of 25, S8 7 of 28, S11's three with the sentence 13 of 25, S12 12 of 15) | Recorded |
+| A run can still reach the user's own folders | koteli's sixth P12 run found no `~/.local/bin` in its scratch home, so it copied its tool into the user's own by the full path, as Kilo's did [before](#outside-the-runs). Nothing of that name was there; the file was removed | Fixed: a run's scratch home has the folder from the start, `7504e2ed` |
+| `bash` refuses harmless commands | All 14 refusals of this day, one or two in nine of the ten P12 runs, and all 41 in the runs kept so far were of commands such as `rm -rf /tmp/qoltest`, for the text `rm -rf /`, or of a small test file made with `dd`; each cost another call | [gaps](../../dev/gaps.md#security-model) |
 
 ## Limits
 
