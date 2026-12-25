@@ -13,6 +13,8 @@ use koteli_shared::id::{CommitId, ProposalId, SnapshotId};
 use crate::project_path::ProjectPathResolver;
 
 const MAX_POLICY_BYTES: u64 = 256 * 1024;
+/// How deep braces nest in a rule, as `globset` bounds them.
+const MAX_BRACE_DEPTH: usize = 100;
 const POLICY_PATHS: [&str; 2] = [".koteli/.agentignore", ".agentignore"];
 
 pub const DEFAULT_AGENTIGNORE: &str = "\
@@ -114,7 +116,8 @@ impl AgentIgnorePolicy {
     }
 }
 
-fn build_matcher(folder: &Path, text: &str) -> Result<Gitignore, AgentIgnoreError> {
+/// The matcher of the gitignore lines `text` over the paths of `folder`.
+pub(crate) fn build_matcher(folder: &Path, text: &str) -> Result<Gitignore, AgentIgnoreError> {
     let mut builder = GitignoreBuilder::new(folder);
     for line in text.lines() {
         builder
@@ -136,10 +139,11 @@ pub fn policy_text(project_root: &Path) -> Result<String, AgentIgnoreError> {
 
 /// [`policy_text`] over the paths of `folder` in the project: the defaults,
 /// the folder's own policy files, then the project's, whose lines are put as
-/// they read from `folder`.
+/// they read from `folder`, then what the git repository around them hides.
 ///
-/// WHY the project's last: in Git's order the last match decides, so a
-/// folder's own file can hide more, and never shows what the project hides.
+/// WHY the project's after the folder's: in Git's order the last match
+/// decides, so a folder's own file can hide more, and never shows what the
+/// project hides.
 ///
 /// WHY a folder the project's policy hides has only its own: that policy
 /// would leave nothing of it, and it can be a checkout of its own, as a git
@@ -151,20 +155,81 @@ pub fn policy_text_in(project_root: &Path, folder: &Path) -> Result<String, Agen
     let mut text = String::from(DEFAULT_AGENTIGNORE);
     let below = below(project_root, folder)?;
     text.push_str(&own_lines(folder)?);
-    if below.is_empty() {
-        return Ok(text);
+    if !below.is_empty() {
+        let project = own_lines(project_root)?;
+        let within: PathBuf = below.iter().collect();
+        let matcher = build_matcher(project_root, &format!("{DEFAULT_AGENTIGNORE}{project}"))?;
+        let hidden = reserved(&within)
+            || matcher
+                .matched_path_or_any_parents(&within, true)
+                .is_ignore();
+        if !hidden {
+            text.push_str(&lines_below(&project, &below)?);
+        }
     }
-    let project = own_lines(project_root)?;
-    let within: PathBuf = below.iter().collect();
-    let matcher = build_matcher(project_root, &format!("{DEFAULT_AGENTIGNORE}{project}"))?;
-    let hidden = reserved(&within)
-        || matcher
-            .matched_path_or_any_parents(&within, true)
-            .is_ignore();
-    if !hidden {
-        text.push_str(&lines_below(&project, &below)?);
-    }
+    let around = repository_lines(project_root, folder, &text)?;
+    text.push_str(&around);
     Ok(text)
+}
+
+/// What the policy files at the top of the git repository that holds `folder`
+/// add to `text`, the policy without them; nothing when that top is `folder`
+/// or the project's root, whose files `text` has.
+///
+/// WHY: a `kotelid` or a plain chat started below that top has its own folder
+/// for its project, and read what the repository hides (I-104 S5).
+///
+/// WHY not all of its `!` lines: added last, one would show a file that
+/// `text` hides. Only a name `text` shows anyway is taken, as `/init` writes
+/// `!.env.example` for the default beside it.
+fn repository_lines(
+    project_root: &Path,
+    folder: &Path,
+    text: &str,
+) -> Result<String, AgentIgnoreError> {
+    let canonical = |path: &Path| {
+        path.canonicalize()
+            .map_err(|_| AgentIgnoreError::Unavailable)
+    };
+    let folder = canonical(folder)?;
+    // A git worktree and a submodule have a `.git` file, and are their own.
+    let top = folder.ancestors().find(|top| top.join(".git").exists());
+    let Some(top) = top.filter(|top| *top != folder) else {
+        return Ok(String::new());
+    };
+    if top == canonical(project_root)? {
+        return Ok(String::new());
+    }
+    let mut lines = String::new();
+    for line in own_lines(top)?.lines() {
+        let Some(rule) = Rule::parse(line) else {
+            continue;
+        };
+        if !rule.negated || shows_name(text, &rule)? {
+            lines.push_str(line);
+            lines.push('\n');
+        }
+    }
+    lines_below(&lines, &below(top, &folder)?)
+}
+
+/// Whether the policy `text` shows each file that `exception`, a `!` rule,
+/// names: it has the same rule, and none after it hides a file of that name.
+fn shows_name(text: &str, exception: &Rule) -> Result<bool, AgentIgnoreError> {
+    let name = exception.pattern;
+    if exception.anchored || exception.directory || name.contains(['*', '?', '[', '\\']) {
+        return Ok(false);
+    }
+    let mut shown = false;
+    for rule in text.lines().filter_map(Rule::parse) {
+        if rule.negated {
+            shown |= !rule.anchored && !rule.directory && rule.pattern == name;
+        } else if shown {
+            let last = segments(rule.pattern).pop().unwrap_or_default();
+            shown = !names_directory(last, name)?;
+        }
+    }
+    Ok(shown)
 }
 
 /// The names of the directories from `project_root` down to `folder`; none
@@ -210,32 +275,82 @@ fn own_lines(directory: &Path) -> Result<String, AgentIgnoreError> {
             .enforce_file_size(&path, MAX_POLICY_BYTES)
             .map_err(|_| AgentIgnoreError::Unavailable)?;
         let contents = std::fs::read_to_string(path).map_err(|_| AgentIgnoreError::Unavailable)?;
-        text.push_str(&contents);
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
-        }
+        spell_out(&contents, &mut text)?;
     }
     Ok(text)
 }
 
-/// The gitignore lines `text` of a directory, as they read from the one
-/// `below` it: a line without a `/` matches at any depth and stays; of any
-/// other, what is left of it below that directory, or nothing.
+/// Append the rules of the policy file `contents` to `text`, a rule with
+/// braces as one line for each path pattern it stands for.
 ///
-/// INVARIANT: a line is taken apart as `GitignoreBuilder::add_line` does.
+/// WHY: `*.{pem,key}` is two patterns to the policy's matcher and a file name
+/// to Git, which would record in the snapshots what the policy hides.
+fn spell_out(contents: &str, text: &mut String) -> Result<(), AgentIgnoreError> {
+    let limit = text.len() + MAX_POLICY_BYTES as usize;
+    for raw in contents.lines() {
+        match Rule::parse(raw) {
+            Some(rule) if rule.pattern.contains(['{', '}']) => {
+                for pattern in without_braces(rule.pattern, 0)? {
+                    // No path is empty or ends in `/`, so such a pattern
+                    // matches none; as a line it would.
+                    if pattern.is_empty() || pattern.ends_with('/') {
+                        continue;
+                    }
+                    rule.write(&pattern, text);
+                    if text.len() > limit {
+                        return Err(AgentIgnoreError::Invalid);
+                    }
+                }
+            }
+            _ => {
+                text.push_str(raw);
+                text.push('\n');
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The gitignore lines `text` of a directory, as they read from the one
+/// `below` it: a rule without a `/` matches at any depth and stays; of any
+/// other, what is left of it below that directory, or nothing.
 fn lines_below(text: &str, below: &[String]) -> Result<String, AgentIgnoreError> {
     let mut lines = String::new();
-    for raw in text.lines() {
-        if raw.starts_with('#') {
+    for rule in text.lines().filter_map(Rule::parse) {
+        if !rule.anchored {
+            rule.write(rule.pattern, &mut lines);
             continue;
         }
+        for rest in rests_below(rule.pattern, below)? {
+            rule.write(&rest, &mut lines);
+        }
+    }
+    Ok(lines)
+}
+
+/// One gitignore rule.
+///
+/// INVARIANT: a line is taken apart as `GitignoreBuilder::add_line` does.
+struct Rule<'a> {
+    negated: bool,
+    /// Matched from the policy's directory, not at any depth.
+    anchored: bool,
+    /// Without the marks the other fields stand for.
+    pattern: &'a str,
+    /// Matches directories only.
+    directory: bool,
+}
+
+impl<'a> Rule<'a> {
+    /// `None` for a comment or an empty line.
+    fn parse(raw: &'a str) -> Option<Self> {
         let line = if raw.ends_with("\\ ") {
             raw
         } else {
             raw.trim_end()
         };
-        if line.is_empty() {
-            continue;
+        if line.is_empty() || line.starts_with('#') {
+            return None;
         }
         let (negated, pattern) = if line.starts_with("\\!") || line.starts_with("\\#") {
             (false, &line[1..])
@@ -250,31 +365,146 @@ fn lines_below(text: &str, below: &[String]) -> Result<String, AgentIgnoreError>
             Some(pattern) => (true, pattern.strip_suffix('\\').unwrap_or(pattern)),
             None => (false, pattern),
         };
-        if !rooted && !pattern.contains('/') {
-            lines.push_str(line);
-            lines.push('\n');
-            continue;
-        }
-        for rest in rests_below(pattern, below)? {
-            if negated {
-                lines.push('!');
-            }
-            lines.push('/');
-            lines.push_str(&rest);
-            if directory {
-                lines.push('/');
-            }
-            lines.push('\n');
-        }
+        Some(Self {
+            negated,
+            anchored: rooted || pattern.contains('/'),
+            pattern,
+            directory,
+        })
     }
-    Ok(lines)
+
+    /// Append the line of this rule with `pattern` for its own.
+    fn write(&self, pattern: &str, lines: &mut String) {
+        if self.negated {
+            lines.push('!');
+        }
+        if self.anchored {
+            lines.push('/');
+        } else if !self.negated && pattern.starts_with(['!', '#']) {
+            lines.push('\\');
+        }
+        lines.push_str(pattern);
+        if self.directory {
+            lines.push('/');
+        }
+        lines.push('\n');
+    }
 }
 
-/// What is left of `pattern`, matched from a directory, once its segments
-/// have matched the directories `below`; more than one where a `**` can
-/// match differently many of them.
+/// The patterns that `pattern` stands for, its braces, nested ones too,
+/// replaced by each of their alternatives. As for the matcher, an empty
+/// alternative is none.
+fn without_braces(pattern: &str, depth: usize) -> Result<Vec<String>, AgentIgnoreError> {
+    if depth > MAX_BRACE_DEPTH {
+        return Err(AgentIgnoreError::Invalid);
+    }
+    let mut patterns = vec![String::new()];
+    let mut at = 0;
+    while at < pattern.len() {
+        let end = at + token_len(&pattern[at..]);
+        let ends = match &pattern[at..end] {
+            "}" => return Err(AgentIgnoreError::Invalid),
+            "{" => {
+                let (alternatives, close) = alternatives(pattern, end)?;
+                let mut ends = Vec::new();
+                for alternative in alternatives {
+                    ends.extend(without_braces(alternative, depth + 1)?);
+                }
+                ends.retain(|alternative| !alternative.is_empty());
+                at = close;
+                ends
+            }
+            token => {
+                at = end;
+                vec![token.to_owned()]
+            }
+        };
+        match ends.as_slice() {
+            [] => {}
+            [only] => patterns.iter_mut().for_each(|start| start.push_str(only)),
+            _ => {
+                // WHY before they are made: a few braces in a row stand for
+                // more patterns than fit in memory.
+                let bytes = |list: &[String]| list.iter().map(String::len).sum::<usize>();
+                let made = bytes(&patterns) * ends.len() + bytes(&ends) * patterns.len();
+                if made > MAX_POLICY_BYTES as usize {
+                    return Err(AgentIgnoreError::Invalid);
+                }
+                patterns = patterns
+                    .iter()
+                    .flat_map(|start| ends.iter().map(move |end| format!("{start}{end}")))
+                    .collect();
+            }
+        }
+    }
+    Ok(patterns)
+}
+
+/// The alternatives of the braces whose first starts at `start` of
+/// `pattern`, and where the pattern goes on after them.
+fn alternatives(pattern: &str, start: usize) -> Result<(Vec<&str>, usize), AgentIgnoreError> {
+    let (mut found, mut from, mut at, mut open) = (Vec::new(), start, start, 0);
+    while at < pattern.len() {
+        let end = at + token_len(&pattern[at..]);
+        match &pattern[at..end] {
+            "{" => open += 1,
+            "}" if open > 0 => open -= 1,
+            "}" => {
+                found.push(&pattern[from..at]);
+                return Ok((found, end));
+            }
+            "," if open == 0 => {
+                found.push(&pattern[from..at]);
+                from = end;
+            }
+            _ => {}
+        }
+        at = end;
+    }
+    Err(AgentIgnoreError::Invalid)
+}
+
+/// How long the first token of `pattern` is: an escaped character, a class
+/// such as `[a-z]`, or one character, as is a `[` that nothing closes.
+fn token_len(pattern: &str) -> usize {
+    let mut rest = pattern.char_indices().skip(1);
+    let next = |rest: &mut dyn Iterator<Item = (usize, char)>| {
+        rest.next().map_or(pattern.len(), |(at, _)| at)
+    };
+    match pattern.as_bytes().first() {
+        Some(b'\\') => {
+            rest.next();
+            next(&mut rest)
+        }
+        Some(b'[') => class_len(pattern).unwrap_or(1),
+        _ => next(&mut rest),
+    }
+}
+
+/// How long the class that `pattern` starts with is, or `None` when nothing
+/// closes it. A `]` right after the start is one of its characters.
+fn class_len(pattern: &str) -> Option<usize> {
+    let mut at = 1 + usize::from(pattern[1..].starts_with(['!', '^']));
+    at += usize::from(pattern[at..].starts_with(']'));
+    loop {
+        let rest = &pattern[at..];
+        if rest.starts_with(']') {
+            return Some(at + 1);
+        }
+        // A named class, such as `[:digit:]`, has a `]` of its own.
+        let named = rest.strip_prefix("[:").and_then(|name| {
+            let end = name.find(|c: char| !c.is_ascii_alphabetic())?;
+            name[end..].starts_with(":]").then_some(end + 4)
+        });
+        at += named.or_else(|| rest.chars().next().map(char::len_utf8))?;
+    }
+}
+
+/// What is left of `pattern`, which has no braces, matched from a directory,
+/// once its segments have matched the directories `below`; more than one
+/// where a `**` can match differently many of them.
 fn rests_below(pattern: &str, below: &[String]) -> Result<Vec<String>, AgentIgnoreError> {
-    let segments: Vec<&str> = pattern.split('/').collect();
+    let segments = segments(pattern);
     let mut at = BTreeSet::from([0]);
     for name in below {
         // A `**` also matches no directory at all.
@@ -297,12 +527,29 @@ fn rests_below(pattern: &str, below: &[String]) -> Result<Vec<String>, AgentIgno
         }
         at = next;
     }
-    // A pattern used up names the directory itself, which is not hidden.
+    // A pattern used up names the directory itself, which is not hidden; one
+    // with only an empty segment left, as `sub//` has, matches no path.
     Ok(at
         .into_iter()
-        .filter(|index| *index < segments.len())
-        .map(|index| segments[index..].join("/"))
+        .filter_map(|index| segments.get(index..))
+        .map(|rest| rest.join("/"))
+        .filter(|rest| !rest.is_empty())
         .collect())
+}
+
+/// `pattern` split at each `/` but one in a class, which matches none.
+fn segments(pattern: &str) -> Vec<&str> {
+    let (mut found, mut from, mut at) = (Vec::new(), 0, 0);
+    while at < pattern.len() {
+        let end = at + token_len(&pattern[at..]);
+        if &pattern[at..end] == "/" {
+            found.push(&pattern[from..at]);
+            from = end;
+        }
+        at = end;
+    }
+    found.push(&pattern[from..]);
+    found
 }
 
 /// Whether `segment`, one directory's part of a gitignore pattern, matches
@@ -311,6 +558,7 @@ fn names_directory(segment: &str, name: &str) -> Result<bool, AgentIgnoreError> 
     GlobBuilder::new(segment)
         .literal_separator(true)
         .backslash_escape(true)
+        .allow_unclosed_class(true)
         .build()
         .map(|glob| glob.compile_matcher().is_match(name))
         .map_err(|_| AgentIgnoreError::Invalid)
@@ -484,8 +732,8 @@ mod tests {
         root
     }
 
-    /// I-104 S2: from a folder, each rule of the project decides as it does
-    /// from the project's root, whatever its form.
+    /// I-104 S2: from the project's root and from a folder, each rule decides
+    /// as the library reads it at the root, whatever its form.
     #[test]
     fn a_folder_reads_each_rule_as_the_projects_root_does() {
         let rules = [
@@ -526,11 +774,32 @@ mod tests {
             "secrets",
             "sub/secrets/key.txt",
             "Sub/private.txt",
+            // I-104 S5: braces, which may hold a `/`, and classes.
+            "{sub/private,other}.txt",
+            "/{sub/deep/private,sub/note}.{txt,md}",
+            "sub/{deep/{private,x},note}.txt",
+            "{private,note}.{txt,md}",
+            "*.txt\n!sub/{private,x}.txt",
+            "sub/{secrets,deep/secrets}/",
+            "sub/{,deep/}private.txt",
+            "sub/{secrets/,deep}",
+            "sub/secrets/\n!sub/{secrets/,deep}",
+            "\\#{odd,x}.txt",
+            "sub/\\{private",
+            "sub/[{]private",
+            "/[sub/private.txt",
+            "sub/[private.txt",
+            "sub/{[private,note}.txt",
+            "[r-t]ub/[!/x]rivate.txt",
+            "[]s]ub/private.txt",
+            "sub//",
         ];
         let names = [
             "private.txt",
             "note.md",
             "#odd.txt",
+            "[private.txt",
+            "{private",
             "with ",
             // A file, which a rule ending in `/` does not name.
             "secrets",
@@ -548,20 +817,27 @@ mod tests {
         let mut hid = 0;
         for rule in rules {
             let root = project(&[(".agentignore", rule), ("sub/deep/note.md", "")]);
-            let whole = AgentIgnorePolicy::load(root.path()).unwrap();
-            for folder in ["sub", "sub/deep"] {
-                if !whole.allows(Path::new(folder), true) {
+            // The rule as the library reads it, none of it rewritten.
+            let text = format!("{DEFAULT_AGENTIGNORE}{rule}\n");
+            let library = build_matcher(root.path(), &text).unwrap();
+            let shown = |path: &Path, is_dir| {
+                !library
+                    .matched_path_or_any_parents(path, is_dir)
+                    .is_ignore()
+            };
+            for folder in ["", "sub", "sub/deep"] {
+                if !folder.is_empty() && !shown(Path::new(folder), true) {
                     continue;
                 }
                 let from = AgentIgnorePolicy::load_in(root.path(), &root.path().join(folder));
                 let from = from.unwrap();
                 for name in names {
-                    let at_root = whole.allows(&Path::new(folder).join(name), false);
+                    let at_root = shown(&Path::new(folder).join(name), false);
                     hid += usize::from(!at_root);
                     assert_eq!(
                         from.allows(Path::new(name), false),
                         at_root,
-                        "{rule:?} on {name} from {folder}"
+                        "{rule:?} on {name} from {folder:?}"
                     );
                 }
             }
@@ -631,6 +907,143 @@ mod tests {
         }
     }
 
+    /// I-104 S5: a `kotelid` or a plain chat started below the top of a git
+    /// repository has that folder for its project, and hides what the
+    /// repository's own files hide.
+    #[test]
+    fn the_repositorys_rules_hold_in_a_project_below_its_top() {
+        let root = project(&[
+            (".git/HEAD", ""),
+            (
+                ".agentignore",
+                "/app/private.txt\n/app/web/far.txt\n*.log\n/hidden/\n",
+            ),
+            (".koteli/.agentignore", "legacy.txt\n"),
+            (
+                "app/.agentignore",
+                "own.txt\n/web/near.txt\n!private.txt\n!far.txt\n",
+            ),
+            ("app/web/.agentignore", "!near.txt\n"),
+            ("hidden/note.md", ""),
+            // A repository of its own, as a git worktree has a `.git` file.
+            ("nested/.git", "gitdir: elsewhere"),
+            ("nested/.agentignore", "/app/theirs.txt\n"),
+            ("nested/app/note.md", ""),
+        ]);
+        let shown = |project: &str, folder: &str, name: &str| {
+            let at = |below: &str| root.path().join(below);
+            let policy = AgentIgnorePolicy::load_in(&at(project), &at(folder)).unwrap();
+            assert_eq!(policy.root(), at(folder));
+            policy.allows(Path::new(name), false)
+        };
+
+        for (project, folder, name, allowed) in [
+            ("app", "app", "note.md", true),
+            // Hidden by the repository, whatever the project's file says.
+            ("app", "app", "private.txt", false),
+            ("app", "app", "web/far.txt", false),
+            ("app", "app", "a.log", false),
+            ("app", "app", "legacy.txt", false),
+            // By the project's own, which the repository says nothing of.
+            ("app", "app", "own.txt", false),
+            ("app", "app", "web/near.txt", false),
+            ("app", "app/web", "note.md", true),
+            ("app", "app/web", "far.txt", false),
+            ("app", "app/web", "near.txt", false),
+            // A folder outside the project is in a repository too.
+            ("nested", "app", "private.txt", false),
+            // The rule that hides the folder itself leaves nothing in it.
+            ("hidden", "hidden", "note.md", true),
+            ("hidden", "hidden", "a.log", false),
+            // A project at the top has its say in `policy_text_in` alone.
+            ("", "hidden", "a.log", true),
+            ("", "app", "private.txt", false),
+            // A repository of its own follows its own top, not the outer one.
+            ("nested", "nested", "a.log", true),
+            ("nested/app", "nested/app", "a.log", true),
+            ("nested/app", "nested/app", "theirs.txt", false),
+        ] {
+            assert_eq!(
+                shown(project, folder, name),
+                allowed,
+                "{name} from {folder} in the project {project}"
+            );
+        }
+
+        // A repository's file that cannot be read hides everything below.
+        let policy = AgentIgnorePolicy::load(&root.path().join("app")).unwrap();
+        std::fs::remove_file(root.path().join(".agentignore")).unwrap();
+        std::fs::create_dir(root.path().join(".agentignore")).unwrap();
+        assert!(policy.reload().is_err());
+        assert!(AgentIgnorePolicy::load(&root.path().join("app")).is_err());
+        assert!(AgentIgnorePolicy::load(&root.path().join("nested")).is_ok());
+    }
+
+    /// The user agreed to more hidden files than before I-104 S5, never to
+    /// fewer: no `!` line of the repository shows what was hidden without it.
+    #[test]
+    fn the_repositorys_exceptions_show_nothing_hidden_without_them() {
+        let names = [
+            "note.md",
+            "keep.md",
+            "secret/keep.md",
+            "own.txt",
+            ".env",
+            ".env.local",
+            ".env.example",
+            "web/.env.sample",
+            "test.pem",
+            "local.pem",
+            "a.log",
+            "keep.log",
+        ];
+        let theirs = format!(
+            "{DEFAULT_AGENTIGNORE}*.log\n!keep.log\n!keep.md\n!own.txt\n!.env.local\n!*.pem\n!.env*\n"
+        );
+        let own = [
+            "",
+            "own.txt\nsecret/\n",
+            ".env.example\n",
+            ".env*\n!.env.example\n",
+            "/web/*\n",
+            "!*.pem\nlocal.pem\n",
+            DEFAULT_AGENTIGNORE,
+        ];
+        for own in own {
+            let root = project(&[(".agentignore", theirs.as_str()), ("app/.agentignore", own)]);
+            let app = root.path().join("app");
+            let before = AgentIgnorePolicy::load(&app).unwrap();
+            std::fs::create_dir(root.path().join(".git")).unwrap();
+            let after = AgentIgnorePolicy::load(&app).unwrap();
+            for name in names.map(Path::new) {
+                let (was, is) = (before.allows(name, false), after.allows(name, false));
+                assert!(was || !is, "{name:?} is shown with {own:?}");
+                // What `/init` writes hides nothing more than the defaults.
+                if own.is_empty() || own == DEFAULT_AGENTIGNORE {
+                    let log = name.extension() == Some("log".as_ref());
+                    assert_eq!(is, was && !log, "{name:?} with {own:?}");
+                }
+            }
+        }
+    }
+
+    /// I-104 S5: Git, which reads the lines for the snapshots, knows no
+    /// braces, so what they hide was recorded there.
+    #[test]
+    fn a_rule_with_braces_is_spelled_out_for_git() {
+        let root = project(&[(
+            ".agentignore",
+            "# {a,b}\n*.md\nsecret.{txt,md}\n!{x,y/z}.md\n\\!{a,b}/\n\\{a,b\\}\n",
+        )]);
+
+        let text = policy_text(root.path()).unwrap();
+
+        assert_eq!(
+            text.strip_prefix(DEFAULT_AGENTIGNORE).unwrap(),
+            "# {a,b}\n*.md\nsecret.txt\nsecret.md\n!/x.md\n!/y/z.md\n\\!a/\n\\!b/\n\\{a,b\\}\n"
+        );
+    }
+
     /// A project policy that cannot be read or understood stops a folder's
     /// too, and a rule added while a turn waits is read when it begins.
     #[test]
@@ -644,9 +1057,11 @@ mod tests {
         policy.reload().unwrap();
         assert!(!policy.allows(Path::new("note.md"), false));
 
-        for bad in ["a{b/c\n", "sub/[z-a]\n"] {
+        let many = "{a,b}".repeat(40);
+        let deep = "{".repeat(5_000) + &"}".repeat(5_000);
+        for bad in ["a{b/c\n", "a}b/c\n", "sub/[z-a]\n", &many, &deep] {
             std::fs::write(root.path().join(".agentignore"), bad).unwrap();
-            assert!(policy.reload().is_err(), "{bad:?}");
+            assert!(policy.reload().is_err(), "{bad:.40}");
             assert!(AgentIgnorePolicy::load_in(root.path(), &folder).is_err());
         }
         std::fs::remove_file(root.path().join(".agentignore")).unwrap();

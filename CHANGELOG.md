@@ -3376,8 +3376,22 @@ Highlights since 0.1.0:
   project's rules now hold for the turn's file tools, searches, agents, and snapshots, for the check that
   asks before a command names a hidden path, for what a container is given, and for the TUI's `@` and
   sidebar. A folder's own `.agentignore` can hide more, and no longer shows what the project hides. A
-  folder the project hides itself, as a git worktree under `.claude/`, keeps only its own rules (I-104 S2,
-  T-481).
+  folder the project hides itself, as a git worktree under `.claude/`, keeps only its own rules. The project
+  is the folder that `kotelid`, or a plain `koteli-cli chat`, was started in (I-104 S2, T-481).
+- **Started in a subfolder, koteli keeps hidden what the git repository's `.agentignore` hides**: a plain
+  `koteli-cli chat` and a `kotelid` take the folder they start in for the project, so they read files that
+  the rules at the repository's top hide. Those rules now hold there too, and only hide: a `!` line of theirs
+  shows nothing that was hidden before. A git worktree and a nested repository follow their own top
+  (I-104 S5, T-484).
+- **A `!` line in `.gitignore` no longer puts a hidden file in the `/undo` snapshots**: Git heeds
+  `.gitignore` over the rules koteli gives it, so in a project whose `.gitignore` lists what is allowed
+  (`*`, `!*.txt`), files that `.agentignore` hides were recorded under `~/.koteli/runtime/`. Each new file
+  is now checked against the hidden-file rules themselves, and what was recorded is dropped at the daemon's
+  next start (I-104 S5, T-484).
+- **An `.agentignore` rule with braces holds for the `/undo` snapshots too**: `secret.{txt,md}` hid both files
+  from a turn's tools, but Git, which records the snapshots, reads braces as plain characters, so their
+  content was kept under `~/.koteli/runtime/`. It is no longer recorded, and what was is dropped at the
+  daemon's next start (I-104 S5, T-484).
 - **A command naming a hidden path is asked first (I-098 S4b)**: on the host, a `bash` command one
   of whose words names a path the agent policy hides, or `.git/` (`cat .env`, `ls target`), opens
   the confirmation, as does a `[[command_tool]]` whose values name one, even one declared

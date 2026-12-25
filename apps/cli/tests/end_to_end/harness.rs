@@ -116,6 +116,11 @@ enum Wiring {
     Mock,
 }
 
+/// The edit of a scenario whose fixture model no worker reaches.
+fn unchanged(_path: &str, content: &str) -> String {
+    content.to_owned()
+}
+
 /// `koteli.toml` that offers `run_coding_task` in chat turns, which a
 /// default turn no longer has since I-091 S3 (ADR-0024 Decision 6).
 pub const DELEGATING: &str = "[subagents]\nrun_coding_task = true\n";
@@ -230,10 +235,12 @@ impl Scenario {
     /// ([`live_base_url`]), as a user's daemon is before they pick a model.
     /// The fixture model runs but nothing points at it.
     pub fn live() -> Self {
-        fn unchanged(_path: &str, content: &str) -> String {
-            content.to_owned()
-        }
         Self::launch(unchanged, Wiring::Live, None)
+    }
+
+    /// As [`Self::live`], with [`DELEGATING`].
+    pub fn live_delegating() -> Self {
+        Self::launch(unchanged, Wiring::Live, Some(DELEGATING))
     }
 
     /// Start a daemon as a user's first run does: an empty home, no
@@ -728,10 +735,21 @@ impl Scenario {
     /// Run `koteli-cli <args>` in the project with `typed` on its stdin,
     /// closed after it as a user's end of input; killed after `deadline`.
     pub fn cli_typed(&self, args: &[&str], typed: &str, deadline: Duration) -> Run {
+        self.cli_typed_in(&self.project(), args, typed, deadline)
+    }
+
+    /// [`Self::cli_typed`], started in `directory`.
+    pub fn cli_typed_in(
+        &self,
+        directory: &Path,
+        args: &[&str],
+        typed: &str,
+        deadline: Duration,
+    ) -> Run {
         let mut command = Command::new(env!("CARGO_BIN_EXE_koteli-cli"));
         command
             .args(args)
-            .current_dir(self.project())
+            .current_dir(directory)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

@@ -1,6 +1,7 @@
 //! What the project's `.agentignore` hides stays hidden from a turn started
 //! below the project's root, linked (I-104 S2): its reads, its searches, and
-//! the words of its commands ([testing strategy]).
+//! the words of its commands; and what a git repository's hides, from a chat
+//! without a daemon started below its top (I-104 S5) ([testing strategy]).
 //!
 //! [testing strategy]: ../../../../docs/quality/testing-strategy.md#linked-tests
 
@@ -70,4 +71,43 @@ fn a_turn_below_the_projects_root_keeps_its_hidden_files_hidden() {
     let asked = format!("{READ_PROMPT} private.txt");
     let read = ask_in(&scenario, &project.join(worktree), &asked);
     assert!(read.stdout.contains(WORDS), "{read}");
+}
+
+/// A plain `chat` has no daemon, so the folder it starts in is its project.
+#[test]
+fn a_plain_chat_below_a_repositorys_top_keeps_its_hidden_files_hidden() {
+    let scenario = Scenario::start(append_marker);
+    let project = scenario.project();
+    let sub = project.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::create_dir(project.join(".git")).unwrap();
+    std::fs::write(project.join(".agentignore"), "/sub/private.txt\n").unwrap();
+    let base_url = scenario.model.base_url();
+    let read = |name: &str| {
+        std::fs::write(sub.join(name), format!("{WORDS}\n")).unwrap();
+        let args = [
+            "chat",
+            "--provider",
+            "stub",
+            "--base-url",
+            &base_url,
+            "--model",
+            "stub",
+            "--api-key",
+            "stub-key",
+        ];
+        let typed = format!("{READ_PROMPT} {name}\n/exit\n");
+        let run = scenario.cli_typed_in(&sub, &args, &typed, ASK_DEADLINE);
+        assert_eq!(run.code, Some(0), "{run}");
+        run
+    };
+
+    let shown = read("shown.txt");
+    assert!(shown.stdout.contains(WORDS), "{shown}");
+    let hidden = read("private.txt");
+    let printed = format!("{}{}", hidden.stdout, hidden.stderr);
+    assert!(
+        printed.contains("path is unavailable") && !printed.contains(WORDS),
+        "{hidden}"
+    );
 }

@@ -19,8 +19,11 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::SystemTime;
 
+use ignore::gitignore::Gitignore;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
+
+use crate::tools::build_matcher;
 
 /// The largest file a snapshot takes in when it holds no earlier content of
 /// it: 16 MiB, the largest file validation's copy of a project takes.
@@ -112,8 +115,9 @@ pub struct ProjectSnapshots {
     git_dir: PathBuf,
     work_tree: PathBuf,
     /// INVARIANT: one git command over the index at a time, since two turns
-    /// of one project snapshot through the same index.
-    index: tokio::sync::Mutex<()>,
+    /// of one project snapshot through the same index. It holds the excludes
+    /// as the agent policy matches them.
+    index: tokio::sync::Mutex<Gitignore>,
 }
 
 impl ProjectSnapshots {
@@ -128,7 +132,7 @@ impl ProjectSnapshots {
         let snapshots = Self {
             git_dir: git_dir.to_path_buf(),
             work_tree: work_tree.to_path_buf(),
-            index: tokio::sync::Mutex::new(()),
+            index: tokio::sync::Mutex::new(Gitignore::empty()),
         };
         if !git_dir.join("HEAD").is_file() {
             tokio::fs::create_dir_all(git_dir).await?;
@@ -189,12 +193,14 @@ impl ProjectSnapshots {
     pub async fn set_excludes(&self, excludes: &str) -> Result<(), SnapshotError> {
         // WHY under the index lock: a snapshot reading a half-written
         // exclude file would record what the policy hides.
-        let _index = self.index.lock().await;
+        let mut excluded = self.index.lock().await;
         let info = self.git_dir.join("info");
         tokio::fs::create_dir_all(&info).await?;
         // WHY `.koteli/` always: the project's koteli state is the user's
         // configuration and koteli's own, never a turn's change to undo.
         let text = format!("{excludes}\n/.koteli/\n");
+        *excluded = build_matcher(&self.work_tree, &text)
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
         let path = info.join("exclude");
         if tokio::fs::read_to_string(&path).await.ok().as_deref() == Some(text.as_str()) {
             return Ok(());
@@ -206,7 +212,7 @@ impl ProjectSnapshots {
     /// Record the project's files as they are now, but each file over
     /// [`SNAPSHOT_NEW_FILE_BYTES`] the snapshots hold nothing of.
     pub async fn snapshot(&self) -> Result<SnapshotTree, SnapshotError> {
-        let _index = self.index.lock().await;
+        let excluded = self.index.lock().await;
         // WHY the untracked files only: a file the snapshots already hold
         // has earlier content to restore, and git stores only what changed.
         let untracked = self
@@ -222,14 +228,27 @@ impl ProjectSnapshots {
             .split(|byte| *byte == 0)
             .filter(|name| !name.is_empty())
         {
+            let mut leave_out = || {
+                pathspecs.extend_from_slice(b":(exclude,literal)");
+                pathspecs.extend_from_slice(name);
+                pathspecs.push(0);
+            };
             let path = path_of(name);
+            // WHY asked again: git heeds the project's `.gitignore` files over
+            // the excludes, so a `!` line there would record what the policy
+            // hides.
+            if excluded
+                .matched_path_or_any_parents(&path, name.ends_with(b"/"))
+                .is_ignore()
+            {
+                leave_out();
+                continue;
+            }
             let Ok(meta) = std::fs::symlink_metadata(self.work_tree.join(&path)) else {
                 continue;
             };
             if meta.is_file() && meta.len() > SNAPSHOT_NEW_FILE_BYTES {
-                pathspecs.extend_from_slice(b":(exclude,literal)");
-                pathspecs.extend_from_slice(name);
-                pathspecs.push(0);
+                leave_out();
                 left_out.insert(
                     path,
                     LeftOut {
@@ -615,6 +634,34 @@ mod tests {
             snapshots.read(&after, Path::new(".env")).await.unwrap(),
             None
         );
+    }
+
+    /// I-104 S5: git ranks a project's `.gitignore` above the excludes, so a
+    /// `!` line there, as a list of what is allowed has, showed it a file
+    /// the agent policy hides.
+    #[tokio::test]
+    async fn a_gitignore_exception_records_nothing_the_excludes_name() {
+        let (project, _state, snapshots) = opened("private.txt\n.env\n!kept.log\n").await;
+        for (path, text) in [
+            (".gitignore", "*\n!*/\n!*.txt\n!.env\n"),
+            (".env", "SECRET=1"),
+            ("private.txt", "hidden"),
+            ("sub/private.txt", "hidden"),
+            ("sub/shown.txt", "shown"),
+            // An exception of the excludes shows nothing git ignores either.
+            ("kept.log", "ignored"),
+        ] {
+            let full = project.path().join(path);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, text).unwrap();
+        }
+        let tree = snapshots.snapshot().await.unwrap();
+        let held = snapshots
+            .git("ls-files", &["ls-files", "--cached"], None)
+            .await
+            .unwrap();
+        assert_eq!(String::from_utf8(held).unwrap(), "sub/shown.txt\n");
+        assert!(!tree.left_out(Path::new("private.txt")));
     }
 
     #[tokio::test]
