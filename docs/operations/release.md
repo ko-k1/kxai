@@ -8,7 +8,7 @@ reading_order: 8
 
 # Release
 
-Status: **Partial — binaries build on demand; no published releases yet** as of 2026-12-25.
+Status: **Partial — binaries build on demand; no published releases yet** as of 2026-12-26.
 
 ## Goal
 
@@ -90,12 +90,21 @@ Initiative's task entry.
 ## Building release binaries
 
 `.github/workflows/macos-binaries.yml` runs on a pushed `v*` tag or manually
-(`workflow_dispatch`). For `aarch64-apple-darwin` and `x86_64-apple-darwin` it:
+(`workflow_dispatch`). For `aarch64-apple-darwin` and `x86_64-apple-darwin`,
+on GitHub's runners, and for `x86_64-unknown-linux-gnu`, on the self-hosted
+runner `rust.yml` uses, it:
 
 1. builds `cargo build --release --locked --workspace --exclude koteli-gui`;
 2. checks that `koteli-cli`, `kotelid`, and `koteli` (the TUI) exist;
-3. packs them into `koteli-<target>.tar.gz` and uploads it as a workflow
-   artifact.
+3. packs them into `koteli-<target>.tar.gz`, unpacks that, and starts each
+   program (`scripts/check_release_binaries.py`): `koteli-cli` and `kotelid`
+   print the version, and the TUI draws on a terminal made for it;
+4. uploads the tarball as a workflow artifact.
+
+A Linux program runs only where the C library (glibc) is at least as new as
+the newest symbol it uses, which the job prints: 2.39 for all three on
+2026-12-25, as Ubuntu 24.04 and Debian 13 have. On an older system, build from
+source.
 
 ## Steps to cut a release
 
@@ -108,14 +117,20 @@ Initiative's task entry.
    its message says whether to record this release as the migration release
    or to remove the bridge now. Run the gate again after the bump.
 3. Tag `v<version>` on that commit and push the tag.
-4. Download the two tarballs from the workflow run.
+4. Download the three tarballs from the workflow run.
 
 ## Limits
 
 - The release workflow runs no tests; step 1 is the only gate.
 - It uploads workflow artifacts, which expire; it does not create a GitHub
   Release (the workflow has `contents: read` only).
-- No Linux or Windows binaries and no GUI binary are built.
+- No Windows binaries, no Linux binaries but x86-64 ones, and no GUI binary
+  are built.
+- The Linux binaries need glibc 2.39 or newer, the runner's own, so they do not
+  start on Ubuntu 22.04 or Debian 12.
+- The Linux build waits while the self-hosted runner is busy or offline, and a
+  macOS one is cancelled when GitHub finds no machine for it within 15 minutes;
+  `gh run rerun <run> --job <job>` asks again for that one alone.
 - The Rust toolchain is pinned to 1.100.0 in `rust-toolchain.toml`, and every
   crate inherits the matching `rust-version`, so a rebuild of an old tag uses
   the same compiler. Bump the pin, the workspace `rust-version`, and this note
