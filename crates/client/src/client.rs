@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use koteli_protocol::{
     AgentIdParams, AgentKilledResult, AgentProfileEntry, AgentSteerParams, AgentSteeredResult,
@@ -12,13 +12,13 @@ use koteli_protocol::{
     ChatSessionCancelledResult, ChatSessionDeltaFrame, ChatSessionIdParams,
     ChatSessionResolveParams, ChatSessionResolveResult, ChatSessionResult, ChatSessionStartResult,
     ChatStreamDelta, ClientToken, DaemonEndpoint, DaemonStatusResult, GraphNodeDetail,
-    GraphNodeParams, GraphSnapshotResult, ProtocolErrorCode, RequestEnvelope, RetryTaskParams,
-    RpcMethod, SessionCompactParams, SessionCompactResult, SessionDeletedResult, SessionIdParams,
-    SessionListResult, SessionMessagesParams, SessionMessagesResult, SessionPermissionsParams,
-    SessionRenameParams, SessionSendParams, SessionSummary, SubscribeFilter, SubscribeParams,
-    SubscribeResult, TaskApprovedResult, TaskCancelledResult, TaskIdParams, TaskRetriedResult,
-    TaskSummary, WorkspaceCallParams, WorkspaceCallResult, WorkspaceClosedResult,
-    WorkspaceIdParams, WorkspaceOpenParams, WorkspaceOpenResult,
+    GraphNodeParams, GraphSnapshotResult, ProtocolErrorCode, RequestEnvelope, ResponseEnvelope,
+    RetryTaskParams, RpcMethod, SessionCompactParams, SessionCompactResult, SessionDeletedResult,
+    SessionIdParams, SessionListResult, SessionMessagesParams, SessionMessagesResult,
+    SessionPermissionsParams, SessionRenameParams, SessionSendParams, SessionSummary,
+    SubscribeFilter, SubscribeParams, SubscribeResult, TaskApprovedResult, TaskCancelledResult,
+    TaskIdParams, TaskRetriedResult, TaskSummary, WorkspaceCallParams, WorkspaceCallResult,
+    WorkspaceClosedResult, WorkspaceIdParams, WorkspaceOpenParams, WorkspaceOpenResult,
 };
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::message::AgentSteer;
@@ -45,11 +45,24 @@ const LOCAL_CONNECT_TIMEOUT: Duration = Duration::from_millis(250);
 /// WHY seconds: a busy machine holds a running daemon up for longer than a
 /// moment, and a remote one has answered only after four round trips.
 const DAEMON_ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long after an answer the connection is taken to be alive without
+/// asking.
+///
+/// WHY so short: a link can go silent at any moment without closing, and a
+/// request sent into it waits forever; asking costs one round trip.
+const LINK_TRUSTED_FOR: Duration = Duration::from_secs(1);
 const CHAT_SESSION_CHANNEL_CAPACITY: usize = 64;
 
 /// Single-flight request client for one fully identified daemon endpoint.
 pub struct DaemonClient {
     stream: Transport,
+    /// When the daemon last answered on this connection; `None` while an
+    /// answer is due.
+    ///
+    /// INVARIANT: a request dropped before its answer leaves `None`, and the
+    /// connection is then replaced before the next request: the late answer
+    /// would be read as that request's.
+    answered: Option<Instant>,
     next_id: AtomicU64,
     endpoint: DaemonEndpoint,
     /// The daemon listed `session_methods` when this client connected: the
@@ -169,6 +182,7 @@ impl DaemonClient {
             let stream = open_socket(&endpoint).await?;
             let mut client = Self {
                 stream,
+                answered: Some(Instant::now()),
                 next_id: AtomicU64::new(1),
                 endpoint,
                 session_methods: false,
@@ -247,13 +261,51 @@ impl DaemonClient {
         P: Serialize,
         R: DeserializeOwned,
     {
-        let request = RequestEnvelope::new(
-            self.next_id(),
-            method.to_string(),
-            serde_json::to_value(params)?,
-        );
-        let response = connection::request(&mut self.stream, &request).await?;
+        let params = serde_json::to_value(params)?;
+        self.ensure_link(DAEMON_ANSWER_TIMEOUT).await?;
+        let request = RequestEnvelope::new(self.next_id(), method.to_string(), params);
+        let response = self.answer_to(&request).await?;
         connection::response_result(response, method)
+    }
+
+    /// Make sure the connection still reaches the daemon before a request
+    /// goes out on it, and connect again when it went silent.
+    ///
+    /// WHY asked before the request, not a limit on its answer: a request may
+    /// rightly take long (a stop, a peer's task), and one left unanswered may
+    /// have run, so it cannot be sent again. The status is answered at once
+    /// and asking for it changes nothing.
+    ///
+    /// A connection that closed fails the request, as before: a client
+    /// follows that with its own reconnect.
+    async fn ensure_link(&mut self, limit: Duration) -> Result<(), ClientError> {
+        if let Some(at) = self.answered {
+            if at.elapsed() < LINK_TRUSTED_FOR {
+                return Ok(());
+            }
+            let status = RequestEnvelope::new(
+                self.next_id(),
+                RpcMethod::DaemonStatus.to_string(),
+                serde_json::Value::Null,
+            );
+            if let Ok(answer) = tokio::time::timeout(limit, self.answer_to(&status)).await {
+                return answer.map(drop);
+            }
+        }
+        // WHY boxed: connecting asks for the daemon's status through `call`.
+        *self = Box::pin(Self::connect_endpoint(self.endpoint.clone())).await?;
+        Ok(())
+    }
+
+    /// Send `request` and read its answer, keeping [`Self::answered`].
+    async fn answer_to(
+        &mut self,
+        request: &RequestEnvelope,
+    ) -> Result<ResponseEnvelope, ClientError> {
+        self.answered = None;
+        let answer = connection::request(&mut self.stream, request).await;
+        self.answered = Some(Instant::now());
+        answer
     }
 
     /// Call `legacy` by its `session.*` name when this daemon speaks it,
@@ -526,13 +578,14 @@ impl DaemonClient {
         key: &str,
     ) -> Result<koteli_protocol::PeerTaskResult, ClientError> {
         let method = RpcMethod::PeerRunTask;
+        self.ensure_link(DAEMON_ANSWER_TIMEOUT).await?;
         let request = RequestEnvelope::new(
             self.next_id(),
             method.to_string(),
             serde_json::to_value(koteli_protocol::PeerRunTaskParams { request })?,
         )
         .with_idempotency_key(key);
-        let response = connection::request(&mut self.stream, &request).await?;
+        let response = self.answer_to(&request).await?;
         connection::response_result(response, method)
     }
 
@@ -807,12 +860,14 @@ impl DaemonClient {
         params: ChatCompletionParams,
         stream_tx: tokio::sync::mpsc::Sender<ChatStreamDelta>,
     ) -> Result<ChatCompletionResult, ClientError> {
+        self.ensure_link(DAEMON_ANSWER_TIMEOUT).await?;
         let request_id = self.next_id();
         let request = RequestEnvelope::new(
             request_id,
             RpcMethod::ChatCompletionStream.to_string(),
             serde_json::to_value(params)?,
         );
+        self.answered = None;
         connection::send_frame(&mut self.stream, &request).await?;
 
         loop {
@@ -846,6 +901,7 @@ impl DaemonClient {
             }
 
             let response = connection::decode_response(value, request_id)?;
+            self.answered = Some(Instant::now());
             return connection::response_result(response, RpcMethod::ChatCompletionStream);
         }
     }
@@ -973,12 +1029,14 @@ impl DaemonClient {
                 message: "this kotelid cannot answer a side question; upgrade it".to_owned(),
             });
         }
+        self.ensure_link(DAEMON_ANSWER_TIMEOUT).await?;
         let request_id = self.next_id();
         let request = RequestEnvelope::new(
             request_id,
             RpcMethod::SessionSideQuestion.to_string(),
             serde_json::to_value(params)?,
         );
+        self.answered = None;
         connection::send_frame(&mut self.stream, &request).await?;
         loop {
             let Some(value) = connection::recv_frame(&mut self.stream).await? else {
@@ -1009,6 +1067,7 @@ impl DaemonClient {
                 continue;
             }
             let response = connection::decode_response(value, request_id)?;
+            self.answered = Some(Instant::now());
             return connection::response_result(response, RpcMethod::SessionSideQuestion);
         }
     }
@@ -2327,6 +2386,127 @@ mod tests {
             ),
             "{error}"
         );
+    }
+
+    /// Pretend the daemon last answered `client` longer ago than its link is
+    /// trusted for.
+    fn after_a_pause(client: &mut DaemonClient) {
+        client.answered = Instant::now().checked_sub(LINK_TRUSTED_FOR);
+        assert!(client.answered.is_some(), "the clock goes back that far");
+    }
+
+    /// Answer the status and then the task list a client asks on `stream`.
+    async fn serve_task_list(stream: &mut TcpStream) {
+        send_status(stream).await;
+        let request = receive_request(stream).await;
+        assert_eq!(request.method, RpcMethod::ListTasks.as_str());
+        let none = serde_json::json!([]);
+        connection::send_frame(stream, &ResponseEnvelope::ok(request.id, none))
+            .await
+            .unwrap();
+    }
+
+    /// `ask` printed a turn's answer and then waited forever for its tasks,
+    /// asked for on a connection that had gone silent meanwhile.
+    #[tokio::test]
+    async fn a_link_gone_silent_is_replaced_before_the_next_request() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            let (mut silent, _) = listener.accept().await.unwrap();
+            send_status(&mut silent).await;
+            let (mut fresh, _) = listener.accept().await.unwrap();
+            serve_task_list(&mut fresh).await;
+            let mut unanswered = Vec::new();
+            while let Ok(Some(value)) = connection::recv_frame(&mut silent).await {
+                unanswered.push(value["method"].as_str().unwrap().to_owned());
+            }
+            unanswered
+        });
+        let mut client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
+
+        after_a_pause(&mut client);
+        client
+            .ensure_link(Duration::from_millis(100))
+            .await
+            .unwrap();
+        assert!(client.list_tasks().await.unwrap().is_empty());
+
+        drop(client);
+        assert_eq!(
+            server.await.unwrap(),
+            [RpcMethod::DaemonStatus.as_str()],
+            "the request itself never went out on the silent link"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_link_that_answers_after_a_pause_is_kept() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            send_status(&mut stream).await;
+            serve_task_list(&mut stream).await;
+        });
+        let mut client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
+
+        after_a_pause(&mut client);
+        assert!(client.list_tasks().await.unwrap().is_empty());
+
+        server.await.unwrap();
+    }
+
+    /// A client whose daemon is gone hears so from its request, and follows
+    /// with its own reconnect.
+    #[tokio::test]
+    async fn a_link_that_closed_still_fails_the_request() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            send_status(&mut stream).await;
+        });
+        let mut client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
+        server.await.unwrap();
+
+        after_a_pause(&mut client);
+        let error = client.list_tasks().await.unwrap_err();
+
+        assert!(
+            matches!(error, ClientError::ConnectionClosed | ClientError::Io(_)),
+            "{error}"
+        );
+    }
+
+    /// A stopped `ask` drops the request it waits on; its stop was then
+    /// answered with that request's late answer, and failed.
+    #[tokio::test]
+    async fn an_answer_nobody_waited_for_is_not_read_as_the_next_one() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            let (mut first, _) = listener.accept().await.unwrap();
+            send_status(&mut first).await;
+            let dropped = receive_request(&mut first).await;
+            let late = ResponseEnvelope::ok(dropped.id, serde_json::json!([]));
+            connection::send_frame(&mut first, &late).await.unwrap();
+            let (mut second, _) = listener.accept().await.unwrap();
+            serve_task_list(&mut second).await;
+        });
+        let mut client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
+        {
+            // Polled once: the request is sent, its answer not yet read.
+            let mut dropped = std::pin::pin!(client.list_tasks());
+            let first_poll = std::future::poll_fn(|context| {
+                std::task::Poll::Ready(dropped.as_mut().poll(context).is_pending())
+            });
+            assert!(first_poll.await, "the answer cannot have come yet");
+        }
+
+        assert!(client.list_tasks().await.unwrap().is_empty());
+
+        server.await.unwrap();
     }
 
     #[tokio::test]
