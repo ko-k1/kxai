@@ -971,3 +971,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-25 | task | T-482, I-104 S3 done: the highlights and the changed pages' Status lines say what runs by default | used: rules/docs, update-docs | helped: rules/docs | misled: - | changed: -
 - 2026-12-26 | task | ci: the release workflow builds a Linux tarball and starts every program it packs (T-483) | used: update-docs, verify-change | helped: verify-change | misled: - | changed: -
 - 2026-12-26 | task | fix: the review of I-104 closed two ways hidden files were read or recorded and one that broke turns below the root (T-484) | used: debug-issue, review-change, verify-change | helped: review-change | misled: - | changed: -
+- 2026-12-26 | task | chore(release): 0.2.0-rc.1 is cut and waits for the user's review and tag (T-485) | used: rules/git, verify-change | helped: verify-change | misled: - | changed: -
