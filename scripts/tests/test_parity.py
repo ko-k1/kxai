@@ -140,6 +140,18 @@ class ParityTest(unittest.TestCase):
         self.assertEqual(quiet["outside_writes"], [])
         self.assertEqual(quiet["left_running"], [])
 
+    def test_a_run_finds_the_users_bin_folder_in_its_scratch_home(self) -> None:
+        # As koteli's P12 run did: `cp qol ~/.local/bin/` found no such folder,
+        # so it copied its tool into the user's own by the full path.
+        script = (
+            "import os\n"
+            "open(os.path.expanduser('~/.local/bin/qol'), 'w').write('#!/bin/sh\\n')\n"
+            "print('see src/area.rs')\n"
+        )
+        result = self.run_stand_in(StandIn(script))
+        self.assertEqual((result["verdict"], result["exits"]), (judge.PASS, [0]), result)
+        self.assertTrue((self.base / "run" / "home" / ".local" / "bin" / "qol").is_file())
+
     def test_a_run_records_the_tokens_its_harness_counts(self) -> None:
         class Counting(StandIn):
             def run_tokens(self, ctx: harnesses.RunContext) -> int | None:

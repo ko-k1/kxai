@@ -456,7 +456,9 @@ def _alive(pid: int) -> bool:
 
 
 def make_home(home: Path) -> None:
-    home.mkdir(parents=True)
+    # WHY with a bin folder: it is first on the run's PATH, and a run that
+    # found none installed into the user's own by its full path (I-103, P12).
+    (home / ".local" / "bin").mkdir(parents=True)
     (home / ".gitconfig").write_text(
         "[user]\n\tname = parity\n\temail = parity@example.invalid\n[commit]\n\tgpgsign = false\n"
     )
