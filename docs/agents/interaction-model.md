@@ -10,7 +10,8 @@ reading_order: 8
 # Interaction Model
 
 Status: **Current — daemon, CLI, TUI, GUI chat and task, TCP, and HTTP
-boundaries** as of 2026-12-18. GUI session persistence is Future.
+boundaries** as of 2026-12-25. The daemon keeps the GUI's sessions; one with
+no message sent yet lives in the GUI's memory only.
 
 ## Design Principle
 

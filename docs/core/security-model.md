@@ -9,12 +9,14 @@ reading_order: 5
 
 # Security Model
 
-Status: **Current — transactional workspace with risk-based confirmation,
-optional OCI shell isolation, and a durable audit trail of security decisions
+Status: **Current — confirmation of writes and commands, which a chat turn makes
+in the project itself, the project's ignore rules in every folder of it,
+optional OCI shell isolation, a durable audit trail of security decisions
 ([audit trail](#audit-trail)), and a bound on TCP and HTTP connections
 waiting to authenticate ([daemon throttling](#daemon-throttling))** as of
-2026-11-13; OCI isolation seen under rootless Podman as well as Docker on
-2026-11-25. A file tool's path the repository refuses through a link is
+2026-12-25. Turns and tasks under `[subagents] run_coding_task = true` stage
+their writes and commit them as one transaction. OCI isolation was seen under
+rootless Podman as well as Docker on 2026-11-25. A file tool's path the repository refuses through a link is
 recorded too ([design](#recording-a-file-tools-link-refusal-design), I-014 S2).
 With `[validation] sandbox = "oci"` validation's cargo checks and a worker's
 `check_change` run in the container (I-019 S2, S3;
@@ -22,7 +24,7 @@ With `[validation] sandbox = "oci"` validation's cargo checks and a worker's
 Remote clients connect with named, revocable client tokens, through a local
 forward or the opt-in TLS listener (I-047, [remote sessions](#remote-sessions-design)).
 An auto-mode chat turn has a shell and asks before each of its commands
-(I-087 S1, [process execution](#process-execution)), as of 2026-12-06.
+(I-087 S1, [process execution](#process-execution)).
 
 ## Scope and trust assumptions
 
@@ -233,15 +235,15 @@ workspace (absolute or `..`), or when it holds NUL. On the host the program
 runs with the daemon's privileges, as host `bash` does. Each call is confirmed
 unless the operator sets `destructive = false` for that tool.
 
-Profile `bash` takes `{ command, workdir, timeout_secs, interactive }`. It is
-disabled by default. `[agent_shell].mode = "oci"` requires `[agent_sandbox].image`, a
+`bash` takes `{ command, workdir, timeout_secs, interactive }`. A profile has
+it only when its permissions grant it. `[agent_shell].mode = "oci"` requires `[agent_sandbox].image`, a
 usable Docker or Podman executable, and that image already present locally.
 Koteli never pulls an image implicitly.
 
-Each call receives only the filtered overlay at `/workspace`. The container
+Under it each call receives only a filtered copy at `/workspace`. The container
 uses no network, a read-only root, writable `/workspace`, tmpfs `/tmp`, dropped
 capabilities, `no-new-privileges`, and a PID limit, and runs as the owner of
-the overlay (`--user <uid>:<gid>`, with `--userns=keep-id` for Podman): under
+the copy (`--user <uid>:<gid>`, with `--userns=keep-id` for Podman): under
 rootful Docker the container's root, with no capabilities left, could not
 write into it. No host home, environment,
 caches, credentials, Git metadata, or container socket are mounted. Timeout or
