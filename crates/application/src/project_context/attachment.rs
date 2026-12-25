@@ -90,7 +90,7 @@ impl ProjectContext {
     /// attaching each one individually.
     pub fn file_attachment(&self, target: &str, inline_total: &mut u64) -> Attachment {
         let source = format!("{FILE_SOURCE}{target}");
-        match self.read_file(target, *inline_total) {
+        match self.read_file(&self.named_from.join(target), *inline_total) {
             FileRead::Inline { size, content } => {
                 let metadata = attachment_metadata(
                     target,
@@ -114,8 +114,8 @@ impl ProjectContext {
         }
     }
 
-    fn read_file(&self, target: &str, inline_total: u64) -> FileRead {
-        let Some(path) = self.validated_repository_path(Path::new(target)) else {
+    fn read_file(&self, relative: &Path, inline_total: u64) -> FileRead {
+        let Some(path) = self.validated_repository_path(relative) else {
             return FileRead::omitted(
                 None,
                 "unavailable file",
@@ -187,7 +187,8 @@ impl ProjectContext {
     /// Render `target` as an indented tree, bounded by entry count and bytes.
     pub fn directory_attachment(&self, target: &str) -> Attachment {
         let source = format!("repository_directory:{target}");
-        if !self.policy_allows(Path::new(target), true) {
+        let relative = &self.named_from.join(target.trim_end_matches(['/', '\\']));
+        if !self.policy_allows(relative, true) {
             return metadata_only(
                 target,
                 source,
@@ -195,7 +196,6 @@ impl ProjectContext {
                 "path is unavailable or outside the repository",
             );
         }
-        let relative = Path::new(target.trim_end_matches(['/', '\\']));
         let Some(resolver) = &self.resolver else {
             return unavailable_directory(target, source);
         };
@@ -322,6 +322,49 @@ mod tests {
         assert!(attachment.is_metadata_only());
         assert!(attachment.message.content.contains("unavailable file"));
         assert_eq!(budget, 0);
+    }
+
+    /// I-104 S1: read under the project's rules, named from the folder.
+    #[test]
+    fn a_folders_attachments_are_named_from_it_and_read_by_the_projects_rules() {
+        let root = project(&[
+            (".agentignore", b"sub/private.txt\nsub/hidden/\n"),
+            ("top.txt", b"top words"),
+            ("sub/notes.txt", b"the notes"),
+            ("sub/private.txt", b"private words"),
+            ("sub/hidden/far.txt", b""),
+            ("sub/deep/far.txt", b""),
+        ]);
+        let context = ProjectContext::in_folder(root.path(), &root.path().join("sub"));
+        let file = |target| context.file_attachment(target, &mut 0).message;
+
+        let shown = file("notes.txt");
+        assert_eq!(
+            attached_file(shown.source.as_deref(), &shown.content),
+            Some(("notes.txt", "the notes"))
+        );
+        for target in [
+            "private.txt",
+            "sub/notes.txt",
+            "../top.txt",
+            "../sub/private.txt",
+        ] {
+            assert!(
+                file(target).content.contains("unavailable file"),
+                "{target}"
+            );
+        }
+
+        let tree = |target| context.directory_attachment(target).message;
+        let deep = tree("deep/");
+        assert_eq!(deep.source.as_deref(), Some("repository_directory:deep/"));
+        assert!(deep.content.contains("far.txt"), "{}", deep.content);
+        for target in ["hidden/", "../", "sub/"] {
+            assert!(
+                tree(target).content.contains("unavailable directory"),
+                "{target}"
+            );
+        }
     }
 
     #[test]

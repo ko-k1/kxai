@@ -37,8 +37,8 @@ const MAX_FALLBACK_FILES: usize = 100_000;
 /// A repository path a client may offer for completion or attach to a turn.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RepositoryEntry {
-    /// Repository-relative path, always `/`-separated and without a trailing
-    /// separator. Presentation (labels, ranking, a trailing `/`) is the
+    /// Path from the folder the context names files from, always
+    /// `/`-separated and without a trailing separator. Presentation (labels, ranking, a trailing `/`) is the
     /// client's concern.
     pub target: String,
     /// Whether the entry is a directory.
@@ -48,6 +48,9 @@ pub struct RepositoryEntry {
 /// Read-only access to a project checkout, filtered by the agent-ignore policy.
 pub struct ProjectContext {
     root: PathBuf,
+    /// The folder below `root` that entries and attachments are named from;
+    /// empty for `root` itself.
+    named_from: PathBuf,
     resolver: Option<ProjectPathResolver>,
     ignore_set: Option<GlobSet>,
     policy: Result<AgentIgnorePolicy, AgentIgnoreError>,
@@ -66,9 +69,35 @@ impl ProjectContext {
         let policy = AgentIgnorePolicy::load(&root);
         Self {
             root,
+            named_from: PathBuf::new(),
             resolver,
             ignore_set,
             policy,
+        }
+    }
+
+    /// Compose a context over `folder` in the project at `root`: it lists and
+    /// attaches what lies in `folder`, named from there, as a turn that works
+    /// in `folder` names it. The project's ignore rules still decide. The
+    /// working tree's changes stay the whole project's.
+    ///
+    /// WHY a folder those rules hide is its own project: they would leave
+    /// nothing of it, and it can be a checkout of its own, as a git worktree
+    /// kept under `.claude/` is.
+    pub fn in_folder(root: &Path, folder: &Path) -> Self {
+        let project = Self::new(root);
+        let Ok(below) = folder.strip_prefix(root) else {
+            return Self::new(folder);
+        };
+        // INVARIANT: a policy that did not load hides everything, here too.
+        let hidden = project.policy.is_ok()
+            && (!project.policy_allows(below, true) || project.entry_ignored(below));
+        if hidden {
+            return Self::new(folder);
+        }
+        Self {
+            named_from: below.to_path_buf(),
+            ..project
         }
     }
 
@@ -80,29 +109,29 @@ impl ProjectContext {
     /// checkout.
     pub fn entries(&self) -> Vec<RepositoryEntry> {
         let mut entries = BTreeSet::new();
-        if let Some(files) = git_repository_files(&self.root) {
-            for relative in files {
-                self.add_file_entry(&mut entries, &relative);
+        if let Some(files) = git_repository_files(&self.root.join(&self.named_from)) {
+            for file in files {
+                self.add_file_entry(&mut entries, &self.named_from.join(file));
             }
         } else if let Some(resolver) = &self.resolver {
             let mut files = 0;
             if let Err(error) = visit_repository(
                 resolver,
-                Path::new("."),
+                &Path::new(".").join(&self.named_from),
                 &self.ignore_set,
                 |relative, is_directory| {
                     if !self.policy_allows(relative, is_directory) {
                         return true;
                     }
                     if is_directory {
-                        insert_entry(&mut entries, relative, true);
+                        self.insert_entry(&mut entries, relative, true);
                         return true;
                     }
                     if files == MAX_FALLBACK_FILES {
                         return false;
                     }
                     files += 1;
-                    insert_entry(&mut entries, relative, false);
+                    self.insert_entry(&mut entries, relative, false);
                     true
                 },
             ) {
@@ -121,7 +150,7 @@ impl ProjectContext {
         {
             return;
         }
-        insert_entry(entries, relative, false);
+        self.insert_entry(entries, relative, false);
         let mut parent = relative.parent();
         while let Some(path) = parent.filter(|path| !path.as_os_str().is_empty()) {
             if !self.policy_allows(path, true)
@@ -130,9 +159,31 @@ impl ProjectContext {
             {
                 break;
             }
-            insert_entry(entries, path, true);
+            self.insert_entry(entries, path, true);
             parent = path.parent();
         }
+    }
+
+    /// Add `relative`, a path from the root, under its name from the folder
+    /// the context names files from; that folder and what lies outside it
+    /// have none.
+    fn insert_entry(
+        &self,
+        entries: &mut BTreeSet<RepositoryEntry>,
+        relative: &Path,
+        is_directory: bool,
+    ) {
+        let Ok(named) = relative.strip_prefix(&self.named_from) else {
+            return;
+        };
+        let target = slash_path(named);
+        if target.is_empty() {
+            return;
+        }
+        entries.insert(RepositoryEntry {
+            target,
+            is_directory,
+        });
     }
 
     fn validated_repository_path(&self, relative: &Path) -> Option<PathBuf> {
@@ -163,17 +214,6 @@ impl ProjectContext {
             })
         })
     }
-}
-
-fn insert_entry(entries: &mut BTreeSet<RepositoryEntry>, relative: &Path, is_directory: bool) {
-    let target = slash_path(relative);
-    if target.is_empty() {
-        return;
-    }
-    entries.insert(RepositoryEntry {
-        target,
-        is_directory,
-    });
 }
 
 fn git_repository_files(root: &Path) -> Option<Vec<PathBuf>> {
@@ -305,6 +345,79 @@ mod tests {
         assert!(targets.contains(&"visible dir/file name.rs".to_string()));
         assert!(!targets.iter().any(|target| target.starts_with("ignored")));
         assert!(!targets.iter().any(|target| target.starts_with(".git")));
+    }
+
+    /// I-104 S1: named as a turn that works in the folder names them, with
+    /// and without git, under the project's own ignore rules.
+    #[test]
+    fn a_folders_entries_are_named_from_it_and_filtered_by_the_projects_rules() {
+        for git in [false, true] {
+            let root = project(&[
+                (".agentignore", "sub/private.txt\nsub/hidden/\n"),
+                ("top.txt", ""),
+                ("sub/notes.txt", ""),
+                ("sub/private.txt", ""),
+                ("sub/hidden/far.txt", ""),
+                ("sub/deep/far.txt", ""),
+            ]);
+            if git {
+                let made = Command::new("git")
+                    .args(["init", "-q"])
+                    .current_dir(root.path())
+                    .status()
+                    .unwrap();
+                assert!(made.success());
+            }
+
+            let context = ProjectContext::in_folder(root.path(), &root.path().join("sub"));
+            assert_eq!(
+                targets(&context),
+                ["deep", "deep/far.txt", "notes.txt"],
+                "git: {git}"
+            );
+
+            let whole = ProjectContext::in_folder(root.path(), root.path());
+            assert_eq!(
+                targets(&whole),
+                targets(&ProjectContext::new(root.path())),
+                "git: {git}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_folder_the_project_hides_is_a_project_of_its_own() {
+        let root = project(&[
+            (".agentignore", "*.txt\n"),
+            ("top.rs", ""),
+            // Hidden by the default rules, as a git worktree there is.
+            (".claude/worktrees/one/src/lib.rs", "one"),
+            (".claude/worktrees/one/notes.txt", ""),
+            (".claude/worktrees/one/.env", ""),
+        ]);
+        let folder = root.path().join(".claude/worktrees/one");
+
+        let context = ProjectContext::in_folder(root.path(), &folder);
+
+        assert_eq!(targets(&context), ["notes.txt", "src", "src/lib.rs"]);
+        let attachment = context.file_attachment("src/lib.rs", &mut 0);
+        assert!(!attachment.is_metadata_only());
+    }
+
+    #[test]
+    fn a_policy_that_does_not_load_hides_a_folder_too() {
+        let root = project(&[("sub/notes.txt", "hello")]);
+        // A policy that is no file is refused.
+        std::fs::create_dir(root.path().join(".agentignore")).unwrap();
+
+        let context = ProjectContext::in_folder(root.path(), &root.path().join("sub"));
+
+        assert!(context.entries().is_empty());
+        assert!(
+            context
+                .file_attachment("notes.txt", &mut 0)
+                .is_metadata_only()
+        );
     }
 
     #[test]

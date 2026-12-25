@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
-use std::path::PathBuf;
+use std::path::Path;
 
 use koteli_application::project_context::{ProjectContext as WorkspaceContext, RepositoryEntry};
 use koteli_core::tool::ChatMessage;
@@ -17,9 +17,10 @@ pub(crate) struct ProjectContext {
 }
 
 impl ProjectContext {
-    pub(crate) fn new(root: impl Into<PathBuf>) -> Self {
+    /// The files in `folder` of the project at `root`, named from `folder`.
+    pub(crate) fn new(root: &Path, folder: &Path) -> Self {
         Self {
-            workspace: WorkspaceContext::new(root),
+            workspace: WorkspaceContext::in_folder(root, folder),
         }
     }
 
@@ -113,7 +114,7 @@ mod tests {
     #[test]
     fn candidates_list_folders_first_with_a_trailing_separator() {
         let root = project(&[("src/lib.rs", "")]);
-        let context = ProjectContext::new(root.path());
+        let context = ProjectContext::new(root.path(), root.path());
 
         let candidates = context.mention_candidates();
         let targets = candidates
@@ -128,7 +129,7 @@ mod tests {
     #[test]
     fn a_prepared_turn_keeps_the_prompt_trusted_and_its_attachments_untrusted() {
         let root = project(&[("notes.txt", "hello")]);
-        let context = ProjectContext::new(root.path());
+        let context = ProjectContext::new(root.path(), root.path());
 
         let turn = context.prepare_turn(
             "inspect this".into(),
@@ -144,7 +145,7 @@ mod tests {
     #[test]
     fn a_repeated_mention_is_attached_only_once() {
         let root = project(&[("notes.txt", "hello")]);
-        let context = ProjectContext::new(root.path());
+        let context = ProjectContext::new(root.path(), root.path());
 
         let turn = context.prepare_turn(
             "inspect".into(),

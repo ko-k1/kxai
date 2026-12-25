@@ -5,12 +5,27 @@ use crate::model::chat::AutoCompaction;
 use koteli_protocol::wording::undo;
 
 impl App {
-    pub(in crate::app) fn mention_project_root(&self) -> std::path::PathBuf {
+    /// The folder `@` names files from: the one the turn's tools work in.
+    ///
+    /// WHY not the project's root for all: the model reads a file by the name
+    /// it was attached with, and a turn started below that root knew no file
+    /// by its name from the root (I-104 S1). On a remote daemon the turn works
+    /// at its project's root, which the root of the project here stands for.
+    pub(in crate::app) fn mention_folder(&self) -> std::path::PathBuf {
+        let turn_root = self.connection.daemon.turn_root(&self.session.current_dir);
+        self.mention_project_root().join(turn_root)
+    }
+
+    fn mention_project_root(&self) -> std::path::PathBuf {
         resolve_project_root(Path::new(&self.session.current_dir))
     }
 
+    fn mention_context(&self) -> ProjectContext {
+        ProjectContext::new(&self.mention_project_root(), &self.mention_folder())
+    }
+
     pub fn refresh_chat_mention_candidates(&mut self) {
-        let candidates = ProjectContext::new(self.mention_project_root()).mention_candidates();
+        let candidates = self.mention_context().mention_candidates();
         if let Some(chat) = self.chat_model_mut()
             && chat.mention_picker_active()
         {
@@ -19,7 +34,7 @@ impl App {
     }
 
     pub fn prepare_chat_turn(&self, input: String, mentions: &[InputMention]) -> PreparedChatTurn {
-        ProjectContext::new(self.mention_project_root()).prepare_turn(input, mentions)
+        self.mention_context().prepare_turn(input, mentions)
     }
 
     pub fn send_prepared_chat_turn(&mut self, turn: PreparedChatTurn) {
@@ -457,5 +472,185 @@ mod undo_notice_tests {
             "{message}"
         );
         assert!(message.ends_with("; nothing was undone."), "{message}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use koteli_core::chat::{ChatBackend, ChatFailure, ChatResponse};
+    use koteli_core::tool::ToolDef;
+
+    use super::*;
+    use crate::daemon::DaemonHandle;
+    use crate::model::chat::MentionKind;
+    use crate::model::sidebar::SidebarAction;
+
+    struct NoopBackend;
+
+    #[async_trait::async_trait]
+    impl ChatBackend for NoopBackend {
+        async fn chat(
+            &self,
+            _messages: &[ChatMessage],
+            _system_prompt: Option<&str>,
+            _tools: &[ToolDef],
+        ) -> Result<ChatResponse, ChatFailure> {
+            std::future::pending().await
+        }
+    }
+
+    /// A project with its own configuration, whose ignore file hides
+    /// `sub/private.txt`.
+    fn project() -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        for (path, contents) in [
+            (".koteli/koteli.toml", ""),
+            (".agentignore", "sub/private.txt\n"),
+            ("top.txt", "top words"),
+            ("sub/notes.txt", "the notes say hello"),
+            ("sub/private.txt", "hidden words"),
+            ("sub/deep/far.txt", "far words"),
+        ] {
+            let full = root.path().join(path);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, contents).unwrap();
+        }
+        root
+    }
+
+    fn app_started_in(folder: &Path) -> App {
+        let mut app = App::new_disconnected();
+        app.session.terminal_dir = folder.to_string_lossy().into_owned();
+        app.session.current_dir = app.session.terminal_dir.clone();
+        app.set_chat_model(ChatModel::new(
+            std::sync::Arc::new(NoopBackend),
+            Vec::new(),
+            koteli_core::chat::ChatConfig::default(),
+        ));
+        app
+    }
+
+    /// What the `@` picker offers.
+    fn offered(app: &mut App) -> Vec<String> {
+        let chat = app.chat_model_mut().unwrap();
+        chat.clear_input();
+        assert!(chat.insert_at_cursor('@'));
+        app.refresh_chat_mention_candidates();
+        let chat = app.chat_model().unwrap();
+        (0..chat.mention_candidate_count())
+            .map(|index| chat.mention_candidate_at(index).unwrap().target.clone())
+            .collect()
+    }
+
+    /// The name and the text a message sends for `target`.
+    fn attached(app: &App, kind: MentionKind, target: &str) -> (String, String) {
+        let mention = InputMention {
+            range: 0..1,
+            kind,
+            target: target.into(),
+            generated_separator: false,
+        };
+        let turn = app.prepare_chat_turn("read it".into(), &[mention]);
+        let message = &turn.messages[1];
+        (message.source.clone().unwrap(), message.content.clone())
+    }
+
+    /// I-104 S1: the model reads a file by the name it was attached with, so
+    /// that name is the one the turn's own tools know it by.
+    #[test]
+    fn a_file_is_attached_by_the_name_the_turn_reads_it_by() {
+        let project = project();
+        let sub = project.path().join("sub");
+        // (started in, what is offered, the file, its folder)
+        for (folder, all, file, tree) in [
+            (
+                project.path(),
+                vec![
+                    "sub/",
+                    "sub/deep/",
+                    "sub/deep/far.txt",
+                    "sub/notes.txt",
+                    "top.txt",
+                ],
+                "sub/notes.txt",
+                "sub/",
+            ),
+            (
+                sub.as_path(),
+                vec!["deep/", "deep/far.txt", "notes.txt"],
+                "notes.txt",
+                "deep/",
+            ),
+        ] {
+            let mut app = app_started_in(folder);
+            let mut names = offered(&mut app);
+            names.retain(|name| !name.starts_with('.'));
+            names.sort();
+            assert_eq!(names, all, "{folder:?}");
+
+            let (source, content) = attached(&app, MentionKind::File, file);
+            assert_eq!(source, format!("repository_file:{file}"));
+            assert!(content.contains("the notes say hello"), "{content}");
+            assert!(
+                folder.join(file).is_file(),
+                "{file} names the file from {folder:?}, where the turn works"
+            );
+
+            let (source, content) = attached(&app, MentionKind::Folder, tree);
+            assert_eq!(source, format!("repository_directory:{tree}"));
+            assert!(content.contains("far.txt"), "{content}");
+        }
+    }
+
+    /// The project's own ignore file still decides, wherever below its root
+    /// the TUI was started.
+    #[test]
+    fn a_file_the_project_hides_is_not_attached_from_below_its_root() {
+        let project = project();
+        let mut app = app_started_in(&project.path().join("sub"));
+
+        assert!(
+            !offered(&mut app)
+                .iter()
+                .any(|name| name.contains("private"))
+        );
+        for target in ["private.txt", "../sub/private.txt", "../top.txt"] {
+            let (_, content) = attached(&app, MentionKind::File, target);
+            assert!(content.contains("unavailable file"), "{target}: {content}");
+        }
+    }
+
+    /// A remote daemon runs the turn at its project's root, so the names
+    /// start from the root of the project here.
+    #[test]
+    fn a_remote_daemons_turn_gets_names_from_the_projects_root() {
+        let project = project();
+        let mut app = app_started_in(&project.path().join("sub"));
+        app.connection.daemon = DaemonHandle::disconnected_remote();
+
+        assert!(offered(&mut app).contains(&"sub/notes.txt".to_string()));
+        let (source, content) = attached(&app, MentionKind::File, "sub/notes.txt");
+        assert_eq!(source, "repository_file:sub/notes.txt");
+        assert!(content.contains("the notes say hello"), "{content}");
+    }
+
+    #[test]
+    fn the_sidebar_attaches_a_file_by_the_same_name() {
+        let project = project();
+        for (remote, name) in [(false, "notes.txt"), (true, "sub/notes.txt")] {
+            let mut app = app_started_in(&project.path().join("sub"));
+            if remote {
+                app.connection.daemon = DaemonHandle::disconnected_remote();
+            }
+            app.run_sidebar_action(SidebarAction::Mention {
+                target: "notes.txt".into(),
+                is_directory: false,
+            });
+            let picked = app.chat_model().unwrap().completed_mentions();
+            assert_eq!(picked.len(), 1);
+            assert_eq!(picked[0].target, name, "remote: {remote}");
+        }
     }
 }
