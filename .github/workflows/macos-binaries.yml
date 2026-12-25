@@ -1,4 +1,5 @@
-name: macOS binaries
+# The file keeps its first name, which `gh workflow run` and links use.
+name: Release binaries
 
 on:
   workflow_dispatch:
@@ -20,6 +21,10 @@ jobs:
             target: aarch64-apple-darwin
           - runner: macos-15-intel
             target: x86_64-apple-darwin
+          # The host `rust.yml` runs on. A tag or a manual run starts this
+          # workflow, never a pull request.
+          - runner: [self-hosted, linux, x64]
+            target: x86_64-unknown-linux-gnu
 
     steps:
       - uses: actions/checkout@v6
@@ -47,6 +52,23 @@ jobs:
             exit 1
           fi
           tar -czf "$GITHUB_WORKSPACE/koteli-${{ matrix.target }}.tar.gz" $files
+
+      - name: Start each packed program
+        run: |
+          set -euo pipefail
+          unpacked="$(mktemp -d)"
+          tar -xzf "koteli-${{ matrix.target }}.tar.gz" -C "$unpacked"
+          python3 scripts/check_release_binaries.py "$unpacked"
+          rm -r "$unpacked"
+
+      # A Linux build runs only where the C library is at least this new.
+      - name: Newest glibc symbol each program needs
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          for f in koteli-cli kotelid koteli; do
+            echo "$f $(readelf --version-info "target/${{ matrix.target }}/release/$f" | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -1)"
+          done
 
       - uses: actions/upload-artifact@v7
         with:
