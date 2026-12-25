@@ -3379,6 +3379,11 @@ Highlights since 0.1.0:
   the rules at the repository's top hide. Those rules now hold there too, and only hide: a `!` line of theirs
   shows nothing that was hidden before. A git worktree and a nested repository follow their own top
   (I-104 S5, T-484).
+- **A `!` line in `.gitignore` no longer puts a hidden file in the `/undo` snapshots**: Git heeds
+  `.gitignore` over the rules koteli gives it, so in a project whose `.gitignore` lists what is allowed
+  (`*`, `!*.txt`), files that `.agentignore` hides were recorded under `~/.koteli/runtime/`. Each new file
+  is now checked against the hidden-file rules themselves, and what was recorded is dropped at the daemon's
+  next start (I-104 S5, T-484).
 - **An `.agentignore` rule with braces holds for the `/undo` snapshots too**: `secret.{txt,md}` hid both files
   from a turn's tools, but Git, which records the snapshots, reads braces as plain characters, so their
   content was kept under `~/.koteli/runtime/`. It is no longer recorded, and what was is dropped at the

@@ -197,7 +197,9 @@ file they hide by one rule and show by another therefore stays hidden from a
 folder below that top. Policy files anywhere else are not read.
 
 The snapshots kept for `/undo` are made under the same lines, a rule with
-braces spelled out in them, since Git knows none (I-104 S5). Git goes on
+braces spelled out in them, since Git knows none; and since Git heeds a
+project's `.gitignore` files over them, each new file is asked of the policy's
+own matcher too, so a `!` line there records nothing hidden (I-104 S5). Git goes on
 recording a file it holds, so one that an earlier build recorded, or that a
 rule added while the daemon runs hides, is dropped from their index when a
 daemon first opens them.

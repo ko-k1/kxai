@@ -116,7 +116,8 @@ impl AgentIgnorePolicy {
     }
 }
 
-fn build_matcher(folder: &Path, text: &str) -> Result<Gitignore, AgentIgnoreError> {
+/// The matcher of the gitignore lines `text` over the paths of `folder`.
+pub(crate) fn build_matcher(folder: &Path, text: &str) -> Result<Gitignore, AgentIgnoreError> {
     let mut builder = GitignoreBuilder::new(folder);
     for line in text.lines() {
         builder

@@ -16,6 +16,7 @@ mod write_fs;
 pub use command_tool::{CommandTool, CommandToolConfig, validate_command_tools};
 pub use edit_fs::EditFile;
 pub use file_ops::ReadFile;
+pub(crate) use ignore_policy::build_matcher;
 pub use ignore_policy::{
     AgentIgnoreError, AgentIgnorePolicy, AgentIgnoreRepository, DEFAULT_AGENTIGNORE, policy_text,
     policy_text_in,
