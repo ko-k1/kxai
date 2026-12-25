@@ -20,17 +20,17 @@ None
 ## Last closed
 
 I-104 (the first pre-release can be cut) closed 2026-12-26: `0.2.0-rc.1` is
-on `dev` with a green gate, for the user to tag. Asked whether the limits of
-the release are accepted and the version prepared, the user: "yes, accept the
-limits, merge S4 and S5, prepare rc.1". A file attached with `@` below the
-project's root is read (S1, T-479); each Partial row is Done or deferred with
-the user's approval (S2, T-480), and the project's ignore rules hold in every
-folder of it (T-481); the highlights and Status lines say what runs by default
-(S3, T-482); a release has a Linux tarball (S4, T-483). S5's review (T-484)
-fixed a defect of T-481 and closed older ways hidden files were read or
-recorded: from a folder below a git repository's top, and in the `/undo`
-snapshots. S6 cut the version (T-485). Not checked, and accepted: anything on
-Windows, and the Apple Silicon programs. Next in the
+tagged on `61e9a7e6`, its Linux and macOS programs built and started. Asked
+whether the limits of the release are accepted and the version prepared, the
+user: "yes, accept the limits, merge S4 and S5, prepare rc.1". A file attached
+with `@` below the project's root is read (S1, T-479); each Partial row is
+Done or deferred with the user's approval (S2, T-480), and the project's
+ignore rules hold in every folder of it (T-481); the highlights and Status
+lines say what runs by default (S3, T-482); a release has a Linux tarball (S4,
+T-483). S5's review (T-484) fixed a defect of T-481 and closed older ways
+hidden files were read or recorded: from a folder below a git repository's
+top, and in the `/undo` snapshots. S6 cut the version (T-485). Not checked,
+and accepted: anything on Windows. Next in the
 [milestones](../docs/operations/release.md#release-milestones): feedback and
 operational testing.
 

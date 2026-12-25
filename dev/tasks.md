@@ -27,8 +27,8 @@ Task execution and history. Which capability to work on comes from
 - **Desc**: S6 of [I-104](../.agents/plans/2026-12-25-i104-pre-release.md): the workspace version is `0.2.0-rc.1`, the changelog has its dated section, and the gate is green on that commit. The user tags.
 - **Done** (2026-12-26): `Cargo.lock` follows for the 13 workspace packages and nothing else. The migration release for removed task creation is the 0.2 line, as its test asked at the bump and the user decided in I-050 S1. The section says what was not checked.
 - **Evidence**: on `aa25d898`, the full gate on Linux: 12 of 12 steps, 4,199 tests, 0 failed; `koteli-cli --version` and `kotelid --version` print `0.2.0-rc.1`, and the three programs start.
-- **UNVERIFIED**, accepted by the user in T-484: anything on Windows, and the Apple Silicon programs.
-- **Left to the user**: merge, then tag that commit `v0.2.0-rc.1`; the tag starts the release workflow. I-104 closes once it is on `dev`.
+- **UNVERIFIED**, accepted by the user in T-484: anything on Windows.
+- **Tagged** (2026-12-26): `v0.2.0-rc.1` on `61e9a7e6`, pushed on the user's word ("yes, merge #811, push the tag, cancel the outdated runs"). Its run 51818510198 built the three tarballs, and each program started: Linux 16,676,625 bytes, Apple Silicon 14,405,462, Intel Mac 15,376,937; both macOS builds got a machine on the second try. The files expire on 2027-03-25. CI passed on the tagged commit.
 
 #### T-484: I-104 S5 — the review of the Initiative's whole diff, and the readiness conditions
 - **Status**: ✅ done | **Priority**: high | **Area**: `crates/infrastructure/src/{tools/ignore_policy,repository/snapshots}.rs`, `apps/cli/tests/end_to_end/`, `docs/core/security-model.md`, `docs/quality/testing-strategy.md`
@@ -49,7 +49,7 @@ Task execution and history. Which capability to work on comes from
 - **Desc**: S4 of [I-104](../.agents/plans/2026-12-25-i104-pre-release.md): the release workflow also builds `x86_64-unknown-linux-gnu` on the self-hosted runner, and one manual run shows that the macOS builds still work.
 - **Done** (2026-12-26): each job unpacks its tarball and starts the three programs, the TUI on a terminal made for it, before it uploads; the script names a program that does not start (2 tests). The Linux job prints the newest glibc symbol each program needs.
 - **Evidence**: run 51803612835. Linux: three programs start, 16,639,830 bytes, glibc 2.39 for each, so Ubuntu 24.04 or Debian 13 and newer. Intel Mac: three programs start, 15,365,145 bytes.
-- **UNVERIFIED**: the Apple Silicon build. GitHub cancelled its job twice, each time after 15 minutes with no machine free ("The job was not acquired by Runner of type hosted"); its label, `macos-15`, is a current one.
+- **UNVERIFIED** then, seen in the tag's own run (T-485): the Apple Silicon build. GitHub cancelled its job twice, each time after 15 minutes with no machine free ("The job was not acquired by Runner of type hosted"); its label, `macos-15`, is a current one.
 - **Accepted by the user** (2026-12-26), asked with each limit in a table: "yes, accept the limits, merge S4 and S5, prepare rc.1".
 
 #### T-482: I-104 S3 — what a reader sees first matches what runs by default
