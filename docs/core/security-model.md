@@ -176,6 +176,17 @@ project that has not run `/init` still hides local secrets, keys, build output,
 and agent tool state (`.claude/`, `.direnv/`). A project can negate a default
 rule with its own `.agentignore`.
 
+The project's rules hold for a turn in any folder of it (I-104 S2): the
+policy of a folder below the project's root is the defaults, the folder's own
+two files, then the project's rules as they read from there. The last match
+decides, so a folder's own file can hide more and never shows what the
+project hides. A folder the project's rules hide themselves, as a git
+worktree under `.claude/`, has only the defaults and its own files. The
+project is the directory `kotelid` was started in; policy files above it, or
+between it and the folder, are not read. The snapshots kept for `/undo` are
+made under the same lines, and a file an earlier build recorded against them
+is dropped from their index when the daemon first opens them.
+
 The policy is enforced by the repository decorator for explicit
 read/write/exists, discovery, snapshots, proposals, diffs, commits, and shell
 materialization. Snapshot filtering happens before the store reads a file, so

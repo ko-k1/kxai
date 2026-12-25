@@ -760,10 +760,15 @@ impl Scenario {
 
     /// Run `koteli-cli <args>` in the project, killed after `deadline`.
     pub fn cli(&self, args: &[&str], deadline: Duration) -> Run {
+        self.cli_in(&self.project(), args, deadline)
+    }
+
+    /// [`Self::cli`], started in `directory`.
+    pub fn cli_in(&self, directory: &Path, args: &[&str], deadline: Duration) -> Run {
         let mut command = Command::new(env!("CARGO_BIN_EXE_koteli-cli"));
         command
             .args(args)
-            .current_dir(self.project())
+            .current_dir(directory)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

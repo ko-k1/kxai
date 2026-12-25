@@ -51,6 +51,25 @@ impl DaemonHandle {
         Self::finish_connect(client).await
     }
 
+    /// The project root of the connected daemon, on this machine; `None` for
+    /// a remote one, whose paths mean nothing here.
+    pub(crate) fn local_project_root(&self) -> Option<&Path> {
+        self.project_root
+            .as_deref()
+            .filter(|_| !self.remote)
+            .map(Path::new)
+    }
+
+    /// A handle with no connection to a daemon of the project at `root`, for
+    /// tests of the app.
+    #[cfg(test)]
+    pub(crate) fn disconnected_from(root: &Path) -> Self {
+        Self {
+            project_root: Some(root.to_string_lossy().into_owned()),
+            ..Self::disconnected()
+        }
+    }
+
     /// A remote daemon's handle with no connection, for tests of the app.
     #[cfg(test)]
     pub(crate) fn disconnected_remote() -> Self {

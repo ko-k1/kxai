@@ -16,8 +16,15 @@ impl App {
         self.mention_project_root().join(turn_root)
     }
 
-    fn mention_project_root(&self) -> std::path::PathBuf {
-        resolve_project_root(Path::new(&self.session.current_dir))
+    /// The project whose ignore rules decide what is offered: the one the
+    /// daemon serves, as for the turn's tools; until it is known, on a remote
+    /// daemon, and outside its project, the nearest configured one.
+    pub(in crate::app) fn mention_project_root(&self) -> std::path::PathBuf {
+        let folder = Path::new(&self.session.current_dir);
+        match self.connection.daemon.local_project_root() {
+            Some(root) if folder.starts_with(root) => root.to_path_buf(),
+            _ => resolve_project_root(folder),
+        }
     }
 
     fn mention_context(&self) -> ProjectContext {
@@ -485,7 +492,7 @@ mod tests {
     use super::*;
     use crate::daemon::DaemonHandle;
     use crate::model::chat::MentionKind;
-    use crate::model::sidebar::SidebarAction;
+    use crate::model::sidebar::{SidebarAction, SidebarTab};
 
     struct NoopBackend;
 
@@ -620,6 +627,42 @@ mod tests {
             let (_, content) = attached(&app, MentionKind::File, target);
             assert!(content.contains("unavailable file"), "{target}: {content}");
         }
+    }
+
+    /// I-104 S2: in a project with no configuration of its own, the rules
+    /// are those of the project the daemon serves, as for the turn's tools.
+    #[test]
+    fn a_file_the_daemons_project_hides_is_not_attached() {
+        let project = project();
+        std::fs::remove_dir_all(project.path().join(".koteli")).unwrap();
+        let mut app = app_started_in(&project.path().join("sub"));
+        app.connection.daemon = DaemonHandle::disconnected_from(project.path());
+
+        assert_eq!(offered(&mut app), ["deep/", "deep/far.txt", "notes.txt"]);
+        let (_, content) = attached(&app, MentionKind::File, "private.txt");
+        assert!(content.contains("unavailable file"), "{content}");
+
+        // A daemon of another project says nothing of this folder.
+        let other = tempfile::tempdir().unwrap();
+        app.connection.daemon = DaemonHandle::disconnected_from(other.path());
+        assert!(offered(&mut app).contains(&"private.txt".to_string()));
+    }
+
+    /// The sidebar lists what `@` offers.
+    #[test]
+    fn the_sidebar_hides_what_the_project_hides() {
+        let project = project();
+        let mut app = app_started_in(&project.path().join("sub"));
+        app.run_sidebar_action(SidebarAction::Load(SidebarTab::Files));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while app.sidebar.model.is_loading() {
+            app.poll_sidebar();
+            assert!(std::time::Instant::now() < deadline, "sidebar never loaded");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let listed = format!("{:?}", app.sidebar.model.files);
+        assert!(listed.contains("notes.txt"), "{listed}");
+        assert!(!listed.contains("private.txt"), "{listed}");
     }
 
     /// A remote daemon runs the turn at its project's root, so the names

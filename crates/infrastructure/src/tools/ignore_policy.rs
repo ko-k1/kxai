@@ -1,7 +1,9 @@
+use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
+use globset::GlobBuilder;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use koteli_core::repository::Repository;
 use koteli_shared::error::RepoError;
@@ -47,25 +49,36 @@ pub enum AgentIgnoreError {
 /// Git-compatible project access boundary shared by every agent surface.
 pub struct AgentIgnorePolicy {
     project_root: PathBuf,
+    /// The directory the policy's paths are relative to: `project_root` or
+    /// one below it.
+    folder: PathBuf,
     matcher: RwLock<Gitignore>,
 }
 
 impl AgentIgnorePolicy {
     pub fn load(project_root: &Path) -> Result<Self, AgentIgnoreError> {
-        let matcher = build_matcher(project_root)?;
+        Self::load_in(project_root, project_root)
+    }
+
+    /// The policy of the project at `project_root` over the paths of
+    /// `folder` in it, as [`policy_text_in`] puts it together.
+    pub fn load_in(project_root: &Path, folder: &Path) -> Result<Self, AgentIgnoreError> {
+        let matcher = build_matcher(folder, &policy_text_in(project_root, folder)?)?;
         Ok(Self {
             project_root: project_root.to_path_buf(),
+            folder: folder.to_path_buf(),
             matcher: RwLock::new(matcher),
         })
     }
 
     /// The directory the policy's paths are relative to.
     pub fn root(&self) -> &Path {
-        &self.project_root
+        &self.folder
     }
 
     pub fn reload(&self) -> Result<(), AgentIgnoreError> {
-        let matcher = build_matcher(&self.project_root)?;
+        let text = policy_text_in(&self.project_root, &self.folder)?;
+        let matcher = build_matcher(&self.folder, &text)?;
         *self
             .matcher
             .write()
@@ -101,9 +114,9 @@ impl AgentIgnorePolicy {
     }
 }
 
-fn build_matcher(project_root: &Path) -> Result<Gitignore, AgentIgnoreError> {
-    let mut builder = GitignoreBuilder::new(project_root);
-    for line in policy_text(project_root)?.lines() {
+fn build_matcher(folder: &Path, text: &str) -> Result<Gitignore, AgentIgnoreError> {
+    let mut builder = GitignoreBuilder::new(folder);
+    for line in text.lines() {
         builder
             .add_line(None, line)
             .map_err(|_| AgentIgnoreError::Invalid)?;
@@ -118,14 +131,72 @@ fn build_matcher(project_root: &Path) -> Result<Gitignore, AgentIgnoreError> {
 /// exactly what the agent may not touch (ADR-0025 Decision 3), so both are
 /// built from the same lines.
 pub fn policy_text(project_root: &Path) -> Result<String, AgentIgnoreError> {
-    let resolver =
-        ProjectPathResolver::new(project_root).map_err(|_| AgentIgnoreError::Unavailable)?;
+    policy_text_in(project_root, project_root)
+}
+
+/// [`policy_text`] over the paths of `folder` in the project: the defaults,
+/// the folder's own policy files, then the project's, whose lines are put as
+/// they read from `folder`.
+///
+/// WHY the project's last: in Git's order the last match decides, so a
+/// folder's own file can hide more, and never shows what the project hides.
+///
+/// WHY a folder the project's policy hides has only its own: that policy
+/// would leave nothing of it, and it can be a checkout of its own, as a git
+/// worktree kept under `.claude/` is. So has a folder outside the project.
+pub fn policy_text_in(project_root: &Path, folder: &Path) -> Result<String, AgentIgnoreError> {
     // WHY: the documented defaults must hold even before a project runs
     // `/init`, otherwise `.env`, keys and build output are readable and every
     // turn snapshots them. A project ignore file can still negate a rule.
     let mut text = String::from(DEFAULT_AGENTIGNORE);
+    let below = below(project_root, folder)?;
+    text.push_str(&own_lines(folder)?);
+    if below.is_empty() {
+        return Ok(text);
+    }
+    let project = own_lines(project_root)?;
+    let within: PathBuf = below.iter().collect();
+    let matcher = build_matcher(project_root, &format!("{DEFAULT_AGENTIGNORE}{project}"))?;
+    let hidden = reserved(&within)
+        || matcher
+            .matched_path_or_any_parents(&within, true)
+            .is_ignore();
+    if !hidden {
+        text.push_str(&lines_below(&project, &below)?);
+    }
+    Ok(text)
+}
+
+/// The names of the directories from `project_root` down to `folder`; none
+/// when they are one directory or `folder` is not in the project.
+fn below(project_root: &Path, folder: &Path) -> Result<Vec<String>, AgentIgnoreError> {
+    if project_root == folder {
+        return Ok(Vec::new());
+    }
+    // WHY canonical: a link or a `..` must not place the folder elsewhere
+    // than where its files are.
+    let canonical = |path: &Path| {
+        path.canonicalize()
+            .map_err(|_| AgentIgnoreError::Unavailable)
+    };
+    let folder = canonical(folder)?;
+    let Ok(below) = folder.strip_prefix(canonical(project_root)?) else {
+        return Ok(Vec::new());
+    };
+    Ok(below
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy().into_owned())
+        .collect())
+}
+
+/// The lines of the policy files `directory` has, in the order they apply,
+/// each ended.
+fn own_lines(directory: &Path) -> Result<String, AgentIgnoreError> {
+    let resolver =
+        ProjectPathResolver::new(directory).map_err(|_| AgentIgnoreError::Unavailable)?;
+    let mut text = String::new();
     for relative in POLICY_PATHS {
-        let candidate = project_root.join(relative);
+        let candidate = directory.join(relative);
         match std::fs::symlink_metadata(&candidate) {
             Ok(metadata) if metadata.is_file() => {}
             Ok(_) => return Err(AgentIgnoreError::Unavailable),
@@ -139,12 +210,110 @@ pub fn policy_text(project_root: &Path) -> Result<String, AgentIgnoreError> {
             .enforce_file_size(&path, MAX_POLICY_BYTES)
             .map_err(|_| AgentIgnoreError::Unavailable)?;
         let contents = std::fs::read_to_string(path).map_err(|_| AgentIgnoreError::Unavailable)?;
-        if !text.ends_with('\n') {
+        text.push_str(&contents);
+        if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
         }
-        text.push_str(&contents);
     }
     Ok(text)
+}
+
+/// The gitignore lines `text` of a directory, as they read from the one
+/// `below` it: a line without a `/` matches at any depth and stays; of any
+/// other, what is left of it below that directory, or nothing.
+///
+/// INVARIANT: a line is taken apart as `GitignoreBuilder::add_line` does.
+fn lines_below(text: &str, below: &[String]) -> Result<String, AgentIgnoreError> {
+    let mut lines = String::new();
+    for raw in text.lines() {
+        if raw.starts_with('#') {
+            continue;
+        }
+        let line = if raw.ends_with("\\ ") {
+            raw
+        } else {
+            raw.trim_end()
+        };
+        if line.is_empty() {
+            continue;
+        }
+        let (negated, pattern) = if line.starts_with("\\!") || line.starts_with("\\#") {
+            (false, &line[1..])
+        } else {
+            line.strip_prefix('!')
+                .map_or((false, line), |pattern| (true, pattern))
+        };
+        let (rooted, pattern) = pattern
+            .strip_prefix('/')
+            .map_or((false, pattern), |pattern| (true, pattern));
+        let (directory, pattern) = match pattern.strip_suffix('/') {
+            Some(pattern) => (true, pattern.strip_suffix('\\').unwrap_or(pattern)),
+            None => (false, pattern),
+        };
+        if !rooted && !pattern.contains('/') {
+            lines.push_str(line);
+            lines.push('\n');
+            continue;
+        }
+        for rest in rests_below(pattern, below)? {
+            if negated {
+                lines.push('!');
+            }
+            lines.push('/');
+            lines.push_str(&rest);
+            if directory {
+                lines.push('/');
+            }
+            lines.push('\n');
+        }
+    }
+    Ok(lines)
+}
+
+/// What is left of `pattern`, matched from a directory, once its segments
+/// have matched the directories `below`; more than one where a `**` can
+/// match differently many of them.
+fn rests_below(pattern: &str, below: &[String]) -> Result<Vec<String>, AgentIgnoreError> {
+    let segments: Vec<&str> = pattern.split('/').collect();
+    let mut at = BTreeSet::from([0]);
+    for name in below {
+        // A `**` also matches no directory at all.
+        for (index, segment) in segments.iter().enumerate() {
+            if at.contains(&index) && *segment == "**" {
+                at.insert(index + 1);
+            }
+        }
+        let mut next = BTreeSet::new();
+        for index in at {
+            match segments.get(index) {
+                Some(&"**") => {
+                    next.insert(index);
+                }
+                Some(segment) if names_directory(segment, name)? => {
+                    next.insert(index + 1);
+                }
+                _ => {}
+            }
+        }
+        at = next;
+    }
+    // A pattern used up names the directory itself, which is not hidden.
+    Ok(at
+        .into_iter()
+        .filter(|index| *index < segments.len())
+        .map(|index| segments[index..].join("/"))
+        .collect())
+}
+
+/// Whether `segment`, one directory's part of a gitignore pattern, matches
+/// `name`.
+fn names_directory(segment: &str, name: &str) -> Result<bool, AgentIgnoreError> {
+    GlobBuilder::new(segment)
+        .literal_separator(true)
+        .backslash_escape(true)
+        .build()
+        .map(|glob| glob.compile_matcher().is_match(name))
+        .map_err(|_| AgentIgnoreError::Invalid)
 }
 
 fn reserved(path: &Path) -> bool {
@@ -302,6 +471,188 @@ mod tests {
         assert!(policy.allows(Path::new("visible.txt"), false));
         assert!(!policy.allows(Path::new("hidden.txt"), false));
         assert!(!policy.allows(Path::new("build"), true));
+    }
+
+    /// A project of `files`, each empty but the policy files.
+    fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        for (path, contents) in files {
+            let full = root.path().join(path);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, contents).unwrap();
+        }
+        root
+    }
+
+    /// I-104 S2: from a folder, each rule of the project decides as it does
+    /// from the project's root, whatever its form.
+    #[test]
+    fn a_folder_reads_each_rule_as_the_projects_root_does() {
+        let rules = [
+            "private.txt",
+            "secrets/",
+            "/private.txt",
+            "/sub/private.txt",
+            "sub/private.txt",
+            "sub/secrets/",
+            "/sub/deep/*.txt",
+            "sub/*",
+            "sub/*/private.txt",
+            "s*/deep/private.txt",
+            "s?b/private.txt",
+            "[rs]ub/private.txt",
+            "[!s]ub/private.txt",
+            "other/private.txt",
+            "sub/deep/secrets/",
+            "**/private.txt",
+            "**/sub/private.txt",
+            "**/deep/private.txt",
+            "sub/**/private.txt",
+            "sub/**/secrets/",
+            "sub/deep/**",
+            "**/deep/**",
+            "**/deep/**/private.txt",
+            "/**/secrets/",
+            "sub/**\n!sub/deep/\n!sub/deep/private.txt",
+            "*.txt\n!/sub/private.txt",
+            "*.txt\n!sub/deep/*.txt",
+            "sub/deep/*\n!sub/deep/note.md",
+            "!sub/private.txt",
+            "# sub/private.txt\n\nsub/note.md   ",
+            "\\#sub/private.txt\nsub/\\#odd.txt",
+            "\\!sub/private.txt",
+            "sub/with\\ ",
+            "\\s\\ub/private.txt",
+            "secrets",
+            "sub/secrets/key.txt",
+            "Sub/private.txt",
+        ];
+        let names = [
+            "private.txt",
+            "note.md",
+            "#odd.txt",
+            "with ",
+            // A file, which a rule ending in `/` does not name.
+            "secrets",
+            "deep/secrets",
+            "secrets/key.txt",
+            "secrets/deep/private.txt",
+            "deep/private.txt",
+            "deep/note.md",
+            "deep/secrets/key.txt",
+            "deep/deep/private.txt",
+            "sub/private.txt",
+            "other/private.txt",
+            "one/two/private.txt",
+        ];
+        let mut hid = 0;
+        for rule in rules {
+            let root = project(&[(".agentignore", rule), ("sub/deep/note.md", "")]);
+            let whole = AgentIgnorePolicy::load(root.path()).unwrap();
+            for folder in ["sub", "sub/deep"] {
+                if !whole.allows(Path::new(folder), true) {
+                    continue;
+                }
+                let from = AgentIgnorePolicy::load_in(root.path(), &root.path().join(folder));
+                let from = from.unwrap();
+                for name in names {
+                    let at_root = whole.allows(&Path::new(folder).join(name), false);
+                    hid += usize::from(!at_root);
+                    assert_eq!(
+                        from.allows(Path::new(name), false),
+                        at_root,
+                        "{rule:?} on {name} from {folder}"
+                    );
+                }
+            }
+        }
+        assert!(hid > 100, "the rules hid something to compare: {hid}");
+    }
+
+    #[test]
+    fn a_folders_own_rules_hide_more_and_show_nothing_the_project_hides() {
+        let root = project(&[
+            (".koteli/.agentignore", "legacy.txt\n"),
+            (
+                ".agentignore",
+                "sub/private.txt\nsub/shown.log\n!sub/shown.log\n",
+            ),
+            (
+                "sub/.agentignore",
+                "own.txt\n*.log\n!private.txt\n!legacy.txt\n",
+            ),
+        ]);
+        let folder = root.path().join("sub");
+        let policy = AgentIgnorePolicy::load_in(root.path(), &folder).unwrap();
+
+        for (name, allowed) in [
+            ("note.md", true),
+            ("private.txt", false),
+            ("legacy.txt", false),
+            ("own.txt", false),
+            ("other.log", false),
+            // Both name it: the project decides.
+            ("shown.log", true),
+            // The defaults hold, and the folder's policy file stays hidden.
+            (".env", false),
+            (".agentignore", false),
+        ] {
+            assert_eq!(policy.allows(Path::new(name), false), allowed, "{name}");
+        }
+        assert_eq!(policy.root(), folder);
+        assert_eq!(
+            policy_text(root.path()).unwrap(),
+            policy_text_in(root.path(), root.path()).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_folder_the_project_hides_or_does_not_hold_has_only_its_own_rules() {
+        let root = project(&[
+            (".agentignore", "private.txt\n/hidden/\n"),
+            (".claude/worktrees/one/.agentignore", "own.txt\n"),
+            ("hidden/note.md", ""),
+        ]);
+        let elsewhere = project(&[("note.md", "")]);
+
+        for (folder, own) in [
+            (root.path().join(".claude/worktrees/one"), true),
+            (root.path().join("hidden"), false),
+            (elsewhere.path().to_path_buf(), false),
+        ] {
+            let policy = AgentIgnorePolicy::load_in(root.path(), &folder).unwrap();
+            assert!(policy.allows(Path::new("private.txt"), false), "{folder:?}");
+            assert!(!policy.allows(Path::new(".env"), false), "{folder:?}");
+            assert_eq!(
+                !policy.allows(Path::new("own.txt"), false),
+                own,
+                "{folder:?}"
+            );
+        }
+    }
+
+    /// A project policy that cannot be read or understood stops a folder's
+    /// too, and a rule added while a turn waits is read when it begins.
+    #[test]
+    fn a_folders_policy_fails_and_reloads_with_the_projects() {
+        let root = project(&[("sub/note.md", "")]);
+        let folder = root.path().join("sub");
+        let policy = AgentIgnorePolicy::load_in(root.path(), &folder).unwrap();
+        assert!(policy.allows(Path::new("note.md"), false));
+
+        std::fs::write(root.path().join(".agentignore"), "sub/note.md\n").unwrap();
+        policy.reload().unwrap();
+        assert!(!policy.allows(Path::new("note.md"), false));
+
+        for bad in ["a{b/c\n", "sub/[z-a]\n"] {
+            std::fs::write(root.path().join(".agentignore"), bad).unwrap();
+            assert!(policy.reload().is_err(), "{bad:?}");
+            assert!(AgentIgnorePolicy::load_in(root.path(), &folder).is_err());
+        }
+        std::fs::remove_file(root.path().join(".agentignore")).unwrap();
+        std::fs::create_dir(root.path().join(".agentignore")).unwrap();
+        assert!(AgentIgnorePolicy::load_in(root.path(), &folder).is_err());
+        assert!(AgentIgnorePolicy::load_in(root.path(), &root.path().join("gone")).is_err());
     }
 
     #[test]

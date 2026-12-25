@@ -671,8 +671,8 @@ terminals without a Nerd Font: `Enter` or a click opens a
 folder, and `Enter` or a double click on a file inserts it into the composer
 as an `@` mention. `@` lists and names files from that directory, where the
 turn's tools work, so the model can read an attached file again by its name;
-the ignore rules are the project's, unless they hide the directory itself, as
-they do a git worktree under `.claude/`: then its own apply (I-104 S1). With a
+the [ignore rules](../core/security-model.md#agent-ignore-boundary) are those
+the turn has there, of the project the daemon serves (I-104 S1, S2). With a
 remote daemon the names start at the project's root, as its turns do.
 **Changes** lists `git status` below that directory (up to
 10 000 paths, agent-ignored paths left out); `Enter` or a click opens the

@@ -48,9 +48,6 @@ pub struct RepositoryEntry {
 /// Read-only access to a project checkout, filtered by the agent-ignore policy.
 pub struct ProjectContext {
     root: PathBuf,
-    /// The folder below `root` that entries and attachments are named from;
-    /// empty for `root` itself.
-    named_from: PathBuf,
     resolver: Option<ProjectPathResolver>,
     ignore_set: Option<GlobSet>,
     policy: Result<AgentIgnorePolicy, AgentIgnoreError>,
@@ -64,40 +61,19 @@ impl ProjectContext {
     /// unreadable project must not stop a chat client from starting.
     pub fn new(root: impl Into<PathBuf>) -> Self {
         let root = root.into();
-        let resolver = ProjectPathResolver::new(&root).ok();
-        let ignore_set = load_agentignore(&root);
-        let policy = AgentIgnorePolicy::load(&root);
-        Self {
-            root,
-            named_from: PathBuf::new(),
-            resolver,
-            ignore_set,
-            policy,
-        }
+        Self::in_folder(&root, &root)
     }
 
     /// Compose a context over `folder` in the project at `root`: it lists and
     /// attaches what lies in `folder`, named from there, as a turn that works
-    /// in `folder` names it. The project's ignore rules still decide. The
-    /// working tree's changes stay the whole project's.
-    ///
-    /// WHY a folder those rules hide is its own project: they would leave
-    /// nothing of it, and it can be a checkout of its own, as a git worktree
-    /// kept under `.claude/` is.
+    /// in `folder` names it, under the ignore rules such a turn has
+    /// ([`AgentIgnorePolicy::load_in`]).
     pub fn in_folder(root: &Path, folder: &Path) -> Self {
-        let project = Self::new(root);
-        let Ok(below) = folder.strip_prefix(root) else {
-            return Self::new(folder);
-        };
-        // INVARIANT: a policy that did not load hides everything, here too.
-        let hidden = project.policy.is_ok()
-            && (!project.policy_allows(below, true) || project.entry_ignored(below));
-        if hidden {
-            return Self::new(folder);
-        }
         Self {
-            named_from: below.to_path_buf(),
-            ..project
+            root: folder.to_path_buf(),
+            resolver: ProjectPathResolver::new(folder).ok(),
+            ignore_set: load_agentignore(folder),
+            policy: AgentIgnorePolicy::load_in(root, folder),
         }
     }
 
@@ -109,29 +85,29 @@ impl ProjectContext {
     /// checkout.
     pub fn entries(&self) -> Vec<RepositoryEntry> {
         let mut entries = BTreeSet::new();
-        if let Some(files) = git_repository_files(&self.root.join(&self.named_from)) {
-            for file in files {
-                self.add_file_entry(&mut entries, &self.named_from.join(file));
+        if let Some(files) = git_repository_files(&self.root) {
+            for relative in files {
+                self.add_file_entry(&mut entries, &relative);
             }
         } else if let Some(resolver) = &self.resolver {
             let mut files = 0;
             if let Err(error) = visit_repository(
                 resolver,
-                &Path::new(".").join(&self.named_from),
+                Path::new("."),
                 &self.ignore_set,
                 |relative, is_directory| {
                     if !self.policy_allows(relative, is_directory) {
                         return true;
                     }
                     if is_directory {
-                        self.insert_entry(&mut entries, relative, true);
+                        insert_entry(&mut entries, relative, true);
                         return true;
                     }
                     if files == MAX_FALLBACK_FILES {
                         return false;
                     }
                     files += 1;
-                    self.insert_entry(&mut entries, relative, false);
+                    insert_entry(&mut entries, relative, false);
                     true
                 },
             ) {
@@ -150,7 +126,7 @@ impl ProjectContext {
         {
             return;
         }
-        self.insert_entry(entries, relative, false);
+        insert_entry(entries, relative, false);
         let mut parent = relative.parent();
         while let Some(path) = parent.filter(|path| !path.as_os_str().is_empty()) {
             if !self.policy_allows(path, true)
@@ -159,31 +135,9 @@ impl ProjectContext {
             {
                 break;
             }
-            self.insert_entry(entries, path, true);
+            insert_entry(entries, path, true);
             parent = path.parent();
         }
-    }
-
-    /// Add `relative`, a path from the root, under its name from the folder
-    /// the context names files from; that folder and what lies outside it
-    /// have none.
-    fn insert_entry(
-        &self,
-        entries: &mut BTreeSet<RepositoryEntry>,
-        relative: &Path,
-        is_directory: bool,
-    ) {
-        let Ok(named) = relative.strip_prefix(&self.named_from) else {
-            return;
-        };
-        let target = slash_path(named);
-        if target.is_empty() {
-            return;
-        }
-        entries.insert(RepositoryEntry {
-            target,
-            is_directory,
-        });
     }
 
     fn validated_repository_path(&self, relative: &Path) -> Option<PathBuf> {
@@ -214,6 +168,17 @@ impl ProjectContext {
             })
         })
     }
+}
+
+fn insert_entry(entries: &mut BTreeSet<RepositoryEntry>, relative: &Path, is_directory: bool) {
+    let target = slash_path(relative);
+    if target.is_empty() {
+        return;
+    }
+    entries.insert(RepositoryEntry {
+        target,
+        is_directory,
+    });
 }
 
 fn git_repository_files(root: &Path) -> Option<Vec<PathBuf>> {

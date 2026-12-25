@@ -152,7 +152,37 @@ impl ProjectSnapshots {
             }
         }
         snapshots.set_excludes(excludes).await?;
+        snapshots.forget_excluded().await?;
         Ok(snapshots)
+    }
+
+    /// Drop from the index each file that the excludes name.
+    ///
+    /// WHY: git leaves out only files it does not hold yet, so one recorded
+    /// before a rule named it would be recorded on. WHY only as the snapshots
+    /// are opened: between two snapshots a turn compares, a file dropped
+    /// would read as deleted.
+    async fn forget_excluded(&self) -> Result<(), SnapshotError> {
+        let _index = self.index.lock().await;
+        let excludes = self.git_dir.join("info/exclude");
+        let from = format!("--exclude-from={}", excludes.to_string_lossy());
+        let held = self
+            .git(
+                "ls-files",
+                &["ls-files", "--cached", "--ignored", &from, "-z"],
+                None,
+            )
+            .await?;
+        if held.is_empty() {
+            return Ok(());
+        }
+        self.git(
+            "update-index",
+            &["update-index", "--force-remove", "-z", "--stdin"],
+            Some(&held),
+        )
+        .await
+        .map(|_| ())
     }
 
     /// Replace what snapshots leave out, as the agent policy says now.
