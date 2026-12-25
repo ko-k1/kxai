@@ -15,7 +15,30 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-104
+- **Status**: proposed (2026-12-25)
+- **Outcome**: **the first pre-release, `0.2.0-rc.1`, is ready to tag**: every condition of the [readiness checklist](../docs/operations/release.md#readiness-checklist) met, or accepted by the user by name. [Plan](../.agents/plans/2026-12-25-i104-pre-release.md).
+- **Why now**: the pre-release waited on the comparison ([milestones](../docs/operations/release.md#release-milestones)); I-103 closed the gap to pi that postponed it on 2026-12-20, and `dev` is past 3,000 commits. It starts only with the user's verdict that koteli is comparable. Skipped: the [session task list](gaps.md#session-task-list), the only Design row, whose build the user deferred on 2026-12-08 and which no run has missed since; no row is Not Yet Documented.
+- **Source gaps**: the 16 Partial rows no deferral in the [release scope](gaps.md#release-scope) covers; [attached files](gaps.md#tui-koteli).
+- **Scope**: the `@` file defect; a deferral or a build for each of the other 15 rows, as the user picks; the changelog highlights and Status lines; binaries for Linux; the cut, without the tag.
+- **Non-goals**: new systems; parity work on P12, P19, or P24; Windows binaries; publishing a GitHub Release.
+- **First Vertical Slice**: S1, a file attached with `@` below the project's root is read.
+- **Dependencies**: the user's verdict and picks; a Windows host for the Windows-only checks, or the user's word to go without.
+- **Verification**: S1 on a real terminal, its test seen failing first; the nine conditions run again at the end, each result dated; the gate on the bumped version.
+- **Feedback checkpoint**: after S2, the user confirms the release scope; after S5, whether to cut.
+- **Exit criteria**: S1–S6 done; `0.2.0-rc.1` on `dev` with a green gate, for the user to tag; the review done.
+- **Deferred**: the build of the [session task list](gaps.md#session-task-list).
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | In a TUI started below the root of a project with its own `.koteli/koteli.toml`, a file picked with `@` is read by the model under the name it was attached with; a test seen failing first; seen on a real terminal. | to create | pending |
+| S2 | Every Partial row is Done or deferred in the release scope with the user's approval and a reason that holds today; rows with out-of-date text corrected against the code. | to create | pending |
+| S3 | The `[Unreleased]` highlights describe what runs by default, each drawn from an existing entry; the Status line of each page changed since I-101 matches the code. | to create | pending |
+| S4 | A run of the release workflow leaves a Linux tarball whose three programs start; the macOS workflow is run once, or its state accepted by the user. | to create | pending |
+| S5 | review-change over the Initiative's whole diff, each verified finding fixed with a test seen failing first, or deferred by the user; the nine readiness conditions run again and dated. | to create | pending |
+| S6 | `koteli-cli --version` prints `0.2.0-rc.1`, the changelog has its section, and the gate is green on that commit; no tag. | to create | pending |
 
 ## Last closed
 
@@ -32,9 +55,9 @@ That is pi's level, not a lead: pi's own batches move by more. Of the 90 runs
 came out lower than in the comparison of 2026-12-20. S22's review fixed one
 defect (T-475). S18b, a cut read that reads on when asked for again, was built
 and left out (T-471): since S18 no read comes twice. Three older bugs found on
-the way are fixed next, outside an Initiative: a client gives a daemon 250 ms
-to answer, `koteli-cli ask` never ends when its control connection goes
-silent, and `bash` refuses harmless commands.
+the way were fixed after it, outside an Initiative (T-476 to T-478): a client
+gave a daemon 250 ms to answer, `koteli-cli ask` never ended when its control
+connection went silent, and `bash` refused harmless commands.
 
 I-102 (one comparison batch for the user's verdict) closed 2026-12-20 on
 its exit criteria, after its review Slice. S1 (T-442) checked the parity
