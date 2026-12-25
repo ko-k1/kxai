@@ -37,6 +37,10 @@ Highlights since 0.1.0:
 
 ### Added
 
+- **A release has Linux binaries**: the release workflow builds `koteli-x86_64-unknown-linux-gnu.tar.gz`
+  with `koteli-cli`, `kotelid`, and `koteli` beside the two macOS tarballs, and starts each program it
+  packed before it uploads them. They need glibc 2.39 or newer, as Ubuntu 24.04 and Debian 13 have
+  (I-104 S4, T-483).
 - **An auto turn is no longer told to check its work** (I-103 S11): the auto prompt drops "To
   check, build, or test the project, call run_checks or run the command, and answer with what it
   found."; the turn still has `run_checks` and `bash`. On P12 the sentence came with 7–24 `bash`

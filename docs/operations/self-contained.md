@@ -20,7 +20,7 @@ separately ([GUI on Linux](#gui-on-linux)).
 
 ## Build scope
 
-The portable command used by Linux CI and macOS release jobs is:
+The portable command used by Linux CI and the release jobs is:
 
 ```bash
 cargo build --workspace --exclude koteli-gui
@@ -157,8 +157,8 @@ Shutdown removes a record only when its instance identity still matches.
 | Platform | Evidence |
 |---|---|
 | Windows | Local complete-workspace check/test gate including GUI; explicit ConPTY TUI acceptance |
-| Linux | GitHub workflow builds/tests the workspace excluding GUI; local GUI check, test, and launch on Wayland and X11 (NixOS, 2026-10-17) |
-| macOS | Release workflow builds core/CLI/daemon/TUI for Intel and Apple Silicon |
+| Linux | GitHub workflow builds/tests the workspace excluding GUI; the release workflow builds and starts the CLI, daemon, and TUI for x86-64; local GUI check, test, and launch on Wayland and X11 (NixOS, 2026-10-17) |
+| macOS | Release workflow builds and starts the CLI, daemon, and TUI for Intel and Apple Silicon |
 
 Windows and Unix implementations have narrow link/reparse and replacement
 branches. Linux CI does not build the GUI, and no macOS GUI target has been

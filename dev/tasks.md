@@ -18,8 +18,12 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
+## Completed
+
+### I-104: the first pre-release
+
 #### T-484: I-104 S5 — the review of the Initiative's whole diff, and the readiness conditions
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `crates/infrastructure/src/tools/ignore_policy.rs`, `docs/core/security-model.md`, `CHANGELOG.md`
+- **Status**: ✅ done | **Priority**: high | **Area**: `crates/infrastructure/src/{tools/ignore_policy,repository/snapshots}.rs`, `apps/cli/tests/end_to_end/`, `docs/core/security-model.md`, `docs/quality/testing-strategy.md`
 - **Desc**: S5 of [I-104](../.agents/plans/2026-12-25-i104-pre-release.md): [review-change](../.agents/skills/review-change/SKILL.md) over `0c1dd95b` to S4, each verified finding fixed with a test seen failing first, or deferred by the user; the nine [readiness conditions](../docs/operations/release.md#readiness-checklist) run again and dated.
 - **Finding 1, fixed**: `ignore_policy.rs` split a project's rule at every `/`, so one inside braces, or a `[` nothing closes, made each turn below the project's root fail (`invalid agent access policy`), while the root read the same file. From T-481. Rules with braces are now spelled out, and a line is split as `globset` reads it, bounded in depth and size, since the file can come with a cloned repository. The table compares 55 rules with the library's own reading; 11 deliberate breaks, 10 caught, the eleventh a memory bound.
 - **Older, fixed with it**: Git reads braces as plain characters, so a file `secret.{txt,md}` hides was recorded in the `/undo` snapshots (since I-098). Seen on the real daemon before; gone after.
@@ -29,11 +33,16 @@ Task execution and history. Which capability to work on comes from
 - **Older, documented**: a file that a rule added while the daemon runs hides stays in the snapshots until its next start.
 - **Dropped**: a Windows path spelled differently by the daemon and the TUI; both take it from the same call.
 - **Not acted on**: for a file whose name holds `[`, a rule with an unclosed `[` hides it from the tools, and Git matches nothing by it.
-- **Conditions, 2026-12-26**: 1, 2, 3, 7, and 9 are met (45 Partial rows, each deferred; 3,083 commits on `dev`); 4 is green on Linux (12 of 12 steps, 4,195 tests, 0 failed); 5 is UNVERIFIED, with TUI files changed; 6 was read in T-482; 8 waits for the user's word on each limit.
+- **Conditions, 2026-12-26**: 1, 2, 3, 7, and 9 are met (45 Partial rows, each deferred; over 3,083 commits on `dev`, the milestone passed). 4 is green on Linux: 12 of 12 steps on `f084050c`, 4,199 tests, 0 failed. 5 is UNVERIFIED: no Windows check was run, and TUI files changed. 6: the pages the Initiative changed were read against the code (T-482, and here the security, testing, release, and self-contained ones). 8: each limit on the release page, the missing Windows checks, and the Apple Silicon build were put to the user, who accepted them.
+- **The cut** is the user's word of the same day: "yes, accept the limits, merge S4 and S5, prepare rc.1".
 
-## Completed
-
-### I-104: the first pre-release
+#### T-483: I-104 S4 — a release has a Linux tarball, and each packed program is started
+- **Status**: ✅ done | **Priority**: high | **Area**: `.github/workflows/macos-binaries.yml`, `scripts/check_release_binaries.py`, `docs/operations/{release,self-contained}.md`
+- **Desc**: S4 of [I-104](../.agents/plans/2026-12-25-i104-pre-release.md): the release workflow also builds `x86_64-unknown-linux-gnu` on the self-hosted runner, and one manual run shows that the macOS builds still work.
+- **Done** (2026-12-26): each job unpacks its tarball and starts the three programs, the TUI on a terminal made for it, before it uploads; the script names a program that does not start (2 tests). The Linux job prints the newest glibc symbol each program needs.
+- **Evidence**: run 51803612835. Linux: three programs start, 16,639,830 bytes, glibc 2.39 for each, so Ubuntu 24.04 or Debian 13 and newer. Intel Mac: three programs start, 15,365,145 bytes.
+- **UNVERIFIED**: the Apple Silicon build. GitHub cancelled its job twice, each time after 15 minutes with no machine free ("The job was not acquired by Runner of type hosted"); its label, `macos-15`, is a current one.
+- **Accepted by the user** (2026-12-26), asked with each limit in a table: "yes, accept the limits, merge S4 and S5, prepare rc.1".
 
 #### T-482: I-104 S3 — what a reader sees first matches what runs by default
 - **Status**: ✅ done | **Priority**: high | **Area**: `CHANGELOG.md`, `docs/agents/{conversational-agent,interaction-model}.md`, `docs/core/security-model.md`, `docs/quality/testing-strategy.md`, `docs/operations/release.md`
