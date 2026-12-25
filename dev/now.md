@@ -60,7 +60,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S19 | Fix J: the forms of the edit call measured on LM Studio, each followed to the end of its change: today's, today's with words that ask for several calls, a list of replacements as pi's in more and in fewer words, and by line number; the list in fewer words wrote least, with no failed edit, and is built; tests seen failing first. The outcomes are S21's. | T-472 | done |
 | S20 | Fix K: the auto prompt asks for a short final answer that leaves out nothing asked for. pi's words were measured first and lost P11 and P27 answers; these passed 16 of 16, the bar set before the runs; a test seen failing first. | T-473 | done |
 | S21 | koteli rerun on P1–P30 on LM Studio, three runs each; P12, P18, and P23 ten runs each, on koteli and pi. | to create | pending |
-| S22 | review-change over the third round's diff; each verified finding fixed with a test seen failing first, or deferred by the user. | to create | pending |
+| S22 | review-change over the third round's diff; each verified finding fixed with a test seen failing first, or deferred by the user. | T-475 | done |
 
 ## Last closed
 
