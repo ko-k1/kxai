@@ -1,7 +1,7 @@
 ---
 title: Now
 description: The single active development Initiative and its slice queue, or None.
-last_updated: 2026-12-20
+last_updated: 2026-12-25
 ---
 
 # Now
@@ -15,54 +15,26 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-- **ID**: I-103
-- **Status**: approved (2026-12-20, the user: "yes")
-- **Outcome**: **koteli's time and tokens meet pi's**: on the parity scenarios koteli takes no more time and no more tokens than pi, with no outcome lower than in the [comparison of 2026-12-20](../docs/quality/parity-baseline.md#comparison-of-2026-12-20). [Plan](../.agents/plans/2026-12-20-i103-cost-against-pi.md).
-- **Why now**: the user's verdict on I-102 (2026-12-20): "comprare pi, still not enough". koteli had the best outcomes (29 PASS, 1 PARTIAL, no FAIL), but pi was faster on 25 of 30 and used 994k tokens to koteli's 2,140k. The release waits on the next comparison. Override: the user.
-- **Source gaps**: [code search in a turn](gaps.md#daemon-kotelid) (P11 and P27 trailing pi); the losses in the [comparison of 2026-12-20](../docs/quality/parity-baseline.md#comparison-of-2026-12-20).
-- **Scope**: S1, where koteli's and pi's tokens go per call (system prompt, tool definitions, tool results, history) on P1, P6, P11, P13, P27, and P12, with each proposed fix set against pi and opencode; then the user's picks, one Slice each; a rerun of koteli and pi on P1–P30; the review.
-- **Non-goals**: a cut that lowers any outcome; P28's one agent at a time on a local model (ADR-0024 Decision 5), unless the user decides it; new or changed scenarios.
-- **First Vertical Slice**: S1, the breakdown and the user's picks.
-- **Dependencies**: LM Studio serving `qwen4-35b-a3b`; the runs of 2026-12-19 kept under `~/.cache/koteli-runs/`.
-- **Verification**: before-and-after measurements per fix on its scenario; tests seen failing first for behavior changes; the rerun judged by hidden checks, P12 by the rubric; review-change over the whole diff.
-- **Feedback checkpoint**: after S1, the user picks the fixes; after the rerun, the user judges again. **Picks** (2026-12-20, the user: "A: smaller tool set, B: batch searches, C: grep_code files-only, D: find the P12 reasoning"): all four, A's tools leaving the default turn and C's argument change approved with them. **Second round** (2026-12-22, after S6 missed the bar and S7's review, the user: "approve a new round of fixes for P12 and P27"; picks: "F: output limit, G: narrower explorer, H: fewer P12 checks"): S8–S13, S10 added after S9 found P27 failing on the repeat guard since S8 (the user: "Guard names the offset"). **After S12** (2026-12-23, the bar still missed), two of its candidates, the user: "yes, add both fixes before the review": S12b and S12c. S12b revises S7's "Keep as built" for searches that find little. **Before the review** (2026-12-24), the user: "yes, build both before the review": S12d and S12e. **After the review** (2026-12-24), asked about S12e's cost, the user: "yes, build the write_file change": S14. **Third round** (2026-12-24), asked for the verdict on S12 to S14, the user: "start another round on I-103": S15 breaks down the gap that is left and proposes fixes I–L ([plan](../.agents/plans/2026-12-20-i103-cost-against-pi.md#s15-what-is-left-and-the-third-rounds-fixes)); picks: all four, "Smaller requests, Cheaper edits, Short answers, Reads that continue", as S16–S22.
-- **Exit criteria**: S1 and the picked Slices done (every round); the rerun at or under pi's P1–P30 time and tokens with no lower outcome, or the user accepts what it shows; the review done.
-- **Deferred**: the [session task list](gaps.md#session-task-list) build; the Partial rows that block the pre-release.
-
-## Queue
-
-| Slice | Observable acceptance | Task | State |
-|---|---|---|---|
-| S1 | koteli's and pi's requests on P1, P6, P11, P13, P27, and P12 broken down per call from their kept sessions; the parts that make up the gap named; each proposed fix set against pi and opencode; written to the plan, with the user's picks recorded. | T-447 | done |
-| S2 | Fix A: the default turn's tool definitions at about pi's size, with `run_checks`, `search_files`, `web_search`, `web_fetch`, and `remember` off the default turn and offered when the conversation needs them; the first request's size shown before and after on P1, and no tool a scenario needs refused (P9, P15, P16, P19, P30 still pass); tests seen failing first. | T-448 | done |
-| S3 | Fix C: `grep_code` returns files with match counts by default, and lines when asked; P27 and P11 measured before and after; tests seen failing first. | T-449 | done |
-| S4 | Fix B: the prompt asks for independent searches in one reply, or `rg` chained in one `bash` call, and `offset` and `limit` for large files; P27 and P11 measured before and after, three runs each. Tried and dropped by the user (2026-12-21: "Drop it"): P27 passed 2 of 6 with it. | T-450 | done |
-| S5 | Fix D: koteli's P12 planning call replayed against LM Studio with one change at a time (pi's system prompt, pi's tool set, an 8,192-token output limit), three times each; a fix built if the cause is koteli's request, with a test seen failing first. | T-451 | done |
-| S6 | koteli and pi rerun on P1–P30 on LM Studio, three runs each (the user, 2026-12-21: "yes, three runs each"); time, tokens, and verdicts set against the comparison of 2026-12-20; P12 judged by the rubric. | T-452 | done |
-| S7 | review-change over the Initiative's whole diff; each verified finding fixed with a test seen failing first, or deferred by the user. | T-453 | done |
-| S8 | Fix F: P12's planning call replayed on LM Studio ten times with and without an 8,192-token output limit (and `store: false` alone); if the limit cuts its reasoning, the daemon turn's requests carry it, and a reply cut off at the limit is retried rather than failing the turn; P12 and P1 measured before and after; tests seen failing first. | T-454 | done |
-| S9 | Fix G: the root prompt hands reading to an explorer only in ADR-0024's case (reading that would not fit beside the root), not for any question that needs many files read; P27 and P11 measured three times each before and after, no outcome lower. | T-455 | done |
-| S10 | The repeat guard's refusal of a repeated `read_file`, when that call's last result was cut, names the offset to read on from (the user's pick, 2026-12-22: "Guard names the offset"); a test seen failing first; P27 run six times on LM Studio, its verdicts set against S6's 3 of 3 and S8–S9's 3 of 6. | T-456 | done |
-| S11 | Fix H, a measurement: P12 three times with and without the prompt's "call run_checks or run the command, and answer with what it found"; calls, `bash` checks, time, tokens, and the rubric's verdict compared; any fix brought back to the user. | T-457 | done |
-| S11b | The user's pick after S11 (2026-12-23: "Drop it"): the auto prompt no longer has "To check, build, or test the project, call run_checks or run the command, and answer with what it found."; a test that the prompt does not carry it, seen failing first; the gate. S12's rerun is its evidence, P5's test fix running its checks included. | T-458 | done |
-| S12 | koteli rerun on P1–P30 on LM Studio, three runs each, against S6's koteli and pi. | T-459 | done |
-| S12b | The user's pick after S12 (2026-12-23: "yes, add both fixes before the review"): `grep_code`, when no `output` is asked, answers with the matching lines if at most 20 match and with files and counts above that; `output: "files"` and `"lines"` as before; tests seen failing first; P11 and P27 measured on LM Studio against S12's runs, no outcome lower. | T-460 | done |
-| S12c | The same pick: a chat turn no longer overwrites, unnoticed, a file that changed since its conversation last read it (P23 lost a fork's change so in S12). The plan is agreed with the user before any code, since it may change what a session stores; tests seen failing first; P23 run on LM Studio. | T-461 | done |
-| S12d | The user's pick after S12c (2026-12-24: "yes, build both before the review"): the repeat guard refuses a call that keeps coming back while the turn learns nothing new, not only one repeated in a row, so two calls that take turns no longer run to the limit; the same call after an edit or a changed answer still runs; tests seen failing first; the loop made on purpose on LM Studio, before and after. | T-462 | done |
-| S12e | The same pick: `write_file` refuses to replace an existing file the conversation never opened with `read_file`; a new file is written as before; tests seen failing first; seen on LM Studio, with what it costs. | T-463 | done |
-| S13 | review-change over the second round's diff, S8–S12e; each verified finding fixed with a test seen failing first, or deferred by the user. | T-464 | done |
-| S14 | The user's pick after the review (2026-12-24: "yes, build the write_file change"): a file a command of the conversation showed whole counts as read, so `write_file` replaces it without another read and still refuses once it changed; tests seen failing first; seen on LM Studio, P14's needless refusals gone. | T-465 | done |
-| S15 | What is left of the gap to pi, broken down by cause from every koteli run kept since S12; ideas the kept runs do not bear out dropped; each proposed fix set against the references, with what it is expected to save; written to the plan, with the user's picks recorded. | T-467 | done |
-| S16 | The parity runner counts the tokens of agents pi's model starts itself with `pi --print`, as it counts koteli's agents; a test seen failing first; the baseline's pi totals corrected where they were too low. | T-468 | done |
-| S17 | Fix I: `agent` is off the default turn and named in `load_tools`, and the prompt's rules about agents are one sentence; P1's first request at or under pi's 1,439 tokens; P28 and P29 still pass on LM Studio; tests seen failing first. S21's rerun shows whether a turn elsewhere needs the tool and lacks it. | T-469 | done |
-| S18 | Fix L's cause, found while measuring it: the daemon showed a model each tool's arguments, and its own calls, sorted by name, so a call that meant to read on lost its `offset`. They keep their order now; tests seen failing first, one of them on a daemon built without the GUI; P11 run six times on LM Studio against S12b–S12d's nine, no outcome lower. | T-470 | done |
-| S18b | Fix L as picked: a cut `read_file` asked for again, while the file has not changed, returns the lines that follow, then is refused. Built and gated on its own branch (`2d5d5898`); since S18 the model has not asked for the same lines again, so whether to add it is the user's decision. | T-471 | blocked |
-| S19 | Fix J: the forms of the edit call measured on LM Studio, each followed to the end of its change: today's, today's with words that ask for several calls, a list of replacements as pi's in more and in fewer words, and by line number; the list in fewer words wrote least, with no failed edit, and is built; tests seen failing first. The outcomes are S21's. | T-472 | done |
-| S20 | Fix K: the auto prompt asks for a short final answer that leaves out nothing asked for. pi's words were measured first and lost P11 and P27 answers; these passed 16 of 16, the bar set before the runs; a test seen failing first. | T-473 | done |
-| S21 | koteli rerun on P1–P30 on LM Studio, three runs each; P12, P18, and P23 ten runs each, on koteli and pi. | T-474 | done |
-| S22 | review-change over the third round's diff; each verified finding fixed with a test seen failing first, or deferred by the user. | T-475 | done |
+None
 
 ## Last closed
+
+I-103 (koteli's time and tokens meet pi's) closed 2026-12-25 on the user's
+acceptance of what its last rerun shows; asked "Shall I close I-103 with this
+result, then fix these three bugs, each in its own pull request?", the user:
+"merged both, continue".
+Three rounds of fixes, each picked by the user (T-447 to T-475), took koteli
+from 55% more time and 120% more tokens than pi (S6, 2026-12-22), over 17%
+and 33% (S12, 2026-12-23), to 2% and 1% under it by the medians (S21, the
+[rerun of 2026-12-25](../docs/quality/parity-baseline.md#i-103-rerun-2026-12-25)).
+That is pi's level, not a lead: pi's own batches move by more. Of the 90 runs
+82 are PASS, 7 PARTIAL, and 1 FAIL; P12, and in one run of three P19 and P24,
+came out lower than in the comparison of 2026-12-20. S22's review fixed one
+defect (T-475). S18b, a cut read that reads on when asked for again, was built
+and left out (T-471): since S18 no read comes twice. Three older bugs found on
+the way are fixed next, outside an Initiative: a client gives a daemon 250 ms
+to answer, `koteli-cli ask` never ends when its control connection goes
+silent, and `bash` refuses harmless commands.
 
 I-102 (one comparison batch for the user's verdict) closed 2026-12-20 on
 its exit criteria, after its review Slice. S1 (T-442) checked the parity
