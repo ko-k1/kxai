@@ -22,6 +22,14 @@ Task execution and history. Which capability to work on comes from
 
 ### I-104: the first pre-release
 
+#### T-485: I-104 S6 — the cut of 0.2.0-rc.1, without the tag
+- **Status**: ✅ done | **Priority**: high | **Area**: `Cargo.toml`, `CHANGELOG.md`, `crates/protocol/src/method.rs`, `docs/operations/release.md`
+- **Desc**: S6 of [I-104](../.agents/plans/2026-12-25-i104-pre-release.md): the workspace version is `0.2.0-rc.1`, the changelog has its dated section, and the gate is green on that commit. The user tags.
+- **Done** (2026-12-26): `Cargo.lock` follows for the 13 workspace packages and nothing else. The migration release for removed task creation is the 0.2 line, as its test asked at the bump and the user decided in I-050 S1. The section says what was not checked.
+- **Evidence**: on `aa25d898`, the full gate on Linux: 12 of 12 steps, 4,199 tests, 0 failed; `koteli-cli --version` and `kotelid --version` print `0.2.0-rc.1`, and the three programs start.
+- **UNVERIFIED**, accepted by the user in T-484: anything on Windows, and the Apple Silicon programs.
+- **Left to the user**: merge, then tag that commit `v0.2.0-rc.1`; the tag starts the release workflow. I-104 closes once it is on `dev`.
+
 #### T-484: I-104 S5 — the review of the Initiative's whole diff, and the readiness conditions
 - **Status**: ✅ done | **Priority**: high | **Area**: `crates/infrastructure/src/{tools/ignore_policy,repository/snapshots}.rs`, `apps/cli/tests/end_to_end/`, `docs/core/security-model.md`, `docs/quality/testing-strategy.md`
 - **Desc**: S5 of [I-104](../.agents/plans/2026-12-25-i104-pre-release.md): [review-change](../.agents/skills/review-change/SKILL.md) over `0c1dd95b` to S4, each verified finding fixed with a test seen failing first, or deferred by the user; the nine [readiness conditions](../docs/operations/release.md#readiness-checklist) run again and dated.

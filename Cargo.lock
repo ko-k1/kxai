@@ -3599,7 +3599,7 @@ dependencies = [
 
 [[package]]
 name = "koteli"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3638,7 +3638,7 @@ dependencies = [
 
 [[package]]
 name = "koteli-agents"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -3656,7 +3656,7 @@ dependencies = [
 
 [[package]]
 name = "koteli-application"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "async-trait",
  "base64",
@@ -3683,7 +3683,7 @@ dependencies = [
 
 [[package]]
 name = "koteli-cli"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3709,7 +3709,7 @@ dependencies = [
 
 [[package]]
 name = "koteli-client"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "koteli-protocol",
  "koteli-shared",
@@ -3725,7 +3725,7 @@ dependencies = [
 
 [[package]]
 name = "koteli-core"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "async-trait",
  "blake3",
@@ -3742,7 +3742,7 @@ dependencies = [
 
 [[package]]
 name = "koteli-graph"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "koteli-protocol",
  "koteli-shared",
@@ -3751,7 +3751,7 @@ dependencies = [
 
 [[package]]
 name = "koteli-gui"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "async-trait",
  "clap",
@@ -3769,7 +3769,7 @@ dependencies = [
 
 [[package]]
 name = "koteli-infrastructure"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3803,7 +3803,7 @@ dependencies = [
 
 [[package]]
 name = "koteli-protocol"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "chrono",
  "criterion",
@@ -3816,7 +3816,7 @@ dependencies = [
 
 [[package]]
 name = "koteli-semantic"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -3827,7 +3827,7 @@ dependencies = [
 
 [[package]]
 name = "koteli-shared"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "chrono",
  "serde",
@@ -3839,7 +3839,7 @@ dependencies = [
 
 [[package]]
 name = "kotelid"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "anyhow",
  "axum",

@@ -1,7 +1,7 @@
 ---
 title: Now
 description: The single active development Initiative and its slice queue, or None.
-last_updated: 2026-12-25
+last_updated: 2026-12-26
 ---
 
 # Now
@@ -38,7 +38,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S3 | The `[Unreleased]` highlights describe what runs by default, each drawn from an existing entry; the Status line of each page changed since I-101 matches the code. | T-482 | done |
 | S4 | A run of the release workflow leaves a Linux tarball whose three programs start; the macOS workflow is run once, or its state accepted by the user. | T-483 | done |
 | S5 | review-change over the Initiative's whole diff, each verified finding fixed with a test seen failing first, or deferred by the user; the nine readiness conditions run again and dated. | T-484 | done |
-| S6 | `koteli-cli --version` prints `0.2.0-rc.1`, the changelog has its section, and the gate is green on that commit; no tag. | to create | pending |
+| S6 | `koteli-cli --version` prints `0.2.0-rc.1`, the changelog has its section, and the gate is green on that commit; no tag. | T-485 | done |
 
 ## Last closed
 
