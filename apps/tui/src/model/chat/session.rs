@@ -80,6 +80,18 @@ impl ChatModel {
         self.pending_session_delete = None;
     }
 
+    /// Whether the history ends in an unanswered turn that `prepared` began
+    /// and that kept completed calls: its retry goes on from those
+    /// (`trailing_tool_checkpoint`), and the prompt is not unsent.
+    fn keeps_work_of(&self, prepared: &[ChatMessage]) -> bool {
+        self.failed_turn.as_ref().is_some_and(|kept| {
+            kept.prepared.is_empty()
+                && self.messages[kept.turn_start.min(self.messages.len())..]
+                    .windows(prepared.len())
+                    .any(|messages| messages == prepared)
+        })
+    }
+
     pub fn restore_retryable_turn(&mut self, retry: StagedRetry) {
         let prepared = retry.messages;
         if prepared.is_empty() {
@@ -95,7 +107,7 @@ impl ChatModel {
                 checkpoint_len: self.messages.len(),
                 retry_allowed: retry.retry_allowed,
             });
-        } else {
+        } else if !self.keeps_work_of(&prepared) {
             if let Some(prompt) = prepared
                 .iter()
                 .find(|message| message.is_direct_user_request())
@@ -712,7 +724,8 @@ impl ChatModel {
         self.undoable_turns.clear();
     }
 
-    /// Remember a completed daemon turn so `/undo` can take its files back.
+    /// Remember an ended daemon turn, however it ended, so `/undo` can take
+    /// its files back.
     pub(crate) fn remember_undoable_turn(&mut self, session_id: String) {
         let Some(prompt_index) = self.last_user_request_index() else {
             return;
@@ -738,9 +751,6 @@ impl ChatModel {
         if self.agent_busy {
             return Err("A turn is running. Interrupt or wait before /undo.");
         }
-        if self.failed_turn.is_some() {
-            return Err("The last turn failed. /retry it, or start a new prompt, before /undo.");
-        }
         let prompt_index = self
             .last_user_request_index()
             .ok_or(koteli_protocol::wording::undo::NOTHING)?;
@@ -751,9 +761,15 @@ impl ChatModel {
             .filter(|turn| turn.prompt_index == prompt_index)
             .map(|turn| turn.session_id.clone())
             .collect();
+        let previous = self.messages[..prompt_index]
+            .iter()
+            .rposition(ChatMessage::is_direct_user_request)
+            .map(|index| (index, self.messages[index].content.clone()));
         Ok(super::UndoPlan {
             prompt_index,
             session_ids,
+            previous,
+            messages: self.messages.len(),
         })
     }
 
@@ -773,6 +789,9 @@ impl ChatModel {
             self.prompt_times.truncate(undone);
         }
         self.messages.truncate(prompt_index);
+        // A stopped or failed turn's retry would run the undone prompt.
+        self.failed_turn = None;
+        self.set_pending_retry_turn(None, true);
         self.undoable_turns
             .retain(|turn| turn.prompt_index < prompt_index);
         self.turn_footers
@@ -1000,19 +1019,170 @@ mod tests {
     }
 
     #[test]
-    fn undo_is_refused_while_a_turn_runs_or_waits_for_retry() {
+    fn undo_is_refused_while_a_turn_runs() {
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
         chat.messages = vec![ChatMessage::user("q"), ChatMessage::assistant("a")];
         chat.agent_busy = true;
         assert!(chat.undo_plan().unwrap_err().contains("running"));
         chat.agent_busy = false;
-        chat.failed_turn = Some(koteli_core::chat::FailedTurn {
-            prepared: vec![ChatMessage::user("failed")],
-            turn_start: 2,
-            checkpoint_len: 2,
-            retry_allowed: true,
-        });
-        assert!(chat.undo_plan().unwrap_err().contains("/retry"));
+        assert!(chat.undo_plan().is_ok());
+    }
+
+    /// Starts turns that never end, as `run-1`, `run-2`, …
+    #[derive(Default)]
+    struct EndlessTurns(std::sync::atomic::AtomicUsize);
+
+    impl crate::model::chat::TurnLauncher for EndlessTurns {
+        fn launch(
+            &self,
+            _request: crate::model::chat::TurnRequest,
+        ) -> crate::model::chat::TurnStream {
+            let turn = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            let (events_tx, events) = tokio::sync::mpsc::channel(1);
+            let (result_tx, result) = tokio::sync::oneshot::channel();
+            crate::model::chat::TurnStream {
+                events,
+                result,
+                task: tokio::spawn(async move {
+                    let _open = (events_tx, result_tx);
+                    std::future::pending::<()>().await;
+                }),
+                run: Arc::new(std::sync::OnceLock::from(format!("run-{turn}"))),
+            }
+        }
+    }
+
+    /// Live on rc.2 (T-495) `/undo` after a stop was refused with "/retry
+    /// it, or start a new prompt", though the turn's edits stayed.
+    #[tokio::test]
+    async fn a_stopped_turn_can_be_undone_and_offers_no_retry_then() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.launcher = Arc::new(EndlessTurns::default());
+        chat.messages = vec![ChatMessage::user("first"), ChatMessage::assistant("one")];
+        chat.remember_undoable_turn("run-0".into());
+        chat.send("raise the rate".into());
+        chat.poll_events();
+        assert!(chat.agent_busy, "the turn runs");
+
+        chat.interrupt();
+        let plan = chat.undo_plan().expect("a stopped turn can be undone");
+        assert_eq!(
+            (plan.prompt_index, plan.session_ids),
+            (2, vec!["run-1".into()])
+        );
+        assert!(chat.offers_retry());
+
+        chat.apply_undo(plan.prompt_index);
+        assert_eq!(chat.messages.len(), 2);
+        assert_eq!(chat.input, "raise the rate");
+        assert!(!chat.offers_retry(), "nothing of it is left to retry");
+        // The turn before it is next.
+        let plan = chat.undo_plan().unwrap();
+        assert_eq!(
+            (plan.prompt_index, plan.session_ids),
+            (0, vec!["run-0".into()])
+        );
+    }
+
+    /// Live (T-495): a turn stopped after an edit, then the TUI opened again.
+    /// The tab catches up with the work the daemon kept, while the retry it
+    /// saved is the bare prompt: shown again below that work, it took an
+    /// `/undo` of its own, and `/retry` would have sent it twice.
+    #[test]
+    fn a_reopened_turn_with_kept_work_holds_its_prompt_once() {
+        let records = |answer: Option<&str>| -> Vec<StoredMessage> {
+            let call = ToolCall {
+                id: "c1".into(),
+                name: "edit_file".into(),
+                args: json!({"path": "a.txt"}),
+            };
+            [
+                ChatMessage::user("first"),
+                ChatMessage::assistant("one"),
+                ChatMessage::user("raise the rate"),
+                ChatMessage {
+                    tool_calls: vec![call],
+                    ..ChatMessage::assistant("")
+                },
+                ChatMessage {
+                    role: ChatRole::Tool,
+                    tool_call_id: Some("c1".into()),
+                    ..ChatMessage::assistant("edited a.txt")
+                },
+            ]
+            .into_iter()
+            .chain(answer.map(ChatMessage::assistant))
+            .map(|message| stored(Local::now(), message))
+            .collect()
+        };
+        let reopened = |answer| {
+            let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+            chat.restore_session(records(answer), 0, None, None, Vec::new(), 0);
+            chat.restore_retryable_turn(StagedRetry {
+                messages: vec![ChatMessage::user("raise the rate")],
+                retry_allowed: true,
+            });
+            chat.merge_failed_prompt();
+            chat
+        };
+        let shown = |chat: &ChatModel| {
+            chat.entries
+                .iter()
+                .filter(|entry| entry.kind == ChatEntryKind::UserMessage)
+                .filter(|entry| entry.text == "raise the rate")
+                .count()
+        };
+
+        let chat = reopened(None);
+        assert_eq!(shown(&chat), 1);
+        assert!(chat.offers_retry());
+        assert_eq!(chat.messages.len(), 5);
+        assert_eq!(chat.undo_plan().unwrap().prompt_index, 2);
+
+        // The same words sent again after an answer are a request of their own.
+        let chat = reopened(Some("done"));
+        assert_eq!(shown(&chat), 2);
+        assert_eq!(chat.undo_plan().unwrap().prompt_index, 6);
+    }
+
+    /// A reopened tab knows no run ids; the daemon names its turns.
+    #[test]
+    fn the_daemons_turns_name_the_runs_that_answered_the_last_request() {
+        let turn = |run_id: &str, start| koteli_protocol::SessionTurn {
+            run_id: run_id.into(),
+            start,
+        };
+        let plan = |prompt_index, previous: Option<usize>, messages| crate::model::chat::UndoPlan {
+            prompt_index,
+            session_ids: Vec::new(),
+            previous: previous.map(|at| (at, "first".into())),
+            messages,
+        };
+        let two = [turn("r1", 0), turn("r2", 2)];
+        for (case, plan, turns, stored, runs) in [
+            ("answered", plan(2, Some(0), 5), &two[..], 5, &["r2"][..]),
+            ("the first request", plan(0, None, 2), &two[..1], 2, &["r1"]),
+            (
+                "begun with a note, then retried",
+                plan(3, Some(0), 8),
+                &[turn("r1", 0), turn("r2", 2), turn("r3", 6)],
+                8,
+                &["r3", "r2"],
+            ),
+            (
+                "stopped with nothing kept",
+                plan(2, Some(0), 3),
+                &two,
+                2,
+                &["r2"],
+            ),
+            // Never started in the daemon: the last turn there is another.
+            ("not in the daemon", plan(2, Some(0), 3), &two[..1], 2, &[]),
+            ("the daemon holds more", plan(2, Some(0), 5), &two, 9, &[]),
+            ("a daemon that names none", plan(2, Some(0), 5), &[], 5, &[]),
+        ] {
+            assert_eq!(plan.runs_among(turns, stored), runs, "{case}");
+        }
     }
 
     fn stored(timestamp: DateTime<Local>, message: ChatMessage) -> StoredMessage {

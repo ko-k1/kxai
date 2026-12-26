@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **A stopped request is neither lost nor carried out unasked.** After `Esc` in the TUI, a question such as
+  "just tell me …" could have the stopped request carried out; in `koteli-cli chat`, and after a daemon died,
+  the request was gone, so "go on" made the model guess. Every client now keeps it, with a note that it was
+  stopped: "go on" continues it, and anything else leaves it. `chat --resume` shows a request that was not
+  finished and how to continue it (T-494).
+- **`/undo` in the TUI takes back a turn that was stopped or failed.** It was refused with "The last turn
+  failed. /retry it, or start a new prompt, before /undo", though the turn's edits stayed. After the TUI is
+  opened again, `/undo` takes back the files of the session's last turns too, not only their messages (T-495).
+- **A text of several lines pasted into `koteli-cli chat --resume` is one message.** Each line was sent as a
+  message of its own, and all but the first were refused. A resumed chat now has the input box of a new chat;
+  what is typed there stays while another client's turn is shown. On Windows it still reads line by line
+  (T-496).
+- `/undo` in `koteli-cli chat --resume` takes back the session's last turn. After the chat was opened again it
+  said there was nothing to undo (T-496).
+- A new `koteli-cli chat` no longer replaces the stored conversation of an earlier one that had the same
+  process number (T-494).
+
 ## [0.2.0-rc.2] — 2026-12-26
 
 The second pre-release of 0.2.0: what a newcomer's first hour with 0.2.0-rc.1 ran into is fixed. To upgrade,

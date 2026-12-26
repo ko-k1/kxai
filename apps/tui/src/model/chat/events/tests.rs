@@ -2087,6 +2087,7 @@ impl crate::model::chat::TurnLauncher for RecordsTurnChoice {
             events,
             result,
             task: tokio::spawn(async {}),
+            run: Default::default(),
         }
     }
 }
@@ -2105,6 +2106,7 @@ impl crate::model::chat::TurnLauncher for RecordsUnattended {
             events,
             result,
             task: tokio::spawn(async {}),
+            run: Default::default(),
         }
     }
 
@@ -2126,6 +2128,7 @@ impl crate::model::chat::TurnLauncher for RecordsSkill {
             events,
             result,
             task: tokio::spawn(async {}),
+            run: Default::default(),
         }
     }
 }

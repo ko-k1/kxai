@@ -53,7 +53,7 @@ enum ChatInput {
     /// The gray input box for messages, and the terminal's own line reading
     /// for a prompt's answers, when stdin and stdout are both a terminal.
     Terminal {
-        composer: Composer,
+        composer: Box<Composer>,
         answers: tokio::io::BufReader<tokio::io::Stdin>,
     },
     /// `> ` lines for both, when either is piped: scripts and tests type
@@ -68,7 +68,7 @@ impl ChatInput {
     fn for_this_terminal() -> Self {
         if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
             Self::Terminal {
-                composer: Composer::default(),
+                composer: Box::default(),
                 answers: tokio::io::BufReader::new(tokio::io::stdin()),
             }
         } else {
@@ -158,9 +158,9 @@ pub(super) async fn run_chat_session(
     .await?;
 
     // One id for the whole REPL so the daemon can resolve and cancel the turn
-    // this process is watching. A pid is unique among live processes, which is
-    // exactly the window in which a conversation is addressable.
-    let mut conversation_id = format!("koteli-cli-{}", std::process::id());
+    // this process is watching.
+    let chat_id = new_chat_id();
+    let mut conversation_id = chat_id.clone();
     // How many times `/fork` moved this chat to a copy (I-094).
     let mut forks = 0_u32;
     // The conversation a side question is asked about: the one this
@@ -202,7 +202,7 @@ pub(super) async fn run_chat_session(
             // next turn starts the copy and the conversation before it stays
             // as it was (ADR-0022 Decision 4).
             forks += 1;
-            conversation_id = format!("koteli-cli-{}-fork-{forks}", std::process::id());
+            conversation_id = format!("{chat_id}-fork-{forks}");
             turns.clear();
             side.close();
             println!("{}", super::fork::FORKED_IN_PROCESS);
@@ -343,6 +343,16 @@ pub(super) async fn run_chat_session(
     }
 
     Ok(())
+}
+
+/// The id of a new in-process chat's conversation.
+///
+/// WHY not the pid alone: the conversation is stored under its id, and pids
+/// are used again, so a new chat replaced an old one's record and would get
+/// the request that one left stopped (T-494). WHY the prefix: the TUI lists
+/// daemon conversations by a plain UUID, and this chat is none.
+fn new_chat_id() -> String {
+    format!("koteli-cli-{}", crate::commands::ask::new_conversation_id())
 }
 
 /// A turn `/undo` can take back: its daemon session, how long the history
@@ -1197,6 +1207,15 @@ mod tests {
         // read as the next request's answer, which then fails.
         assert_eq!(*gateway.answered.lock().unwrap(), ["koteli-cli-7"]);
         assert_eq!(ended.outcome.into_history(earlier()), kept_batch());
+    }
+
+    /// T-494: a chat never takes over the record of an earlier one.
+    #[test]
+    fn each_new_chat_has_an_id_of_its_own() {
+        let id = new_chat_id();
+        assert!(id.starts_with("koteli-cli-"), "{id}");
+        assert!(id.len() < 100, "a fork's id still names a file: {id}");
+        assert_ne!(id, new_chat_id());
     }
 
     /// I-101 N1, I-092 D33: a turn stopped before any tool call completed

@@ -43,19 +43,26 @@ pub(super) const COMMANDS: &[SlashCommand] = &[
     SlashCommand::new("/exit", "", slash::EXIT),
 ];
 
-/// `/help`: the REPL's commands. A resumed chat's `/exit` and `/undo` act on
-/// a session the daemon keeps, beside other clients.
-pub(super) fn help_text(resumed: bool) -> String {
+/// The REPL's commands. A resumed chat's `/exit` leaves a session the daemon
+/// keeps.
+pub(super) fn commands(resumed: bool) -> Vec<SlashCommand> {
     COMMANDS
         .iter()
-        .map(|command| {
-            let about = match command.name {
-                "/exit" if resumed => "Leave koteli; the session stays in the daemon",
-                "/undo" if resumed => "Take back this terminal's last turn and its file changes",
-                _ => command.about,
-            };
-            format!("{:<22}{about}", command.usage())
+        .map(|command| match command.name {
+            "/exit" if resumed => SlashCommand {
+                about: "Leave koteli; the session stays in the daemon",
+                ..*command
+            },
+            _ => *command,
         })
+        .collect()
+}
+
+/// `/help`: the REPL's commands.
+pub(super) fn help_text(resumed: bool) -> String {
+    commands(resumed)
+        .iter()
+        .map(|command| format!("{:<22}{}", command.usage(), command.about))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -562,7 +569,7 @@ mod tests {
 
         let written = String::from_utf8(view.written().clone()).unwrap();
         assert!(
-            written.lines().any(|line| line.starts_with("Stopped.")),
+            written.lines().any(|line| line.starts_with("Stopped ")),
             "the stop's line follows the question: {written:?}"
         );
         assert_eq!(typed, b"y\n", "a stopped turn reads no answer");

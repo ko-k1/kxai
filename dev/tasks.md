@@ -20,6 +20,30 @@ Task execution and history. Which capability to work on comes from
 
 ## Completed
 
+### Feedback from long sessions on 0.2.0-rc.2
+
+#### T-496: `chat --resume` takes a paste as one message and undoes the session's last turn
+- **Status**: ✅ done | **Priority**: high | **Area**: `apps/cli/src/commands/chat/` (`typed.rs`, `composer.rs`, `resume.rs`)
+- **Desc**: third of the three findings (T-494). A resumed chat read lines, so a pasted text was a message a line, most of them refused; and `/undo` knew only the turns the same process had sent.
+- **Done**: a resumed chat has a new chat's input box at its prompt. One reader takes the terminal's events for the box and for the lines typed while a turn runs, so nothing typed is lost when the chat changes from one to the other. `/undo` asks the daemon which turns the session has (`turns`, T-495).
+- **Evidence**: tests seen failing first. With the built programs on `unsloth/qwen4-35b-a3b`: four pasted lines were one message, whose two edits `/undo` took back, then the turn `ask` had sent before the chat was opened; a paste of three lines while a turn ran was refused once; a TUI sent a turn on the session while a draft was in the box: the chat showed it, answered its permission question, had the draft again, and its `/undo` took that turn back; after the chat was left and opened again `/undo` took back the turns from before. `resume_stop.py` (a stop of a followed and of an own turn, "go on", leaving by Ctrl+C): exit 0, the terminal given back. UNVERIFIED: macOS and Windows.
+- **Left**: on Windows a resumed chat still reads lines, and in a new chat's box a paste arrives as typed keys there. A message refused because a turn runs is not kept for later.
+
+#### T-495: `/undo` in the TUI takes back a stopped or failed turn
+- **Status**: ✅ done | **Priority**: high | **Area**: `apps/tui/src/app/chat/turn.rs`, `apps/tui/src/model/chat/`, `crates/protocol/src/conversation.rs`
+- **Desc**: second of the three findings (T-494). `/undo` after a stop was refused although the turn's edits stayed, against "`/undo` takes the turn back as one" of the conversational agent's page.
+- **Done**: the TUI knows a turn's run as soon as it started, so a stop does not lose it, and `/undo` takes the turn back with its retry. A TUI opened again asks the daemon which runs answered the prompt: `session.messages` names a session's last turns in the new optional field `turns`, which the daemon already stored. It takes back no files when the two hold different messages.
+- **Found on the way**: a session opened again after a turn stopped partway showed its prompt a second time below the kept work, as unsent; it took an `/undo` of its own, and `/retry` would have sent it twice. The prompt is there once now.
+- **Evidence**: tests seen failing first. With the built programs on `unsloth/qwen4-35b-a3b`: a turn stopped after its edit, while a command ran, then `/undo`: the file as before and the prompt back in the box; the same after both programs were started again, a second `/undo` then taking back the turn before with its file; and after a stop before any work. UNVERIFIED: a remote daemon, and Windows.
+- **Left**: while a command runs, `Esc` clears the command's input line and does not stop the turn, though the screen says "esc to interrupt"; `Ctrl+X` first makes it work. Put to the user.
+
+#### T-494: a stopped request is neither lost nor carried out unasked
+- **Status**: ✅ done | **Priority**: high | **Area**: `crates/application/src/daemon/chat/unfinished.rs`, `apps/cli/src/commands/chat/`
+- **Desc**: first of three findings of four long sessions on a real model; the user (2026-12-27): "yes, fix all three, each as its own pull request". The TUI put a stopped request back like an open one, so a question asked next had it carried out; the CLI chat and a daemon that died left it out, so "go on" made the model guess.
+- **Done**: the daemon, for every client, puts back the request a stop dropped, and the completed calls a TUI that left the turn's stream does not hold, and starts the next turn with a note that a request without an answer was stopped. `chat --resume` shows the unfinished request and how to continue. A `koteli-cli chat` gets an id of its own instead of its pid: pids are used again, so a new chat replaced an old one's stored conversation, and would have got its stopped request. No wire or stored format changed.
+- **Limits**: a request whose turn failed is not put back in the CLI chat, since what a provider refused would fail the next turn too: send it again. A turn stopped partway and then a second one stopped lose the first one's calls from the TUI's conversation, as before; the files stay.
+- **Evidence**: tests seen failing first. On `unsloth/qwen4-35b-a3b`, the same request with and without the note: without it the model edited the file in 4 of 4 tries, with it in 0 of 9. With the built programs, TUI and `chat --resume`: a question after a stop left the files alone, "go on" did the stopped request, also after two stops in a row, after a stop partway, and after a daemon killed mid-turn. UNVERIFIED: other models, and Windows.
+
 ### Releases
 
 #### T-493: the cut of 0.2.0-rc.2, without the tag

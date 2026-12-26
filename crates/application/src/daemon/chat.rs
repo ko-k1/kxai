@@ -19,6 +19,7 @@ mod steer;
 mod subagents;
 mod turn_snapshots;
 mod unattended;
+mod unfinished;
 mod usage;
 mod world_why;
 
@@ -412,6 +413,9 @@ enum TurnSource {
     Stored {
         revision: u64,
         unattended: Option<koteli_protocol::UnattendedMode>,
+        /// The turn's history holds more than the stored conversation: what
+        /// [`unfinished::restore`] added, stored as the turn begins.
+        carried: bool,
     },
 }
 
@@ -1161,10 +1165,15 @@ impl ChatService {
     /// the turn's [`ChatAgentEvent::UserMessage`] names.
     pub async fn start_agent_turn_from(
         &self,
-        params: ChatAgentStartParams,
+        mut params: ChatAgentStartParams,
         client: &str,
     ) -> Result<ChatSessionStartResult, ChatSessionError> {
         self.remember_model(params.model.as_deref());
+        if params.retry.is_none()
+            && let Some(record) = self.stored_record(&params.conversation_id).await
+        {
+            unfinished::restore(&mut params.history, &record, &params.messages);
+        }
         self.start_turn(params, TurnSource::Import, client).await
     }
 
@@ -1576,13 +1585,19 @@ impl ChatService {
             conversation_id: params.conversation_id.clone(),
             previous_manifest: params.previous_manifest.clone(),
         };
+        let note = unfinished::note(&params.history);
         let input = match params.retry.clone() {
-            Some(retry) => agent::AgentTurnInput::Retry(failed_turn_to_core(retry)),
+            Some(mut retry) => {
+                // WHY not for a checkpoint: it continues the very request
+                // that has no answer.
+                if !retry.prepared.is_empty() {
+                    retry.prepared.splice(..0, note);
+                }
+                agent::AgentTurnInput::Retry(failed_turn_to_core(retry))
+            }
             None => agent::AgentTurnInput::Fresh(
-                params
-                    .messages
-                    .iter()
-                    .cloned()
+                note.into_iter()
+                    .chain(params.messages.iter().cloned())
                     .map(chat_message_to_core)
                     .collect(),
             ),

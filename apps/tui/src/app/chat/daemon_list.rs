@@ -1386,6 +1386,7 @@ mod tests {
                     ],
                     offset: 0,
                     failed_turn: None,
+                    turns: Vec::new(),
                 })
                 .unwrap()
             };
@@ -1589,6 +1590,7 @@ mod tests {
                                 ],
                                 offset: 0,
                                 failed_turn: None,
+                                turns: Vec::new(),
                             })
                             .unwrap()
                         }
