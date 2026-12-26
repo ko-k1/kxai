@@ -481,6 +481,20 @@ fn remote_through_a_cutter(scenario: &Scenario) -> LinkCutter {
     cutter
 }
 
+/// Wait until `count` connections of [`remote_through_a_cutter`]'s client
+/// have authenticated.
+fn wait_for_logins(scenario: &Scenario, count: usize) {
+    let started = Instant::now();
+    while scenario.daemon_log().matches("client=linkcut").count() < count {
+        assert!(
+            started.elapsed() < ASK_DEADLINE,
+            "{count} links never opened:\n{}",
+            scenario.daemon_log()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// Wait for `child` to exit, killed past `deadline`.
 fn finished(mut child: std::process::Child, deadline: Duration) -> Run {
     let started = Instant::now();
@@ -610,8 +624,12 @@ fn ask_notices_a_link_gone_silent_and_reconnects() {
         SLOW_PROMPT,
     ]);
     wait_for_model(&scenario, "chat slow");
+    // WHY all three of `ask`'s: one frozen while it opens is a daemon that
+    // cannot be reached, which `ask` rightly gives up on after 5 s, and on a
+    // busy machine the model is asked before the later two are open.
+    wait_for_logins(&scenario, 3);
 
-    assert!(cutter.freeze() > 0, "a link was open");
+    assert_eq!(cutter.freeze(), 3, "every link was open");
     let run = finished(child, ASK_DEADLINE);
 
     assert_eq!(
