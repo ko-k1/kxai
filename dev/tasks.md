@@ -22,6 +22,12 @@ Task execution and history. Which capability to work on comes from
 
 ### I-105: a newcomer's first hour
 
+#### T-489: I-105 S4 — the TUI without a daemon says to start one
+- **Status**: ✅ done | **Priority**: high | **Area**: `apps/tui/src/update/chat.rs`
+- **Desc**: S4 of [I-105](../.agents/plans/2026-12-26-i105-first-hour.md): a message sent with no daemon says how to start one.
+- **Done**: the notice says to start `kotelid` in this folder, in another terminal, or what to check of a remote daemon.
+- **Evidence**: test seen failing first; the notice on a real terminal at 100x30 and 80x24, the draft kept.
+
 #### T-488: I-105 S3 — a provider's refusal is one sentence, and login checks the key
 - **Status**: ✅ done | **Priority**: high | **Area**: `crates/shared/src/error.rs`, `crates/infrastructure/src/model/http/error.rs`, `crates/application/src/provider_login.rs`, `apps/cli/src/commands/login.rs`, `apps/tui/src/{app,update}/chat/login.rs`
 - **Desc**: S3 of [I-105](../.agents/plans/2026-12-26-i105-first-hour.md): a refused key, no credit, an unknown model, and a rate limit each say what happened and what to do; `login` and `/login` ask the server whether it takes the key.
