@@ -11,8 +11,8 @@ use koteli_protocol::{
 };
 use tracing::warn;
 
-use super::session_store::{SessionError, TurnRecorder, TurnStart, valid_id};
-use super::{ChatService, ChatSessionError, TurnSource};
+use super::session_store::{SessionError, SessionRecord, TurnRecorder, TurnStart, valid_id};
+use super::{ChatService, ChatSessionError, TurnSource, unfinished};
 
 /// What the stored conversation gives the turn that starts on it.
 pub(super) struct Recording {
@@ -326,6 +326,9 @@ impl ChatService {
         } else {
             None
         };
+        let mut history = record.messages.clone();
+        let carried =
+            retry.is_none() && unfinished::restore(&mut history, &record, &params.messages);
         // WHY one choice: naming a model replaces a stored model profile and
         // the other way round, so a conversation never keeps two answers to
         // "who answers".
@@ -343,7 +346,7 @@ impl ChatService {
             skill: params.skill,
             conversation_id: params.session_id,
             root: params.root,
-            history: record.messages,
+            history,
             messages: params.messages,
             retry,
             previous_manifest: record.previous_manifest,
@@ -363,6 +366,7 @@ impl ChatService {
             TurnSource::Stored {
                 revision: record.revision,
                 unattended: params.unattended,
+                carried,
             },
             client,
         )
@@ -392,12 +396,19 @@ impl ChatService {
         });
         let (import, expected_revision, unattended) = match source {
             TurnSource::Import => (Some(params.history.clone()), None, params.unattended),
+            // WHY stored as the turn begins: this turn may be stopped too,
+            // and what it was to go on with must outlive it.
             TurnSource::Stored {
                 revision,
                 unattended,
-            } => (None, Some(revision), unattended),
+                carried,
+            } => (
+                carried.then(|| params.history.clone()),
+                Some(revision),
+                unattended,
+            ),
         };
-        let importing = import.is_some();
+        let importing = expected_revision.is_none();
         if importing && !valid_id(&params.conversation_id) {
             warn!(
                 conversation = %params.conversation_id,
@@ -444,6 +455,20 @@ impl ChatService {
             }
             Err(error) => Err(error.into()),
         }
+    }
+
+    /// The stored conversation `conversation_id`, if there is one to read.
+    ///
+    /// WHY a damaged or newer record reads as none: an import runs without
+    /// one, as before; beginning its turn logs why it is not stored.
+    pub(super) async fn stored_record(&self, conversation_id: &str) -> Option<SessionRecord> {
+        if !valid_id(conversation_id) {
+            return None;
+        }
+        let store = self.conversations.clone();
+        let id = conversation_id.to_owned();
+        let (record, _) = blocking(move || store.load(&id)).await.ok()?;
+        Some(record)
     }
 
     /// Store an interrupted turn as `cancelled`, keeping its replay.
@@ -622,6 +647,170 @@ mod tests {
         second.shutdown().await.unwrap();
     }
 
+    /// A conversation with one answered turn, then `asked` left unfinished:
+    /// stopped, after a tool started when `after_a_tool`.
+    async fn left_unfinished(
+        chat: &ChatService,
+        project: &Path,
+        asked: &str,
+        after_a_tool: bool,
+    ) -> String {
+        let created = chat
+            .create_conversation(SessionCreateParams::default())
+            .await
+            .unwrap();
+        let id = created.session_id;
+        let first = chat
+            .send_to_conversation(send(&id, project, "what is this?"))
+            .await
+            .unwrap();
+        finished(chat, &first.session_id).await;
+        let mut params = super::super::tests::start_params(project);
+        params.conversation_id = id.clone();
+        params.history = stored(chat, &id).await;
+        params.messages = vec![ChatMessage::user(asked)];
+        let source = TurnSource::Stored {
+            revision: created_revision(chat, &id).await,
+            unattended: None,
+            carried: false,
+        };
+        chat.begin_recording(&params, "stopped-turn", source)
+            .await
+            .unwrap();
+        if after_a_tool {
+            chat.conversations.mark_retry_uncertain(&id).unwrap();
+        }
+        chat.settle_cancelled(&id).await;
+        id
+    }
+
+    async fn stored(chat: &ChatService, id: &str) -> Vec<ChatMessage> {
+        chat.get_conversation(SessionMessagesParams {
+            session_id: id.to_owned(),
+            offset: 0,
+            limit: None,
+        })
+        .await
+        .unwrap()
+        .messages
+    }
+
+    /// What the user typed, and the notes the daemon added between, marked.
+    fn said(messages: &[ChatMessage]) -> Vec<String> {
+        messages
+            .iter()
+            .filter(|message| message.role == ChatRole::User)
+            .map(|message| match message.is_direct_user_request() {
+                true => message.content.clone(),
+                false => format!("note: {}", message.content),
+            })
+            .collect()
+    }
+
+    /// Live on rc.2 (T-494) a request whose turn died before a tool call was
+    /// left out of the next request, so "go on" built something else.
+    #[tokio::test]
+    async fn a_request_stopped_before_anything_was_done_stays_with_a_note() {
+        let project = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let runtime = daemon(project.path(), home.path()).await;
+        let application = runtime.application();
+        let chat = application.chat();
+        let id = left_unfinished(chat, project.path(), "add a notes field", false).await;
+
+        let next = chat
+            .send_to_conversation(send(&id, project.path(), "go on"))
+            .await
+            .unwrap();
+        finished(chat, &next.session_id).await;
+
+        let note = format!("note: {}", unfinished::NOTE);
+        let messages = stored(chat, &id).await;
+        assert_eq!(
+            said(&messages),
+            ["what is this?", "add a notes field", note.as_str(), "go on"]
+        );
+        // One that finished leaves nothing: the next message goes alone.
+        let last = chat
+            .send_to_conversation(send(&id, project.path(), "thanks"))
+            .await
+            .unwrap();
+        finished(chat, &last.session_id).await;
+        assert_eq!(said(&stored(chat, &id).await).len(), 5);
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    /// Live on rc.2 (T-494) the TUI, which puts a stopped request back into
+    /// the history it sends, had it carried out after "just tell me ...".
+    #[tokio::test]
+    async fn a_client_that_put_the_stopped_request_back_gets_only_the_note() {
+        let project = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let runtime = daemon(project.path(), home.path()).await;
+        let application = runtime.application();
+        let chat = application.chat();
+        let id = left_unfinished(chat, project.path(), "raise the rate", true).await;
+        let mut params = super::super::tests::start_params(project.path());
+        params.conversation_id = id.clone();
+        params.history = stored(chat, &id).await;
+        params.history.push(ChatMessage::user("raise the rate"));
+        params.messages = vec![ChatMessage::user("just tell me the total")];
+
+        let next = chat.start_agent_turn(params).await.unwrap();
+        finished(chat, &next.session_id).await;
+
+        let note = format!("note: {}", unfinished::NOTE);
+        assert_eq!(
+            said(&stored(chat, &id).await),
+            [
+                "what is this?",
+                "raise the rate",
+                note.as_str(),
+                "just tell me the total"
+            ]
+        );
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    /// A "go on" that is stopped too must not lose what it was to go on with.
+    #[tokio::test]
+    async fn a_second_stop_keeps_the_first_request() {
+        let project = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let runtime = daemon(project.path(), home.path()).await;
+        let application = runtime.application();
+        let chat = application.chat();
+        let id = left_unfinished(chat, project.path(), "add a notes field", false).await;
+        let store = chat.conversations.clone();
+        let (record, _) = store.load(&id).unwrap();
+        let mut history = record.messages.clone();
+        assert!(unfinished::restore(
+            &mut history,
+            &record,
+            &[ChatMessage::user("go on")]
+        ));
+        let mut params = super::super::tests::start_params(project.path());
+        params.conversation_id = id.clone();
+        params.history = history;
+        params.messages = vec![ChatMessage::user("go on")];
+        let source = TurnSource::Stored {
+            revision: record.revision,
+            unattended: None,
+            carried: true,
+        };
+
+        chat.begin_recording(&params, "second-stop", source)
+            .await
+            .unwrap();
+        chat.settle_cancelled(&id).await;
+
+        assert!(said(&stored(chat, &id).await).contains(&"add a notes field".to_owned()));
+
+        runtime.shutdown().await.unwrap();
+    }
+
     #[tokio::test]
     async fn a_transcript_carrying_start_imports_the_conversation() {
         let project = tempfile::tempdir().unwrap();
@@ -732,6 +921,7 @@ mod tests {
                 TurnSource::Stored {
                     revision: created_revision(chat, &id).await,
                     unattended: None,
+                    carried: false,
                 },
             )
             .await
@@ -846,6 +1036,7 @@ mod tests {
                 TurnSource::Stored {
                     revision: created_revision(chat, &id).await,
                     unattended: None,
+                    carried: false,
                 },
             )
             .await
@@ -1077,6 +1268,7 @@ mod tests {
                 TurnSource::Stored {
                     revision,
                     unattended: None,
+                    carried: false,
                 },
             )
             .await
@@ -1117,6 +1309,7 @@ mod tests {
         let stored = TurnSource::Stored {
             revision: created_revision(chat, &id).await,
             unattended: None,
+            carried: false,
         };
         let sent = chat.begin_recording(&params, "t1", stored).await.unwrap();
         assert_eq!(sent.seen_files, seen);

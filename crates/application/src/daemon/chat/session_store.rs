@@ -135,7 +135,7 @@ pub(crate) struct TurnMark {
 const KEPT_TURN_MARKS: usize = 20;
 
 impl SessionRecord {
-    fn new(conversation_id: String) -> Self {
+    pub(super) fn new(conversation_id: String) -> Self {
         let now = now();
         Self {
             schema_version: SESSION_SCHEMA_VERSION,
@@ -225,7 +225,8 @@ pub enum SessionError {
 pub(crate) struct TurnStart {
     pub conversation_id: String,
     /// Replace the stored conversation with this one (`chat_agent.start`
-    /// with `history`, the import of ADR-0015 Decision 2); `None` keeps it.
+    /// with `history`, the import of ADR-0015 Decision 2, or a send whose
+    /// history gained an unfinished turn's request); `None` keeps it.
     pub import: Option<Vec<ChatMessage>>,
     /// The revision the caller read; `None` for an import.
     pub expected_revision: Option<u64>,
@@ -497,7 +498,9 @@ impl SessionStore {
                 Ok((record, _)) => record,
                 // WHY create: an import names a conversation a client held
                 // until now, which the daemon has never seen.
-                Err(SessionError::NotFound(_)) if start.import.is_some() => {
+                Err(SessionError::NotFound(_))
+                    if start.import.is_some() && start.expected_revision.is_none() =>
+                {
                     SessionRecord::new(start.conversation_id.clone())
                 }
                 Err(error) => return Err(error),
