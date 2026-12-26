@@ -8,7 +8,7 @@ next release; older releases do not receive backports.
 | Version | Supported |
 |---|---|
 | `dev` (unreleased) | Yes |
-| 0.2.0-rc.1, 0.1.0 | Fixed by upgrading to the next release |
+| 0.2.0-rc.2, 0.2.0-rc.1, 0.1.0 | Fixed by upgrading to the next release |
 
 ## Reporting a vulnerability
 

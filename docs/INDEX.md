@@ -110,7 +110,7 @@ Observability, model routing, deploy runbooks, indexing
 | [Node graph — live agent orchestration visualization](operations/node-graph.md) | Current | 2026-12-06 | required | 4 | orchestration, visualization, agents, graph |
 | [Observability](operations/observability.md) | Partial | 2026-11-19 | required | 6 | observability, tracing, metrics, logging, monitoring |
 | [Project Manager](operations/project-manager.md) | Future | 2026-07-26 | required | 3 | project-management, workflow, planning, task-organization, handoff |
-| [Release](operations/release.md) | Partial | 2026-12-26 | recommended | 8 | release, versioning, ci, binaries, changelog |
+| [Release](operations/release.md) | Partial | 2026-12-27 | recommended | 8 | release, versioning, ci, binaries, changelog |
 | [Self-contained operation](operations/self-contained.md) | Current | 2026-11-24 | required | 2 | isolation, dependencies, build, cross-platform |
 | [Semantic indexing](operations/semantic-indexing.md) | Current | 2026-11-12 | required | 5 | semantic, parsing, ast, symbol, graph, tree-sitter, code-graph |
 
