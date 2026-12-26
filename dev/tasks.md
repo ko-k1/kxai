@@ -18,13 +18,15 @@ Task execution and history. Which capability to work on comes from
 
 ## Active
 
+## Completed
+
 ### I-105: a newcomer's first hour
 
 #### T-486: I-105 S1 — a second project works beside the first
-- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `apps/kotelid/src/server.rs`, `crates/application/src/daemon/{config,chat}.rs`, `crates/infrastructure/src/event_journal.rs`
+- **Status**: ✅ done | **Priority**: high | **Area**: `apps/kotelid/src/{server,main}.rs`, `crates/application/src/daemon/{config,chat}.rs`, `crates/infrastructure/src/event_journal.rs`
 - **Desc**: S1 of [I-105](../.agents/plans/2026-12-26-i105-first-hour.md): `kotelid` takes free ports when the default ones are taken, names a chosen port that is in use, and a turn from a folder it does not serve says what to do.
-
-## Completed
+- **Done**: a port no flag or file named gives way to a free one; a chosen one is named with its option. A second daemon for one project names the first one's pid, and a turn from another folder says to start `kotelid` there. The log has no colour codes away from a terminal. Found by the gate: the silent-link test froze a connection that was still opening; it now waits for all three.
+- **Evidence**: each test seen failing first. Two projects on the default ports in a network of their own: each `ask`, `session list`, and `dashboard` is answered by its own daemon, one stopped leaves the other serving, and a third folder's `ask` says to start `kotelid` there.
 
 ### I-104: the first pre-release
 
