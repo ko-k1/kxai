@@ -126,6 +126,34 @@ class LoopTest(unittest.TestCase):
         self.assertTrue(last.startswith(f"- {TODAY.isoformat()} | task | fix / thing | used: verify-change"), last)
         self.assert_ok(self.repo.check())
 
+    def test_each_entry_is_a_file_of_its_own(self) -> None:
+        # Two branches that each log a task then add two files, which merge
+        # anywhere; a line each at the end of one file conflicts on GitHub.
+        history = self.repo.read(".agents/journal.md")
+        self.assert_ok(self.repo.loop("log", "first task"))
+        first = self.repo.entry_files()
+        self.assert_ok(self.repo.loop("log", "second task"))
+        both = self.repo.entry_files()
+        self.assertEqual(self.repo.read(".agents/journal.md"), history)
+        self.assertEqual((len(first), len(both)), (1, 2))
+        self.assertEqual(both[0], first[0], "a later entry's file sorts after an earlier one's")
+        self.assertIn("| second task |", both[1].read_text(encoding="utf-8"))
+        self.assert_ok(self.repo.check())
+
+    def test_entries_in_files_count_after_the_history(self) -> None:
+        self.repo.set_journal(entry(9, "curate", "old pass"), entry(8, "task", "old task", used="debug-issue", misled="debug-issue"))
+        self.repo.write(".agents/journal/20260102T000000000000Z.md", entry(1, "task", "newer task", used="debug-issue"))
+        self.repo.write(".agents/journal/20260101T000000000000Z.md", entry(2, "curate", "newer pass", changed="debug-issue"))
+        output = self.assert_ok(self.repo.loop("status"))
+        self.assertIn("1 tasks since the last curation", output)
+        line = line_for(output, "debug-issue")
+        self.assertIn("uses 1", line)
+        self.assertIn("misled 0", line)
+
+    def test_an_id_used_only_in_an_entry_file_is_never_used_again(self) -> None:
+        self.repo.write(".agents/journal/20260101T000000000000Z.md", entry(1, "review", "reject L7", changed="L7"))
+        self.assertIn("- L8: ", self.assert_ok(self.repo.loop("propose", "lesson", "Quote YAML values that contain a colon.")))
+
     def test_log_refuses_unknown_names(self) -> None:
         self.assert_refused(self.repo.loop("log", "x", "--used", "L9"), "unknown names L9")
 

@@ -21,6 +21,7 @@ What each client must not import or own: [architecture](architecture.md). The ru
 - TUI: divide screen regions (split panes, terminal pane, sidebar) with one-cell line separators, not `Borders::ALL` frames. Reason: the user rejected full frames because they cost every region two columns and two rows of content.
 - TUI: put a listing (`/plugins`, `/mcp`, `/skills`) in one notice of several lines, never a notice a line: the notice pane keeps 4 notices of at most 8 rows, newest on top. Reason: a notice-a-line listing loses its head and reads upside down; `/plugins` lost its header this way, and `/mcp` and `/skills` still do.
 - TUI: mark a chosen row with a soft tint of its panel (at most 1.5:1 contrast against it), never a solid accent fill or reverse video. Reason: the user found the accent-filled slash highlight glaring, and wants the chosen slash command in the accent even where that reads under 3:1 on the tint.
+- TUI: a tab or chip row on a panel draws its labels as plain text with no background of its own. The chosen label is all accent: its text in the accent (a text-colour shimmer band over it while it works) and its underline in the accent (`underline_color`); state marks keep their own colours. A working label not chosen runs the chat thinking shimmer (`thinking_colors`); the rest are muted. A hovered label brightens with `brighten_text` as a fold row does. Reason: the user rejected tinted tabs, then asked that the active tab, and only it, be all accent.
 
 ## Tests
 

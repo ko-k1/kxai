@@ -16,7 +16,9 @@ instruction until `approve` moves it into place.
 
 NAMES is a comma-separated list of skill names, rules/<name>, or lesson IDs
 such as L3; "-" means none. An item's counts restart after an entry lists it
-under --changed. Skill drafts live in .agents/pending/skills/<name>/.
+under --changed. Skill drafts live in .agents/pending/skills/<name>/. Each new
+journal entry is a file of its own under .agents/journal/; journal.md holds the
+entries from before that.
 """
 
 from __future__ import annotations
@@ -35,7 +37,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]
 AGENTS_MD = ROOT / "AGENTS.md"
 AGENTS_DIR = ROOT / ".agents"
+# WHY a file for each new entry: GitHub ignores the union merge driver, so two
+# open pull requests that each added a line at the end of one file conflicted as
+# soon as one of them merged. Files of their own never do.
 JOURNAL = AGENTS_DIR / "journal.md"
+JOURNAL_DIR = AGENTS_DIR / "journal"
 PENDING = AGENTS_DIR / "pending.md"
 PENDING_SKILLS = AGENTS_DIR / "pending" / "skills"
 SKILLS = AGENTS_DIR / "skills"
@@ -63,6 +69,8 @@ ENTRY = re.compile(
     r" \| used: (?P<used>[^|]*?) \| helped: (?P<helped>[^|]*?)"
     r" \| misled: (?P<misled>[^|]*?) \| changed: (?P<changed>[^|]*?)"
 )
+# The UTC time an entry was written, to the microsecond: names sort by time.
+ENTRY_FILE = re.compile(r"\d{8}T\d{12}Z\.md")
 LESSON_LINE = re.compile(r"- (L\d+): \S")
 PROPOSAL_LINE = re.compile(r"- ([LP]\d+): (\S.*)")
 ID_MENTION = re.compile(r"\b([LP])(\d+)\b")
@@ -190,10 +198,36 @@ def parse_journal(text: str) -> tuple[list[Entry], list[str]]:
     return entries, problems
 
 
+def entry_files() -> list[Path]:
+    """The entries written as files of their own, oldest first."""
+    return sorted(JOURNAL_DIR.glob("*")) if JOURNAL_DIR.is_dir() else []
+
+
+def entry_file_problem(path: Path, entries: list[Entry]) -> str | None:
+    """What keeps a file from being one whole entry that sorts by its time."""
+    # WHY: an entry in a misnamed file would count at the wrong time, and text
+    # beside an entry would be read by nobody.
+    if ENTRY_FILE.fullmatch(path.name) is None:
+        return "not named by its time; let loop.py log write it"
+    if len(entries) != 1:
+        return f"holds {len(entries)} entries, not one"
+    if len(read(path).splitlines()) != 1:
+        return "holds more than its entry"
+    return None
+
+
 def load_journal() -> tuple[list[Entry], list[str]]:
+    """Every entry, the history in journal.md first, and each problem with its file."""
     if not JOURNAL.is_file():
-        return [], [f"{JOURNAL.relative_to(ROOT).as_posix()} is missing"]
-    return parse_journal(read(JOURNAL))
+        return [], [f"{JOURNAL.relative_to(ROOT).as_posix()}: missing; the self-improvement loop reads its history there"]
+    entries, malformed = parse_journal(read(JOURNAL))
+    problems = [f"{JOURNAL.relative_to(ROOT).as_posix()}: {problem}" for problem in malformed]
+    for path in entry_files():
+        found, malformed = parse_journal(read(path))
+        problem = None if malformed else entry_file_problem(path, found)
+        problems += [f"{path.relative_to(ROOT).as_posix()}: {text}" for text in (*malformed, problem) if text]
+        entries += found
+    return entries, problems
 
 
 def learned_ids(agents_text: str) -> list[str]:
@@ -258,8 +292,9 @@ def next_id(prefix: str) -> str:
     lines = lines_between(read(AGENTS_MD), LEARNED_START, LEARNED_END)
     if PENDING.is_file():
         lines += lines_between(read(PENDING), PENDING_START, PENDING_END)
-    if JOURNAL.is_file():
-        lines += [line for line in read(JOURNAL).splitlines() if line.startswith("- ")]
+    for path in (JOURNAL, *entry_files()):
+        if path.is_file():
+            lines += [line for line in read(path).splitlines() if line.startswith("- ")]
     numbers = [int(number) for line in lines for kind, number in ID_MENTION.findall(line) if kind == prefix]
     return f"{prefix}{max(numbers, default=0) + 1}"
 
@@ -351,8 +386,12 @@ def append_journal(
     )
     if ENTRY.fullmatch(line) is None:
         raise LoopError(f"cannot write a valid journal entry from {line!r}")
-    text = read(JOURNAL)
-    write(JOURNAL, text + ("" if text.endswith("\n") else "\n") + line + "\n")
+    JOURNAL_DIR.mkdir(exist_ok=True)
+    path = JOURNAL_DIR / f"{dt.datetime.now(dt.timezone.utc):%Y%m%dT%H%M%S%f}Z.md"
+    # WHY "x": an entry is evidence, so a second one in the same microsecond
+    # fails loudly instead of replacing the first.
+    with path.open("x", encoding="utf-8", newline="\n") as file:
+        file.write(line + "\n")
     return line
 
 
@@ -538,7 +577,7 @@ def main() -> int:
         stream.reconfigure(errors="backslashreplace")  # type: ignore[attr-defined]
     parser = argparse.ArgumentParser(description="Bookkeeping for the self-improvement loop.")
     commands = parser.add_subparsers(dest="command")
-    log = commands.add_parser("log", help="append one journal entry")
+    log = commands.add_parser("log", help="write one journal entry")
     log.add_argument("outcome", help="what the task achieved, like a commit subject")
     log.add_argument("--kind", choices=("task", "curate"), default="task")
     for name in ("used", "helped", "misled", "changed"):

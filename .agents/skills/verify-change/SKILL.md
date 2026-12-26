@@ -12,15 +12,16 @@ Every step below runs, or is reported as NOT RUN with its reason. "Small change"
    ```powershell
    cargo check -p <package> --all-targets
    cargo test -p <package>
+   cargo clippy -p <package> --all-targets -- -D warnings
    ```
 3. Full gate, once the focused checks pass:
    ```powershell
-   python .agents/skills/verify-change/scripts/gate.py          # stops at the first failing step
+   python .agents/skills/verify-change/scripts/gate.py          # three lanes at once, each up to its first failing step
    python .agents/skills/verify-change/scripts/gate.py --list   # prints the steps without running them
    ```
    For a Markdown-only change, the checks marked for it in the [AGENTS.md commands](../../../AGENTS.md#commands) are the whole gate. Steps and flags: [commands](../../reference/commands.md).
 4. When a behavior's check needs the real binaries, run them: [run-terminal-acceptance](../run-terminal-acceptance/SKILL.md) for terminal handling or daemon wiring, [live-check-delegation](../live-check-delegation/SKILL.md) for routing, workers, the coordinator, or `run_coding_task`, otherwise drive them yourself, after reading the [runtime traps](../../reference/runtime.md#traps). A behavior you could not exercise where it happens is UNVERIFIED.
-5. Any failure blocks the change: fix it with [debug-issue](../debug-issue/SKILL.md), then rerun the whole gate, not just the failed step or one package.
+5. Any failure blocks the change: fix it with [debug-issue](../debug-issue/SKILL.md), then rerun the whole gate, not just the failed step or one package. A lane that failed ran none of its later steps.
 6. Walk the Definition of Done and report each item with its evidence.
 
 ## Gotchas

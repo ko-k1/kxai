@@ -78,12 +78,18 @@ class ScratchRepo:
         self.edit(".agents/pending.md", "<!-- pending:start -->\n", "<!-- pending:start -->\n" + "".join(f"{line}\n" for line in proposals))
 
     def set_journal(self, *entries: str) -> None:
-        """Replace every journal entry, keeping the header."""
+        """Replace every journal entry, the history's and those in files, keeping the header."""
+        shutil.rmtree(self.root / ".agents" / "journal", ignore_errors=True)
         header = self.read(".agents/journal.md").split("\n- ", 1)[0].rstrip("\n")
         self.write(".agents/journal.md", header + "\n\n" + "".join(entries))
 
     def journal_entries(self) -> list[str]:
-        return [line for line in self.read(".agents/journal.md").splitlines() if line.startswith("- ")]
+        """The history's entries, then each entry file's, oldest first."""
+        files = [self.path(".agents/journal.md"), *self.entry_files()]
+        return [line for path in files for line in path.read_text(encoding="utf-8").splitlines() if line.startswith("- ")]
+
+    def entry_files(self) -> list[Path]:
+        return sorted((self.root / ".agents" / "journal").glob("*.md"))
 
     def run(self, *args: str) -> tuple[int, str]:
         result = subprocess.run(

@@ -24,6 +24,7 @@ SCRIPTS_DIR = ROOT / "scripts"
 GATE_SCRIPT = AGENTS_DIR / "skills" / "verify-change" / "scripts" / "gate.py"
 LOOP_SCRIPT = AGENTS_DIR / "skills" / "improve-agents" / "scripts" / "loop.py"
 JOURNAL = AGENTS_DIR / "journal.md"
+JOURNAL_DIR = AGENTS_DIR / "journal"
 PENDING = AGENTS_DIR / "pending.md"
 PENDING_SKILLS = AGENTS_DIR / "pending" / "skills"
 COMMANDS_MD = AGENTS_DIR / "reference" / "commands.md"
@@ -386,11 +387,9 @@ def pending_errors(agents_text: str, live_lessons: list[str]) -> tuple[list[str]
 
 
 def journal_errors() -> list[str]:
-    """The journal is the loop's only evidence; reuse loop.py's own parser."""
-    if not JOURNAL.is_file():
-        return [f"{display(JOURNAL)}: missing; the self-improvement loop writes to it"]
-    _, problems = load_module(LOOP_SCRIPT, "koteli_loop").parse_journal(read(JOURNAL))
-    return [f"{display(JOURNAL)}: {problem}" for problem in problems]
+    """The journal is the loop's only evidence; loop.py reads it, so it says what is wrong."""
+    _, problems = load_module(LOOP_SCRIPT, "koteli_loop").load_journal()
+    return problems
 
 
 def checked_parts(path: Path, line: str) -> list[str]:
@@ -398,7 +397,7 @@ def checked_parts(path: Path, line: str) -> list[str]:
     # WHY: loop.py joins a journal entry's fields with " | " and replaces any
     # pipe inside the outcome, so a pipe there is never shell syntax. Read
     # whole, "| task | Bash output ..." looks like a pipe into bash.
-    if path == JOURNAL and line.startswith("- "):
+    if (path == JOURNAL or path.parent == JOURNAL_DIR) and line.startswith("- "):
         return line.split(" | ")
     return [line]
 

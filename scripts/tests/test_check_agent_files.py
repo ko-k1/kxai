@@ -252,6 +252,29 @@ class CheckAgentFilesTest(unittest.TestCase):
         self.repo.path(".agents/journal.md").unlink()
         self.assert_fails_with("journal.md: missing")
 
+    def test_rejects_an_entry_file_without_one_whole_entry(self) -> None:
+        good = entry(0, "task", "a task")
+        for text, problem in (
+            (good.replace("| task |", "| tusk |"), "not a journal entry"),
+            ("a note\n", "holds 0 entries, not one"),
+            (good + good, "holds 2 entries, not one"),
+            (good + "a note\n", "holds more than its entry"),
+        ):
+            with self.subTest(problem=problem):
+                self.repo.write(".agents/journal/20260101T000000000000Z.md", text)
+                self.assert_fails_with(problem)
+                self.assert_fails_with(".agents/journal/20260101T000000000000Z.md")
+
+    def test_rejects_an_entry_file_whose_name_does_not_sort_by_time(self) -> None:
+        self.repo.write(".agents/journal/my-task.md", entry(0, "task", "a task"))
+        self.assert_fails_with(".agents/journal/my-task.md: not named by its time")
+
+    def test_reads_an_entry_file_as_fields_and_still_for_hidden_characters(self) -> None:
+        self.repo.write(".agents/journal/20260101T000000000000Z.md", entry(0, "task", "Bash block keeps a live tail"))
+        self.assert_passes()
+        self.repo.write(".agents/journal/20260101T000000000000Z.md", entry(0, "task", f"a{ZERO_WIDTH_SPACE}task"))
+        self.assert_fails_with("invisible or bidirectional")
+
     # Content tripwires.
 
     def test_rejects_a_hidden_character_in_an_agent_file(self) -> None:
