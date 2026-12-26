@@ -824,7 +824,12 @@ pub enum Action {
         /// The profiles `/agent` offers; an older daemon may report none.
         profiles: Result<Vec<AgentProfileEntry>, String>,
     },
-    ConnectionFailed(String),
+    ConnectionFailed {
+        reason: String,
+        /// Whether a daemon was there and refused, or failed to serve, this
+        /// client: starting one is then no advice.
+        answered: bool,
+    },
     EventStreamClosed(String),
     EventReceived(EventFrame),
     /// An agent's history from the daemon's graph, for its pane.
@@ -1021,6 +1026,8 @@ pub struct GuiModel {
     /// Why there is no connection, in the shared wording, shown as the
     /// connection's state rather than as an error (I-049 G10).
     pub disconnect_reason: Option<String>,
+    /// Whether a daemon answered the connection that failed.
+    pub daemon_answered: bool,
     /// The conversation last open, which `Ctrl+L` returns to from another
     /// view (I-049 G6).
     pub last_chat: Option<ThreadId>,
@@ -1070,6 +1077,7 @@ impl GuiModel {
             connection_error: None,
             remote: None,
             disconnect_reason: None,
+            daemon_answered: false,
             last_chat: None,
             operation_error: None,
             tasks: Vec::new(),
@@ -1102,6 +1110,32 @@ impl GuiModel {
 
     pub fn is_connecting(&self) -> bool {
         self.connection == ConnectionStatus::Connecting
+    }
+
+    /// What the composer says while nothing can be sent; `None` once
+    /// connected.
+    pub fn disconnected_hint(&self) -> Option<String> {
+        if self.is_connected() {
+            return None;
+        }
+        if self.is_connecting() {
+            return Some("Connecting to the daemon…".into());
+        }
+        let state = koteli_protocol::NOT_CONNECTED;
+        if self.daemon_answered {
+            return Some(format!("{state}: \"Not connected\" on the left says why."));
+        }
+        // WHY not the shared advice for a local daemon: a daemon serves one
+        // project, so where it is started decides which.
+        let advice = match self.remote.as_deref() {
+            None => "start `kotelid` in your project's folder".to_owned(),
+            remote => koteli_protocol::daemon_advice(remote),
+        };
+        // WHY the click: unlike the TUI, the GUI does not connect again by
+        // itself.
+        Some(format!(
+            "{state}: {advice}, then click \"Not connected\" on the left."
+        ))
     }
 
     pub fn current_task(&self) -> Option<&TaskSummary> {
@@ -1582,6 +1616,7 @@ fn reduce_action(model: &mut GuiModel, action: Action) -> Vec<Effect> {
             model.active_endpoint = None;
             model.connection_error = None;
             model.disconnect_reason = None;
+            model.daemon_answered = false;
             model.remote = match &target {
                 ConnectionTarget::Remote(name) => Some(name.clone()),
                 _ => None,
@@ -1715,13 +1750,14 @@ fn reduce_action(model: &mut GuiModel, action: Action) -> Vec<Effect> {
             }
             Vec::new()
         }
-        Action::ConnectionFailed(reason) => {
+        Action::ConnectionFailed { reason, answered } => {
             model.connection = ConnectionStatus::Disconnected;
             model.task_refresh = TaskRefresh::Idle;
             model.active_endpoint = None;
             // WHY the state, not the error banner: not reaching the daemon is
             // a connection state with advice, worded as in every client.
             model.disconnect_reason = Some(reason);
+            model.daemon_answered = answered;
             Vec::new()
         }
         Action::EventStreamClosed(_) => {
@@ -2942,7 +2978,10 @@ mod tests {
         );
         reduce(
             &mut model,
-            Action::ConnectionFailed("remote daemon `home` not reachable: refused; check …".into()),
+            Action::ConnectionFailed {
+                reason: "remote daemon `home` not reachable: refused; check …".into(),
+                answered: false,
+            },
         );
         assert_eq!(model.connection_error, None);
         assert!(
@@ -2952,6 +2991,53 @@ mod tests {
                 .unwrap()
                 .contains("refused")
         );
+    }
+
+    /// The composer said only "reconnect to send", not how. The GUI does not
+    /// connect again by itself, so it names the click that does.
+    #[test]
+    fn the_composer_says_what_to_do_without_a_daemon() {
+        let mut model = connected();
+        assert_eq!(model.disconnected_hint(), None);
+
+        let failed = |answered| Action::ConnectionFailed {
+            reason: "why".into(),
+            answered,
+        };
+        for (target, action, expected) in [
+            (
+                ConnectionTarget::DiscoverFrom("project".into()),
+                failed(false),
+                "Not connected to the daemon: start `kotelid` in your project's folder, then \
+                 click \"Not connected\" on the left.",
+            ),
+            (
+                ConnectionTarget::Remote("home".into()),
+                failed(false),
+                "Not connected to the daemon: check that remote daemon `home` runs and that its \
+                 tunnel, if any, is open, then click \"Not connected\" on the left.",
+            ),
+            // One runs, and starting another would change nothing.
+            (
+                ConnectionTarget::DiscoverFrom("project".into()),
+                failed(true),
+                "Not connected to the daemon: \"Not connected\" on the left says why.",
+            ),
+            (
+                ConnectionTarget::DiscoverFrom("project".into()),
+                Action::EventStreamClosed("closed".into()),
+                "Not connected to the daemon: start `kotelid` in your project's folder, then \
+                 click \"Not connected\" on the left.",
+            ),
+        ] {
+            reduce(&mut model, Action::RequestConnect(target));
+            assert_eq!(
+                model.disconnected_hint().as_deref(),
+                Some("Connecting to the daemon…")
+            );
+            reduce(&mut model, action);
+            assert_eq!(model.disconnected_hint().as_deref(), Some(expected));
+        }
     }
 
     /// A notice the daemon added (ADR-0017) reloads a loaded, idle

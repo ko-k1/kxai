@@ -20,3 +20,5 @@ chrono.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+# WHY: paused time proves a question is not waited for, on a busy machine too.
+tokio = { workspace = true, features = ["test-util"] }

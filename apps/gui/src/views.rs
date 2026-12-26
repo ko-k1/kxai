@@ -741,8 +741,8 @@ impl App {
         let list_start = centered_window_start(suggestions.len(), selected, SLASH_VISIBLE_ROWS);
         let suggestion_count = suggestions.len();
         let hidden_rows = suggestion_count > SLASH_VISIBLE_ROWS;
-        let hint = if !self.model.is_connected() {
-            "Not connected to the daemon; reconnect to send".to_string()
+        let hint = if let Some(hint) = self.model.disconnected_hint() {
+            hint
         } else if busy {
             "Esc stops the turn".to_string()
         } else if !suggestions.is_empty() {
@@ -879,13 +879,19 @@ impl App {
                             .flex_row()
                             .items_center()
                             .justify_between()
+                            .gap(px(12.))
                             .child(
+                                // WHY bounded: a hint that says what to do is
+                                // a sentence, which wraps in a narrow window
+                                // instead of pushing the button out.
                                 div()
+                                    .flex_1()
+                                    .min_w(px(0.))
                                     .text_size(px(12.))
                                     .text_color(theme::TEXT_MUTED)
                                     .child(hint),
                             )
-                            .child(action),
+                            .child(div().flex_shrink_0().child(action)),
                     ),
             )
     }
