@@ -378,7 +378,7 @@ impl Scenario {
         while !endpoint.exists() {
             if let Some(status) = self.daemon.try_wait().expect("poll kotelid") {
                 let log = self.daemon_log();
-                if log.contains("Address already in use") || log.contains("AddrInUse") {
+                if log.contains("is in use, by another kotelid") {
                     return false;
                 }
                 panic!("kotelid exited with {status}\n{log}");
