@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.2.0-rc.2] — 2026-12-26
+
+The second pre-release of 0.2.0: what a newcomer's first hour with 0.2.0-rc.1 ran into is fixed. To upgrade,
+replace the three programs and start `kotelid` again: sessions, logins, and settings stay as they are. Its
+programs are for the same systems. Not checked for it: anything on Windows.
+
 ### Fixed
 
 - **A second project works beside the first.** `kotelid` in another project stopped with "Address already in

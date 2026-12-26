@@ -20,6 +20,16 @@ Task execution and history. Which capability to work on comes from
 
 ## Completed
 
+### Releases
+
+#### T-493: the cut of 0.2.0-rc.2, without the tag
+- **Status**: ✅ done | **Priority**: high | **Area**: `Cargo.toml`, `CHANGELOG.md`, `docs/operations/release.md`
+- **Desc**: asked whether to merge I-105 and then prepare the `0.2.0-rc.2` pull request, the user (2026-12-26): "yes, merge them in order and prepare rc.2".
+- **Done** (2026-12-26): the workspace version, its 13 packages in `Cargo.lock`, and the changelog's dated section. `dev/gaps.md` is as rc.1 left it but for one line, so the readiness conditions on it stand; no wire or stored format changed.
+- **Evidence**: a home made by rc.1's programs, used by rc.2's: the login is there and `chat --resume` goes on in rc.1's session; clients of each version are answered by a daemon of the other. The full gate's result is in the pull request.
+- **UNVERIFIED**: anything on Windows, and how the GUI's new hint looks.
+- **Left to the user**: merge, then tag that commit `v0.2.0-rc.2`, which starts the release workflow; then the README's badge, `SECURITY.md`, and the release page.
+
 ### I-105: a newcomer's first hour
 
 #### T-492: the GUI says how to start a daemon
