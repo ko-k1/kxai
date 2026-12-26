@@ -96,6 +96,12 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     let daemon_connected = app.connection.connected;
+    // WHY this folder: a daemon serves one project, and this TUI connects by
+    // itself to the one that serves its own (I-105 S1, S4).
+    let how_to_connect = match app.connection.remote.as_deref() {
+        None => "start `kotelid` in this folder, in another terminal".to_owned(),
+        remote => koteli_protocol::daemon_advice(remote),
+    };
     let refusal = (!daemon_connected)
         .then(|| app.connection.refusal_sentence())
         .flatten();
@@ -365,8 +371,11 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
                         // helps a client its daemon refused (I-101 M3).
                         chat.notify_warn(match &refusal {
                             Some(refusal) => format!("{refusal} Draft kept."),
-                            None => "Not connected to the daemon; reconnect to send (draft kept)."
-                                .into(),
+                            None => format!(
+                                "{}: {}. Draft kept.",
+                                koteli_protocol::NOT_CONNECTED,
+                                how_to_connect
+                            ),
                         });
                         return false;
                     }

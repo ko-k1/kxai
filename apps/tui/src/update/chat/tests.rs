@@ -271,12 +271,25 @@ fn offline_enter_preserves_the_draft() {
     let chat = app.chat_model().unwrap();
     assert_eq!(chat.input, "keep this question");
     assert!(chat.messages.is_empty());
+    // I-105 S4: "reconnect to send" did not say how.
+    assert_eq!(
+        chat.notifications.last().unwrap().text,
+        "Not connected to the daemon: start `kotelid` in this folder, in another terminal. \
+         Draft kept."
+    );
+
+    // A remote daemon is not started here (I-048 S3).
+    app.connection.remote = Some("home".into());
+    // Not the burst of a paste, whose Enter adds a line.
+    app.chat_model_mut().unwrap().last_key_time = None;
+    assert!(!on_key(
+        &mut app,
+        &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)
+    ));
+    let notice = &app.chat_model().unwrap().notifications.last().unwrap().text;
     assert!(
-        chat.notifications
-            .last()
-            .unwrap()
-            .text
-            .contains("draft kept")
+        notice.contains("check that remote daemon `home` runs") && !notice.contains("kotelid"),
+        "{notice}"
     );
     let _ = std::fs::remove_dir_all(root);
 }
