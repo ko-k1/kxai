@@ -38,7 +38,7 @@ are evidenced, this section returns to `None` and the queue is removed.
 | S3 | A wrong key, no credit, and an unknown model each give one sentence with the next step and no JSON; `login` with a wrong key says so. | T-488 | done |
 | S4 | `koteli` with no daemon says to start `kotelid`. | T-489 | done |
 | S5 | At 100 and 80 columns no notice covers a turn's error or answer. | T-490 | done |
-| S6 | The session's findings fixed or put to the user; review-change over the whole diff, each verified finding fixed or deferred. | to create | pending |
+| S6 | The session's findings fixed or put to the user; review-change over the whole diff, each verified finding fixed or deferred. | T-491 | done |
 
 ## Last closed
 
