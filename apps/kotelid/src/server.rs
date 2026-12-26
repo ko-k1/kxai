@@ -187,7 +187,6 @@ fn publish_token(port: u16) -> anyhow::Result<AuthTokenFile> {
     Ok(file)
 }
 
-/// The bound remote listener and what it serves with.
 /// Listen on loopback `port`; one the user did not choose (`option` names it)
 /// gives way to a free one when it is taken.
 ///
@@ -211,6 +210,7 @@ async fn bind_loopback(port: u16, chosen: bool, option: &str) -> anyhow::Result<
     listener.with_context(|| format!("cannot listen on 127.0.0.1:{port} (`{option}`)"))
 }
 
+/// The bound remote listener and what it serves with.
 struct RemoteListener {
     listener: TcpListener,
     address: std::net::SocketAddr,

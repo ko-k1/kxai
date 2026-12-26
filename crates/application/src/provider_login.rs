@@ -150,30 +150,50 @@ pub struct Kept {
 /// Ask `provider`'s server whether it takes the login, then keep it in
 /// `koteli_dir`'s store; a key it refuses is not kept, so it replaces no
 /// working one (I-105 S3).
-///
-/// WHY only a refused key stops it: a model server may be started later,
-/// and one may answer turns but list no models.
 pub async fn login_checked(
     koteli_dir: &Path,
     provider: &str,
     key: Option<&str>,
     base_url: Option<&str>,
 ) -> Result<Kept, LoginError> {
+    let note = check_login(provider, key, base_url).await?;
+    let login = keep_login(koteli_dir, provider, key, base_url)?;
+    Ok(Kept { login, note })
+}
+
+/// Ask `provider`'s server whether it takes the login, keeping nothing: its
+/// refusal of the key, or a note for the user.
+///
+/// WHY only a refused key is an error: a model server may be started later,
+/// and one may answer turns but list no models.
+pub async fn check_login(
+    provider: &str,
+    key: Option<&str>,
+    base_url: Option<&str>,
+) -> Result<Option<String>, LoginError> {
     let provider = provider.trim();
     let mut asked = CredentialStore::default();
     login_into(&mut asked, provider, key, base_url)?;
-    let note = check(provider, &asked).await?;
-    // WHY loaded only now: another login may have been kept meanwhile.
+    check(provider, &asked).await
+}
+
+/// Keep the login in `koteli_dir`'s store, unchecked.
+pub fn keep_login(
+    koteli_dir: &Path,
+    provider: &str,
+    key: Option<&str>,
+    base_url: Option<&str>,
+) -> Result<LoggedIn, LoginError> {
+    let provider = provider.trim();
     let mut store = load(koteli_dir)?;
     login_into(&mut store, provider, key, base_url)?;
     store
         .save_in(koteli_dir)
         .map_err(|error| LoginError::Store(error.to_string()))?;
-    let login = logged_in_from(&store)
+    logged_in_from(&store)
         .into_iter()
         .find(|login| login.provider == provider)
-        .ok_or_else(|| LoginError::Store("the login was not stored".into()))?;
-    Ok(Kept { login, note })
+        .ok_or_else(|| LoginError::Store("the login was not stored".into()))
 }
 
 /// Ask `provider`'s server for its models with the login in `store`: its

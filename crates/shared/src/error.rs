@@ -337,6 +337,13 @@ impl std::fmt::Display for ProviderErrorDetails {
             };
         };
         match self.kind {
+            // WHY apart from 401: the key is known and may not do this, use
+            // this model for one, so logging in again changes nothing.
+            ProviderErrorKind::Auth if status == 403 => write!(
+                f,
+                "{provider} does not allow this with your key (HTTP {status}): pick another \
+                 model, or check what the key may use"
+            ),
             ProviderErrorKind::Auth => write!(
                 f,
                 "{provider} refused the key (HTTP {status}): log in again with \
@@ -584,6 +591,12 @@ mod tests {
                 401,
                 "acme refused the key (HTTP 401): log in again with `koteli-cli login acme` \
                  (TUI: /login). It answered: no",
+            ),
+            (
+                ProviderErrorKind::Auth,
+                403,
+                "acme does not allow this with your key (HTTP 403): pick another model, or check \
+                 what the key may use. It answered: no",
             ),
             (
                 ProviderErrorKind::Quota,

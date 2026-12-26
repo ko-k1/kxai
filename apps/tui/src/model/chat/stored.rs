@@ -48,6 +48,7 @@ pub(crate) fn reconcile_stored(
     if stored.last_outcome == Some(SessionOutcome::Running) {
         return StoredReconcile::Nothing;
     }
+    let local = without_unsent_prompt(local, stored);
     let extends = stored.messages.len() >= local.len()
         && local
             .iter()
@@ -71,6 +72,29 @@ pub(crate) fn reconcile_stored(
         return StoredReconcile::Nothing;
     }
     StoredReconcile::Adopt { tail, retry }
+}
+
+/// `local` without the prompt the daemon keeps only as the turn to replay.
+///
+/// WHY: a turn that failed before it did anything leaves no message in the
+/// daemon's conversation, but the tab goes on showing its prompt. The two
+/// are the same conversation, written two ways.
+fn without_unsent_prompt<'a>(
+    local: &'a [ChatMessage],
+    stored: &StoredConversation,
+) -> &'a [ChatMessage] {
+    let Some((prompt, _)) = &stored.retry else {
+        return local;
+    };
+    if local.len() != stored.messages.len() + prompt.len() {
+        return local;
+    }
+    let (sent, unsent) = local.split_at(stored.messages.len());
+    let is_the_prompt = unsent
+        .iter()
+        .zip(prompt)
+        .all(|(shown, kept)| same_message(shown, kept));
+    if is_the_prompt { sent } else { local }
 }
 
 /// Whether two copies of a message are the same message.
@@ -190,6 +214,36 @@ mod tests {
             );
             assert_eq!(decided, expected, "{outcome:?} has_retry={has_retry}");
         }
+    }
+
+    /// I-105 S6: a turn that failed before it did anything leaves its prompt
+    /// in the tab, and in the daemon only as the turn to replay. That was
+    /// called two different conversations, under the first error of a tab.
+    #[test]
+    fn a_prompt_the_daemon_keeps_only_to_replay_is_no_difference() {
+        let prompt = vec![ChatMessage::user("again")];
+        let shown = [earlier(), prompt.clone()].concat();
+        let replay = Some((prompt.clone(), true));
+        let failed = stored(earlier(), Some(SessionOutcome::Failed), replay.clone());
+
+        assert_eq!(
+            reconcile_stored(&shown, true, &failed),
+            StoredReconcile::Nothing
+        );
+        // A tab that lost its retry gets it back, and the prompt once.
+        assert_eq!(
+            reconcile_stored(&shown, false, &failed),
+            StoredReconcile::Adopt {
+                tail: Vec::new(),
+                retry: replay,
+            }
+        );
+        // Another prompt than the daemon's is a real difference.
+        let other = [earlier(), vec![ChatMessage::user("something else")]].concat();
+        assert_eq!(
+            reconcile_stored(&other, true, &failed),
+            StoredReconcile::Diverged
+        );
     }
 
     #[test]

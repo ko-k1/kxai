@@ -22,6 +22,12 @@ Task execution and history. Which capability to work on comes from
 
 ### I-105: a newcomer's first hour
 
+#### T-491: I-105 S6 — what the session showed, and the review
+- **Status**: ✅ done | **Priority**: high | **Area**: `apps/tui/src/model/chat/stored.rs`, `apps/tui/src/app/chat/login.rs`, `crates/application/src/provider_login.rs`, `crates/shared/src/error.rs`
+- **Desc**: S6 of [I-105](../.agents/plans/2026-12-26-i105-first-hour.md): the findings of a twelve-turn session on a real model, and review-change over S1 to S5.
+- **Done**: the TUI no longer calls the two copies of a conversation different after a first turn that failed; a login cancelled with Esc is never kept; a 403 says the key may not do this instead of "log in again". Put to the user: answers stay in the language of an earlier message on the model tried, whatever the system prompt says (plan, table), and the GUI still says "reconnect to send".
+- **Evidence**: tests seen failing first; the walk of the plan's Evidence on the final programs shows none of the five.
+
 #### T-490: I-105 S5 — a notice covers no answer and no error
 - **Status**: ✅ done | **Priority**: high | **Area**: `apps/tui/src/view/chat/messages.rs`
 - **Desc**: S5 of [I-105](../.agents/plans/2026-12-26-i105-first-hour.md): a notice is drawn where nothing is written.
