@@ -20,6 +20,8 @@
   (I-105 S3).
 - The TUI without a daemon says to start `kotelid` in this folder, where a message sent there said only
   "reconnect to send" (I-105 S4).
+- A notice in the TUI is drawn where nothing is written, so the Shift+Enter one no longer covers a first
+  turn's error. On a full screen it covers the oldest rows, never the newest (I-105 S5).
 - `kotelid`'s log has no colour codes when it is written to a file, `~/.koteli/kotelid.log` included.
 
 ## [0.2.0-rc.1] — 2026-12-26
