@@ -22,6 +22,12 @@ Task execution and history. Which capability to work on comes from
 
 ### I-105: a newcomer's first hour
 
+#### T-487: I-105 S2 — a model server that is not running is named at once
+- **Status**: ✅ done | **Priority**: high | **Area**: `crates/infrastructure/src/model/http/`, `crates/core/src/chat.rs`
+- **Desc**: S2 of [I-105](../.agents/plans/2026-12-26-i105-first-hour.md): a retry names the server and why it cannot be reached, and a turn that has done nothing yet does not wait out an outage.
+- **Done**: each retry says "cannot reach <scheme, host, port> (<cause>)", never the rest of the URL, which can hold a key. A turn with no work to keep fails after the provider client's own attempts when the server cannot be reached; a busy server (429, 5xx) and a turn with work are waited for as before. A connection that times out counts as unreachable too.
+- **Evidence**: tests seen failing first. With the server not running `ask` ended after 45 s, 333 s before; an unknown host after 46 s; both named in the first second.
+
 #### T-486: I-105 S1 — a second project works beside the first
 - **Status**: ✅ done | **Priority**: high | **Area**: `apps/kotelid/src/{server,main}.rs`, `crates/application/src/daemon/{config,chat}.rs`, `crates/infrastructure/src/event_journal.rs`
 - **Desc**: S1 of [I-105](../.agents/plans/2026-12-26-i105-first-hour.md): `kotelid` takes free ports when the default ones are taken, names a chosen port that is in use, and a turn from a folder it does not serve says what to do.
