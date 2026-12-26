@@ -29,7 +29,7 @@ Leaves a journal line for every task and, when the task taught something, a prop
    ```text
    Stop kotelid before cargo build on Windows: the running daemon locks its .exe and the build fails.
    ```
-5. Journal the task. Mark honestly what you used, what helped, and what misled — these marks are the loop's only evidence. Under `--changed`, list the IDs of anything you proposed.
+5. Journal the task. Mark honestly what you used, what helped, and what misled — these marks are the loop's only evidence. Under `--changed`, list the IDs of anything you proposed. Each entry is a new file under `.agents/journal/`: add it to the commit.
    ```powershell
    python .agents/skills/improve-agents/scripts/loop.py log "<outcome, like a commit subject>" --used debug-issue,rules/rust,L3 --helped L3 --misled - --changed -
    ```
