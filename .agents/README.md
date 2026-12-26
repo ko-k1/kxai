@@ -76,7 +76,7 @@ Skills follow the workflow, because that is how tasks arrive, and each one owns 
 | | `reproduce-provider-error` | a provider error seen only live: the request shape it refuses, called from `debug-issue` | the run's failure and signals, the user's approval for live calls | the refused and the nearest passing shape |
 | | `update-docs` | documentation that matches the code | the changed behavior, the document manifest | the owning page, index and glossary entries |
 | Verify | `verify-change` | evidence: each behavior shown where it happens | the plan's Tests table, the diff | the Definition of Done with evidence, and what is UNVERIFIED |
-| | `run-terminal-acceptance`, `live-check-delegation` | one real-binary check each, called from `verify-change` | built binaries | what the real system did |
+| | `run-terminal-acceptance`, `live-check-delegation`, `stop-cli-chat-turn` | one real-binary check each, called from `verify-change` | built binaries | what the real system did |
 | Review | `review-change` | judging a diff, security included | a diff | verified findings CI cannot catch |
 | Close | `improve-agents` | learning from the task | the finished task | a journal line, and proposals if a trigger applied |
 
