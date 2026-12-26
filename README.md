@@ -5,7 +5,7 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/ko-k1/kxai/rust.yml?branch=dev&style=for-the-badge&labelColor=000000&color=9c73d9&label=CI)](https://github.com/ko-k1/kxai/actions/workflows/rust.yml)
 [![License](https://img.shields.io/badge/license-MIT-9c73d9?style=for-the-badge&labelColor=000000)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-2024_edition-9c73d9?style=for-the-badge&labelColor=000000&logo=rust&logoColor=white)](rust-toolchain.toml)
-[![Version](https://img.shields.io/badge/version-0.1.0-9c73d9?style=for-the-badge&labelColor=000000)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.2.0--rc.1-9c73d9?style=for-the-badge&labelColor=000000)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/platform-linux_|_macOS_|_windows-9c73d9?style=for-the-badge&labelColor=000000)](docs/operations/self-contained.md)
 [![LLM](https://img.shields.io/badge/LLM-any_provider_or_offline_mock-9c73d9?style=for-the-badge&labelColor=000000)](#self-contained)
 [![Stars](https://img.shields.io/github/stars/ko-k1/kxai?style=for-the-badge&labelColor=000000&color=9c73d9)](https://github.com/ko-k1/kxai/stargazers)
@@ -29,6 +29,9 @@ when you [turn them on](docs/architecture/configuration.md#kotelitoml).
 > task, not just software development.
 
 ## Quick Start
+
+The [releases](https://github.com/ko-k1/kxai/releases) have programs for macOS and x86-64
+Linux, and the first commands to run with them. To build from source:
 
 ```bash
 # Build everything except the GUI (on Linux it needs windowing libraries:

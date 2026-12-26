@@ -974,3 +974,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-12-26 | task | chore(release): 0.2.0-rc.1 is cut and waits for the user's review and tag (T-485) | used: rules/git, verify-change | helped: verify-change | misled: - | changed: -
 - 2026-12-26 | task | docs(dev): I-104 closed, 0.2.0-rc.1 on dev for the user to tag | used: select-work, update-docs | helped: select-work | misled: - | changed: -
 - 2026-12-26 | task | docs(operations): v0.2.0-rc.1 is tagged, its binaries checked, and how to download them | used: update-docs | helped: - | misled: - | changed: -
+- 2026-12-26 | task | docs: v0.2.0-rc.1 is published as a GitHub pre-release, and the README leads to it | used: update-docs | helped: - | misled: - | changed: -

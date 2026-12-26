@@ -8,7 +8,7 @@ reading_order: 8
 
 # Release
 
-Status: **Partial — `v0.2.0-rc.1` is tagged and its binaries built; no GitHub Release yet** as of 2026-12-26.
+Status: **Partial — `v0.2.0-rc.1` is published as a pre-release; its GitHub Release was made by hand** as of 2026-12-26.
 
 ## Goal
 
@@ -126,11 +126,18 @@ source.
      while read -r id name; do gh api "repos/ko-k1/kxai/actions/artifacts/$id/zip" > "$name"; done
    ```
 
+5. With the user's word, publish them, since the workflow run's files expire:
+   write the first commands to run, the changelog's highlights, and the
+   checksums into `notes.md`, make a draft with `gh release create v<version>
+   --draft --prerelease --verify-tag --notes-file notes.md *.tar.gz`, read it,
+   then `gh release edit v<version> --draft=false`. Leave `--prerelease` out for
+   a version that is not one.
+
 ## Limits
 
 - The release workflow runs no tests; step 1 is the only gate.
-- It uploads workflow artifacts, which expire; it does not create a GitHub
-  Release (the workflow has `contents: read` only).
+- It uploads workflow artifacts, which expire; it does not create the GitHub
+  Release (the workflow has `contents: read` only), which step 5 does by hand.
 - No Windows binaries, no Linux binaries but x86-64 ones, and no GUI binary
   are built.
 - The Linux binaries need glibc 2.39 or newer, the runner's own, so they do not
