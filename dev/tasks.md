@@ -22,6 +22,12 @@ Task execution and history. Which capability to work on comes from
 
 ### I-105: a newcomer's first hour
 
+#### T-492: the GUI says how to start a daemon
+- **Status**: ✅ done | **Priority**: medium | **Area**: `apps/gui/src/model.rs`, `apps/gui/src/views.rs`
+- **Desc**: left by I-105 S4, picked by the user: without a daemon the GUI's composer said only "reconnect to send".
+- **Done**: it says to start `kotelid` in the project's folder, or to check the remote daemon, and what to click then; while connecting it says so; for a daemon that answered it points to the reason. The hint wraps instead of pushing the button out.
+- **Evidence**: test seen failing on the old text. The program itself, run with no daemon and with one that refuses it, logs the two failures the hint tells apart. UNVERIFIED: how the hint looks, since no window could be drawn off the user's screen on this machine.
+
 #### T-491: I-105 S6 — what the session showed, and the review
 - **Status**: ✅ done | **Priority**: high | **Area**: `apps/tui/src/model/chat/stored.rs`, `apps/tui/src/app/chat/login.rs`, `crates/application/src/provider_login.rs`, `crates/shared/src/error.rs`
 - **Desc**: S6 of [I-105](../.agents/plans/2026-12-26-i105-first-hour.md): the findings of a twelve-turn session on a real model, and review-change over S1 to S5.
