@@ -22,6 +22,14 @@ Task execution and history. Which capability to work on comes from
 
 ### Feedback from long sessions on 0.2.0-rc.2
 
+#### T-495: `/undo` in the TUI takes back a stopped or failed turn
+- **Status**: ✅ done | **Priority**: high | **Area**: `apps/tui/src/app/chat/turn.rs`, `apps/tui/src/model/chat/`, `crates/protocol/src/conversation.rs`
+- **Desc**: second of the three findings (T-494). `/undo` after a stop was refused although the turn's edits stayed, against "`/undo` takes the turn back as one" of the conversational agent's page.
+- **Done**: the TUI knows a turn's run as soon as it started, so a stop does not lose it, and `/undo` takes the turn back with its retry. A TUI opened again asks the daemon which runs answered the prompt: `session.messages` names a session's last turns in the new optional field `turns`, which the daemon already stored. It takes back no files when the two hold different messages.
+- **Found on the way**: a session opened again after a turn stopped partway showed its prompt a second time below the kept work, as unsent; it took an `/undo` of its own, and `/retry` would have sent it twice. The prompt is there once now.
+- **Evidence**: tests seen failing first. With the built programs on `unsloth/qwen4-35b-a3b`: a turn stopped after its edit, while a command ran, then `/undo`: the file as before and the prompt back in the box; the same after both programs were started again, a second `/undo` then taking back the turn before with its file; and after a stop before any work. UNVERIFIED: a remote daemon, and Windows.
+- **Left**: while a command runs, `Esc` clears the command's input line and does not stop the turn, though the screen says "esc to interrupt"; `Ctrl+X` first makes it work. Put to the user.
+
 #### T-494: a stopped request is neither lost nor carried out unasked
 - **Status**: ✅ done | **Priority**: high | **Area**: `crates/application/src/daemon/chat/unfinished.rs`, `apps/cli/src/commands/chat/`
 - **Desc**: first of three findings of four long sessions on a real model; the user (2026-12-27): "yes, fix all three, each as its own pull request". The TUI put a stopped request back like an open one, so a question asked next had it carried out; the CLI chat and a daemon that died left it out, so "go on" made the model guess.

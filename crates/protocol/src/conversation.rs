@@ -235,6 +235,19 @@ pub struct SessionMessagesResult {
     /// The turn a retry replays, when one is stored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed_turn: Option<ChatFailedTurn>,
+    /// The turns `session.undo` can be asked to take back, oldest first: the
+    /// session's last ones. Absent from a daemon that names none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turns: Vec<SessionTurn>,
+}
+
+/// One turn of a session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionTurn {
+    /// The turn's run, as `session.undo` names it.
+    pub run_id: String,
+    /// How many messages the session held when it began.
+    pub start: u64,
 }
 
 /// `conversation.send` parameters: a turn on a stored conversation.
