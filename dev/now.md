@@ -15,7 +15,30 @@ are evidenced, this section returns to `None` and the queue is removed.
 
 ## Initiative
 
-None
+- **ID**: I-105
+- **Status**: approved (2026-12-26, asked "Shall I start I-105, "a newcomer's first hour works", and fix these five, each in its own pull request?", the user: "yes, start I-105 and fix all five")
+- **Outcome**: **a newcomer's first hour with `0.2.0-rc.1` works**: a second project, a model server that is not running, a wrong key, and a forgotten daemon each work, or say in one sentence what is wrong and what to do. [Plan](../.agents/plans/2026-12-26-i105-first-hour.md).
+- **Why now**: the [milestone](../docs/operations/release.md#release-milestones) is feedback and operational testing: fix what real-world runs find, no new systems. A walk through the release page's steps found the five (plan, Evidence).
+- **Source gaps**: none; found by running it.
+- **Scope**: the five findings, and what a twelve-turn session on a real model shows.
+- **Non-goals**: a client that starts a daemon itself, one daemon for several projects, new settings, Windows.
+- **First Vertical Slice**: S1, two projects side by side with no option named.
+- **Dependencies**: none; the user's LM Studio server for the session.
+- **Verification**: each finding's walk run again on the fixed programs, its tests seen failing first.
+- **Feedback checkpoint**: after S5, the walk's screens before and after.
+- **Exit criteria**: S1–S6 done, the walk of the plan's Evidence shows none of the five.
+- **Deferred**: none.
+
+## Queue
+
+| Slice | Observable acceptance | Task | State |
+|---|---|---|---|
+| S1 | With a daemon serving one project, `kotelid` in a second one starts, and `ask` in each folder is answered by its own; in a third folder the refusal says to start `kotelid` there. | T-486 | in_progress |
+| S2 | With the model server not running, the first line names its address and why; a turn that has done nothing ends in under a minute. | to create | pending |
+| S3 | A wrong key, no credit, and an unknown model each give one sentence with the next step and no JSON; `login` with a wrong key says so. | to create | pending |
+| S4 | `koteli` with no daemon says to start `kotelid`. | to create | pending |
+| S5 | At 100 and 80 columns no notice covers a turn's error or answer. | to create | pending |
+| S6 | The session's findings fixed or put to the user; review-change over the whole diff, each verified finding fixed or deferred. | to create | pending |
 
 ## Last closed
 

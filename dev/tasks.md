@@ -1,6 +1,6 @@
 ---
 title: Project Tasks
-last_updated: 2026-12-19
+last_updated: 2026-12-26
 ---
 
 # Project Tasks
@@ -17,6 +17,12 @@ Task execution and history. Which capability to work on comes from
 - `Cancelled`: cancelled tasks, with a brief reason.
 
 ## Active
+
+### I-105: a newcomer's first hour
+
+#### T-486: I-105 S1 — a second project works beside the first
+- **Status**: 🔄 in_progress | **Priority**: high | **Area**: `apps/kotelid/src/server.rs`, `crates/application/src/daemon/{config,chat}.rs`, `crates/infrastructure/src/event_journal.rs`
+- **Desc**: S1 of [I-105](../.agents/plans/2026-12-26-i105-first-hour.md): `kotelid` takes free ports when the default ones are taken, names a chosen port that is in use, and a turn from a folder it does not serve says what to do.
 
 ## Completed
 
