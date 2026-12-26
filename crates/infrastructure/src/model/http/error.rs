@@ -41,35 +41,65 @@ pub fn classify_reqwest_error(
     timeout: Duration,
     error: &reqwest::Error,
 ) -> ClassifiedProviderError {
-    let (kind, message) = if error.is_timeout() {
+    let server = server_of(error);
+    let cause = root_cause(error);
+    // WHY connecting before timeouts: a machine that is switched off answers
+    // nothing, and "cannot reach it" is what its user can act on.
+    let (kind, message) = if error.is_connect() {
+        (
+            ProviderErrorKind::Network,
+            format!("cannot reach {server} ({cause})"),
+        )
+    } else if error.is_timeout() {
         (
             ProviderErrorKind::Timeout,
-            format!("request for model '{model}' timed out after {timeout:?}: {error}"),
+            format!("request for model '{model}' to {server} timed out after {timeout:?}"),
         )
-    } else if error.is_connect() {
+    } else if error.is_body() || error.is_decode() {
         (
             ProviderErrorKind::Network,
-            format!("connection failed: {error}"),
-        )
-    } else if error.is_body() {
-        (
-            ProviderErrorKind::Network,
-            format!("response body error: {error}"),
-        )
-    } else if error.is_decode() {
-        (
-            ProviderErrorKind::Network,
-            format!("failed to decode response: {error}"),
+            format!("the answer from {server} broke off ({cause})"),
         )
     } else if error.is_builder() || error.is_redirect() {
-        (ProviderErrorKind::InvalidRequest, error.to_string())
+        (
+            ProviderErrorKind::InvalidRequest,
+            format!("the request to {server} could not be made ({cause})"),
+        )
     } else {
-        (ProviderErrorKind::Network, error.to_string())
+        (
+            ProviderErrorKind::Network,
+            format!("the request to {server} failed ({cause})"),
+        )
     };
 
     classify_llm_error(LLMError::provider_error(
         provider, kind, None, None, message,
     ))
+}
+
+/// The scheme, host, and port `error`'s request went to.
+///
+/// WHY no more of the URL: its user part or query can hold a key.
+fn server_of(error: &reqwest::Error) -> String {
+    error.url().map_or_else(
+        || "the model server".to_owned(),
+        |url| url.origin().ascii_serialization(),
+    )
+}
+
+/// The innermost cause, such as "Connection refused (os error 111)": the
+/// outer ones only say that a request failed.
+fn root_cause(error: &reqwest::Error) -> String {
+    let mut cause: &dyn std::error::Error = error;
+    while let Some(source) = cause.source() {
+        cause = source;
+    }
+    // A cause without a source is the request error itself, whose text
+    // names the whole URL.
+    if cause.is::<reqwest::Error>() {
+        return "no cause given".to_owned();
+    }
+    cause.to_string()
 }
 
 pub fn classify_http_error(

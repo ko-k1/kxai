@@ -806,6 +806,7 @@ impl ConversationalAgent {
             inbox: self.inbox.clone(),
             joined: Vec::new(),
         };
+        let turn_mark = self.conversation.messages.len();
         let mut stalls = 0;
         let mut resumed = false;
         let mut spent_before_resume = 0u64;
@@ -860,6 +861,15 @@ impl ConversationalAgent {
             // the last outage (pi counts the same way).
             if self.conversation.messages.len() > progress_mark {
                 stalls = 0;
+            }
+            // WHY no wait: the cooldowns protect a turn's work, and this one
+            // has none yet, while its user waits to learn that the model
+            // server is not running. Sending the message again costs nothing
+            // (I-105 S2). A busy server is still waited for.
+            if self.conversation.messages.len() == turn_mark
+                && failure.error.provider_kind() == koteli_shared::error::ProviderErrorKind::Network
+            {
+                break Err(failure);
             }
             let Some(&delay) = self.provider_cooldowns.get(stalls) else {
                 break Err(failure);

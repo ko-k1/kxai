@@ -1121,7 +1121,8 @@ S2, [ADR-0017](../adr/0017-interrupted-work-resumes.md) Decision 6): one the
 user interrupts (in the TUI `Esc` twice or `/stop` in the chat view, or
 Alt+i on the graph view's root card; Stop or `Esc` in the GUI; Ctrl+C in
 `koteli-cli chat`; Ctrl+C or `--timeout` in `ask`),
-one whose provider is still down after the three cooldowns below, and one
+one whose provider is still down after the three cooldowns below (or, with
+nothing done yet, cannot be reached at all), and one
 that fails for any other reason. The model call or tool call it waits on is
 dropped, as before. When it had completed a tool call, its request and every
 completed tool call, each with its result, stay in the conversation, a call
@@ -1165,7 +1166,11 @@ its workers do not retry an overloaded endpoint in lockstep, a provider's
 the provider still cannot answer (rate limited, overloaded, unreachable,
 timed out, not ready; never auth, quota, or an invalid request), the turn
 resumes instead of failing: it emits a retry status, waits 30 s, then
-60 s, then 60 s, and asks the model again from where it stood. The
+60 s, then 60 s, and asks the model again from where it stood. A turn whose
+first model call finds the server unreachable has nothing to keep, so it fails
+after the provider client's own attempts, in under a minute when the
+connection is refused (I-105 S2). A retry's status names the server's address
+and why it could not be reached, never the rest of its URL. The
 transaction stays open, and completed tool results, merged delegations
 included, are kept, not repeated. The count resets once a model call
 succeeds. The resumed request is an automatic continuation, so an

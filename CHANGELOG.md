@@ -9,6 +9,9 @@
   project find its own daemon. A port you chose that is taken is named with its option, a second `kotelid`
   for the same project names the first one's pid, and a turn from a folder the daemon does not serve says to
   start `kotelid` there too, instead of "turn root … is outside the project" (I-105 S1).
+- **A model server that is not running is named at once.** Each retry says "cannot reach http://127.0.0.1:1234
+  (Connection refused …)" instead of "network error", and a turn that has done nothing yet fails after those
+  retries, in under a minute, instead of 5½. A turn with work to keep still waits as before (I-105 S2).
 - `kotelid`'s log has no colour codes when it is written to a file, `~/.koteli/kotelid.log` included.
 
 ## [0.2.0-rc.1] — 2026-12-26

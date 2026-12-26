@@ -953,6 +953,8 @@ struct OutageBackend {
     script: Mutex<std::collections::VecDeque<Option<ChatResponse>>>,
     /// Whether each request was marked an automatic continuation.
     continuations: Mutex<Vec<bool>>,
+    /// The kind and status each `None` fails with.
+    outage: (ProviderErrorKind, Option<u16>),
 }
 
 impl OutageBackend {
@@ -960,6 +962,14 @@ impl OutageBackend {
         Self {
             script: Mutex::new(script.into()),
             continuations: Mutex::new(Vec::new()),
+            outage: (ProviderErrorKind::RateLimit, Some(429)),
+        }
+    }
+
+    fn unreachable(script: Vec<Option<ChatResponse>>) -> Self {
+        Self {
+            outage: (ProviderErrorKind::Network, None),
+            ..Self::new(script)
         }
     }
 }
@@ -1011,8 +1021,8 @@ impl ChatBackend for OutageBackend {
             Some(None) => Err(ChatFailure::from(
                 koteli_shared::error::LLMError::provider_error(
                     "inferx",
-                    ProviderErrorKind::RateLimit,
-                    Some(429),
+                    self.outage.0,
+                    self.outage.1,
                     None,
                     "all replicas at capacity",
                 ),
@@ -1070,6 +1080,45 @@ async fn a_provider_outage_resumes_the_turn_without_repeating_its_tools() {
     );
     assert_eq!(agent.token_usage, 15, "the resumed runs' tokens all count");
     assert!(agent.failed_turn().is_none());
+}
+
+/// I-105 S2: a model server that is not running kept a first question
+/// waiting for 5½ minutes, with no work to lose by failing.
+#[tokio::test]
+async fn an_unreachable_server_fails_at_once_a_turn_that_has_done_nothing() {
+    let backend = Arc::new(OutageBackend::unreachable(vec![None]));
+    let mut agent = ConversationalAgent::new(backend.clone(), vec![], ChatConfig::default())
+        .with_provider_cooldowns(vec![std::time::Duration::ZERO; 3]);
+    let (tx, mut rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+
+    let failure = agent.process_turn("hello".into(), tx).await.unwrap_err();
+
+    assert_eq!(failure.error.provider_kind(), ProviderErrorKind::Network);
+    assert_eq!(backend.continuations.lock().unwrap().len(), 1);
+    while let Some(event) = rx.recv().await {
+        assert!(!matches!(event, ChatEvent::Retry(_)), "{event:?}");
+    }
+    assert!(
+        agent.failed_turn().is_some(),
+        "the message can be sent again"
+    );
+}
+
+#[tokio::test]
+async fn an_unreachable_server_is_waited_for_by_a_turn_with_work_to_keep() {
+    let backend = Arc::new(OutageBackend::unreachable(vec![
+        reply("checking", echo_call("call_1")),
+        None,
+        reply("done", vec![]),
+    ]));
+    let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(EchoTool)];
+    let mut agent = ConversationalAgent::new(backend.clone(), tools, ChatConfig::default())
+        .with_provider_cooldowns(vec![std::time::Duration::ZERO]);
+    let (tx, _rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+
+    agent.process_turn("use a tool".into(), tx).await.unwrap();
+
+    assert_eq!(backend.continuations.lock().unwrap().len(), 3);
 }
 
 #[tokio::test]
