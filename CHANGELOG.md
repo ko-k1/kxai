@@ -18,6 +18,8 @@
 - **`login` asks the server whether it takes the key.** `koteli-cli login` and the TUI's `/login` said "Logged
   in" with a wrong key: one the server refuses is now not kept, and a server that did not answer is noted
   (I-105 S3).
+- The TUI without a daemon says to start `kotelid` in this folder, where a message sent there said only
+  "reconnect to send" (I-105 S4).
 - `kotelid`'s log has no colour codes when it is written to a file, `~/.koteli/kotelid.log` included.
 
 ## [0.2.0-rc.1] — 2026-12-26
