@@ -40,6 +40,7 @@ impl TurnLauncher for Scripted {
             events,
             result,
             task: tokio::spawn(async {}),
+            run: Default::default(),
         }
     }
 

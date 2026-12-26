@@ -224,7 +224,7 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `chat_agent.input` | conversation ID, call ID, one line of `input` for a running interactive `bash` call | `delivered`; false when the call already ended |
 | `session.create` | `title?`, `unattended?` | the new session's summary, named by `session_id` |
 | `session.list` | — | `sessions` (each summary by `session_id`), `unreadable` (by `session_id`) |
-| `session.messages` | `session_id`, `offset?`, `limit?` | a page of the session's conversation: `summary` (by `session_id`), `messages`, `offset`, `failed_turn` |
+| `session.messages` | `session_id`, `offset?`, `limit?` | a page of the session's conversation: `summary` (by `session_id`), `messages`, `offset`, `failed_turn`, and `turns`, the turns `session.undo` can be asked to take back, oldest first, each its `run_id` and `start`, how many messages the session held when it began (absent from an older daemon) |
 | `session.send` | `session_id`, root, this turn's `messages` or `retry: true`, profile choices, `unattended?`, `skill?` (as on `chat_agent.start`); idempotent with a key | `run_id` of the turn, `next_cursor`, `status` |
 | `session.compact` | `session_id`, `target_tokens?`, `context_window?`, `expected_message_count` | as `conversation.compact`, its `summary` by `session_id` |
 | `session.rename` / `session.delete` / `session.permissions` | `session_id`, and `title` / — / `destructive_allowed` | as `conversation.rename` / `.delete` / `.permissions`, summaries by `session_id` |
@@ -509,12 +509,16 @@ TUI's `Esc` twice (I-101 N1), and the chat says what the daemon kept of it
 (I-092 D33): a turn stopped after a tool call completed keeps its prompt
 and those calls, shows `Stopped. What this turn changed is kept; say "go
 on" to continue.`, and the next message goes on from there; one stopped
-before any call completed is dropped from the conversation, as a failed
-turn is, and shows `Stopped. This turn is dropped from the conversation;
-send the message again to retry.` What a command the stop ended had changed
+before any call completed shows `Stopped before a step was finished; say "go
+on" to continue.`, and its request goes before the next message
+([a stopped turn](conversational-agent.md#a-stopped-or-failed-turn)). What a
+command the stop ended had changed
 stays on disk all the same ([ADR-0025](../adr/0025-commands-and-writes-in-the-project.md)
-Decision 4), so `/undo` after a dropped turn takes that back, or, when the
+Decision 4), so `/undo` after such a turn takes that back, or, when the
 turn left nothing, the turn before it, in the same `/undo`.
+A chat resumed after a turn that did not finish shows that turn's request
+and how to continue: "go on" after a stop, or after a failure that kept
+work, and the message sent again after one that kept none.
 A prompt the turn waited on is then left unanswered; in the input box's
 terminal, whose own line reading still waits for that answer, one Enter
 (`Press Enter to go on.`) finishes it before the box opens again. A resumed
@@ -566,8 +570,8 @@ command (I-101 S5):
   `koteli-cli chat --resume <id>`;
 - choosing the model (`/model`, `/models`) is `--provider` and `--model`
   as the chat starts; a resumed chat runs on its session's;
-- retrying a turn a stop dropped (`/retry`) is sending its message again,
-  which `Up` recalls in the input box.
+- retrying a stopped turn (`/retry`) is saying "go on", or sending its
+  message again, which `Up` recalls in the input box.
 
 The TUI's and the GUI's other commands are left out for the same reason.
 
@@ -831,11 +835,14 @@ transcript and its prompt returns to an empty composer; repeating it walks
 further back. The daemon keeps what takes a turn back for the last 20 turns
 of a session and 64 MiB in all, on disk as well as in memory (see the
 [conversational agent](conversational-agent.md)), so a reopened session's
-turns can still be undone after a daemon restart. For a turn the daemon kept
+turns can still be undone after a restart of the daemon or the TUI, which then
+asks the daemon which turns answered the prompt (`turns` of `session.messages`,
+T-495) and takes back none when the two hold different messages. A turn that
+was stopped or failed is taken back like any other, whatever of it was kept,
+and its `/retry` goes with it. For a turn the daemon kept
 nothing for (evicted, too large, or run by a daemon without a koteli home),
 `/undo` removes the turn and warns that its files were left as they are. It is
-refused, and changes nothing, while a turn runs, while a failed turn waits
-for `/retry`, and when a file the turn changed was edited since. A delegated
+refused, and changes nothing, while a turn runs, and when a file the turn changed was edited since. A delegated
 `run_coding_task` change stays, with a warning. The session file keeps the
 dropped messages in a compaction archive with method `undo`.
 `koteli-cli chat` has `/undo` too, with the same order: the turn's files are

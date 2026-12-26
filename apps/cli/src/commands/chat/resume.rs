@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use koteli_protocol::{
     ChatAgentUndoParams, ChatMessage, ChatRole, EVENT_PROMPT, EVENT_PROMPT_RESOLVED,
-    EVENT_USER_MESSAGE, SessionMessagesResult, SessionSendParams,
+    EVENT_USER_MESSAGE, SessionMessagesResult, SessionOutcome, SessionSendParams,
 };
 use koteli_shared::context::truncate_chars;
 use tokio::sync::mpsc;
@@ -474,9 +474,32 @@ fn print_resumed(stored: &SessionMessagesResult) {
     for line in resumed_lines(&stored.messages) {
         println!("{line}");
     }
-    if stored.summary.retry_available {
-        println!("(its last turn did not finish; another client can retry it)");
+    for line in unfinished_lines(stored) {
+        println!("{line}");
     }
+}
+
+/// What the resumed chat shows of a last turn that did not finish: the
+/// request, when the messages lack it, and how to continue. Nothing when it
+/// finished, or still runs.
+fn unfinished_lines(stored: &SessionMessagesResult) -> Vec<String> {
+    let Some(unfinished) = &stored.failed_turn else {
+        return Vec::new();
+    };
+    let kept = unfinished.checkpoint_len > unfinished.turn_start;
+    let next = match stored.summary.last_outcome {
+        Some(SessionOutcome::Cancelled | SessionOutcome::Interrupted) => {
+            "(stopped before it was finished; say \"go on\" to continue)"
+        }
+        Some(SessionOutcome::Failed) if kept => "(it failed partway; say \"go on\" to continue)",
+        // WHY not "go on": the daemon leaves a failed request out of the
+        // next turn, which it could fail too (T-494).
+        Some(SessionOutcome::Failed) => "(it failed; send the message again to retry)",
+        _ => return Vec::new(),
+    };
+    let mut lines = resumed_lines(&unfinished.prepared);
+    lines.push(next.to_owned());
+    lines
 }
 
 /// The last [`SHOWN_ON_RESUME`] user and assistant messages with text.
@@ -856,6 +879,7 @@ mod tests {
                 messages: vec![ChatMessage::user("first"), ChatMessage::assistant("one")],
                 offset: 0,
                 failed_turn: None,
+                turns: Vec::new(),
             })
         }
 
@@ -1116,7 +1140,7 @@ mod tests {
     async fn ctrl_c_stops_the_running_turn_and_the_chat_goes_on() {
         for (keeps, line) in [
             (true, "Stopped. What this turn changed is kept"),
-            (false, "Stopped. This turn is dropped from the conversation"),
+            (false, "Stopped before a step was finished; say \"go on\""),
         ] {
             assert!(
                 stopped_resumed_turn(keeps).await.contains(line),
@@ -1520,6 +1544,64 @@ mod tests {
         let shown = resumed_lines(&messages);
 
         assert_eq!(shown, ["> q1", "a1", "> q2", "a2", "> q3", "a3"]);
+    }
+
+    /// Live on rc.2 (T-494) the request of a turn that died was not shown,
+    /// nor how to go on with it.
+    #[tokio::test]
+    async fn resuming_shows_the_request_that_was_not_finished_and_how_to_go_on() {
+        let resumed = FakeDaemon::new(0).read_conversation("c1").await.unwrap();
+        assert!(unfinished_lines(&resumed).is_empty());
+        let stored = |outcome, prepared: &[&str], checkpoint_len| {
+            let mut stored = resumed.clone();
+            stored.summary.last_outcome = Some(outcome);
+            stored.failed_turn = Some(koteli_protocol::ChatFailedTurn {
+                prepared: prepared.iter().copied().map(ChatMessage::user).collect(),
+                turn_start: 2,
+                checkpoint_len,
+                retry_allowed: true,
+            });
+            stored
+        };
+        let go_on = "(stopped before it was finished; say \"go on\" to continue)";
+        for (outcome, prepared, len, shown) in [
+            (
+                SessionOutcome::Cancelled,
+                &["add notes"][..],
+                2,
+                &["> add notes", go_on][..],
+            ),
+            (
+                SessionOutcome::Interrupted,
+                &["add notes"],
+                2,
+                &["> add notes", go_on],
+            ),
+            (SessionOutcome::Cancelled, &[], 5, &[go_on]),
+            (
+                SessionOutcome::Failed,
+                &["add notes"],
+                2,
+                &[
+                    "> add notes",
+                    "(it failed; send the message again to retry)",
+                ],
+            ),
+            (
+                SessionOutcome::Failed,
+                &[],
+                5,
+                &["(it failed partway; say \"go on\" to continue)"],
+            ),
+            (SessionOutcome::Running, &["add notes"], 2, &[]),
+            (SessionOutcome::Completed, &["add notes"], 2, &[]),
+        ] {
+            assert_eq!(
+                unfinished_lines(&stored(outcome, prepared, len)),
+                shown,
+                "{outcome:?}"
+            );
+        }
     }
 
     #[test]

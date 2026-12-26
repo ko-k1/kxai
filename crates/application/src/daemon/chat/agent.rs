@@ -491,7 +491,10 @@ pub(super) async fn run_turn(
         .cloned()
         .map(chat_message_from_core)
         .collect();
-    let failed_turn = agent.take_failed_turn().map(failed_turn_from_core);
+    let mut failed_turn = agent.take_failed_turn().map(failed_turn_from_core);
+    if let Some(failed) = &mut failed_turn {
+        super::unfinished::without_note(&mut failed.prepared);
+    }
     // WHY stored before the transcript is published: a client that sees the
     // turn end and reads the conversation must find this turn in it.
     let stopped = agent.was_stopped();

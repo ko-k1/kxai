@@ -386,6 +386,7 @@ mod tests {
                     checkpoint_len: total,
                     retry_allowed: true,
                 }),
+                turns: Vec::new(),
             };
             transport::send_frame(
                 &mut stream,

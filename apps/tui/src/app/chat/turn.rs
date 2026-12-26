@@ -1,7 +1,7 @@
 //! Preparing and dispatching a chat turn, including @-mention candidates.
 
 use super::*;
-use crate::model::chat::AutoCompaction;
+use crate::model::chat::{AutoCompaction, UndoPlan};
 use koteli_protocol::wording::undo;
 
 impl App {
@@ -230,6 +230,13 @@ impl App {
             }
             return;
         }
+        if let Some(chat) = self.chat_model_mut()
+            && !chat.agent_busy
+        {
+            // WHY: a reopened tab holds an unfinished turn's prompt only as
+            // its retry, and `/undo` would take the turn before it.
+            chat.merge_failed_prompt();
+        }
         self.sync_chat_session();
         let plan = match self.chat_model().map(ChatModel::undo_plan) {
             Some(Ok(plan)) => plan,
@@ -241,16 +248,16 @@ impl App {
             }
             None => return,
         };
-        if plan.session_ids.is_empty() {
-            self.finish_chat_undo(tab_id, plan.prompt_index, Ok(None));
-            return;
-        }
         let conversation_id = self
             .chat_model()
             .and_then(|chat| chat.conversation_id().map(str::to_owned));
         let endpoint = self.connection.chat_daemon_endpoint.current();
         let remote = self.connection.remote.clone();
         let (Some(conversation_id), Some(endpoint)) = (conversation_id, endpoint) else {
+            if plan.session_ids.is_empty() {
+                self.finish_chat_undo(tab_id, plan.prompt_index, Ok(None));
+                return;
+            }
             if let Some(chat) = self.chat_model_mut() {
                 chat.notify_warn(format!(
                     "{}; nothing was undone.",
@@ -260,14 +267,14 @@ impl App {
             return;
         };
         let (tx, rx) = tokio::sync::oneshot::channel();
+        let prompt_index = plan.prompt_index;
         let task = tokio::spawn(async move {
-            let _ =
-                tx.send(undo_in_daemon(endpoint, remote, conversation_id, plan.session_ids).await);
+            let _ = tx.send(undo_in_daemon(endpoint, remote, conversation_id, plan).await);
         });
         self.chat.pending_undos.insert(
             tab_id,
             PendingUndo {
-                prompt_index: plan.prompt_index,
+                prompt_index,
                 rx,
                 _task: OwnedTask::new(task),
             },
@@ -387,17 +394,28 @@ fn undo_notices(undone: Option<&koteli_protocol::ChatAgentUndoResult>) -> Vec<Un
     notices
 }
 
-/// Ask the daemon to take back `session_ids`, newest first, stopping at the
-/// first refusal; `remote` names the daemon when it is a stored remote.
+/// Ask the daemon to take back the runs of `plan`, newest first, stopping at
+/// the first refusal; `None` when it does not know them. `remote` names the
+/// daemon when it is a stored remote.
 async fn undo_in_daemon(
     endpoint: koteli_protocol::DaemonEndpoint,
     remote: Option<String>,
     conversation_id: String,
-    session_ids: Vec<String>,
+    plan: UndoPlan,
 ) -> UndoReply {
     let mut client = koteli_client::DaemonClient::connect_endpoint(endpoint)
         .await
         .map_err(|error| undo::refused(&error.connect_failure(remote.as_deref()), &[]))?;
+    let session_ids = if plan.session_ids.is_empty() {
+        runs_in_daemon(&mut client, &conversation_id, &plan)
+            .await
+            .map_err(|error| undo::refused(&error.to_string(), &[]))?
+    } else {
+        plan.session_ids
+    };
+    if session_ids.is_empty() {
+        return Ok(None);
+    }
     let mut total = koteli_protocol::ChatAgentUndoResult::default();
     for session_id in session_ids {
         match client
@@ -425,9 +443,50 @@ async fn undo_in_daemon(
     Ok(Some(total))
 }
 
+/// The runs that answered the request of `plan`, as the daemon stores them:
+/// a tab opened again did not see them start. None when the daemon keeps no
+/// such conversation, or another one than the tab shows.
+async fn runs_in_daemon(
+    client: &mut koteli_client::DaemonClient,
+    conversation_id: &str,
+    plan: &UndoPlan,
+) -> Result<Vec<String>, koteli_client::ClientError> {
+    let offset = plan.previous.as_ref().map_or(0, |(at, _)| *at);
+    let page = client
+        .session_messages(koteli_protocol::SessionMessagesParams {
+            session_id: conversation_id.to_owned(),
+            offset: u64::try_from(offset).unwrap_or(u64::MAX),
+            limit: Some(1),
+        })
+        .await;
+    let page = match page {
+        Ok(page) => page,
+        Err(koteli_client::ClientError::Daemon {
+            code:
+                Some(
+                    koteli_protocol::ProtocolErrorCode::NotFound
+                    | koteli_protocol::ProtocolErrorCode::MethodNotFound,
+                ),
+            ..
+        }) => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let same = plan.previous.as_ref().is_none_or(|(_, request)| {
+        page.messages
+            .first()
+            .is_some_and(|kept| kept.content == *request)
+    });
+    Ok(if same {
+        plan.runs_among(&page.turns, page.summary.message_count)
+    } else {
+        Vec::new()
+    })
+}
+
 #[cfg(test)]
 mod undo_notice_tests {
     use super::{UndoNotice, undo_in_daemon, undo_notices};
+    use crate::model::chat::UndoPlan;
 
     /// I-098 S7: `/undo` warns of each change it could not take back,
     /// after its restored files; I-101 M1: in the words `koteli-cli chat`
@@ -471,7 +530,13 @@ mod undo_notice_tests {
             .unwrap()
             .port();
         let endpoint = koteli_protocol::DaemonEndpoint::new("127.0.0.1", port);
-        let message = undo_in_daemon(endpoint, None, "c1".into(), vec!["s1".into()])
+        let plan = UndoPlan {
+            prompt_index: 0,
+            session_ids: vec!["s1".into()],
+            previous: None,
+            messages: 1,
+        };
+        let message = undo_in_daemon(endpoint, None, "c1".into(), plan)
             .await
             .unwrap_err();
         assert!(
@@ -479,6 +544,71 @@ mod undo_notice_tests {
             "{message}"
         );
         assert!(message.ends_with("; nothing was undone."), "{message}");
+    }
+
+    /// T-495: a tab opened again asks the daemon which runs answered the
+    /// request, and takes back those; with another conversation than its own
+    /// there it takes back nothing.
+    #[tokio::test]
+    async fn a_reopened_tab_undoes_the_run_the_daemon_names() {
+        for (previous, undone) in [("first", vec!["r2".to_owned()]), ("other", Vec::new())] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let server = tokio::spawn(one_daemon(listener, asked.clone()));
+            let plan = UndoPlan {
+                prompt_index: 2,
+                session_ids: Vec::new(),
+                previous: Some((0, previous.into())),
+                messages: 3,
+            };
+
+            let endpoint = koteli_protocol::DaemonEndpoint::loopback(port);
+            let reply = undo_in_daemon(endpoint, None, "c1".into(), plan)
+                .await
+                .unwrap();
+
+            assert_eq!(reply.is_some(), !undone.is_empty(), "{previous}");
+            assert_eq!(*asked.lock().unwrap(), undone, "{previous}");
+            server.abort();
+        }
+    }
+
+    /// A daemon keeping "first" answered by `r1`, then a turn `r2` a stop
+    /// left with nothing kept; it notes the runs it is asked to undo.
+    async fn one_daemon(
+        listener: tokio::net::TcpListener,
+        asked: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    ) {
+        use koteli_protocol::{RpcMethod, frame as transport};
+        while let Ok((mut stream, _)) = listener.accept().await {
+            while let Ok(Some(frame)) = transport::recv_frame(&mut stream).await {
+                let request: koteli_protocol::RequestEnvelope =
+                    serde_json::from_value(frame).unwrap();
+                let answer = if request.method == RpcMethod::DaemonStatus.as_str() {
+                    serde_json::json!({
+                        "running_tasks": 0, "queued_tasks": 0, "total_events": 0, "uptime_secs": 0
+                    })
+                } else if request.method == RpcMethod::ChatAgentUndo.as_str() {
+                    let run = request.params["session_id"].as_str().unwrap();
+                    asked.lock().unwrap().push(run.to_owned());
+                    serde_json::json!({"reverted": ["a.txt"]})
+                } else {
+                    assert_eq!(request.method, RpcMethod::ConversationGet.as_str());
+                    serde_json::json!({
+                        "summary": {
+                            "conversation_id": "c1", "session_id": "c1", "created_at": "",
+                            "updated_at": "", "message_count": 2, "retry_available": true,
+                        },
+                        "messages": [koteli_protocol::ChatMessage::user("first")],
+                        "offset": 0,
+                        "turns": [{"run_id": "r1", "start": 0}, {"run_id": "r2", "start": 2}],
+                    })
+                };
+                let answer = koteli_protocol::ResponseEnvelope::ok(request.id, answer);
+                transport::send_frame(&mut stream, &answer).await.unwrap();
+            }
+        }
     }
 }
 

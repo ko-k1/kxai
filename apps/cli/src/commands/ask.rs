@@ -303,7 +303,7 @@ fn outcome(report: &AskReport) -> CliResult<()> {
 /// A new conversation id in the TUI's form, a UUID v7, so the turn's tasks
 /// group under one session everywhere. koteli-shared's ids are UUID v7, so
 /// one is minted there rather than through a dependency of this crate.
-fn new_conversation_id() -> String {
+pub(super) fn new_conversation_id() -> String {
     koteli_shared::id::EventId::new().0.to_string()
 }
 
