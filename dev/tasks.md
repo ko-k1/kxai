@@ -22,6 +22,13 @@ Task execution and history. Which capability to work on comes from
 
 ### Feedback from long sessions on 0.2.0-rc.2
 
+#### T-496: `chat --resume` takes a paste as one message and undoes the session's last turn
+- **Status**: ✅ done | **Priority**: high | **Area**: `apps/cli/src/commands/chat/` (`typed.rs`, `composer.rs`, `resume.rs`)
+- **Desc**: third of the three findings (T-494). A resumed chat read lines, so a pasted text was a message a line, most of them refused; and `/undo` knew only the turns the same process had sent.
+- **Done**: a resumed chat has a new chat's input box at its prompt. One reader takes the terminal's events for the box and for the lines typed while a turn runs, so nothing typed is lost when the chat changes from one to the other. `/undo` asks the daemon which turns the session has (`turns`, T-495).
+- **Evidence**: tests seen failing first. With the built programs on `unsloth/qwen4-35b-a3b`: four pasted lines were one message, whose two edits `/undo` took back, then the turn `ask` had sent before the chat was opened; a paste of three lines while a turn ran was refused once; a TUI sent a turn on the session while a draft was in the box: the chat showed it, answered its permission question, had the draft again, and its `/undo` took that turn back; after the chat was left and opened again `/undo` took back the turns from before. `resume_stop.py` (a stop of a followed and of an own turn, "go on", leaving by Ctrl+C): exit 0, the terminal given back. UNVERIFIED: macOS and Windows.
+- **Left**: on Windows a resumed chat still reads lines, and in a new chat's box a paste arrives as typed keys there. A message refused because a turn runs is not kept for later.
+
 #### T-495: `/undo` in the TUI takes back a stopped or failed turn
 - **Status**: ✅ done | **Priority**: high | **Area**: `apps/tui/src/app/chat/turn.rs`, `apps/tui/src/model/chat/`, `crates/protocol/src/conversation.rs`
 - **Desc**: second of the three findings (T-494). `/undo` after a stop was refused although the turn's edits stayed, against "`/undo` takes the turn back as one" of the conversational agent's page.

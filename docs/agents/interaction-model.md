@@ -500,7 +500,18 @@ session's title and last six messages, and sends each turn with
 turn another client sends (`[client-3] > …`, then the answer), and a prompt
 someone else settles (`· write_file allowed by client-3`; a late local answer
 is reported as not used). The in-process provider options are refused with
-`--resume`; `/undo` takes back this terminal's last turn.
+`--resume`; `/undo` takes back the session's last turn, whichever client sent
+it and also one from before this chat was opened (`turns` of
+`session.messages`, T-496); a daemon that names no turns is asked only for
+those this terminal sent.
+
+A resumed chat has a new chat's input box at its prompt, so a pasted text of
+several lines is one message (T-496). The box steps aside for a turn another
+client sends, and what was typed is in it again afterwards. While a turn
+runs, what is typed is a line the terminal itself edits, sent at `Enter`; a
+paste is one line there too, shown with the terminal's own marks (`^[[200~`),
+and a line not yet sent when the turn ends goes on in the box. Piped, and on
+Windows, a resumed chat reads `> ` lines, a message each.
 
 In the input box `Enter` sends and `Ctrl+J` or `Alt+Enter` adds a line
 (`Shift+Enter` too, where the terminal reports it); the hint under the box
@@ -519,13 +530,13 @@ turn left nothing, the turn before it, in the same `/undo`.
 A chat resumed after a turn that did not finish shows that turn's request
 and how to continue: "go on" after a stop, or after a failure that kept
 work, and the message sent again after one that kept none.
-A prompt the turn waited on is then left unanswered; in the input box's
-terminal, whose own line reading still waits for that answer, one Enter
+A prompt the turn waited on is then left unanswered; in an in-process chat,
+whose terminal still waits for that answer's line, one Enter
 (`Press Enter to go on.`) finishes it before the box opens again. A resumed
 chat's Ctrl+C stops whichever turn it follows, another client's too, as the
 TUI's stop does. Ctrl+C during a side question stops that question and keeps
 nothing of it (in a resumed chat, while a turn runs, the question only). At
-an empty box, or at the `> ` prompt of a piped or resumed chat, Ctrl+C
+an empty box, or at the `> ` prompt of a chat without one, Ctrl+C
 leaves. `--yes` (`-y`; `--allow-destructive` is its older name) runs
 destructive tools without asking, as `ask --yes` does. `--api-key` puts the
 key on the command line, which any process on the machine can read, so chat
@@ -547,7 +558,7 @@ chat's `COMMANDS` declares (I-101 D4).
 | Command | Does |
 |---|---|
 | `/help` | Show slash commands |
-| `/undo` | Take back the last turn and its file changes; resumed, this terminal's last turn |
+| `/undo` | Take back the last turn and its file changes; resumed, the session's last turn |
 | `/thinking`, `/details` | Show the model's thinking in full, or fold it to one row |
 | `/skills` | List the skills; `/<name> <request>` runs one |
 | `/mcp` | List the MCP servers; `/mcp approve <name>` runs a project's server |
@@ -562,8 +573,8 @@ few controls (the user, 2026-12-04), so what the TUI and the GUI do by a
 command, the chat does by a key, an option, or another `koteli-cli`
 command (I-101 S5):
 
-- stopping a turn (`/stop`) is Ctrl+C, as in `ask`, for an in-process
-  chat's input box is closed while a turn runs;
+- stopping a turn (`/stop`) is Ctrl+C, as in `ask`, for the input box
+  is closed while a turn runs;
 - a new session (`/new`) is a new `koteli-cli chat`, and `/fork` copies
   this one;
 - opening an earlier one (`/sessions`) is `koteli-cli session list`, then

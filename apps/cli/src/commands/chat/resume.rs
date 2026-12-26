@@ -18,9 +18,9 @@ use crate::gateway::{
 };
 
 use super::interrupt::{Interrupt, Stop, StoppableAnswers, Stopped, stop_on_press};
-use super::render::ForwardedLines;
 use super::session::render_deltas;
 use super::transcript::ChatView;
+use super::typed::Typed;
 
 /// How many stored messages are shown when a chat resumes.
 const SHOWN_ON_RESUME: usize = 6;
@@ -56,7 +56,7 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
      ),
     conversation_id: &str,
     options: &ResumeOptions,
-    lines: &mut ForwardedLines,
+    lines: &mut impl Typed,
     view: &mut ChatView<W>,
 ) -> CliResult<()> {
     // WHY owned: `/fork` moves the chat to the fork (I-094).
@@ -65,8 +65,9 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
     print_resumed(&stored);
     // The turns already shown or followed: never shown twice.
     let mut seen = HashSet::new();
-    // This terminal's turns, newest last, for `/undo`.
-    let mut own_turns: Vec<OwnTurn> = Vec::new();
+    // This terminal's turns, newest last, for `/undo` on a daemon that names
+    // none.
+    let mut own_turns: Vec<UndoableTurn> = Vec::new();
     let mut memory = super::memory::MemoryView::default();
     let mut side = super::btw::SidePanel::default();
     if let Some(turn) = gateway.latest_turn(&conversation_id).await? {
@@ -93,17 +94,13 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
     let mut prompted = false;
     loop {
         if !prompted {
-            print!("\n> ");
-            // WHY std's flush: `print!` buffers in std's stdout, which a
-            // tokio flush leaves alone, so the prompt showed only after the
-            // next line was typed.
-            std::io::Write::flush(&mut std::io::stdout())?;
+            lines.ask()?;
             prompted = true;
         }
         tokio::select! {
-            line = lines.0.recv() => {
+            message = lines.message() => {
                 prompted = false;
-                let Some(line) = line else { break };
+                let Some(line) = message? else { break };
                 let forked: String;
                 let mut input = line.trim();
                 if let Some(prompt) = super::fork::fork_line(input) {
@@ -159,7 +156,7 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
                         continue;
                     }
                     "/undo" => {
-                        println!("{}", undo_own_turn(gateway, &conversation_id, &mut own_turns).await);
+                        println!("{}", undo_last_turn(gateway, &conversation_id, &mut own_turns).await);
                         continue;
                     }
                     "/thinking" | "/details" => {
@@ -204,7 +201,7 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
                     continue;
                 }
                 seen.insert(started.session_id.clone());
-                own_turns.push(OwnTurn {
+                own_turns.push(UndoableTurn {
                     session_id: started.session_id.clone(),
                     dropped: false,
                 });
@@ -221,6 +218,7 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
             // WHY quit: the prompt waits on no turn; Ctrl+C there ends the
             // chat as it did before this chat caught it (I-101 N1).
             () = options.interrupt.pressed() => {
+                lines.step_aside()?;
                 println!();
                 break;
             }
@@ -232,6 +230,7 @@ pub(super) async fn run_resumed_chat<W: std::io::Write>(
                 // between two checks; attaching replays what is kept.
                 if seen.insert(turn.session_id.clone()) {
                     prompted = false;
+                    lines.step_aside()?;
                     if follow(gateway, &turn.session_id, turn.oldest_cursor, lines, view, false, (&conversation_id, options), &mut side).await.exit {
                         return Ok(());
                     }
@@ -259,7 +258,7 @@ async fn follow<W: std::io::Write>(
     gateway: &(impl ChatAgentGateway + ConversationGateway + SideQuestionGateway),
     session_id: &str,
     cursor: u64,
-    lines: &mut ForwardedLines,
+    lines: &mut impl Typed,
     view: &mut ChatView<W>,
     own_turn: bool,
     send_to: SendTo<'_>,
@@ -303,7 +302,7 @@ async fn follow<W: std::io::Write>(
             tokio::select! {
                 done = &mut turn => break done,
                 () = &mut stopping, if !stop_answered => stop_answered = true,
-                line = lines.0.recv(), if input_open => match line {
+                line = lines.line(), if input_open => match line {
                     None => input_open = false,
                     // WHY by the flag: the renderer reads a line only while a
                     // prompt waits, and that line is its answer.
@@ -427,26 +426,69 @@ async fn send_during_turn(
     }
 }
 
-/// A turn this terminal sent, for `/undo`.
-struct OwnTurn {
+/// A turn `/undo` can take back.
+struct UndoableTurn {
     session_id: String,
     /// A stop dropped it from the conversation (I-092 D33). It still holds
     /// what a command the stop ended had changed (ADR-0025 Decision 4), so
-    /// `/undo` asks for it all the same; see [`undo_own_turn`].
+    /// `/undo` asks for it all the same; see [`undo_newest`].
     dropped: bool,
 }
 
-/// `/undo`: the daemon takes back the turn's files and its messages.
+/// The turns of a stored session, oldest first.
+fn stored_turns(stored: &SessionMessagesResult) -> Vec<UndoableTurn> {
+    let ends = stored
+        .turns
+        .iter()
+        .skip(1)
+        .map(|next| next.start)
+        .chain([stored.summary.message_count]);
+    stored
+        .turns
+        .iter()
+        .zip(ends)
+        .map(|(turn, end)| UndoableTurn {
+            session_id: turn.run_id.clone(),
+            dropped: turn.start >= end,
+        })
+        .collect()
+}
+
+/// `/undo`: the daemon takes back the files and the messages of the
+/// session's last turn, whichever client sent it, as the TUI's does.
+///
+/// WHY the daemon's list: this terminal did not see the turns from before it
+/// was opened, nor what another client took back (T-496).
+async fn undo_last_turn(
+    gateway: &(impl ChatAgentGateway + ConversationGateway),
+    conversation_id: &str,
+    own_turns: &mut Vec<UndoableTurn>,
+) -> String {
+    let mut stored = match gateway.read_conversation(conversation_id).await {
+        Ok(stored) => stored_turns(&stored),
+        Err(error) => return super::render::undo_refused_line(&error),
+    };
+    let turns = if stored.is_empty() {
+        own_turns
+    } else {
+        // WHY forgotten: only a daemon that names no turn needs them.
+        own_turns.clear();
+        &mut stored
+    };
+    undo_newest(gateway, conversation_id, turns).await
+}
+
+/// Take back the newest of `turns`.
 ///
 /// WHY on to the turn before a dropped one that left nothing: the
 /// conversation never kept it, so the last turn this terminal sees is the
 /// one before it (I-101 S5).
-async fn undo_own_turn(
+async fn undo_newest(
     gateway: &impl ChatAgentGateway,
     conversation_id: &str,
-    own_turns: &mut Vec<OwnTurn>,
+    turns: &mut Vec<UndoableTurn>,
 ) -> String {
-    while let Some(turn) = own_turns.last() {
+    while let Some(turn) = turns.last() {
         let dropped = turn.dropped;
         let params = ChatAgentUndoParams {
             conversation_id: conversation_id.to_owned(),
@@ -456,12 +498,12 @@ async fn undo_own_turn(
             Ok(result) => result,
             Err(error) => return super::render::undo_refused_line(&error),
         };
-        own_turns.pop();
+        turns.pop();
         if !(dropped && super::render::left_nothing(&result)) {
             return super::render::undo_line(&result);
         }
     }
-    "Nothing this terminal sent to undo.".into()
+    koteli_protocol::wording::undo::NOTHING.into()
 }
 
 /// The resumed conversation: its title and its last few messages.
@@ -543,6 +585,7 @@ mod tests {
         SessionListResult, SessionSummary,
     };
 
+    use super::super::render::ForwardedLines;
     use super::*;
 
     /// A daemon whose undo restored a file and kept a delegated task's
@@ -588,12 +631,12 @@ mod tests {
     /// included.
     #[tokio::test]
     async fn undo_names_the_restored_files_and_a_kept_delegation() {
-        let mut own_turns = vec![OwnTurn {
+        let mut own_turns = vec![UndoableTurn {
             session_id: "turn-1".into(),
             dropped: false,
         }];
 
-        let line = undo_own_turn(&KeptDelegation, "c1", &mut own_turns).await;
+        let line = undo_newest(&KeptDelegation, "c1", &mut own_turns).await;
 
         assert_eq!(
             line,
@@ -686,7 +729,7 @@ mod tests {
     #[tokio::test]
     async fn undo_takes_back_what_a_dropped_turn_left_or_the_turn_before_it() {
         let daemon = Records::restoring(&[("turn-1", "src/a.rs"), ("turn-2", "Cargo.lock")]);
-        let turn = |session_id: &str, dropped| OwnTurn {
+        let turn = |session_id: &str, dropped| UndoableTurn {
             session_id: session_id.into(),
             dropped,
         };
@@ -698,13 +741,13 @@ mod tests {
             turn("turn-3", true),
         ];
 
-        let first = undo_own_turn(&daemon, "c1", &mut own_turns).await;
-        let second = undo_own_turn(&daemon, "c1", &mut own_turns).await;
-        let third = undo_own_turn(&daemon, "c1", &mut own_turns).await;
+        let first = undo_newest(&daemon, "c1", &mut own_turns).await;
+        let second = undo_newest(&daemon, "c1", &mut own_turns).await;
+        let third = undo_newest(&daemon, "c1", &mut own_turns).await;
 
         assert_eq!(first, "Took back the last turn and restored Cargo.lock.");
         assert_eq!(second, "Took back the last turn and restored src/a.rs.");
-        assert_eq!(third, "Nothing this terminal sent to undo.");
+        assert_eq!(third, "Nothing to undo.");
         assert_eq!(
             *daemon.asked.lock().unwrap(),
             ["turn-3", "turn-2", "turn-1"]
@@ -743,6 +786,8 @@ mod tests {
         can_fork: bool,
         forked: Mutex<Vec<(String, Option<String>)>>,
         undone: Mutex<Vec<ChatAgentUndoParams>>,
+        /// The turns the stored session names, `(run, start)`.
+        turns: Vec<(&'static str, u64)>,
         /// Each side question: its session, question, how many earlier
         /// exchanges it carried, and whether a turn was running.
         asked_aside: Mutex<Vec<(String, String, usize, bool)>>,
@@ -776,6 +821,7 @@ mod tests {
                 can_fork: true,
                 forked: Mutex::new(Vec::new()),
                 undone: Mutex::new(Vec::new()),
+                turns: Vec::new(),
                 asked_aside: Mutex::new(Vec::new()),
                 stoppable: false,
                 keeps: false,
@@ -879,7 +925,14 @@ mod tests {
                 messages: vec![ChatMessage::user("first"), ChatMessage::assistant("one")],
                 offset: 0,
                 failed_turn: None,
-                turns: Vec::new(),
+                turns: self
+                    .turns
+                    .iter()
+                    .map(|(run, start)| koteli_protocol::SessionTurn {
+                        run_id: (*run).to_owned(),
+                        start: *start,
+                    })
+                    .collect(),
             })
         }
 
@@ -1333,6 +1386,30 @@ mod tests {
         );
         chat.unwrap();
         daemon.undone.lock().unwrap().clone()
+    }
+
+    /// T-496, live: in a chat opened again `/undo` said there was nothing to
+    /// undo. It takes back the session's last turn, whichever client sent
+    /// it, and past one a stop left nothing of (I-101 S5).
+    #[tokio::test]
+    async fn a_reopened_chat_undoes_the_turn_the_daemon_names() {
+        for (turns, asked) in [
+            (vec![("run-1", 0)], vec!["run-1"]),
+            (vec![("run-1", 0), ("run-2", 2)], vec!["run-2", "run-1"]),
+            (vec![("run-1", 0), ("run-2", 1)], vec!["run-2"]),
+            (Vec::new(), Vec::new()),
+        ] {
+            let mut daemon = FakeDaemon::new(usize::MAX);
+            daemon.turns = turns;
+
+            typed(&daemon, &["/undo"]).await;
+
+            let undone: Vec<_> = std::mem::take(&mut *daemon.undone.lock().unwrap())
+                .into_iter()
+                .map(|params| params.session_id)
+                .collect();
+            assert_eq!(undone, asked);
+        }
     }
 
     /// The fork undoes only its own turns: a turn this terminal sent before

@@ -12,6 +12,12 @@
 - **`/undo` in the TUI takes back a turn that was stopped or failed.** It was refused with "The last turn
   failed. /retry it, or start a new prompt, before /undo", though the turn's edits stayed. After the TUI is
   opened again, `/undo` takes back the files of the session's last turns too, not only their messages (T-495).
+- **A text of several lines pasted into `koteli-cli chat --resume` is one message.** Each line was sent as a
+  message of its own, and all but the first were refused. A resumed chat now has the input box of a new chat;
+  what is typed there stays while another client's turn is shown. On Windows it still reads line by line
+  (T-496).
+- `/undo` in `koteli-cli chat --resume` takes back the session's last turn. After the chat was opened again it
+  said there was nothing to undo (T-496).
 - A new `koteli-cli chat` no longer replaces the stored conversation of an earlier one that had the same
   process number (T-494).
 
