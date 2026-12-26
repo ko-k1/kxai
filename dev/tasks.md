@@ -22,6 +22,12 @@ Task execution and history. Which capability to work on comes from
 
 ### I-105: a newcomer's first hour
 
+#### T-490: I-105 S5 — a notice covers no answer and no error
+- **Status**: ✅ done | **Priority**: high | **Area**: `apps/tui/src/view/chat/messages.rs`
+- **Desc**: S5 of [I-105](../.agents/plans/2026-12-26-i105-first-hour.md): a notice is drawn where nothing is written.
+- **Done**: two places, the top right and the bottom right, so it does not hop about as an answer streams; a full screen keeps its newest rows.
+- **Evidence**: test at 80 and 100 columns seen failing with the old placement; the first turn's error is whole on a real terminal at 100x30 and 80x24, half covered on rc.1.
+
 #### T-489: I-105 S4 — the TUI without a daemon says to start one
 - **Status**: ✅ done | **Priority**: high | **Area**: `apps/tui/src/update/chat.rs`
 - **Desc**: S4 of [I-105](../.agents/plans/2026-12-26-i105-first-hour.md): a message sent with no daemon says how to start one.
