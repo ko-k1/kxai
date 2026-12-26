@@ -12,7 +12,7 @@ use tracing::error;
 use crate::input::{TextInput, TextInputEvent};
 use koteli_gui::gateway::{
     AGENT_EVENT_CAPACITY, ClientDaemonGateway, DaemonGateway, EVENT_FORWARD_CAPACITY, GatewayEvent,
-    GraphHistory, forward_events,
+    GraphHistory, daemon_answered, forward_events,
 };
 use koteli_gui::model::{
     Action, CommandSuggestion, ConnectionTarget, DaemonModel, Effect, GuiModel, Nav, ThreadId,
@@ -550,7 +550,7 @@ impl App {
     pub(crate) fn dispatch(&mut self, action: Action, cx: &mut Context<Self>) -> bool {
         let disconnected = matches!(
             action,
-            Action::ConnectionFailed(_) | Action::EventStreamClosed(_)
+            Action::ConnectionFailed { .. } | Action::EventStreamClosed(_)
         );
         let follow = match &action {
             Action::AgentEvent { thread_id, .. } | Action::TurnFinished { thread_id, .. } => {
@@ -786,10 +786,13 @@ impl App {
                     // WHY the shared sentence: it names the remote and says
                     // what to check, or that the daemon refused this client,
                     // as `koteli-cli` and the TUI do (I-101 M3).
-                    let message = error.connect_failure(remote.as_deref());
+                    let failed = Action::ConnectionFailed {
+                        reason: error.connect_failure(remote.as_deref()),
+                        answered: daemon_answered(&error),
+                    };
                     let _ = this.update(cx, |this, cx| {
                         if this.connection_generation == generation {
-                            this.dispatch(Action::ConnectionFailed(message), cx);
+                            this.dispatch(failed, cx);
                         }
                     });
                     return;
@@ -801,7 +804,13 @@ impl App {
                     error!("GUI graph snapshot failed: {error}");
                     let _ = this.update(cx, |this, cx| {
                         if this.connection_generation == generation {
-                            this.dispatch(Action::ConnectionFailed(error.to_string()), cx);
+                            this.dispatch(
+                                Action::ConnectionFailed {
+                                    reason: error.to_string(),
+                                    answered: true,
+                                },
+                                cx,
+                            );
                         }
                     });
                     return;
@@ -816,7 +825,13 @@ impl App {
                     error!("GUI event subscription failed: {error}");
                     let _ = this.update(cx, |this, cx| {
                         if this.connection_generation == generation {
-                            this.dispatch(Action::ConnectionFailed(error.to_string()), cx);
+                            this.dispatch(
+                                Action::ConnectionFailed {
+                                    reason: error.to_string(),
+                                    answered: true,
+                                },
+                                cx,
+                            );
                         }
                     });
                     return;
@@ -828,7 +843,13 @@ impl App {
                     error!("GUI initial task refresh failed: {error}");
                     let _ = this.update(cx, |this, cx| {
                         if this.connection_generation == generation {
-                            this.dispatch(Action::ConnectionFailed(error.to_string()), cx);
+                            this.dispatch(
+                                Action::ConnectionFailed {
+                                    reason: error.to_string(),
+                                    answered: true,
+                                },
+                                cx,
+                            );
                         }
                     });
                     return;

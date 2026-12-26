@@ -142,6 +142,12 @@ pub struct ClientDaemonGateway {
     client: Mutex<DaemonClient>,
 }
 
+/// Whether the connection that failed with `error` had reached a daemon,
+/// which refused this client.
+pub fn daemon_answered(error: &ClientError) -> bool {
+    matches!(error, ClientError::Refused { .. })
+}
+
 impl ClientDaemonGateway {
     pub async fn connect(target: &ConnectionTarget) -> Result<Arc<dyn DaemonGateway>, ClientError> {
         let client = match target {
@@ -541,6 +547,15 @@ mod tests {
         let target = ConnectionTarget::Endpoint(endpoint.clone());
 
         assert_eq!(target, ConnectionTarget::Endpoint(endpoint));
+    }
+
+    #[test]
+    fn only_a_daemon_that_refused_this_client_has_answered() {
+        assert!(daemon_answered(&ClientError::Refused {
+            authority: "127.0.0.1:1".into(),
+            reason: "authentication required".into(),
+        }));
+        assert!(!daemon_answered(&ClientError::ConnectionClosed));
     }
 
     #[tokio::test]

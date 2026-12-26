@@ -1099,7 +1099,10 @@ The status names a remote (`Connected · home (<host>:<port>)`). Without a
 connection it reads `Not connected · click to retry`, with the reason under it
 in the shared wording (``daemon not reachable: …; start `kotelid` and retry``,
 the remote's advice, or ``a daemon answered at <host:port> but refused this
-client: …``), never as an error banner. Connected, the row under
+client: …``), never as an error banner. The composer's hint then says what to
+do: start `kotelid` in the project's folder, or check the remote daemon, and
+click the status, since the GUI does not connect again by itself; for a daemon
+that answered it only points to the reason. Connected, the row under
 it names the model new turns run on (`Model · provider/model`): the
 session's `/model` choice, else the daemon's; with neither, the daemon's
 setup line, as read at connect (I-088 S2).

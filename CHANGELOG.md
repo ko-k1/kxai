@@ -19,7 +19,8 @@
   in" with a wrong key: one the server refuses is now not kept, and a server that did not answer is noted
   (I-105 S3).
 - The TUI without a daemon says to start `kotelid` in this folder, where a message sent there said only
-  "reconnect to send" (I-105 S4).
+  "reconnect to send" (I-105 S4). The GUI's composer says so too, and what to click then; with a daemon that
+  refused it, it points to the reason instead (T-492).
 - A notice in the TUI is drawn where nothing is written, so the Shift+Enter one no longer covers a first
   turn's error. On a full screen it covers the oldest rows, never the newest (I-105 S5).
 - `kotelid`'s log has no colour codes when it is written to a file, `~/.koteli/kotelid.log` included.
