@@ -39,6 +39,7 @@ cargo run -p koteli-cli -- --output json trace <task-id>  # a task's events as N
 Read these before starting any real process by hand.
 
 - A test `kotelid` writes `~/.koteli/daemon.json` and a record under `~/.koteli/runtime/` even on `--port` overrides, and clients outside its project then find it instead of the user's daemon: give it a scratch `HOME`, and stop it with SIGTERM so it removes both files.
+- Run a TUI live check inside `unshare -rn`, with `ip link set lo up` there before starting a scratch `kotelid` on its default ports: discovery ends at 127.0.0.1:42137 whatever `HOME` says, so a TUI with a scratch `HOME` and no daemon of its own otherwise attaches to a daemon of the user listening there.
 - Start a manual test `kotelid` and TUI from a launcher script with `HOME` set to a scratch dir whose `.koteli/agents.toml` names only a fake model. The daemon reads agent profiles only from `HOME/.koteli`, so a project `agents.toml` routes nothing and the user's real profiles would answer the turns; the scratch `HOME` also keeps the endpoint record out of the user's home.
 - Daemon cleanup, such as cancelling a dropped turn's delegated task, runs asynchronously: before writing a live finding into `dev/gaps.md` or docs, confirm it in the test daemon's log and list the task states again a few seconds later.
 - Stop a test process by the PID saved at launch (`$!`), never `pkill -f` with a pattern that also appears in the same command line: it matches the invoking shell and kills it.
