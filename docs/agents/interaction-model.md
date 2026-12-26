@@ -979,6 +979,9 @@ answered in the client that it is too old.
 server, then give its API key (shown only as `•`), a local server's base URL
 (its preset's default to edit), or a server's name, base URL, and optional
 key; Enter moves to the next field and logs in on the last, Esc goes back.
+The pane stays open while the provider's server is asked whether it takes the
+key, Esc cancelling that, and shows a refusal with the fields as they were
+(I-105 S3).
 It keeps the login where `koteli-cli login` does, in this machine's
 `~/.koteli/credentials.json`, under the same rules, and says so when the TUI
 follows a remote daemon, which reads its own logins. `/logout` lists the

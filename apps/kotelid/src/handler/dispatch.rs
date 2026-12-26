@@ -353,7 +353,7 @@ mod tests {
             "conversation.get {} => InvalidRequest: invalid conversation.get parameters: missing field `session_id`",
             "conversation.delete {\"session_id\":\"nope\"} => ok",
             "conversation.rename {} => InvalidRequest: invalid conversation.rename parameters: missing field `session_id`",
-            "chat_completion {} => Provider: Invalid response: invalid chat_completion parameters: missing field `messages`",
+            "chat_completion {} => Provider: invalid chat_completion parameters: missing field `messages`",
             "chat_session.get {\"session_id\":\"nope\"} => NotFound: chat session is unavailable",
             "chat_session.resolve {\"conversation_id\":\"nope\"} => NotFound: chat session is unavailable",
             "chat_agent.start {} => InvalidRequest: invalid chat_agent.start parameters: missing field `conversation_id`",

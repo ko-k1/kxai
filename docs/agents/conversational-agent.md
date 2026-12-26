@@ -1178,6 +1178,14 @@ interrupt refuses it; in the daemon an interrupt also ends the wait, the
 turn keeping its completed work. Only an outage that outlasts the three
 cooldowns fails the turn, keeping its completed work as well.
 
+A provider that answers with a refusal ends the turn with one line, the same
+in every client (I-105 S3): what happened with its HTTP status, what to do,
+then the provider's own words. The words are the message in its JSON answer,
+the upstream provider's added when a gateway passes one on, on one line of at
+most 400 characters; never the JSON itself. A refused key says to log in again,
+no credit to add some or pick another model, an unknown model where the
+provider's models are listed, a rate limit to wait.
+
 A delegated code worker that already completed a model turn is no longer
 failed by such an outage: the runtime suspends it and tries it again every
 minute for up to 30 minutes, off the call's deadline ([suspension on provider

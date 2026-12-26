@@ -12,6 +12,12 @@
 - **A model server that is not running is named at once.** Each retry says "cannot reach http://127.0.0.1:1234
   (Connection refused …)" instead of "network error", and a turn that has done nothing yet fails after those
   retries, in under a minute, instead of 5½. A turn with work to keep still waits as before (I-105 S2).
+- **A provider's refusal is one sentence with the next step.** A wrong key, no credit, an unknown model, and
+  a rate limit each say what happened and what to do, then the provider's own words, where every client showed
+  `Provider error: acme - Some(402) - quota - {"error": …}` (I-105 S3).
+- **`login` asks the server whether it takes the key.** `koteli-cli login` and the TUI's `/login` said "Logged
+  in" with a wrong key: one the server refuses is now not kept, and a server that did not answer is noted
+  (I-105 S3).
 - `kotelid`'s log has no colour codes when it is written to a file, `~/.koteli/kotelid.log` included.
 
 ## [0.2.0-rc.1] — 2026-12-26

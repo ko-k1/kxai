@@ -59,6 +59,9 @@ pub struct LoginPane {
     pub error: Option<String>,
     /// Said under the list, e.g. that a remote daemon reads its own logins.
     pub note: Option<String>,
+    /// The provider's server is asked whether it takes the login; until it
+    /// answers only Esc does anything.
+    pub checking: bool,
 }
 
 const KEY: &str = "API key";
@@ -91,6 +94,7 @@ impl LoginPane {
             step: LoginStep::Choose,
             error: None,
             note: None,
+            checking: false,
         }
     }
 
@@ -113,6 +117,9 @@ impl LoginPane {
     }
 
     pub fn type_char(&mut self, character: char) {
+        if self.checking {
+            return;
+        }
         self.error = None;
         match &mut self.step {
             LoginStep::Choose => {
@@ -124,6 +131,9 @@ impl LoginPane {
     }
 
     pub fn backspace(&mut self) {
+        if self.checking {
+            return;
+        }
         self.error = None;
         match &mut self.step {
             LoginStep::Choose => {
@@ -158,8 +168,12 @@ impl LoginPane {
     }
 
     /// Esc: back to the list from a form; `true` when the pane should close.
+    /// While a login is checked it only cancels that.
     pub fn escape(&mut self) -> bool {
         self.error = None;
+        if std::mem::take(&mut self.checking) {
+            return false;
+        }
         match self.step {
             LoginStep::Fill { .. } => {
                 self.step = LoginStep::Choose;
@@ -177,6 +191,9 @@ impl LoginPane {
     /// Enter: pick the provider, move to the next field, or ask for the
     /// login once the last field is filled.
     pub fn enter(&mut self) -> Option<LoginAction> {
+        if self.checking {
+            return None;
+        }
         self.error = None;
         match &mut self.step {
             LoginStep::Choose => {

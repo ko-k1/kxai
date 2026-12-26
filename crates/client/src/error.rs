@@ -75,7 +75,7 @@ pub enum ClientError {
         message: String,
     },
 
-    #[error("daemon chat error: {0}")]
+    #[error("{0}")]
     Chat(Box<ChatFailure>),
 
     #[error("event stream requires snapshot resynchronization: {0:?}")]

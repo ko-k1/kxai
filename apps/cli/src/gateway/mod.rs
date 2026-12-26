@@ -33,7 +33,7 @@ pub(crate) fn setup_refusal(
         koteli_shared::error::LLMError::ProviderError(details)
             if details.kind == koteli_shared::error::ProviderErrorKind::Auth =>
         {
-            Some(crate::error::CliError::Unavailable(details.message.clone()))
+            Some(crate::error::CliError::Unavailable(details.to_string()))
         }
         _ => None,
     }

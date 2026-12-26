@@ -111,12 +111,8 @@ pub fn classify_http_error(
     let retry_after = parse_retry_after(headers, SystemTime::now());
     let status_code = status.as_u16();
     let body_text = body.trim();
-    let message = if body_text.is_empty() {
-        format!("HTTP {status_code}")
-    } else {
-        body_text.to_string()
-    };
     let parsed: Option<serde_json::Value> = serde_json::from_str(body_text).ok();
+    let message = said(body_text, parsed.as_ref());
     // WHY its own error: a full context window is no fault of the request's
     // shape, and the runtime can continue the attempt on a larger window
     // (I-053 S2).
@@ -163,12 +159,7 @@ pub fn classify_stream_error(
     retry_after: Option<Duration>,
     value: &serde_json::Value,
 ) -> ClassifiedProviderError {
-    let message = value
-        .pointer("/error/message")
-        .or_else(|| value.get("message"))
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned)
-        .unwrap_or_else(|| value.to_string());
+    let message = said(&value.to_string(), Some(value));
     if is_context_length_exceeded(value) {
         return ClassifiedProviderError {
             error: LLMError::ContextOverflow {
@@ -184,6 +175,53 @@ pub fn classify_stream_error(
         error: LLMError::provider_error(provider, kind, None, retry_after, message)
             .with_provider_context(model, request_id, attempt),
         retryable,
+    }
+}
+
+/// The most characters of a provider's own words an error keeps.
+const MAX_SAID_CHARS: usize = 400;
+
+/// What the provider said in `body`, for a user to read: the message its
+/// JSON holds, else its text, on one line and cut at [`MAX_SAID_CHARS`].
+fn said(body: &str, parsed: Option<&serde_json::Value>) -> String {
+    let words = match parsed.and_then(json_message) {
+        Some(message) => message,
+        None if body.is_empty() => "nothing more".to_owned(),
+        None if body.starts_with('<') => "a web page".to_owned(),
+        None => body.to_owned(),
+    };
+    let mut line = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    if let Some((end, _)) = line.char_indices().nth(MAX_SAID_CHARS) {
+        line.truncate(end);
+        line.push('…');
+    }
+    line
+}
+
+/// The message in a provider's JSON error, in the shapes seen: `error` as
+/// an object or a text, or `message` or `detail` at the top.
+fn json_message(value: &serde_json::Value) -> Option<String> {
+    let text = |value: &serde_json::Value| {
+        value
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    let error = value.get("error").unwrap_or(value);
+    let message = text(error)
+        .or_else(|| error.get("message").and_then(text))
+        .or_else(|| value.get("message").and_then(text))
+        .or_else(|| value.get("detail").and_then(text));
+    // WHY: a gateway (OpenRouter and its kind) says only "Provider returned
+    // error" and puts the upstream provider's answer here.
+    let upstream = error
+        .pointer("/metadata/raw")
+        .and_then(text)
+        .map(|raw| said(&raw, serde_json::from_str(&raw).ok().as_ref()));
+    match (message, upstream) {
+        (Some(message), Some(upstream)) => Some(format!("{message}: {upstream}")),
+        (message, upstream) => message.or(upstream),
     }
 }
 
