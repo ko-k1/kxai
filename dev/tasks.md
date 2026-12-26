@@ -20,6 +20,15 @@ Task execution and history. Which capability to work on comes from
 
 ## Completed
 
+### Feedback from long sessions on 0.2.0-rc.2
+
+#### T-494: a stopped request is neither lost nor carried out unasked
+- **Status**: ✅ done | **Priority**: high | **Area**: `crates/application/src/daemon/chat/unfinished.rs`, `apps/cli/src/commands/chat/`
+- **Desc**: first of three findings of four long sessions on a real model; the user (2026-12-27): "yes, fix all three, each as its own pull request". The TUI put a stopped request back like an open one, so a question asked next had it carried out; the CLI chat and a daemon that died left it out, so "go on" made the model guess.
+- **Done**: the daemon, for every client, puts back the request a stop dropped, and the completed calls a TUI that left the turn's stream does not hold, and starts the next turn with a note that a request without an answer was stopped. `chat --resume` shows the unfinished request and how to continue. A `koteli-cli chat` gets an id of its own instead of its pid: pids are used again, so a new chat replaced an old one's stored conversation, and would have got its stopped request. No wire or stored format changed.
+- **Limits**: a request whose turn failed is not put back in the CLI chat, since what a provider refused would fail the next turn too: send it again. A turn stopped partway and then a second one stopped lose the first one's calls from the TUI's conversation, as before; the files stay.
+- **Evidence**: tests seen failing first. On `unsloth/qwen4-35b-a3b`, the same request with and without the note: without it the model edited the file in 4 of 4 tries, with it in 0 of 9. With the built programs, TUI and `chat --resume`: a question after a stop left the files alone, "go on" did the stopped request, also after two stops in a row, after a stop partway, and after a daemon killed mid-turn. UNVERIFIED: other models, and Windows.
+
 ### Releases
 
 #### T-493: the cut of 0.2.0-rc.2, without the tag
