@@ -427,11 +427,24 @@ pub(super) fn render_notification_pane(
     let pane_height = (content.len() as u16 + 2)
         .min(NOTIFICATION_MAX_HEIGHT)
         .min(area.height);
-    let pane_area = Rect {
+    let top = Rect {
         x: area.x + area.width.saturating_sub(pane_width),
         y: area.y,
         width: pane_width,
         height: pane_height,
+    };
+    // WHY only two places: a notice that looked for room anywhere would hop
+    // about as an answer streams. A full screen keeps its newest rows, where
+    // an answer or an error ends, at the bottom, so there it covers the
+    // oldest ones, at the top (I-105 S5).
+    let bottom = Rect {
+        y: area.bottom() - pane_height,
+        ..top
+    };
+    let pane_area = if !is_blank(f, top) && is_blank(f, bottom) {
+        bottom
+    } else {
+        top
     };
 
     let block = Block::default()
@@ -447,6 +460,22 @@ pub(super) fn render_notification_pane(
 
     clear(f, pane_area);
     f.render_widget(Paragraph::new(Text::from(content)).block(block), pane_area);
+}
+
+/// Whether nothing is written in `area`, nor a wide character just left of
+/// it that it would cut in half.
+fn is_blank(f: &mut Frame, area: Rect) -> bool {
+    use unicode_width::UnicodeWidthStr;
+    let buffer = f.buffer_mut();
+    area.intersection(buffer.area).rows().all(|row| {
+        let cut = row
+            .x
+            .checked_sub(1)
+            .is_some_and(|x| buffer[(x, row.y)].symbol().width() > 1);
+        !cut && row
+            .positions()
+            .all(|cell| buffer[cell].symbol().trim().is_empty())
+    })
 }
 
 /// The widest the `/btw` panel grows.
@@ -772,6 +801,69 @@ mod tests {
         assert!(lines.iter().all(|line| line.width() <= 24));
         assert!(line_text(&lines[0]).starts_with("A notification"));
         assert!(!lines_text(&lines).join("\n").contains("warn "));
+    }
+
+    /// The screen of `width` by 24 with `rows` written from its top and the
+    /// Shift+Enter notice drawn over it, as a turn's error met it.
+    fn under_a_notice(width: u16, rows: &[String]) -> Vec<String> {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let notifications = vec![ChatNotification {
+            text: "This terminal sends Shift+Enter as Enter: Alt+Enter adds a line. Turn on its \
+                   kitty keyboard protocol for Shift+Enter."
+                .into(),
+            expires_at: std::time::Instant::now() + std::time::Duration::from_secs(5),
+        }];
+        let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
+        let frame = terminal
+            .draw(|f| {
+                let text = rows.iter().cloned().map(Line::from).collect::<Vec<_>>();
+                f.render_widget(Paragraph::new(text), f.area());
+                render_notification_pane(f, &notifications, f.area());
+            })
+            .unwrap();
+        (0..24)
+            .map(|y| {
+                (0..width)
+                    .map(|x| frame.buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect()
+    }
+
+    /// I-105 S5: a first turn's error was covered by a notice for seconds.
+    #[test]
+    fn a_notice_goes_where_nothing_is_written() {
+        for width in [80, 100] {
+            let written = |text: &str, count| {
+                let row = text.repeat(usize::from(width));
+                vec![row.chars().take(width.into()).collect::<String>(); count]
+            };
+            let holds = |row: &String| row.contains('│') || row.contains("System");
+
+            let error = written("error ", 4);
+            let screen = under_a_notice(width, &error);
+            assert_eq!(screen[..4], error, "the error is whole at {width}");
+            assert!(holds(&screen[23 - 1]), "the notice is at the bottom");
+
+            let short = vec!["hi".to_owned(); 24];
+            let screen = under_a_notice(width, &short);
+            assert!(holds(&screen[0]), "room at the top right is taken first");
+            assert!(screen.iter().all(|row| row.starts_with("hi")));
+
+            // Wide characters: none is cut in half by the notice's left edge.
+            // The notice is 54 columns wide, so 13 of these end one column
+            // into it at 80.
+            let characters = usize::from(width - 54) / 2 + 1;
+            let screen = under_a_notice(width, &["全".repeat(characters)]);
+            assert_eq!(screen[0].matches('全').count(), characters);
+
+            let full = written("prose ", 24);
+            let screen = under_a_notice(width, &full);
+            assert_eq!(screen[12..], full[12..], "a full screen's end is whole");
+            assert!(holds(&screen[0]), "it covers the oldest rows");
+        }
     }
 
     #[test]

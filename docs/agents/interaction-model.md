@@ -752,6 +752,10 @@ on a soft tint of the accent in bold accent, as a list's chosen row does,
 and the tint slides to the answer a key chooses. Like the bars' motions,
 each plays once, ends within half a second, and draws fast frames only
 while it plays.
+A notice (a toast) is drawn at the transcript's top right when nothing is
+written there, else at its bottom right when that is blank. On a full screen
+it covers the oldest rows, at the top, never the end of an answer or an error
+(I-105 S5).
 The standard surfaces fade too, idle or not. Help, about, the pickers and
 session list, the preferences, the slash, `@`, and `Ctrl+R` lists, the
 toasts, the `/btw` panel, and the busy row fade in over 120 ms as they open
