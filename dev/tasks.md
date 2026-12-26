@@ -22,6 +22,12 @@ Task execution and history. Which capability to work on comes from
 
 ### I-105: a newcomer's first hour
 
+#### T-488: I-105 S3 — a provider's refusal is one sentence, and login checks the key
+- **Status**: ✅ done | **Priority**: high | **Area**: `crates/shared/src/error.rs`, `crates/infrastructure/src/model/http/error.rs`, `crates/application/src/provider_login.rs`, `apps/cli/src/commands/login.rs`, `apps/tui/src/{app,update}/chat/login.rs`
+- **Desc**: S3 of [I-105](../.agents/plans/2026-12-26-i105-first-hour.md): a refused key, no credit, an unknown model, and a rate limit each say what happened and what to do; `login` and `/login` ask the server whether it takes the key.
+- **Done**: one wording in `koteli-shared`, so every client shows the same line; the words come from the JSON's message, a gateway's upstream one included, on one line of at most 400 characters. A key answered with 401 is not kept; any other answer keeps the login, with a note. The TUI's pane stays usable while it asks, and Esc cancels.
+- **Evidence**: tests seen failing first, the login ones against a check that keeps a refused key. On a refusing server: `login` with a wrong key exits 2 and leaves the stored one, `ask` with an unknown model, no credit, and a revoked key gives one sentence each, and the pane shows the refusal at 100x30.
+
 #### T-487: I-105 S2 — a model server that is not running is named at once
 - **Status**: ✅ done | **Priority**: high | **Area**: `crates/infrastructure/src/model/http/`, `crates/core/src/chat.rs`
 - **Desc**: S2 of [I-105](../.agents/plans/2026-12-26-i105-first-hour.md): a retry names the server and why it cannot be reached, and a turn that has done nothing yet does not wait out an outage.
