@@ -434,7 +434,9 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    /// WHY paused time: measured on the machine's clock, the call took over
+    /// 40 ms while other tests kept every core busy.
+    #[tokio::test(start_paused = true)]
     async fn a_question_asked_without_waiting_returns_at_once_and_its_answer_comes_later() {
         let (tool, asker) = tool(
             HumanReply::Answered("one hour".into()),
@@ -445,14 +447,11 @@ mod tests {
         tool.bind(clock.clone(), questions.clone());
         let background = tool.background();
 
-        let started = Instant::now();
+        let started = tokio::time::Instant::now();
         let result = tool
             .call(json!({ "question": "minutes or hours?", "wait": false }))
             .await;
-        assert!(
-            started.elapsed() < Duration::from_millis(40),
-            "it did not wait"
-        );
+        assert_eq!(started.elapsed(), Duration::ZERO, "it did not wait");
         assert!(
             matches!(&result, ToolResult::Text(text) if text == ASKED_WITHOUT_WAITING),
             "{result:?}"
