@@ -79,7 +79,9 @@ when the daemon's copy has the tab's length and last message, and imports
 otherwise (no stored copy, an older daemon, a copy that differs, a retry); it
 compacts through `session.compact` and applies the same cut to its local
 session, compacting locally only when the daemon cannot. It reads the stored
-session to catch up after a quit (S3a). The GUI and `koteli-cli chat --resume`
+session to catch up after a quit (S3a); a prompt the tab shows and the daemon
+keeps only as the failed turn's replay is no difference between the two (I-105
+S6). The GUI and `koteli-cli chat --resume`
 send a session the daemon keeps only the new message (S4c, S4d); the GUI
 imports a new session's first turn, and `koteli-cli ask`, which always opens a
 new session, imports its one turn. Nothing is evicted; a client deletes a
