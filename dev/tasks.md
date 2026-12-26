@@ -28,7 +28,7 @@ Task execution and history. Which capability to work on comes from
 - **Done** (2026-12-26): the workspace version, its 13 packages in `Cargo.lock`, and the changelog's dated section. `dev/gaps.md` is as rc.1 left it but for one line, so the readiness conditions on it stand; no wire or stored format changed.
 - **Evidence**: a home made by rc.1's programs, used by rc.2's: the login is there and `chat --resume` goes on in rc.1's session; clients of each version are answered by a daemon of the other. The full gate's result is in the pull request.
 - **UNVERIFIED**: anything on Windows, and how the GUI's new hint looks.
-- **Left to the user**: merge, then tag that commit `v0.2.0-rc.2`, which starts the release workflow; then the README's badge, `SECURITY.md`, and the release page.
+- **Tagged and published** (2026-12-27): the user: "yes, cancel the outdated runs, merge #822, push the tag" and "yes, publish the rc.2 page and open the pull request". The tag is on `e64e8091`; [run 51960093642](https://github.com/ko-k1/kxai/actions/runs/51960093642) built the three tarballs and started all nine programs, and the [release page](https://github.com/ko-k1/kxai/releases/tag/v0.2.0-rc.2) has them with their checksums, which match GitHub's digests.
 
 ### I-105: a newcomer's first hour
 

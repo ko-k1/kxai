@@ -8,7 +8,7 @@ reading_order: 8
 
 # Release
 
-Status: **Partial — `v0.2.0-rc.1` is published as a pre-release; its GitHub Release was made by hand** as of 2026-12-26.
+Status: **Partial — `v0.2.0-rc.2` is published as a pre-release; its GitHub Release was made by hand** as of 2026-12-27.
 
 ## Goal
 
@@ -85,7 +85,8 @@ Initiative's task entry.
   existing section, never as a new heading (repeated headings piled up until
   I-050 regrouped them); at release time rename `[Unreleased]` to the version
   and date.
-- The first tag is `v0.2.0-rc.1` (2026-12-26); 0.1.0 and older have none.
+- The first tag is `v0.2.0-rc.1` (2026-12-26), the newest `v0.2.0-rc.2`; 0.1.0
+  and older have none.
 
 ## Building release binaries
 
