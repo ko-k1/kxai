@@ -29,6 +29,7 @@ Task execution and history. Which capability to work on comes from
 - **Evidence**: on `aa25d898`, the full gate on Linux: 12 of 12 steps, 4,199 tests, 0 failed; `koteli-cli --version` and `kotelid --version` print `0.2.0-rc.1`, and the three programs start.
 - **UNVERIFIED**, accepted by the user in T-484: anything on Windows.
 - **Tagged** (2026-12-26): `v0.2.0-rc.1` on `61e9a7e6`, pushed on the user's word ("yes, merge #811, push the tag, cancel the outdated runs"). Its run 51818510198 built the three tarballs, and each program started: Linux 16,676,625 bytes, Apple Silicon 14,405,462, Intel Mac 15,376,937; both macOS builds got a machine on the second try. The files expire on 2027-03-25. CI passed on the tagged commit.
+- **Published** (2026-12-26, "yes, merge #812 and create the pre-release page"): [the pre-release](https://github.com/ko-k1/kxai/releases/tag/v0.2.0-rc.1) with the three files, each downloaded without a login and the same as the run's. The page's first commands were run on this version: a login, `kotelid`, and `koteli` answering a question on `mock`.
 
 #### T-484: I-104 S5 — the review of the Initiative's whole diff, and the readiness conditions
 - **Status**: ✅ done | **Priority**: high | **Area**: `crates/infrastructure/src/{tools/ignore_policy,repository/snapshots}.rs`, `apps/cli/tests/end_to_end/`, `docs/core/security-model.md`, `docs/quality/testing-strategy.md`
