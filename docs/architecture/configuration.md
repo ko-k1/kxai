@@ -139,8 +139,8 @@ home directory: `~/.koteli` is the user level, so it is never a project root.
 
 | Setting | Default |
 |---|---|
-| `port` | `42137` |
-| `http_port` | `42138` |
+| `port` | `42137`, or a free one when that is taken |
+| `http_port` | `42138`, or a free one when that is taken |
 | `workers` | `5` |
 | the daemon's model | `--llm-provider`/`--llm-model`, else the model chosen last, else none: a turn that names no model fails with how to set one up, and `koteli-cli ask` exits 3 (I-088 S1). Its status then names no provider and gives that line as it stands at each read, or, once a model is picked, names it (I-088 S2). `mock`, the deterministic offline backend, runs only when named (`--llm-provider mock`, `ask --model mock/mock`) |
 | `repository_mode` | `project` |
@@ -788,10 +788,19 @@ Usage: kotelid [OPTIONS]
       --daemonize
 ```
 
-The TCP and HTTP listeners are both always started on `127.0.0.1`. The
+The TCP and HTTP listeners are both always started on `127.0.0.1`. A daemon
+serves one project, so a second project has a `kotelid` of its own: it finds
+the default ports taken and takes free ones, and clients started in each
+project find its daemon by the endpoint record
+([discovery](../operations/self-contained.md#local-state)). A port chosen by an
+option or in `koteli.toml` never gives way: when it is taken, `kotelid` names it
+and stops. A second `kotelid` for the same project stops too, naming the first
+one's pid (I-105 S1). The
 `--http-port` option changes the always-on HTTP/REST/SSE listener; it is not an
 enable switch. `--repository-mode` takes `project` (the default) or `memory`,
 as the `repository_mode` key does.
+
+Its log, on standard output, has colours only on a terminal.
 
 `--daemonize` starts the daemon in the background with the same options: it
 detaches from the terminal, appends its output to `~/.koteli/kotelid.log`, and

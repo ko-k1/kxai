@@ -320,9 +320,9 @@ fn confined_turn_root(project_root: &Path, requested: &str) -> Result<PathBuf, S
         .map_err(|error| format!("turn root {requested} is unavailable: {error}"))?;
     if !root.starts_with(&project) {
         return Err(format!(
-            "turn root {} is outside the project {}",
-            root.display(),
-            project.display()
+            "this daemon serves {}, and {} is not in it: start `kotelid` in that folder too",
+            project.display(),
+            root.display()
         ));
     }
     if !root.is_dir() {
@@ -2434,6 +2434,29 @@ mod tests {
                 "{requested} must be refused"
             );
         }
+    }
+
+    /// I-105 S1: a client in a project no daemon serves reaches another
+    /// project's, whose refusal is all its user sees.
+    #[test]
+    fn a_turn_from_another_project_is_told_to_start_a_daemon_there() {
+        let base = tempfile::tempdir().unwrap();
+        let [served, other] = ["served", "other"].map(|name| {
+            let folder = base.path().join(name);
+            std::fs::create_dir(&folder).unwrap();
+            std::fs::canonicalize(folder).unwrap()
+        });
+
+        let refusal = confined_turn_root(&served, &other.to_string_lossy()).unwrap_err();
+
+        assert_eq!(
+            refusal,
+            format!(
+                "this daemon serves {}, and {} is not in it: start `kotelid` in that folder too",
+                served.display(),
+                other.display()
+            )
+        );
     }
 
     pub(super) fn start_params(root: &Path) -> ChatAgentStartParams {

@@ -144,7 +144,8 @@ directory, nearest first, then project records an older daemon left from the
 start directory through its parents — stopping at the home directory, which is
 the user level and not a project — then the user record, then
 `127.0.0.1:42137`. Malformed candidates are reported while lower-precedence
-candidates remain eligible.
+candidates remain eligible. The last two can reach a daemon that serves another
+project: it refuses a turn from this one and says to start `kotelid` here too.
 
 Endpoint records include host/port, process/version metadata, endpoint and
 protocol versions, instance identity, startup time, and project root. Writes

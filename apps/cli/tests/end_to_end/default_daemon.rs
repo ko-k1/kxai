@@ -163,6 +163,17 @@ fn a_default_daemon_runs_no_task_runtime_keeps_no_world_and_makes_no_node_key() 
     lists_say_why_they_are_empty(&scenario);
 }
 
+/// I-105 S1: whoever opens `~/.koteli/kotelid.log` reads text, not codes.
+#[test]
+fn a_daemons_log_has_no_colour_codes_away_from_a_terminal() {
+    let scenario = Scenario::start(append_marker);
+
+    let log = scenario.daemon_log();
+
+    assert!(log.contains("daemon TCP listening on"), "{log}");
+    assert!(!log.contains('\x1b'), "{log:?}");
+}
+
 #[test]
 fn pairing_a_peer_makes_the_node_key_it_prints() {
     let mut scenario = Scenario::start(append_marker);

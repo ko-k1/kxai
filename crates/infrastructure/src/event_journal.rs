@@ -75,7 +75,7 @@ pub enum FileEventJournalError {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("the event journal at {path} is locked by another daemon ({holder})")]
+    #[error("another daemon ({holder}) already serves this project: it holds {path}")]
     Locked { path: PathBuf, holder: String },
 }
 

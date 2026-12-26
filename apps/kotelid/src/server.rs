@@ -28,8 +28,9 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
     config.execution_home = koteli_shared::config_dir::home();
 
     info!("kotelid v{} starting", env!("CARGO_PKG_VERSION"));
-    let tcp_listener = TcpListener::bind(("127.0.0.1", config.port)).await?;
-    let http_listener = TcpListener::bind(("127.0.0.1", config.http_port)).await?;
+    let tcp_listener = bind_loopback(config.port, config.port_chosen, "--port").await?;
+    let http_listener =
+        bind_loopback(config.http_port, config.http_port_chosen, "--http-port").await?;
     let tcp_address = tcp_listener.local_addr()?;
     let http_address = http_listener.local_addr()?;
     info!("daemon TCP listening on {tcp_address}");
@@ -187,6 +188,29 @@ fn publish_token(port: u16) -> anyhow::Result<AuthTokenFile> {
 }
 
 /// The bound remote listener and what it serves with.
+/// Listen on loopback `port`; one the user did not choose (`option` names it)
+/// gives way to a free one when it is taken.
+///
+/// WHY: a daemon serves one project, so a second project's finds the default
+/// ports taken by the first one's. Clients find each by the endpoint record
+/// of its project, not by its port (I-105 S1).
+async fn bind_loopback(port: u16, chosen: bool, option: &str) -> anyhow::Result<TcpListener> {
+    let listener = match TcpListener::bind(("127.0.0.1", port)).await {
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse && chosen => {
+            anyhow::bail!(
+                "port {port} is in use, by another kotelid or another program: choose another \
+                 with `{option} <port>`, or none, and a free one is taken"
+            );
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+            info!("port {port} is in use, so a free one is taken (`{option}` chooses one)");
+            TcpListener::bind(("127.0.0.1", 0)).await
+        }
+        bound => bound,
+    };
+    listener.with_context(|| format!("cannot listen on 127.0.0.1:{port} (`{option}`)"))
+}
+
 struct RemoteListener {
     listener: TcpListener,
     address: std::net::SocketAddr,
@@ -394,6 +418,35 @@ mod tests {
     use tokio::net::TcpStream;
 
     use super::*;
+
+    /// I-105 S1: a second project's daemon finds the default ports taken by
+    /// the first one's.
+    #[tokio::test]
+    async fn a_port_nobody_chose_gives_way_to_a_free_one() {
+        let taken = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = taken.local_addr().unwrap().port();
+
+        let listener = bind_loopback(port, false, "--port").await.unwrap();
+
+        let address = listener.local_addr().unwrap();
+        assert!(address.ip().is_loopback());
+        assert_ne!(address.port(), port);
+    }
+
+    #[tokio::test]
+    async fn a_chosen_port_that_is_taken_is_named_with_its_option() {
+        let taken = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = taken.local_addr().unwrap().port();
+
+        let error = bind_loopback(port, true, "--http-port").await.unwrap_err();
+
+        let message = format!("{error:#}");
+        assert!(
+            message.contains(&format!("port {port} is in use")),
+            "{message}"
+        );
+        assert!(message.contains("`--http-port <port>`"), "{message}");
+    }
 
     /// A remote TLS listener on an OS-assigned port, with its fingerprint.
     async fn remote_listener(

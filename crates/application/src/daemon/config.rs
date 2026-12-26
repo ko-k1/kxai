@@ -536,6 +536,9 @@ impl fmt::Debug for DaemonConfigOverrides {
 pub struct ResolvedDaemonConfig {
     pub project_root: PathBuf,
     pub port: u16,
+    /// Whether a flag or a file named `port`. One nobody chose gives way to
+    /// a free port when it is taken.
+    pub port_chosen: bool,
     pub workers: usize,
     pub repository_mode: RepositoryMode,
     pub repo_path: Option<PathBuf>,
@@ -553,6 +556,8 @@ pub struct ResolvedDaemonConfig {
     /// The agent profile clients start a new conversation with.
     pub default_agent: String,
     pub http_port: u16,
+    /// Whether a flag or a file named `http_port`, as [`Self::port_chosen`].
+    pub http_port_chosen: bool,
     pub sandbox: Option<RepositoryStoreConfig>,
     pub agent_sandbox: Option<AgentSandboxConfig>,
     pub agent_shell: Option<AgentShellConfig>,
@@ -644,6 +649,7 @@ impl fmt::Debug for ResolvedDaemonConfig {
             .debug_struct("ResolvedDaemonConfig")
             .field("project_root", &self.project_root)
             .field("port", &self.port)
+            .field("port_chosen", &self.port_chosen)
             .field("workers", &self.workers)
             .field("repository_mode", &self.repository_mode)
             .field("repo_path", &self.repo_path)
@@ -660,6 +666,7 @@ impl fmt::Debug for ResolvedDaemonConfig {
             .field("auto_compact_threshold", &self.auto_compact_threshold)
             .field("default_agent", &self.default_agent)
             .field("http_port", &self.http_port)
+            .field("http_port_chosen", &self.http_port_chosen)
             .field("sandbox", &self.sandbox)
             .field("agent_sandbox", &self.agent_sandbox)
             .field("agent_shell", &self.agent_shell)
@@ -915,7 +922,8 @@ pub fn resolve_daemon_config(
     file: DaemonFileConfig,
     project_root: PathBuf,
 ) -> Result<ResolvedDaemonConfig, DaemonConfigError> {
-    let port = overrides.port.or(file.port).unwrap_or(DEFAULT_PORT);
+    let chosen_port = overrides.port.or(file.port);
+    let port = chosen_port.unwrap_or(DEFAULT_PORT);
     if port == 0 {
         return Err(DaemonConfigError::Invalid(
             "port must be greater than zero".into(),
@@ -977,10 +985,8 @@ pub fn resolve_daemon_config(
             "llm_temperature must be finite".into(),
         ));
     }
-    let http_port = overrides
-        .http_port
-        .or(file.http_port)
-        .unwrap_or(DEFAULT_HTTP_PORT);
+    let chosen_http_port = overrides.http_port.or(file.http_port);
+    let http_port = chosen_http_port.unwrap_or(DEFAULT_HTTP_PORT);
     if http_port == 0 {
         return Err(DaemonConfigError::Invalid(
             "http_port must be greater than zero".into(),
@@ -1072,6 +1078,7 @@ pub fn resolve_daemon_config(
     Ok(ResolvedDaemonConfig {
         project_root,
         port,
+        port_chosen: chosen_port.is_some(),
         workers,
         repository_mode,
         repo_path,
@@ -1085,6 +1092,7 @@ pub fn resolve_daemon_config(
         auto_compact_threshold,
         default_agent,
         http_port,
+        http_port_chosen: chosen_http_port.is_some(),
         sandbox: file.sandbox,
         agent_sandbox: file.agent_sandbox,
         agent_shell: file.agent_shell,
@@ -1453,6 +1461,34 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(error, DaemonConfigError::Invalid(_)));
+    }
+
+    /// I-105 S1: only a port a flag or a file named is the user's choice.
+    #[test]
+    fn a_port_is_chosen_when_a_flag_or_a_file_names_it() {
+        let chosen = |flags: DaemonConfigOverrides, file: DaemonFileConfig| {
+            let resolved = resolve_daemon_config(flags, file, PathBuf::from("project")).unwrap();
+            (resolved.port_chosen, resolved.http_port_chosen)
+        };
+        let (flags, file) = (DaemonConfigOverrides::default, DaemonFileConfig::default);
+
+        assert_eq!(chosen(flags(), file()), (false, false));
+        let port = DaemonConfigOverrides {
+            port: Some(DEFAULT_PORT),
+            ..flags()
+        };
+        assert_eq!(chosen(port, file()), (true, false));
+        let http_port = DaemonConfigOverrides {
+            http_port: Some(7001),
+            ..flags()
+        };
+        assert_eq!(chosen(http_port, file()), (false, true));
+        let both = DaemonFileConfig {
+            port: Some(7000),
+            http_port: Some(7001),
+            ..file()
+        };
+        assert_eq!(chosen(flags(), both), (true, true));
     }
 
     #[test]

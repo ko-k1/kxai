@@ -38,7 +38,8 @@ Linux, and the first commands to run with them. To build from source:
 # docs/operations/self-contained.md#gui-on-linux)
 cargo build --workspace --exclude koteli-gui
 
-# Run the daemon (TCP :42137, loopback HTTP dashboard :42138; override with --port / --http-port)
+# Run the daemon in your project (TCP :42137, loopback HTTP dashboard :42138, or free ports
+# when those are taken; --port / --http-port choose them). Each project has its own.
 cargo run -p kotelid
 
 # Chat: the default entry point. Set up a model first: `koteli-cli login <provider>`,

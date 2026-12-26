@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **A second project works beside the first.** `kotelid` in another project stopped with "Address already in
+  use (os error 98)": it now takes free ports when the default ones are taken, and clients started in each
+  project find its own daemon. A port you chose that is taken is named with its option, a second `kotelid`
+  for the same project names the first one's pid, and a turn from a folder the daemon does not serve says to
+  start `kotelid` there too, instead of "turn root … is outside the project" (I-105 S1).
+- `kotelid`'s log has no colour codes when it is written to a file, `~/.koteli/kotelid.log` included.
+
 ## [0.2.0-rc.1] — 2026-12-26
 
 A pre-release of 0.2.0. Its programs are for macOS and for x86-64 Linux with glibc 2.39 or newer (Ubuntu

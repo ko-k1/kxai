@@ -592,13 +592,13 @@ auto_compact_threshold = 80
 # and delegates a change; a profile from agents.toml pins that agent.
 # default_agent = "auto"
 
-# TCP port (default 42137)
+# TCP port (default 42137, or a free one when that is taken)
 # port = 42137
 
 # Worker threads (default 5)
 # workers = 5
 
-# HTTP dashboard port (default 42138)
+# HTTP dashboard port (default 42138, or a free one when that is taken)
 # http_port = 42138
 
 # Repository mode: project (default) or memory (explicit volatile mode)

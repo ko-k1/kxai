@@ -167,8 +167,10 @@ async fn a_second_daemon_cannot_open_a_locked_journal() {
 
     let message = error.to_string();
     assert!(
-        message.contains("locked by another daemon")
-            && message.contains(&format!("pid {}", std::process::id())),
+        message.starts_with(&format!(
+            "another daemon (pid {}) already serves this project",
+            std::process::id()
+        )),
         "{message}"
     );
 }
