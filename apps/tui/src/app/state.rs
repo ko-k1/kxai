@@ -146,6 +146,8 @@ pub struct ChatWorkspaceState {
     pub(super) pending_side: HashMap<ChatTabId, chat::PendingSide>,
     /// The daemon's model list for an open `/models` pane (I-082 S8).
     pub(super) pending_model_list: Option<chat::PendingModelList>,
+    /// A login its provider's server is checking (I-105 S3).
+    pub(super) pending_login: Option<chat::PendingLogin>,
 }
 
 pub struct SessionState {

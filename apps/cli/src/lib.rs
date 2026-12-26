@@ -153,7 +153,7 @@ pub async fn run(cli: Cli) -> CliResult<()> {
             commands::chat::handle_chat(command).await
         }
         Some(Command::Start(command)) => commands::start::handle_start(command),
-        Some(Command::Login(command)) => commands::login::handle_login(command, output),
+        Some(Command::Login(command)) => commands::login::handle_login(command, output).await,
         Some(Command::Logout(command)) => commands::login::handle_logout(command, output),
         Some(Command::Models(command)) => commands::models::handle_models(command, output).await,
         Some(Command::Status) => commands::status::handle_status(output).await,

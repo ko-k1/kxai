@@ -865,7 +865,15 @@ gateway serves its free models with no key; a server that needs one answers
 401). A `--base-url` that names only a server (`http://host:1234`) is stored
 with `/v1`, where OpenAI-compatible servers serve their API, and `login` says
 so (I-083 R7); Anthropic and Gemini URLs are stored as given. `mock` needs no
-login. The file is `~/.koteli/credentials.json`, version 1, owner-only (mode
+login.
+
+Before a login is kept, its server is asked for its models (I-105 S3). A key it
+refuses (HTTP 401) is not kept, so it replaces no working one, and `login` exits
+2 saying so. Any other answer keeps the login, with a note on stderr of what to
+look at: a server that did not answer within 10 s, one that asks for a key when
+none was given, or one that lists no models there.
+
+The file is `~/.koteli/credentials.json`, version 1, owner-only (mode
 0600 on Unix) and replaced atomically; a file of another version or one that
 does not parse stops the daemon with the reason rather than being read as
 empty. `kotelid` reads it when it starts, so a running daemon is restarted to

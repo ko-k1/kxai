@@ -543,6 +543,39 @@ mod tests {
         }
     }
 
+    /// I-105 S3: users were shown the whole JSON body.
+    #[test]
+    fn a_refusals_message_is_the_providers_words_not_its_json() {
+        let long = "x".repeat(2_000);
+        let long_json = format!(r#"{{"error":{{"message":"{long}"}}}}"#);
+        for (body, expected) in [
+            (
+                r#"{"error": {"message": "Incorrect API key", "code": "invalid_api_key"}}"#,
+                "Incorrect API key",
+            ),
+            (r#"{"error": "model not found"}"#, "model not found"),
+            (r#"{"message": "Unauthorized"}"#, "Unauthorized"),
+            (r#"{"detail": "Not Found"}"#, "Not Found"),
+            // OpenRouter and its kind: the upstream provider's own words.
+            (
+                r#"{"error": {"message": "Provider returned error", "metadata": {"raw": "{\"error\":{\"message\":\"image input is not supported\"}}"}}}"#,
+                "Provider returned error: image input is not supported",
+            ),
+            ("  plain\n words ", "plain words"),
+            ("<html><body>502 Bad Gateway</body></html>", "a web page"),
+            ("", "nothing more"),
+            (r#"{"code": 7}"#, r#"{"code": 7}"#),
+            (&long_json, &format!("{}…", "x".repeat(400))),
+        ] {
+            let classified =
+                classify_http_error("acme", StatusCode::BAD_REQUEST, &HeaderMap::new(), body);
+            let LLMError::ProviderError(details) = classified.error else {
+                panic!("{body}");
+            };
+            assert_eq!(details.message, expected, "{body}");
+        }
+    }
+
     #[test]
     fn quota_requires_http_402_or_an_exact_machine_code() {
         let prose = classify_http_error(

@@ -33,6 +33,16 @@ pub struct LogoutCommand {
     pub provider: String,
 }
 
+impl From<provider_login::LoggedIn> for LoggedIn {
+    fn from(entry: provider_login::LoggedIn) -> Self {
+        Self {
+            provider: entry.provider,
+            has_key: entry.has_key,
+            base_url: entry.base_url,
+        }
+    }
+}
+
 /// One logged-in provider as `login` lists it: never its key.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct LoggedIn {
@@ -41,11 +51,10 @@ pub struct LoggedIn {
     pub base_url: Option<String>,
 }
 
-pub fn handle_login(command: LoginCommand, output: OutputFormat) -> CliResult<()> {
-    let mut stdout = std::io::stdout().lock();
+pub async fn handle_login(command: LoginCommand, output: OutputFormat) -> CliResult<()> {
     let Some(provider) = command.provider else {
         let store = CredentialStore::load_user().map_err(store_error)?;
-        return print_list(&list(&store), output, &mut stdout);
+        return print_list(&list(&store), output, &mut std::io::stdout().lock());
     };
     let needs_key = key_needed(&provider, command.base_url.as_deref())?;
     let key = match command.key.as_deref() {
@@ -54,18 +63,12 @@ pub fn handle_login(command: LoginCommand, output: OutputFormat) -> CliResult<()
         None if needs_key => Some(read_key(&provider, true)?),
         None => None,
     };
-    let mut store = CredentialStore::load_user().map_err(store_error)?;
-    login(
-        &mut store,
-        &provider,
-        key.as_deref(),
-        command.base_url.as_deref(),
-    )?;
-    store.save_user().map_err(store_error)?;
-    let entry = list(&store)
-        .into_iter()
-        .find(|entry| entry.provider == provider.trim())
-        .ok_or_else(|| CliError::internal(anyhow::anyhow!("the login was not stored")))?;
+    let dir = provider_login::user_koteli_dir().map_err(login_error)?;
+    let kept =
+        provider_login::login_checked(&dir, &provider, key.as_deref(), command.base_url.as_deref())
+            .await
+            .map_err(login_error)?;
+    let entry = LoggedIn::from(kept.login);
     // WHY say so: the URL the user typed is not the one stored (I-083 R7).
     let given = command.base_url.as_deref().map(str::trim);
     let stored_as = match (&entry.base_url, given) {
@@ -74,15 +77,21 @@ pub fn handle_login(command: LoginCommand, output: OutputFormat) -> CliResult<()
         }
         _ => String::new(),
     };
+    let mut stdout = std::io::stdout().lock();
     match output {
-        OutputFormat::Json => write_json_line(&mut stdout, &entry),
+        OutputFormat::Json => write_json_line(&mut stdout, &entry)?,
         OutputFormat::Text => writeln!(
             stdout,
             "Logged in to {}.{stored_as} `koteli-cli models` lists its models, and `ask --model` uses one now.",
             entry.provider
         )
-        .map_err(CliError::internal),
+        .map_err(CliError::internal)?,
     }
+    // WHY stderr: stdout stays what a script parses.
+    if let Some(note) = kept.note {
+        eprintln!("note: {note}");
+    }
+    Ok(())
 }
 
 pub fn handle_logout(command: LogoutCommand, output: OutputFormat) -> CliResult<()> {
@@ -110,15 +119,6 @@ fn key_needed(provider: &str, base_url: Option<&str>) -> CliResult<bool> {
     provider_login::key_needed(provider, base_url).map_err(login_error)
 }
 
-fn login(
-    store: &mut CredentialStore,
-    provider: &str,
-    key: Option<&str>,
-    base_url: Option<&str>,
-) -> CliResult<()> {
-    provider_login::login_into(store, provider, key, base_url).map_err(login_error)
-}
-
 fn login_error(error: LoginError) -> CliError {
     match error {
         LoginError::UnknownWithoutBaseUrl(provider) => CliError::InvalidInput(format!(
@@ -132,11 +132,7 @@ fn login_error(error: LoginError) -> CliError {
 fn list(store: &CredentialStore) -> Vec<LoggedIn> {
     provider_login::logged_in_from(store)
         .into_iter()
-        .map(|entry| LoggedIn {
-            provider: entry.provider,
-            has_key: entry.has_key,
-            base_url: entry.base_url,
-        })
+        .map(LoggedIn::from)
         .collect()
 }
 
@@ -189,6 +185,15 @@ fn store_error(error: CredentialStoreError) -> CliError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn login(
+        store: &mut CredentialStore,
+        provider: &str,
+        key: Option<&str>,
+        base_url: Option<&str>,
+    ) -> CliResult<()> {
+        provider_login::login_into(store, provider, key, base_url).map_err(login_error)
+    }
 
     #[test]
     fn a_preset_needs_its_key_and_a_local_server_does_not() {

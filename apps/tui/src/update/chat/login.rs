@@ -124,33 +124,28 @@ pub(super) fn handle_login_key(app: &mut App, key: &crossterm::event::KeyEvent) 
     Some(false)
 }
 
-/// Keep the login or forget it, closing the pane on success and showing why
-/// not in it otherwise.
+/// Keep the login, once its server has been asked, or forget it, closing the
+/// pane on success and showing why not in it otherwise.
 fn apply(app: &mut App, action: LoginAction) {
     let Some(dir) = app.connection.login_dir.clone() else {
         return;
     };
-    let (result, done) = match &action {
+    let provider = match action {
         LoginAction::Login {
             provider,
             key,
             base_url,
-        } => (
-            provider_login::login_in(&dir, provider, key.as_deref(), base_url.as_deref()),
-            format!("Logged in to {provider}. /models lists its models."),
-        ),
-        LoginAction::Logout { provider } => (
-            provider_login::logout_in(&dir, provider),
-            format!("Logged out of {provider}."),
-        ),
+        } => return app.request_login(provider, key, base_url),
+        LoginAction::Logout { provider } => provider,
     };
+    let result = provider_login::logout_in(&dir, &provider);
     let Some(chat) = app.chat_model_mut() else {
         return;
     };
     match result {
         Ok(()) => {
             chat.login_pane = None;
-            chat.notify_info(done);
+            chat.notify_info(format!("Logged out of {provider}."));
         }
         Err(error) => match chat.login_pane.as_mut() {
             Some(pane) => pane.error = Some(error.to_string()),
@@ -189,27 +184,94 @@ mod tests {
             .clone()
     }
 
-    #[test]
-    fn login_keeps_a_key_without_showing_it_and_logout_forgets_it() {
+    /// A model server that answers every request with `status`; its base URL.
+    async fn server(status: &'static str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut request = [0; 2048];
+                let _ = socket.read(&mut request).await;
+                let answer =
+                    format!("HTTP/1.1 {status}\r\ncontent-length: 11\r\n\r\n{{\"data\":[]}}");
+                let _ = socket.write_all(answer.as_bytes()).await;
+            }
+        });
+        format!("http://{address}/v1")
+    }
+
+    /// Open `/login`, fill in another server, and press Enter on its last
+    /// field.
+    fn log_in_to(app: &mut App, name: &str, url: &str, api_key: &str) {
+        assert!(!handle_slash_command(app, "/login"));
+        typed(app, "another");
+        for text in ["", name, url, api_key] {
+            typed(app, text);
+            key(app, KeyCode::Enter);
+        }
+    }
+
+    /// Poll until the login being checked has its answer.
+    async fn answered(app: &mut App) {
+        for _ in 0..500 {
+            if app.poll_login() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("the login got no answer");
+    }
+
+    /// I-105 S3: a wrong key was "Logged in", and failed at the first turn.
+    #[tokio::test]
+    async fn a_key_the_server_refuses_is_said_in_the_pane_and_not_kept() {
+        let root = test_root("login-pane-wrong-key");
+        let mut app = test_app(&root);
+        let dir = root.join("koteli-home");
+        app.connection.login_dir = Some(dir.clone());
+        let url = server("401 Unauthorized").await;
+
+        log_in_to(&mut app, "acme", &url, "sk-wrong");
+        let pane = app.chat_model().unwrap().login_pane.clone().unwrap();
+        assert!(pane.checking);
+        typed(&mut app, "x");
+        answered(&mut app).await;
+
+        let pane = app.chat_model().unwrap().login_pane.clone().unwrap();
+        assert!(!pane.checking);
+        assert_eq!(
+            pane.error.as_deref(),
+            Some("acme refused the key (HTTP 401), so it was not kept: check it")
+        );
+        let crate::model::chat::LoginStep::Fill { fields, .. } = pane.step else {
+            panic!("the form is gone");
+        };
+        assert_eq!(fields.last().unwrap().value, "sk-wrong");
+        assert!(provider_login::logged_in_in(&dir).unwrap().is_empty());
+
+        // Esc while it is checked again: nothing is kept, whatever the answer.
+        key(&mut app, KeyCode::Enter);
+        key(&mut app, KeyCode::Esc);
+        assert!(!app.poll_login());
+        assert!(app.chat_model().unwrap().login_pane.is_some());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn login_keeps_a_key_without_showing_it_and_logout_forgets_it() {
         let root = test_root("login-pane");
         let mut app = test_app(&root);
         let dir = root.join("koteli-home");
         app.connection.login_dir = Some(dir.clone());
 
-        assert!(!handle_slash_command(&mut app, "/login"));
-        typed(&mut app, "groq");
-        key(&mut app, KeyCode::Enter);
-        typed(&mut app, "sk-test");
-        let pane = app.chat_model().unwrap().login_pane.clone().unwrap();
-        assert!(matches!(
-            pane.step,
-            crate::model::chat::LoginStep::Fill { .. }
-        ));
-        key(&mut app, KeyCode::Enter);
+        let url = server("200 OK").await;
+        log_in_to(&mut app, "acme", &url, "sk-test");
+        answered(&mut app).await;
 
         assert!(app.chat_model().unwrap().login_pane.is_none());
         assert!(
-            last_notice(&app).contains("Logged in to groq"),
+            last_notice(&app).contains("Logged in to acme"),
             "{}",
             last_notice(&app)
         );
@@ -221,13 +283,13 @@ mod tests {
         assert!(!handle_slash_command(&mut app, "/logout"));
         key(&mut app, KeyCode::Enter);
         assert!(provider_login::logged_in_in(&dir).unwrap().is_empty());
-        assert!(last_notice(&app).contains("Logged out of groq"));
+        assert!(last_notice(&app).contains("Logged out of acme"));
 
         let _ = std::fs::remove_dir_all(root);
     }
 
-    #[test]
-    fn a_refused_login_stays_open_with_the_reason() {
+    #[tokio::test]
+    async fn a_refused_login_stays_open_with_the_reason() {
         let root = test_root("login-pane-refused");
         let mut app = test_app(&root);
         app.connection.login_dir = Some(root.join("koteli-home"));
@@ -236,6 +298,7 @@ mod tests {
         typed(&mut app, "openai");
         key(&mut app, KeyCode::Enter);
         key(&mut app, KeyCode::Enter);
+        answered(&mut app).await;
 
         let pane = app.chat_model().unwrap().login_pane.clone().unwrap();
         assert_eq!(pane.error.as_deref(), Some("'openai' needs an API key"));

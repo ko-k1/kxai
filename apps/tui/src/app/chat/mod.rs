@@ -27,6 +27,7 @@ use super::project_context::ProjectContext;
 mod compaction;
 mod daemon_list;
 mod live;
+mod login;
 mod models;
 mod session;
 mod steer;
@@ -91,6 +92,7 @@ pub(super) use daemon_list::{
 };
 #[cfg(test)]
 pub(crate) use daemon_list::{mcp_notices, memory_notices, skills_notices};
+pub(super) use login::PendingLogin;
 pub(super) use models::PendingModelList;
 pub(super) use stored::PendingStoredRead;
 

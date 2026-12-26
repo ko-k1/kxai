@@ -288,10 +288,12 @@ pub enum LLMError {
     #[error("Token limit: requested {requested}, max {max}")]
     TokenLimit { requested: u64, max: u64 },
 
-    #[error("Provider error: {0}")]
+    #[error("{0}")]
     ProviderError(Box<ProviderErrorDetails>),
 
-    #[error("Invalid response: {reason}")]
+    /// WHY the reason alone: most are koteli's own refusals of a request, not
+    /// a provider's malformed answer, and read as sentences.
+    #[error("{reason}")]
     InvalidResponse { reason: String },
 
     #[error("Context overflow: {tokens} tokens, limit {limit}")]
@@ -319,13 +321,63 @@ pub struct ProviderErrorDetails {
     pub message: String,
 }
 
+/// The line every client shows for a failed model call: what happened and
+/// what to do about it, then the provider's own words (I-105 S3).
 impl std::fmt::Display for ProviderErrorDetails {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{} - {:?} - {} - {}",
-            self.provider, self.status_code, self.kind, self.message
-        )
+        let Self {
+            provider, message, ..
+        } = self;
+        let Some(status) = self.status_code else {
+            // No server answered: `message` is the whole story. koteli's own
+            // refusals (no model picked) name no provider.
+            return match provider.as_str() {
+                "" => f.write_str(message),
+                provider => write!(f, "{provider}: {message}"),
+            };
+        };
+        match self.kind {
+            ProviderErrorKind::Auth => write!(
+                f,
+                "{provider} refused the key (HTTP {status}): log in again with \
+                 `koteli-cli login {provider}` (TUI: /login)"
+            ),
+            ProviderErrorKind::Quota => write!(
+                f,
+                "{provider} has no credit or quota left for this key (HTTP {status}): add some, \
+                 or pick another model"
+            ),
+            ProviderErrorKind::InvalidRequest if status == 404 => {
+                write!(f, "{provider} has no ")?;
+                match &self.model {
+                    Some(model) => write!(f, "model '{model}'")?,
+                    None => f.write_str("such model")?,
+                }
+                write!(
+                    f,
+                    " at its address (HTTP {status}): `koteli-cli models` lists those it has \
+                     (TUI: /models)"
+                )
+            }
+            ProviderErrorKind::InvalidRequest => {
+                write!(f, "{provider} refused the request (HTTP {status})")
+            }
+            ProviderErrorKind::RateLimit => write!(
+                f,
+                "{provider} takes no more requests for now (HTTP {status}): wait a little, or \
+                 pick another model"
+            ),
+            ProviderErrorKind::Server
+            | ProviderErrorKind::NotReady
+            | ProviderErrorKind::Timeout => write!(
+                f,
+                "{provider} failed (HTTP {status}): try again in a little"
+            ),
+            ProviderErrorKind::Network | ProviderErrorKind::InvalidResponse => {
+                write!(f, "{provider} gave no usable answer (HTTP {status})")
+            }
+        }?;
+        write!(f, ". It answered: {message}")
     }
 }
 
@@ -515,6 +567,66 @@ mod tests {
         let encoded = serde_json::to_value(error).unwrap();
         assert_eq!(encoded["ProviderError"]["provider"], "test");
         assert_eq!(encoded["ProviderError"]["status_code"], 500);
+    }
+
+    /// I-105 S3: a user reads this line in every client, so it is one plain
+    /// sentence with the next step, then what the provider said.
+    #[test]
+    fn a_providers_refusal_says_what_happened_and_what_to_do() {
+        let text = |kind, status, message: &str| {
+            LLMError::provider_error("acme", kind, status, None, message)
+                .with_provider_context("large", None, 1)
+                .to_string()
+        };
+        for (kind, status, expected) in [
+            (
+                ProviderErrorKind::Auth,
+                401,
+                "acme refused the key (HTTP 401): log in again with `koteli-cli login acme` \
+                 (TUI: /login). It answered: no",
+            ),
+            (
+                ProviderErrorKind::Quota,
+                402,
+                "acme has no credit or quota left for this key (HTTP 402): add some, or pick \
+                 another model. It answered: no",
+            ),
+            (
+                ProviderErrorKind::InvalidRequest,
+                404,
+                "acme has no model 'large' at its address (HTTP 404): `koteli-cli models` lists \
+                 those it has (TUI: /models). It answered: no",
+            ),
+            (
+                ProviderErrorKind::InvalidRequest,
+                400,
+                "acme refused the request (HTTP 400). It answered: no",
+            ),
+            (
+                ProviderErrorKind::RateLimit,
+                429,
+                "acme takes no more requests for now (HTTP 429): wait a little, or pick another \
+                 model. It answered: no",
+            ),
+            (
+                ProviderErrorKind::Server,
+                503,
+                "acme failed (HTTP 503): try again in a little. It answered: no",
+            ),
+        ] {
+            assert_eq!(text(kind, Some(status), "no"), expected);
+        }
+        assert_eq!(
+            text(ProviderErrorKind::Network, None, "cannot reach http://h:1"),
+            "acme: cannot reach http://h:1"
+        );
+        // koteli's own words for a turn with no model name no provider.
+        let setup = LLMError::provider_error("", ProviderErrorKind::Auth, None, None, "No model");
+        assert_eq!(setup.to_string(), "No model");
+        let refused = LLMError::InvalidResponse {
+            reason: "this daemon serves /a".into(),
+        };
+        assert_eq!(refused.to_string(), "this daemon serves /a");
     }
 
     #[test]

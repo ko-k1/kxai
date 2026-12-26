@@ -991,6 +991,13 @@ fn the_login_pane_shows_a_key_only_as_dots() {
         form.contains("API key") && form.contains("•••••••••"),
         "{form}"
     );
+
+    pane.checking = true;
+    let checking = render(&pane);
+    assert!(
+        checking.contains("Checking with the server… · Esc cancel"),
+        "{checking}"
+    );
 }
 
 #[test]

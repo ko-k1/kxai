@@ -247,7 +247,11 @@ pub(super) fn render_login_pane(f: &mut Frame, pane: &crate::model::chat::LoginP
                     ),
                 ]));
             }
-            "  Enter next / log in · Tab field · Esc back"
+            if pane.checking {
+                "  Checking with the server… · Esc cancel"
+            } else {
+                "  Enter next / log in · Tab field · Esc back"
+            }
         }
     };
     content.push(Line::from(""));

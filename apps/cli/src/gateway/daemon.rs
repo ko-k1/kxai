@@ -780,10 +780,9 @@ impl From<ClientError> for CliError {
             } => CliError::OperationFailed(message),
             ClientError::Chat(failure) => match super::setup_refusal(&failure.error) {
                 Some(refusal) => refusal,
-                None => CliError::internal(anyhow::anyhow!(
-                    "daemon request failed: {}",
-                    ClientError::Chat(failure)
-                )),
+                // WHY no prefix: the failure is a sentence for the user, not
+                // a fault of the daemon's (I-105 S3).
+                None => CliError::internal(anyhow::anyhow!(failure)),
             },
             error => CliError::internal(anyhow::anyhow!("daemon request failed: {error}")),
         }

@@ -1094,7 +1094,10 @@ fn with_kept_note(mut failure: ChatFailure) -> ChatFailure {
             *reason = format!("{reason}: {KEPT_NOTE}");
         }
         koteli_shared::error::LLMError::ProviderError(details) => {
-            details.message = format!("{}: {KEPT_NOTE}", details.message);
+            // WHY a sentence of its own: the message ends the error's line
+            // with the provider's words.
+            let said = details.message.trim_end_matches('.');
+            details.message = format!("{said}. {KEPT_NOTE}");
         }
         _ => {}
     }
