@@ -162,7 +162,7 @@ where
             max_attempts,
             delay_ms: delay.as_millis().try_into().unwrap_or(u64::MAX),
             kind: classified.error.provider_kind(),
-            message: retry_message(classified.error.provider_kind()).into(),
+            message: retry_message(&classified.error),
             reset_partial: emitted_partial,
         };
         tracing::warn!(
@@ -379,8 +379,17 @@ fn jitter_fraction() -> f64 {
     (hasher.finish() >> 11) as f64 / (1u64 << 53) as f64
 }
 
-fn retry_message(kind: ProviderErrorKind) -> &'static str {
-    match kind {
+/// Why a request is retried, for the user who waits.
+fn retry_message(error: &LLMError) -> String {
+    // WHY in full: only the message says which server, and why, and "network
+    // error" sent users to check their network when the model server on
+    // their own machine was not running (I-105 S2).
+    if let LLMError::ProviderError(details) = error
+        && details.kind == ProviderErrorKind::Network
+    {
+        return details.message.clone();
+    }
+    match error.provider_kind() {
         ProviderErrorKind::Network => "network error",
         ProviderErrorKind::Timeout => "timeout",
         ProviderErrorKind::RateLimit => "rate limited",
@@ -391,6 +400,7 @@ fn retry_message(kind: ProviderErrorKind) -> &'static str {
         ProviderErrorKind::InvalidRequest => "invalid request",
         ProviderErrorKind::InvalidResponse => "invalid response",
     }
+    .to_owned()
 }
 
 /// The HTTP client every model adapter uses.
@@ -719,6 +729,56 @@ mod tests {
 
         assert_eq!(error.provider_kind(), ProviderErrorKind::Network);
         assert_eq!(error.attempt_count(), MAX_ATTEMPTS);
+    }
+
+    /// I-105 S2: a model server that is not running was retried for
+    /// minutes as "network error", its address only in the last line. The
+    /// address is all of the URL that is shown: a query can hold a key.
+    #[tokio::test(start_paused = true)]
+    async fn a_retry_names_the_server_that_cannot_be_reached_and_why() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let client = reqwest::Client::new();
+        let url = format!("http://user:secret@{address}/v1/chat?key=secret");
+        let (stream_tx, mut stream_rx) = channel(koteli_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
+
+        let error =
+            run_with_retries(
+                "test",
+                "model",
+                RetryPolicy {
+                    max_attempts: 2,
+                    ..RetryPolicy::default()
+                },
+                Some(&stream_tx),
+                |attempt, _| {
+                    let request = client.get(&url);
+                    async move {
+                        send_once("test", "model", Duration::from_secs(5), attempt, request).await
+                    }
+                },
+            )
+            .await
+            .unwrap_err();
+
+        let retry = stream_rx.recv().await.unwrap().retry.unwrap();
+        assert_eq!(retry.kind, ProviderErrorKind::Network);
+        assert!(
+            retry
+                .message
+                .starts_with(&format!("cannot reach http://{address} (")),
+            "{}",
+            retry.message
+        );
+        assert!(
+            retry.message.to_lowercase().contains("refused"),
+            "{}",
+            retry.message
+        );
+        for text in [retry.message, error.to_string()] {
+            assert!(!text.contains("secret"), "{text}");
+        }
     }
 
     #[tokio::test]
