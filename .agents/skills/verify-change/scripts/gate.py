@@ -8,6 +8,7 @@ scripts/check_agent_files.py fails when this step list, the full gate in
 from __future__ import annotations
 
 import argparse
+import io
 import os
 import shlex
 import shutil
@@ -139,6 +140,9 @@ def run_lanes(lanes: list[list[list[str]]], environment: dict[str, str]) -> list
     """Run the lanes at once, each up to its first failing step; the failures, in step order."""
     total = sum(len(lane) for lane in lanes)
     printing = threading.Lock()
+    # WHY: a pipe on Windows takes the system's code page, where a mark the
+    # checks print would fail the step that prints it.
+    captured = {**environment, "PYTHONIOENCODING": "utf-8"}
 
     def say(text: str) -> None:
         with printing:
@@ -155,7 +159,7 @@ def run_lanes(lanes: list[list[list[str]]], environment: dict[str, str]) -> list
                 result = subprocess.run(
                     executable(step),
                     cwd=ROOT,
-                    env=environment,
+                    env=environment if live else captured,
                     check=False,
                     stdin=subprocess.DEVNULL,
                     stdout=None if live else subprocess.PIPE,
@@ -185,6 +189,10 @@ def run_lanes(lanes: list[list[list[str]]], environment: dict[str, str]) -> list
 
 
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        # WHY: a console may lack a character a step printed.
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(description="Run koteli's full gate.")
     parser.add_argument(
         "--exclude-gui",

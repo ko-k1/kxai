@@ -113,11 +113,40 @@ class LanesTest(unittest.TestCase):
 
         self.assertEqual(self.run_lanes([meet("a", "b")], [meet("b", "a")])[0], [])
 
+    def test_a_steps_output_is_utf_8_whatever_the_system_uses(self) -> None:
+        # A pipe on Windows has the system's code page, where a mark the
+        # checks print is an error of its own.
+        with mock.patch.dict(self.gate.os.environ, {"PYTHONIOENCODING": "ascii"}):
+            failed, output = self.run_lanes([], [step("print(chr(0x1F7E1) + ' Partial')")])
+        self.assertEqual(failed, [])
+        self.assertIn("\U0001f7e1 Partial", output)
+
     def test_a_program_that_is_missing_fails_its_step(self) -> None:
         failed, output = self.run_lanes([["koteli-no-such-program"]], [self.touch("b1")])
         self.assertEqual(failed, [1])
         self.assertIn("koteli-no-such-program is not on PATH", output)
         self.assertTrue((self.dir / "b1").exists())
+
+
+class ConsoleTest(unittest.TestCase):
+    def test_the_gate_prints_on_a_console_that_lacks_a_character(self) -> None:
+        gate = load_gate()
+        raw = io.BytesIO()
+
+        def run_lanes(lanes, environment):
+            print("\U0001f7e1 Partial")
+            return [gate.Failure(1, 7, "a step")]
+
+        with (
+            mock.patch.object(gate, "low_disk", return_value=None),
+            mock.patch.object(gate, "run_lanes", run_lanes),
+            mock.patch.object(sys, "argv", ["gate.py"]),
+            mock.patch.object(sys, "stdout", io.TextIOWrapper(raw, encoding="ascii")),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(gate.main(), 7)
+            sys.stdout.flush()
+            self.assertIn(b"\\U0001f7e1 Partial", raw.getvalue())
 
 
 class DiskTest(unittest.TestCase):
