@@ -258,6 +258,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// The review of I-105: the server's answer kept the login at once, so an
+    /// Esc pressed before the TUI had read that answer cancelled nothing.
+    #[tokio::test]
+    async fn a_login_cancelled_after_its_server_answered_is_not_kept() {
+        let root = test_root("login-pane-late-esc");
+        let mut app = test_app(&root);
+        let dir = root.join("koteli-home");
+        app.connection.login_dir = Some(dir.clone());
+        let url = server("200 OK").await;
+
+        log_in_to(&mut app, "acme", &url, "sk-test");
+        // The answer comes, and the TUI has not looked yet.
+        for _ in 0..30 {
+            if !provider_login::logged_in_in(&dir).unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        key(&mut app, KeyCode::Esc);
+        assert!(!app.poll_login());
+
+        assert!(provider_login::logged_in_in(&dir).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[tokio::test]
     async fn login_keeps_a_key_without_showing_it_and_logout_forgets_it() {
         let root = test_root("login-pane");
