@@ -8,7 +8,7 @@ reading_order: 8
 
 # Release
 
-Status: **Partial — binaries build on demand; no published releases yet** as of 2026-12-26.
+Status: **Partial — `v0.2.0-rc.1` is tagged and its binaries built; no GitHub Release yet** as of 2026-12-26.
 
 ## Goal
 
@@ -85,7 +85,7 @@ Initiative's task entry.
   existing section, never as a new heading (repeated headings piled up until
   I-050 regrouped them); at release time rename `[Unreleased]` to the version
   and date.
-- No git tags exist yet; the first tagged release will be the first `v*` tag.
+- The first tag is `v0.2.0-rc.1` (2026-12-26); 0.1.0 and older have none.
 
 ## Building release binaries
 
@@ -117,7 +117,14 @@ source.
    its message says whether to record this release as the migration release
    or to remove the bridge now. Run the gate again after the bump.
 3. Tag `v<version>` on that commit and push the tag.
-4. Download the three tarballs from the workflow run.
+4. Download the three tarballs from the workflow run. They are uploaded as they
+   are, so `gh run download`, which expects a zip, refuses them; with the run's
+   id in `$run`:
+
+   ```bash
+   gh api "repos/ko-k1/kxai/actions/runs/$run/artifacts" -q '.artifacts[]|"\(.id) \(.name)"' |
+     while read -r id name; do gh api "repos/ko-k1/kxai/actions/artifacts/$id/zip" > "$name"; done
+   ```
 
 ## Limits
 
@@ -130,7 +137,7 @@ source.
   start on Ubuntu 22.04 or Debian 12.
 - The Linux build waits while the self-hosted runner is busy or offline, and a
   macOS one is cancelled when GitHub finds no machine for it within 15 minutes;
-  `gh run rerun <run> --job <job>` asks again for that one alone.
+  `gh run rerun <run> --failed` asks again for the cancelled ones alone.
 - The Rust toolchain is pinned to 1.100.0 in `rust-toolchain.toml`, and every
   crate inherits the matching `rust-version`, so a rebuild of an old tag uses
   the same compiler. Bump the pin, the workspace `rust-version`, and this note

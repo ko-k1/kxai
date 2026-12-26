@@ -5,8 +5,7 @@
 ## [0.2.0-rc.1] — 2026-12-26
 
 A pre-release of 0.2.0. Its programs are for macOS and for x86-64 Linux with glibc 2.39 or newer (Ubuntu
-24.04, Debian 13). Not checked for it: anything on Windows, and the Apple Silicon programs, for which
-GitHub had no machine free.
+24.04, Debian 13); each was started once built. Not checked for it: anything on Windows.
 
 Highlights since 0.1.0:
 
