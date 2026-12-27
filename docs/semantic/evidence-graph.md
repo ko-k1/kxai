@@ -111,8 +111,8 @@ koteli.
   recorded`. `world why` reaches a chat turn or outside edit as a maker with
   nothing under it.
 - **What a chat turn runs.** A turn's `bash` and `[[command_tool]]` run in
-  the turn's materialized workspace; each returns `exit code: N` and its
-  output (`crates/infrastructure/src/tools/workspace_bash.rs`). The command
+  the turn's materialized workspace; each returns `exit code: N`, or
+  what killed it, and its output (`crates/infrastructure/src/tools/workspace_bash.rs`). The command
   is the model's choice. The project's own checks are the commands its
   validation runs (`ValidationConfig`: build, lint, tests).
 - **Formats.** `Evidence` denies unknown fields and requires `task`; an

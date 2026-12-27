@@ -29,7 +29,7 @@ use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 
 use koteli_core::tool::{ToolOutputSink, ToolOutputStream};
 
-use crate::process::{MAX_PROCESS_STREAM_BYTES, ProcessError, ProcessOutput};
+use crate::process::{Killed, MAX_PROCESS_STREAM_BYTES, ProcessError, ProcessOutput, how_it_ended};
 
 /// Run `command` as `bash -c {command}` in a PTY, streaming output to `sink`
 /// while accepting lines from `input_rx`. The command runs in `workdir` with
@@ -40,11 +40,10 @@ use crate::process::{MAX_PROCESS_STREAM_BYTES, ProcessError, ProcessOutput};
 /// sender) no more input is sent.
 ///
 /// Returns the command's merged terminal output as stdout, all it printed
-/// until it ended, and its exit code.
+/// until it ended, and its exit code or what killed it.
 /// Because a PTY merges stdout and stderr into a single stream, `stderr` is
 /// always empty; all output (including error-stream writes) appears in
-/// `stdout`. A timeout kills the process; `-1` is reported when the timeout
-/// fired. Dropping the returned future kills it too.
+/// `stdout`. A timeout kills the process, and the output says so. Dropping the returned future kills it too.
 #[cfg(unix)]
 pub(crate) async fn run_shell_interactive_streaming(
     command: String,
@@ -198,24 +197,24 @@ fn run_pty_blocking(
     let mut last_tick = start;
     let mut printed = Vec::new();
     let mut nap = SHORTEST_NAP;
-    let exit_code = loop {
+    let (exit_code, killed) = loop {
         if last_tick.elapsed() >= SINK_TICK_INTERVAL {
             sink.tick();
             last_tick = Instant::now();
         }
         // INVARIANT: asked before the read, never after it.
         let ended = match child.try_wait() {
-            Ok(Some(status)) => Some(status.exit_code() as i32),
+            Ok(Some(status)) => Some(how_it_ended(&status)),
             Ok(None) if start.elapsed() >= timeout || cancelled.load(Ordering::Acquire) => {
                 let _ = child.kill();
-                Some(-1)
+                Some((-1, Some(Killed::TimeLimit(timeout))))
             }
             Ok(None) => None,
-            Err(_) => Some(-1),
+            Err(_) => Some((-1, None)),
         };
         let any = read_printed(reader.as_mut(), &mut printed, sink.as_ref());
-        if let Some(exit_code) = ended {
-            break exit_code;
+        if let Some(ended) = ended {
+            break ended;
         }
         nap = if any {
             SHORTEST_NAP
@@ -232,6 +231,7 @@ fn run_pty_blocking(
 
     Ok(ProcessOutput {
         exit_code,
+        killed,
         stdout: printed,
         stderr: Vec::new(),
     })
@@ -367,6 +367,10 @@ mod tests {
         let output = result.await.unwrap();
         let text = String::from_utf8_lossy(&sink.chunks.lock().unwrap()).to_string();
         assert_eq!(output.exit_code, -1, "{text:?}");
+        assert_eq!(
+            output.killed,
+            Some(Killed::TimeLimit(Duration::from_millis(700)))
+        );
         let child = text
             .lines()
             .find_map(|line| line.trim().strip_prefix("child:"))
@@ -453,6 +457,34 @@ mod tests {
 
         let shown = sink.chunks.lock().unwrap().len();
         assert_eq!(shown as u64, MOST_READ_AT_ONCE);
+    }
+
+    /// T-498, live: `pkill -f` in a turn also ended its own shell, whose
+    /// result said "exit code: 1", so the model looked for a fault in what it
+    /// had run. Only the shell's own code is an exit code.
+    #[tokio::test]
+    async fn a_command_killed_by_a_signal_names_it() {
+        for (command, exit_code, killed) in [
+            ("echo hi; kill -TERM $$", -1, Some("Terminated")),
+            ("kill -KILL $$", -1, Some("Killed")),
+            ("exit 1", 1, None),
+            ("(kill -TERM $BASHPID); exit 0", 0, None),
+        ] {
+            let (_tx, rx) = std::sync::mpsc::channel();
+            let output = run_shell_interactive_streaming(
+                command.to_owned(),
+                Some(std::env::temp_dir()),
+                Duration::from_secs(5),
+                Arc::new(RecordingSink::default()),
+                rx,
+            )
+            .await
+            .unwrap();
+
+            assert_eq!(output.exit_code, exit_code, "{command}");
+            let killed = killed.map(|name| Killed::Signal(name.into()));
+            assert_eq!(output.killed, killed, "{command}");
+        }
     }
 
     /// The end of its terminal, which the call's end brings, is enough for
