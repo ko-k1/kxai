@@ -396,8 +396,17 @@ async fn ask_agent_user_message_follows_tool_result() {
 
     let mut saw_confirm = false;
     while let Some(event) = rx.recv().await {
-        if let ChatEvent::ConfirmRequest { response, .. } = event {
+        if let ChatEvent::ConfirmRequest {
+            response,
+            name,
+            details,
+            ..
+        } = event
+        {
             saw_confirm = true;
+            // What the call does before what the tool is for (T-499).
+            assert_eq!(name, "destroy");
+            assert_eq!(details, "target: tmp\n\nAbout destroy: a destructive tool");
             let _ = response.send(ConfirmationAction::AskAgent(
                 "please explain before running it".into(),
             ));

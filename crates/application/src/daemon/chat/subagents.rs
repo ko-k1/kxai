@@ -941,8 +941,9 @@ impl ToolLoopObserver for AgentObserver {
         }
         let id = format!("{call_id}:agent-{number}:{}", call.id);
         let details = format!(
-            "agent {number} ({files}) asks to run {}.\n\n{}\n\n{} with args: {}",
-            call.name, def.description, call.name, call.args
+            "agent {number} ({files}) asks to run {}.\n{}",
+            call.name,
+            koteli_core::tool::call_to_allow(def, &call.args)
         );
         match progress.ask_action(id, &call.name, details).await {
             Some(ConfirmationAction::AllowOnce | ConfirmationAction::AllowDir) => {

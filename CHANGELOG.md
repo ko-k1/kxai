@@ -26,6 +26,11 @@
 - **A command that was killed says what killed it.** Its result read "exit code: 1", or "-1" at its time limit,
   so a model looked for a fault in what it had run. It reads "killed by a signal: Terminated" or "stopped at
   its time limit of 60s" now, for the model and in every client (T-498).
+- **A permission prompt shows what the call does.** It opened with the tool's own description, which filled the
+  TUI's box, so the command to allow was not in it, and it called every command destructive, `ls` too. It asks
+  "Allow bash?" and shows the command or path first, then the other arguments a line each, with characters a
+  terminal would act on written out, and the tool's description and warnings last; the TUI's box grows with the
+  call up to half the room (T-499).
 
 ## [0.2.0-rc.2] — 2026-12-26
 

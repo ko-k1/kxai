@@ -1122,7 +1122,7 @@ pub(super) fn controlled_provider_cancellation_confirmation_and_interrupt() {
     terminal.wait_for("Ask (");
     // Only agents create tasks (ADR-0012): the chat delegates this one.
     terminal.send_line("PHASE10_CANCEL_TASK");
-    terminal.wait_for("Allow destructive tool?");
+    terminal.wait_for("Approval required");
     terminal.send(b"\r");
     terminal.open_tasks();
     terminal.wait_for("PHASE10_CANCEL_TASK");
@@ -1145,7 +1145,7 @@ pub(super) fn controlled_provider_cancellation_confirmation_and_interrupt() {
 
     terminal.back_to_chat();
     terminal.send_line("PHASE10_CONFIRM_TOOL");
-    terminal.wait_for("Allow destructive tool?");
+    terminal.wait_for("Approval required");
     terminal.send(b"\x1b");
     terminal.wait_for("CONFIRM_DENIED_DONE");
 
@@ -1154,7 +1154,7 @@ pub(super) fn controlled_provider_cancellation_confirmation_and_interrupt() {
     // typed trigger, and the command builds them from parts, so neither the
     // prompt nor its echoed heading can satisfy the check.
     terminal.send_line("PHASE11_LIVE_BASH");
-    terminal.wait_for("Allow destructive tool?");
+    terminal.wait_for("Approval required");
     terminal.send(b"\r");
     terminal.wait_for("PHASE11_STREAM_LIVE");
     assert!(

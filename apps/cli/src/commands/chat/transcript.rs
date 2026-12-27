@@ -884,7 +884,7 @@ mod tests {
         view.ask(
             "2",
             "",
-            "Edits a file\n\nedit_file with args: {..}",
+            "src/http/client.rs\nold_text: a\nnew_text: b",
             "[y/N]",
         )
         .unwrap();

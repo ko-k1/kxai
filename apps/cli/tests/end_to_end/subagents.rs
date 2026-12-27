@@ -454,8 +454,8 @@ fn two_parts_run_at_once_each_write_asked_by_its_agent_and_one_check_ends_them()
         scenario.daemon_log()
     );
     for asked in [
-        "agent 1 (src/util.rs) asks to run write_file.",
-        "agent 2 (notes/a.md) asks to run write_file.",
+        "agent 1 (src/util.rs) asks to run write_file.\nsrc/util.rs\n",
+        "agent 2 (notes/a.md) asks to run write_file.\nnotes/a.md\n",
     ] {
         assert!(
             run.stderr.contains(asked),

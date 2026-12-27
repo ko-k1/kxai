@@ -620,9 +620,12 @@ failures and backpressure.
   once the terminal is restored, which turns keep running and that `Esc`
   twice in a reopened TUI stops them; an in-process turn is interrupted
   instead. A tool prompt offers allow once, per session, on this directory,
-  a message for the agent, and deny. A `run_coding_task` prompt is titled
-  ` Approval required ` and asks to hand the change to a validated worker;
-  other destructive tools keep ` Destructive command required `. While a
+  a message for the agent, and deny. It is titled ` Approval required `,
+  names the tool (`Allow bash?`; a `run_coding_task` prompt asks to hand the
+  change to a validated worker), and shows what the call does: the command or
+  the path first, then its other arguments, a line each, in up to half the
+  room of the pane, and in the rows left what the tool is and warns of
+  (`About bash: …`); `...` marks what did not fit (T-499). While a
   prompt waits, the call's heading and the composer say `waiting for your
   answer`, and the wait is left out of the call's time. A worker's question (`ask_human`)
   opens as a question instead (` A worker asks `): the question, then an
