@@ -53,7 +53,7 @@ enum ChatInput {
     /// The gray input box for messages, and the terminal's own line reading
     /// for a prompt's answers, when stdin and stdout are both a terminal.
     Terminal {
-        composer: Composer,
+        composer: Box<Composer>,
         answers: tokio::io::BufReader<tokio::io::Stdin>,
     },
     /// `> ` lines for both, when either is piped: scripts and tests type
@@ -68,7 +68,7 @@ impl ChatInput {
     fn for_this_terminal() -> Self {
         if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
             Self::Terminal {
-                composer: Composer::default(),
+                composer: Box::default(),
                 answers: tokio::io::BufReader::new(tokio::io::stdin()),
             }
         } else {

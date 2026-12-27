@@ -73,6 +73,11 @@ const RESET: &str = "\x1b[0m";
 #[derive(Debug, Default)]
 pub(super) struct Composer {
     history: Vec<String>,
+    editor: Editor,
+    screen: Screen,
+    width: usize,
+    /// The terminal while the box is open on it.
+    terminal: Option<RawTerminal>,
 }
 
 impl Composer {
@@ -81,47 +86,99 @@ impl Composer {
     /// Blocks until the user sends or leaves, so it runs off the async
     /// runtime. Once sent, the box stays in the transcript as the message.
     pub(super) fn read(&mut self, commands: &[SlashCommand]) -> io::Result<ComposerOutcome> {
-        let terminal = RawTerminal::enter()?;
-        let outcome = self.edit(&mut io::stdout(), commands);
-        let left = terminal.leave();
-        let outcome = outcome?;
-        left?;
+        self.open(commands)?;
+        loop {
+            match event::read().and_then(|event| self.take(event, commands)) {
+                Ok(None) => {}
+                Ok(Some(outcome)) => return Ok(outcome),
+                Err(error) => {
+                    // WHY: dropped, the terminal is given back.
+                    self.terminal = None;
+                    return Err(error);
+                }
+            }
+        }
+    }
+
+    /// Draw the box under the transcript, with the draft it was closed with.
+    pub(super) fn open(&mut self, commands: &[SlashCommand]) -> io::Result<()> {
+        self.terminal = Some(RawTerminal::enter()?);
+        self.width = terminal_width();
+        self.draw(&mut io::stdout(), commands)
+    }
+
+    /// Give the open box what the terminal reported. Sending or leaving
+    /// closes it.
+    pub(super) fn take(
+        &mut self,
+        event: Event,
+        commands: &[SlashCommand],
+    ) -> io::Result<Option<ComposerOutcome>> {
+        let outcome = self.step(&mut io::stdout(), event, commands)?;
+        if outcome.is_some() {
+            self.close()?;
+        }
         Ok(outcome)
     }
 
-    fn edit(
+    /// Take the open box off the screen, keeping what was typed as the draft
+    /// of the next one.
+    pub(super) fn step_aside(&mut self) -> io::Result<()> {
+        if self.terminal.is_some() {
+            self.screen.erase(&mut io::stdout())?;
+        }
+        self.close()
+    }
+
+    /// Type `text` at the end of the draft.
+    pub(super) fn add_to_draft(&mut self, text: &str) {
+        self.editor.cursor = self.editor.text.len();
+        self.editor.paste(text);
+    }
+
+    fn close(&mut self) -> io::Result<()> {
+        self.terminal.take().map_or(Ok(()), RawTerminal::leave)
+    }
+
+    fn draw(&mut self, out: &mut impl Write, commands: &[SlashCommand]) -> io::Result<()> {
+        let layout = layout(&self.editor, commands, self.width, false);
+        self.screen.draw(out, &layout, self.width)
+    }
+
+    fn step(
         &mut self,
         out: &mut impl Write,
+        event: Event,
         commands: &[SlashCommand],
-    ) -> io::Result<ComposerOutcome> {
-        let mut editor = Editor::default();
-        let mut screen = Screen::default();
-        let mut width = terminal_width();
-        screen.draw(out, &layout(&editor, commands, width, false), width)?;
-        loop {
-            let step = match event::read()? {
-                Event::Key(key) => editor.key(key, &self.history, commands),
-                Event::Paste(text) => {
-                    editor.paste(&text);
-                    Step::Edit
-                }
-                Event::Resize(columns, _) => {
-                    width = usize::from(columns).max(1);
-                    Step::Edit
-                }
-                _ => continue,
-            };
-            match step {
-                Step::Edit => screen.draw(out, &layout(&editor, commands, width, false), width)?,
-                Step::Submit(message) => {
-                    screen.settle(out, &layout(&editor, commands, width, true), width)?;
-                    self.remember(&message);
-                    return Ok(ComposerOutcome::Submit(message));
-                }
-                Step::Exit => {
-                    screen.erase(out)?;
-                    return Ok(ComposerOutcome::Exit);
-                }
+    ) -> io::Result<Option<ComposerOutcome>> {
+        let step = match event {
+            Event::Key(key) => self.editor.key(key, &self.history, commands),
+            Event::Paste(text) => {
+                self.editor.paste(&text);
+                Step::Edit
+            }
+            Event::Resize(columns, _) => {
+                self.width = usize::from(columns).max(1);
+                Step::Edit
+            }
+            _ => return Ok(None),
+        };
+        match step {
+            Step::Edit => {
+                self.draw(out, commands)?;
+                Ok(None)
+            }
+            Step::Submit(message) => {
+                let layout = layout(&self.editor, commands, self.width, true);
+                self.screen.settle(out, &layout, self.width)?;
+                self.editor = Editor::default();
+                self.remember(&message);
+                Ok(Some(ComposerOutcome::Submit(message)))
+            }
+            Step::Exit => {
+                self.screen.erase(out)?;
+                self.editor = Editor::default();
+                Ok(Some(ComposerOutcome::Exit))
             }
         }
     }
@@ -148,8 +205,28 @@ fn terminal_width() -> usize {
     }
 }
 
+/// Have the terminal mark where a paste starts and ends, so its lines are
+/// told from typed ones; or have it stop.
+pub(super) fn bracketed_paste(on: bool) -> io::Result<()> {
+    #[cfg(not(windows))]
+    if on {
+        crossterm::execute!(io::stdout(), crossterm::event::EnableBracketedPaste)?;
+    } else {
+        crossterm::execute!(io::stdout(), crossterm::event::DisableBracketedPaste)?;
+    }
+    #[cfg(windows)]
+    let _ = on;
+    Ok(())
+}
+
+/// A paste as text to send: `\n` for each line end.
+pub(super) fn pasted_text(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
 /// The terminal in raw mode with bracketed paste on, given back on
 /// [`RawTerminal::leave`] or, when reading fails or panics, on drop.
+#[derive(Debug)]
 struct RawTerminal {
     active: bool,
 }
@@ -158,8 +235,7 @@ impl RawTerminal {
     fn enter() -> io::Result<Self> {
         crossterm::terminal::enable_raw_mode()?;
         let terminal = Self { active: true };
-        #[cfg(not(windows))]
-        crossterm::execute!(io::stdout(), crossterm::event::EnableBracketedPaste)?;
+        bracketed_paste(true)?;
         // WHY: crossterm's first command turns on the console's VT
         // processing, which the sequences this module writes need.
         #[cfg(windows)]
@@ -347,10 +423,7 @@ impl Editor {
     }
 
     fn paste(&mut self, text: &str) {
-        let text = text
-            .replace("\r\n", "\n")
-            .replace('\r', "\n")
-            .replace('\t', TAB);
+        let text = pasted_text(text).replace('\t', TAB);
         for character in text.chars() {
             if character == '\n' || !character.is_control() {
                 self.insert(character);
@@ -680,6 +753,35 @@ fn push_rows(frame: &mut String, layout: &Layout, width: usize) {
 
 #[cfg(test)]
 mod tests {
+    /// T-496: a resumed chat closes the box for another client's turn; what
+    /// was typed is in the next one, and a sent message leaves none.
+    #[test]
+    fn a_box_closed_before_it_was_sent_keeps_its_draft() {
+        let mut composer = Composer {
+            width: 40,
+            ..Composer::default()
+        };
+        let mut out = Vec::new();
+        let mut step = |composer: &mut Composer, event| {
+            out.clear();
+            let outcome = composer.step(&mut out, event, &[]).unwrap();
+            (outcome, visible(std::str::from_utf8(&out).unwrap()))
+        };
+        step(&mut composer, Event::Paste("one\rtwo".into()));
+
+        composer.step_aside().unwrap();
+        composer.add_to_draft(" three");
+        let (outcome, drawn) = step(&mut composer, Event::Resize(40, 24));
+        assert_eq!(outcome, None);
+        assert!(drawn.contains("two three"), "{drawn}");
+
+        let (outcome, _) = step(&mut composer, Event::Key(press(KeyCode::Enter)));
+        let sent = ComposerOutcome::Submit("one\ntwo three".into());
+        assert_eq!(outcome, Some(sent));
+        let (_, drawn) = step(&mut composer, Event::Resize(40, 24));
+        assert!(!drawn.contains("two"), "{drawn}");
+    }
+
     use super::*;
 
     const COMMANDS: &[SlashCommand] = &[

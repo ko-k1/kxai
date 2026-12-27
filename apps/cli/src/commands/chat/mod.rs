@@ -1,3 +1,5 @@
+use std::io::IsTerminal;
+
 use clap::Parser;
 
 use crate::error::{CliError, CliResult};
@@ -15,6 +17,7 @@ pub(super) mod render;
 pub(super) mod resume;
 pub(super) mod session;
 pub(super) mod transcript;
+mod typed;
 
 #[derive(Parser)]
 pub struct ChatCommand {
@@ -147,15 +150,16 @@ async fn resume_chat(conversation_id: &str, options: resume::ResumeOptions) -> C
         &options.root,
     ));
     let gateway = daemon.into_chat();
-    let mut lines = render::ForwardedLines(forward_stdin());
-    resume::run_resumed_chat(
-        &gateway,
-        conversation_id,
-        &options,
-        &mut lines,
-        &mut transcript::ChatView::for_this_terminal(),
-    )
-    .await
+    let mut view = transcript::ChatView::for_this_terminal();
+    // WHY not on Windows: its console hands the box no line it edited itself,
+    // which is how a line is typed while a turn runs.
+    if !cfg!(windows) && std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+        let mut typed = typed::TerminalInput::start(render::commands(true))?;
+        resume::run_resumed_chat(&gateway, conversation_id, &options, &mut typed, &mut view).await
+    } else {
+        let mut lines = render::ForwardedLines(forward_stdin());
+        resume::run_resumed_chat(&gateway, conversation_id, &options, &mut lines, &mut view).await
+    }
 }
 
 /// Lines typed on stdin, read by a thread of their own.
