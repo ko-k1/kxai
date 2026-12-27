@@ -4,8 +4,9 @@
 //! is set), the composer becomes a line input for that call instead of the
 //! chat draft. Printable text edits the buffer, Enter sends the line (even an
 //! empty one) to the command's terminal and keeps the input focused for the
-//! command's next prompt, Esc clears the draft, and Ctrl+X detaches and
-//! leaves the command running. Focus ends when the call finishes. The buffer
+//! command's next prompt, Esc clears the line (with none typed it is the
+//! chat's Esc, which stops the turn), and Ctrl+X detaches and leaves the
+//! command running. Focus ends when the call finishes. The buffer
 //! is masked when the last prompt line looks secret (a password or passphrase
 //! prompt).
 
@@ -46,7 +47,10 @@ pub(super) fn on_key(app: &mut App, key: &KeyEvent) -> bool {
                 chat.interactive_buffer.push(ch);
                 true
             }
-            KeyCode::Esc => {
+            // WHY only with a line typed: every running command has this
+            // input, and one that took each Esc left no way to stop the turn
+            // but Ctrl+X first (T-497).
+            KeyCode::Esc if !chat.interactive_buffer.is_empty() => {
                 chat.interactive_buffer.clear();
                 true
             }
@@ -167,6 +171,55 @@ mod tests {
             chat.input.is_empty(),
             "typed keys leaked into the chat draft"
         );
+    }
+
+    /// T-497, live: while a command ran the screen said "esc to interrupt",
+    /// but its input line took every Esc. With nothing typed there, Esc
+    /// twice stops the turn, and leaves the chat draft the line hides alone.
+    #[test]
+    fn esc_clears_what_is_typed_then_stops_the_turn() {
+        for draft in ["", "/undo", "look at @src", "later"] {
+            let (mut app, _root) = focused_app("bash-input-esc");
+            let chat = app.chat_model_mut().unwrap();
+            chat.agent_busy = true;
+            chat.input = draft.into();
+            chat.cursor = draft.len();
+            chat.interactive_buffer = "ye".into();
+            let mut esc = || {
+                let key = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+                assert!(!crate::event::handle_key(key, &mut app));
+                let chat = app.chat_model().unwrap();
+                assert_eq!(chat.input, draft);
+                (
+                    chat.interactive_buffer.clone(),
+                    chat.is_interrupt_armed(),
+                    chat.agent_busy,
+                )
+            };
+
+            assert_eq!(esc(), (String::new(), false, true), "{draft}: cleared");
+            assert_eq!(esc(), (String::new(), true, true), "{draft}: armed");
+            assert_eq!(esc(), (String::new(), false, false), "{draft}: stopped");
+            // Seen live: the composer still took lines for the ended command.
+            let chat = app.chat_model().unwrap();
+            assert_eq!(chat.interactive_call_id, None, "{draft}");
+        }
+    }
+
+    /// What is open above the chat still closes before Esc arms the stop.
+    #[test]
+    fn esc_closes_the_help_pane_before_it_arms_the_stop() {
+        let (mut app, _root) = focused_app("bash-input-esc-help");
+        let chat = app.chat_model_mut().unwrap();
+        chat.agent_busy = true;
+        chat.show_help = true;
+
+        let key = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+        assert!(!crate::event::handle_key(key, &mut app));
+
+        let chat = app.chat_model().unwrap();
+        assert!(!chat.show_help);
+        assert!(!chat.is_interrupt_armed());
     }
 
     #[test]

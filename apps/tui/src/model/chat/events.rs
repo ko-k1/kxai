@@ -291,6 +291,9 @@ impl ChatModel {
         self.active_turn_had_tool = false;
         self.active_run = Default::default();
         self.pending_confirmation = None;
+        // WHY here too: a stopped turn's command ends without settling, and
+        // the composer would go on taking lines for it.
+        self.clear_interactive_input();
         if was_remote {
             // The observed turn's owner persists its history: an observer
             // must never write it a second time.

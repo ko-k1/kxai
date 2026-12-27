@@ -22,6 +22,13 @@ Task execution and history. Which capability to work on comes from
 
 ### Feedback from long sessions on 0.2.0-rc.2
 
+#### T-497: `Esc` stops the turn in the TUI while a command runs
+- **Status**: ✅ done | **Priority**: high | **Area**: `apps/tui/src/update/chat/bash_input.rs`, `apps/tui/src/update/chat.rs`
+- **Desc**: found while checking T-495. A running command takes the composer as its input line, and that line took every `Esc`, so the turn could not be stopped as "esc to interrupt" on the screen says, until `Ctrl+X` left the line.
+- **Done**: `Esc` clears what is typed for the command; with nothing typed it is the chat's, which closes what is open and then stops the turn at the second press. The chat draft that the line hides stays.
+- **Found on the way**: after a turn was stopped or failed the composer still read "bash input" and took lines for the ended command, for only a call that settled by itself gave it back. Every turn's end does now.
+- **Evidence**: tests seen failing first. With the built programs on `unsloth/qwen4-35b-a3b`, while `sleep 47` ran: `Esc` cleared what was typed for it, a second one asked to confirm, a third stopped the turn and the `sleep`, and the next message was answered. UNVERIFIED: Windows.
+
 #### T-496: `chat --resume` takes a paste as one message and undoes the session's last turn
 - **Status**: ✅ done | **Priority**: high | **Area**: `apps/cli/src/commands/chat/` (`typed.rs`, `composer.rs`, `resume.rs`)
 - **Desc**: third of the three findings (T-494). A resumed chat read lines, so a pasted text was a message a line, most of them refused; and `/undo` knew only the turns the same process had sent.
@@ -35,7 +42,7 @@ Task execution and history. Which capability to work on comes from
 - **Done**: the TUI knows a turn's run as soon as it started, so a stop does not lose it, and `/undo` takes the turn back with its retry. A TUI opened again asks the daemon which runs answered the prompt: `session.messages` names a session's last turns in the new optional field `turns`, which the daemon already stored. It takes back no files when the two hold different messages.
 - **Found on the way**: a session opened again after a turn stopped partway showed its prompt a second time below the kept work, as unsent; it took an `/undo` of its own, and `/retry` would have sent it twice. The prompt is there once now.
 - **Evidence**: tests seen failing first. With the built programs on `unsloth/qwen4-35b-a3b`: a turn stopped after its edit, while a command ran, then `/undo`: the file as before and the prompt back in the box; the same after both programs were started again, a second `/undo` then taking back the turn before with its file; and after a stop before any work. UNVERIFIED: a remote daemon, and Windows.
-- **Left**: while a command runs, `Esc` clears the command's input line and does not stop the turn, though the screen says "esc to interrupt"; `Ctrl+X` first makes it work. Put to the user.
+- **Left**: while a command runs, `Esc` clears the command's input line and does not stop the turn, though the screen says "esc to interrupt"; `Ctrl+X` first makes it work. Fixed in T-497.
 
 #### T-494: a stopped request is neither lost nor carried out unasked
 - **Status**: ✅ done | **Priority**: high | **Area**: `crates/application/src/daemon/chat/unfinished.rs`, `apps/cli/src/commands/chat/`

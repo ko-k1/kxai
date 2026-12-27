@@ -915,7 +915,8 @@ with two seconds counting down, and a second within them stops the turn. The
 GUI stops on one `Esc` and `koteli-cli chat` on Ctrl+C; the TUI keeps two
 presses on purpose (I-101 N2), because its `Esc` first closes what is open
 above the chat (the help pane, the mention picker, a slash command, which it
-trims to `/` and then clears, the side panel), and a press meant for one of
+trims to `/` and then clears, the side panel, a line typed for a running
+command, which it clears), and a press meant for one of
 those that lands after it closed only arms the stop. A terminal that answers neither startup query delays the first
 frame by up to two seconds; the background query that follows goes only to a
 terminal that answered and ends at its device attributes reply, within a

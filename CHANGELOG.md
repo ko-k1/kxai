@@ -18,6 +18,9 @@
   (T-496).
 - `/undo` in `koteli-cli chat --resume` takes back the session's last turn. After the chat was opened again it
   said there was nothing to undo (T-496).
+- `Esc` twice stops the turn in the TUI while a command runs too, as the screen says. It did nothing until
+  `Ctrl+X` was pressed; a line typed for the command is cleared first. After such
+  a stop the next message goes to the model again, not to the ended command (T-497).
 - A new `koteli-cli chat` no longer replaces the stored conversation of an earlier one that had the same
   process number (T-494).
 
