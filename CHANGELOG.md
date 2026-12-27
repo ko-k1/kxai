@@ -34,6 +34,9 @@
 - **Thinking "off" stops a local model from thinking.** `/models` showed `off` to anyone who had chosen no
   level, and nothing was sent, so a model on LM Studio went on thinking. The pane now starts at `default`, the
   model's own, and offers `off` where the server can be asked for it: LM Studio and Ollama (T-500).
+- **A refused `/undo` says which files stand in the way and what to do.** It named the first file by two hashes
+  of 64 digits. It says "a.txt was changed, b.txt was removed after the turn; take that back to undo the turn"
+  now (T-501).
 
 ## [0.2.0-rc.2] — 2026-12-26
 

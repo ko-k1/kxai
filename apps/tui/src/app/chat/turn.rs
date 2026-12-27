@@ -435,6 +435,10 @@ async fn undo_in_daemon(
                 code: Some(koteli_protocol::ProtocolErrorCode::MethodNotFound),
                 ..
             }) => return Err(undo::UNSUPPORTED.into()),
+            Err(koteli_client::ClientError::Daemon {
+                code: Some(koteli_protocol::ProtocolErrorCode::Conflict),
+                message,
+            }) => return Err(undo::refused(&message, &total.reverted)),
             Err(error) => return Err(undo::refused(&error.to_string(), &total.reverted)),
         }
     }
@@ -546,6 +550,27 @@ mod undo_notice_tests {
         assert!(message.ends_with("; nothing was undone."), "{message}");
     }
 
+    /// T-501: a refusal is the daemon's answer, not an error of it.
+    #[tokio::test]
+    async fn a_refused_undo_gives_the_daemons_reason_alone() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(one_daemon(listener, Default::default()));
+        let plan = UndoPlan {
+            prompt_index: 0,
+            session_ids: vec!["edited since".into()],
+            previous: None,
+            messages: 1,
+        };
+        let endpoint = koteli_protocol::DaemonEndpoint::loopback(port);
+        let refused = undo_in_daemon(endpoint, None, "c1".into(), plan).await;
+        assert_eq!(
+            refused.unwrap_err(),
+            "Undo refused (a.txt was changed after the turn); nothing was undone."
+        );
+        server.abort();
+    }
+
     /// T-495: a tab opened again asks the daemon which runs answered the
     /// request, and takes back those; with another conversation than its own
     /// there it takes back nothing.
@@ -591,6 +616,15 @@ mod undo_notice_tests {
                     })
                 } else if request.method == RpcMethod::ChatAgentUndo.as_str() {
                     let run = request.params["session_id"].as_str().unwrap();
+                    if run == "edited since" {
+                        let answer = koteli_protocol::ResponseEnvelope::coded_err(
+                            request.id,
+                            koteli_protocol::ProtocolErrorCode::Conflict,
+                            "a.txt was changed after the turn",
+                        );
+                        transport::send_frame(&mut stream, &answer).await.unwrap();
+                        continue;
+                    }
                     asked.lock().unwrap().push(run.to_owned());
                     serde_json::json!({"reverted": ["a.txt"]})
                 } else {

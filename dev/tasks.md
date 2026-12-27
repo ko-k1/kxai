@@ -22,6 +22,12 @@ Task execution and history. Which capability to work on comes from
 
 ### Feedback from long sessions on 0.2.0-rc.2
 
+#### T-501: a refused `/undo` says which files stand in the way
+- **Status**: ✅ done | **Priority**: low | **Area**: `crates/application/src/chat_undo.rs`
+- **Desc**: from the long sessions (T-494). `/undo` over a file the user had edited since was rightly refused, with "Merge conflict: december.txt - content changed since snapshot (expected …, found …)" and two hashes of 64 digits.
+- **Done**: the refusal says of each file of the turn what happened to it since (changed, removed, created again), the first five by name, and that taking it back lets the undo through. Any other failure keeps its own words. The TUI no longer calls a refusal a "daemon error", as the CLI did not.
+- **Evidence**: tests seen failing first, over the project store and in the working tree. With the built programs on `unsloth/qwen4-35b-a3b` in the TUI: a line added to `december.txt` after the turn refused the undo with "december.txt was changed after the turn; take that back to undo the turn" and stayed; with the line out, the undo went through and the file was as before the turn. UNVERIFIED: Windows.
+
 #### T-500: thinking "off" stops a local model from thinking
 - **Status**: ✅ done | **Priority**: medium | **Area**: `crates/shared/src/reasoning.rs`, `crates/infrastructure/src/model/openai_compat.rs`, `apps/tui/src/model/chat/model_picker.rs`
 - **Desc**: from the long sessions (T-494). `/models` showed `off` for every chat whose user had chosen no level, and `off` sent nothing, so a model that thinks by default thought on, once for 4½ minutes.
