@@ -236,6 +236,8 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     };
     let is_slash = chat.input.starts_with('/');
     let is_mention = chat.mention_picker_active();
+    // A running command's input line hides the draft, so Esc leaves it.
+    let draft_shown = chat.interactive_call_id.is_none();
 
     // Detect paste: if Enter arrives within 50ms of the previous key event,
     // it's part of a paste — insert newline instead of sending.
@@ -298,17 +300,17 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             chat.help_scroll = (chat.help_scroll + HELP_PAGE).min(MAX_HELP_SCROLL);
             false
         }
-        KeyCode::Esc if is_mention => {
+        KeyCode::Esc if is_mention && draft_shown => {
             chat.dismiss_mention_picker();
             false
         }
-        KeyCode::Esc if is_slash && chat.input.len() > 1 => {
+        KeyCode::Esc if is_slash && draft_shown && chat.input.len() > 1 => {
             chat.input.truncate(1);
             chat.cursor = chat.cursor.min(1);
             chat.reset_slash_selection();
             false
         }
-        KeyCode::Esc if is_slash => {
+        KeyCode::Esc if is_slash && draft_shown => {
             chat.clear_input();
             chat.reset_slash_selection();
             false
