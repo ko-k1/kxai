@@ -279,7 +279,8 @@ of the workspace, which leaves the hidden files out, and its relative
 changes are staged. Known
 project inspection/build/test commands run without confirmation. Unknown,
 escaping, absolute-path, and
-high-risk commands open the confirmation pane with a warning: the host process
+high-risk commands open the confirmation pane with a warning after the
+command (a command longer than the TUI's pane leaves no room for it; T-499): the host process
 may access paths, credentials, processes, or network resources outside that
 workspace, and those external effects cannot be detected or rolled back.
 So does a command one of whose words names a path the agent policy hides,

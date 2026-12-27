@@ -22,6 +22,12 @@ Task execution and history. Which capability to work on comes from
 
 ### Feedback from long sessions on 0.2.0-rc.2
 
+#### T-499: a permission prompt shows what the call does
+- **Status**: ✅ done | **Priority**: medium | **Area**: `crates/core/src/tool.rs`, `crates/core/src/chat.rs`, `crates/application/src/daemon/chat/subagents.rs`, `apps/tui/src/view/chat/confirmation.rs`
+- **Desc**: from the long sessions (T-494). The TUI's box was titled "Destructive command required" for `ls` as for `rm`, and its rows went to the tool's description, so the command to allow was not in it.
+- **Done**: the text of a prompt (`call_to_allow`) starts with the call's arguments: the command or the path first, then the others a line each, control characters and the ones that turn the text's direction written as escapes. The tool's description, which carries warnings such as the one on host commands, comes last. A change agent's prompt says which agent asks, then the same. The TUI asks "Allow bash?" under "Approval required", in a box that grows with the call up to half the room and gives the description the rows left.
+- **Evidence**: tests seen failing against the old text, unescaped characters, a dropped warning, and the old height. With the built programs on `unsloth/qwen4-35b-a3b` in an 80x24 terminal: `rm README.md` stood above the first two rows of the description, with `run_coding_task = true` those of the "UNTRUSTED HOST COMMAND" warning; a file of 30 lines showed its path, its first line, and `...`; `Esc` denied the command. UNVERIFIED: the GUI's card, which prints the same text, was not looked at on a screen; Windows (`terminal_acceptance` waits for the new title and was not run).
+
 #### T-498: a killed command says what killed it
 - **Status**: ✅ done | **Priority**: medium | **Area**: `crates/infrastructure/src/process.rs`, `crates/infrastructure/src/process/pty.rs`, `crates/protocol/src/tool_summary.rs`
 - **Desc**: from the long sessions (T-494). `pkill -f` matched the shell it ran in, twice; the result said "exit code: 1" and the model guessed. The terminal's library reports the signal, which was dropped, and a command stopped at its time limit said "exit code: -1".

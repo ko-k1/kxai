@@ -1349,10 +1349,7 @@ impl ToolLoopObserver for ChatLoopObserver {
             return ToolDecision::Execute;
         }
 
-        let details = format!(
-            "{}\n\n{} with args: {}",
-            def.description, call.name, call.args
-        );
+        let details = crate::tool::call_to_allow(def, &call.args);
         let (tx, rx) = tokio::sync::oneshot::channel::<ConfirmationAction>();
         let _ = self
             .events

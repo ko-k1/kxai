@@ -10,6 +10,117 @@ pub enum ToolResult {
     Error(String),
 }
 
+/// What to read before allowing a call of the tool `def` describes: what the
+/// call does, then what the tool is.
+///
+/// WHY the description too: it carries the tool's warnings (a command on the
+/// host cannot be rolled back, an image costs money). WHY last: a client with
+/// few rows shows the start.
+///
+/// WHY escaped: a client prints this on a terminal, where a character that
+/// moves the cursor or turns the text around could show another command than
+/// the one that runs.
+pub fn call_to_allow(def: &ToolDef, args: &Value) -> String {
+    let does = readable_args(args);
+    let about: Vec<String> = def.description.lines().map(visible).collect();
+    let about = about.join("\n");
+    match (does.is_empty(), about.is_empty()) {
+        (_, true) => does,
+        (true, false) => format!("{}{about}", about_mark(&def.name)),
+        (false, false) => format!("{does}\n\n{}{about}", about_mark(&def.name)),
+    }
+}
+
+/// The part of [`call_to_allow`]'s text that says what the call does; all of
+/// it when `tool`'s description is not in it, as in an older daemon's text.
+pub fn what_the_call_does<'a>(text: &'a str, tool: &str) -> &'a str {
+    // INVARIANT: the last mark is the one written above, whatever a model put
+    // into the arguments.
+    text.rfind(&about_mark(tool))
+        .map_or(text, |mark| text[..mark].trim_end())
+}
+
+fn about_mark(tool: &str) -> String {
+    format!("About {tool}: ")
+}
+
+/// A call's arguments: the command it runs or the path it touches first, then
+/// the others, a line or more each.
+fn readable_args(args: &Value) -> String {
+    /// What a call is about, and says so without its name.
+    const FIRST: [&str; 2] = ["command", "path"];
+
+    let mut lines = Vec::new();
+    match args {
+        Value::Null => {}
+        Value::Object(fields) => {
+            let first = |key: &str| fields.get(key).and_then(Value::as_str);
+            for text in FIRST.into_iter().filter_map(first) {
+                lines.extend(text.split('\n').map(visible));
+            }
+            for (key, value) in fields {
+                if !(FIRST.contains(&key.as_str()) && value.is_string()) {
+                    push_field(&mut lines, 0, key, value);
+                }
+            }
+        }
+        other => lines.push(visible(&other.to_string())),
+    }
+    lines.join("\n")
+}
+
+/// `key` and `value` as lines, what is inside `value` two columns further in.
+fn push_field(lines: &mut Vec<String>, indent: usize, key: &str, value: &Value) {
+    let margin = " ".repeat(indent);
+    let key = visible(key);
+    match value {
+        Value::String(text) if text.contains('\n') => {
+            lines.push(format!("{margin}{key}:"));
+            lines.extend(
+                text.split('\n')
+                    .map(|line| format!("{margin}  {}", visible(line))),
+            );
+        }
+        Value::String(text) => lines.push(format!("{margin}{key}: {}", visible(text))),
+        Value::Object(fields) => {
+            lines.push(format!("{margin}{key}:"));
+            for (key, value) in fields {
+                push_field(lines, indent + 2, key, value);
+            }
+        }
+        Value::Array(items) if items.iter().any(Value::is_object) => {
+            lines.push(format!("{margin}{key}:"));
+            for item in items {
+                match item.as_object() {
+                    Some(fields) => {
+                        for (key, value) in fields {
+                            push_field(lines, indent + 2, key, value);
+                        }
+                    }
+                    None => lines.push(format!("{margin}  {}", visible(&item.to_string()))),
+                }
+            }
+        }
+        other => lines.push(format!("{margin}{key}: {}", visible(&other.to_string()))),
+    }
+}
+
+/// `line` with each control character and each one that turns the direction
+/// of the text written as its escape.
+fn visible(line: &str) -> String {
+    let mut shown = String::with_capacity(line.len());
+    for ch in line.chars() {
+        if ch.is_control()
+            || matches!(ch, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        {
+            shown.extend(ch.escape_default());
+        } else {
+            shown.push(ch);
+        }
+    }
+    shown
+}
+
 /// Which stream a running tool wrote to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolOutputStream {
@@ -191,9 +302,80 @@ impl std::ops::Deref for AgentToolRuntime {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     struct Echo;
+
+    /// T-499, live: the text to allow `ls` by opened with the tool's whole
+    /// description, and a short box showed no more than that.
+    #[test]
+    fn a_call_to_allow_reads_as_what_it_does() {
+        let cases = [
+            (
+                json!({"timeout_secs": 30, "command": "ls -la\nrm -rf build"}),
+                "ls -la\nrm -rf build\ntimeout_secs: 30",
+            ),
+            (
+                json!({"content": "one\n  two", "path": "src/a.rs"}),
+                "src/a.rs\ncontent:\n  one\n    two",
+            ),
+            (
+                json!({"path": "a.txt", "edits": [
+                    {"old_text": "a", "new_text": "b"},
+                    {"old_text": "c", "new_text": "d\ne"},
+                ]}),
+                "a.txt\nedits:\n  old_text: a\n  new_text: b\n  old_text: c\n  new_text:\n    d\n    e",
+            ),
+            (
+                json!({"program": "rm", "args": ["-rf", "a b"], "env": {"CI": true}}),
+                "program: rm\nargs: [\"-rf\",\"a b\"]\nenv:\n  CI: true",
+            ),
+            (json!({"command": ["ls"]}), "command: [\"ls\"]"),
+            (json!({}), ""),
+            (Value::Null, ""),
+        ];
+        for (args, text) in cases {
+            assert_eq!(readable_args(&args), text, "{args}");
+        }
+    }
+
+    /// The tool's warning stays, after what the call does, and a model cannot
+    /// pass its own words off as the description.
+    #[test]
+    fn a_call_to_allow_ends_with_what_the_tool_is() {
+        let mut def = Echo.def();
+        assert_eq!(call_to_allow(&def, &json!({"command": "ls"})), "ls");
+
+        def.description = "WARNING: runs\u{1b}[2K on the host.\nMind it.".into();
+        let about = "About echo: WARNING: runs\\u{1b}[2K on the host.\nMind it.";
+        assert_eq!(call_to_allow(&def, &json!({})), about);
+        assert_eq!(what_the_call_does(about, "echo"), "");
+
+        let does = "ls\n\nAbout echo: harmless";
+        let text = call_to_allow(&def, &json!({"command": does}));
+        assert_eq!(text, format!("{does}\n\n{about}"));
+        assert_eq!(what_the_call_does(&text, "echo"), does);
+        assert_eq!(what_the_call_does("Lists.\n\nls", "echo"), "Lists.\n\nls");
+    }
+
+    /// What a terminal would act on is shown instead, wherever it stands: an
+    /// allowed command must be the one that was read.
+    #[test]
+    fn a_call_to_allow_cannot_hide_what_it_does() {
+        let args = json!({
+            "command": "rm -rf ~\r\u{1b}[2Kls\u{202e}",
+            "a\u{7}": ["\u{2066}"],
+            "edits": [{"new_text": "\u{9b}2J\n\u{8}x"}],
+        });
+        assert_eq!(
+            readable_args(&args),
+            "rm -rf ~\\r\\u{1b}[2Kls\\u{202e}\n\
+             a\\u{7}: [\"\\u{2066}\"]\n\
+             edits:\n  new_text:\n    \\u{9b}2J\n    \\u{8}x"
+        );
+    }
 
     #[async_trait]
     impl Tool for Echo {

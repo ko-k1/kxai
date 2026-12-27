@@ -534,8 +534,8 @@ fn an_opening_prompt_fades_in_and_sweeps_its_title_once() {
         )
     };
     let title = |buffer: &Buffer| {
-        let (x, y) = find(buffer, "Destructive").expect("the title");
-        (x..x + 11).map(|x| buffer[(x, y)].fg).collect::<Vec<_>>()
+        let (x, y) = find(buffer, "Approval").expect("the title");
+        (x..x + 8).map(|x| buffer[(x, y)].fg).collect::<Vec<_>>()
     };
 
     let start = intro(0);

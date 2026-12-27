@@ -33,14 +33,31 @@ pub(super) fn confirmation_pane_height(chat: &ChatModel, area: Rect, input_heigh
     }
 
     let content_width = area.width.saturating_sub(2).max(1) as usize;
-    let max_content_height = 7;
-    let desired =
-        (confirmation_lines(pc, content_width, max_content_height).len() as u16 + 2).clamp(3, 9);
-    desired.min(available)
+    // WHY up to half the room: what is allowed must be read first, and the
+    // transcript above says why the agent asks.
+    let tallest = (available / 2).clamp(9, 18);
+    let mut rows = confirmation_lines(pc, content_width, usize::from(tallest) - 2).len();
+    if !pc.is_question() {
+        // The question, a blank row, the buttons, and the keys.
+        const AROUND: usize = 4;
+        // WHY no more of the description: it is the same at every prompt, so
+        // it gets a blank row and the two its warning needs.
+        const DESCRIPTION: usize = 3;
+        let does = koteli_core::tool::what_the_call_does(&pc.details, &pc.name);
+        // WHY a part: a written file can be long, and a row holds no more
+        // characters than its width.
+        let part: String = does
+            .chars()
+            .take(usize::from(tallest) * content_width)
+            .collect();
+        let does = wrapped_confirmation_text(part, Style::default(), content_width).len();
+        rows = rows.min(AROUND + usize::from(is_delegation(pc)) + does + DESCRIPTION);
+    }
+    (rows as u16 + 2).clamp(3, tallest).min(available)
 }
 
 /// Whether `pc` asks to hand work to a worker, which validates and commits
-/// it: an approval, not a destructive command (I-082 F15).
+/// it (I-082 F15).
 fn is_delegation(pc: &PendingConfirmation) -> bool {
     matches!(pc.name.as_str(), "run_coding_task" | "run_agent_task")
 }
@@ -59,10 +76,10 @@ pub(super) fn render_confirmation_pane(
         " A worker asks "
     } else if pc.ask_mode {
         " Ask agent "
-    } else if is_delegation(pc) {
-        " Approval required "
     } else {
-        " Destructive command required "
+        // WHY not "destructive": every command and every write asks, `ls`
+        // too, and a warning on each says nothing about any (T-499).
+        " Approval required "
     };
     // WHY: a prompt that needs the user should be seen arriving: its frame
     // and text fade in over the first third of its intro while one shimmer
@@ -358,9 +375,9 @@ fn confirmation_lines_moving(
         lines.push(clip_line(
             Line::from(Span::styled(
                 if is_delegation(pc) {
-                    "Hand this change to a validated worker?"
+                    "Hand this change to a validated worker?".to_owned()
                 } else {
-                    "Allow destructive tool?"
+                    format!("Allow {}?", pc.name)
                 },
                 Style::default()
                     .fg(theme().warn)
@@ -369,7 +386,7 @@ fn confirmation_lines_moving(
             max_width,
         ));
     }
-    if lines.len() < body_limit {
+    if is_delegation(pc) && lines.len() < body_limit {
         lines.push(confirmation_tool_line(pc, max_width));
     }
     let details_limit = body_limit.saturating_sub(lines.len());
@@ -506,10 +523,10 @@ mod tests {
             .collect()
     }
 
-    /// F15: handing work to a validated worker is an approval, not a
-    /// destructive command; a destructive command still says so.
+    /// F15: handing work to a validated worker is an approval. So is a
+    /// command: `ls` was called destructive too (T-499).
     #[test]
-    fn a_delegation_asks_for_approval_and_a_command_stays_destructive() {
+    fn a_delegation_and_a_command_ask_for_approval_each_in_its_words() {
         let mut delegation = pending_confirmation_for_test("add a sub function", false);
         delegation.name = "run_coding_task".into();
         let text = rendered_pane(delegation);
@@ -521,8 +538,55 @@ mod tests {
         assert!(!text.to_lowercase().contains("destructive"), "{text}");
 
         let text = rendered_pane(pending_confirmation_for_test("rm -rf target", false));
-        assert!(text.contains(" Destructive command required "), "{text}");
-        assert!(text.contains("Allow destructive tool?"), "{text}");
+        assert!(text.contains(" Approval required "), "{text}");
+        assert!(text.contains("Allow run_command?"), "{text}");
+        assert!(text.contains("rm -rf target"), "{text}");
+        assert!(!text.to_lowercase().contains("destructive"), "{text}");
+    }
+
+    /// The box grows for what is to be read, up to half the room, and always
+    /// keeps the buttons (T-499).
+    #[test]
+    fn the_box_grows_with_the_command_up_to_half_the_room() {
+        let height_of = |text: &str, screen: u16| {
+            let mut chat = ChatModel::new(
+                std::sync::Arc::new(NoopBackend),
+                Vec::new(),
+                koteli_core::chat::ChatConfig::default(),
+            );
+            chat.pending_confirmation = Some(pending_confirmation_for_test(text, false));
+            confirmation_pane_height(&chat, Rect::new(0, 0, 80, screen), 3)
+        };
+        let height = |rows, screen| height_of(&vec!["echo one"; rows].join("\n"), screen);
+        // The frame, the question, the command, a blank row, buttons, keys.
+        assert_eq!(height(1, 40), 7);
+        assert_eq!(height(8, 40), 14);
+        assert_eq!(height(50, 40), 18);
+        assert_eq!(height(50, 24), 10);
+        assert_eq!(height(50, 10), 6);
+
+        // A long description does not make it grow further.
+        let about = format!("ls\n\nAbout run_command: {}", "words ".repeat(200));
+        assert_eq!(height_of(&about, 40), 10);
+        assert_eq!(height_of("ls\n\nAbout run_command: Lists.", 40), 9);
+    }
+
+    /// The command stands before the tool's warning, and both in the box of a
+    /// small terminal (T-499).
+    #[test]
+    fn a_command_and_the_warning_on_it_are_both_read() {
+        let text = rendered_pane(pending_confirmation_for_test(
+            "rm -rf src\n\nAbout run_command: WARNING: UNTRUSTED HOST COMMAND. This runs with \
+             your operating-system permissions and may access or modify files, credentials, \
+             processes, or network resources outside the transactional workspace.",
+            false,
+        ));
+        let at = |part: &str| text.find(part).unwrap_or_else(|| panic!("{part}\n{text}"));
+        assert!(
+            at("rm -rf src") < at("WARNING: UNTRUSTED HOST COMMAND"),
+            "{text}"
+        );
+        assert!(at("credentials") < at("Allow once"), "{text}");
     }
 
     #[test]
