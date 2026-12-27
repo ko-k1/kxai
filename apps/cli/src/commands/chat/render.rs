@@ -562,7 +562,7 @@ mod tests {
 
         let written = String::from_utf8(view.written().clone()).unwrap();
         assert!(
-            written.lines().any(|line| line.starts_with("Stopped.")),
+            written.lines().any(|line| line.starts_with("Stopped ")),
             "the stop's line follows the question: {written:?}"
         );
         assert_eq!(typed, b"y\n", "a stopped turn reads no answer");

@@ -509,12 +509,16 @@ TUI's `Esc` twice (I-101 N1), and the chat says what the daemon kept of it
 (I-092 D33): a turn stopped after a tool call completed keeps its prompt
 and those calls, shows `Stopped. What this turn changed is kept; say "go
 on" to continue.`, and the next message goes on from there; one stopped
-before any call completed is dropped from the conversation, as a failed
-turn is, and shows `Stopped. This turn is dropped from the conversation;
-send the message again to retry.` What a command the stop ended had changed
+before any call completed shows `Stopped before a step was finished; say "go
+on" to continue.`, and its request goes before the next message
+([a stopped turn](conversational-agent.md#a-stopped-or-failed-turn)). What a
+command the stop ended had changed
 stays on disk all the same ([ADR-0025](../adr/0025-commands-and-writes-in-the-project.md)
-Decision 4), so `/undo` after a dropped turn takes that back, or, when the
+Decision 4), so `/undo` after such a turn takes that back, or, when the
 turn left nothing, the turn before it, in the same `/undo`.
+A chat resumed after a turn that did not finish shows that turn's request
+and how to continue: "go on" after a stop, or after a failure that kept
+work, and the message sent again after one that kept none.
 A prompt the turn waited on is then left unanswered; in the input box's
 terminal, whose own line reading still waits for that answer, one Enter
 (`Press Enter to go on.`) finishes it before the box opens again. A resumed
@@ -566,8 +570,8 @@ command (I-101 S5):
   `koteli-cli chat --resume <id>`;
 - choosing the model (`/model`, `/models`) is `--provider` and `--model`
   as the chat starts; a resumed chat runs on its session's;
-- retrying a turn a stop dropped (`/retry`) is sending its message again,
-  which `Up` recalls in the input box.
+- retrying a stopped turn (`/retry`) is saying "go on", or sending its
+  message again, which `Up` recalls in the input box.
 
 The TUI's and the GUI's other commands are left out for the same reason.
 

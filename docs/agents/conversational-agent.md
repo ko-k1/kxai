@@ -1136,7 +1136,16 @@ committed), so "go on" continues from them; the
 failure adds `What this turn changed is kept; say "go on" to continue.`, and
 `/undo` takes the turn back as one, as any committed turn. One that stopped
 before any tool call is rolled back as before: nothing on disk changes, and
-its retry replays the request. `ask` exits as before (3 at its timeout, 5
+its retry replays the request. Whichever client sends the next message, it
+runs with what the stopped turn left: the daemon puts back a request a stop
+dropped, and the completed calls a client that left the turn's stream does
+not hold, and starts the turn with a note that a request with no answer was
+stopped, may have changed files, and is to be gone on with only if the
+message asks for that (T-494, `daemon/chat/unfinished.rs`). Before it, a
+question asked after a stop in the TUI had the stopped request carried out,
+and "go on" in `koteli-cli chat --resume` did not know what to go on with. A
+request whose turn failed is not put back, since what the provider refused
+would fail the next turn too: it is sent again. `ask` exits as before (3 at its timeout, 5
 when interrupted, 1 for a provider's error), saying what was kept and the
 `koteli-cli chat --resume` that continues it. Live on six harnesses, every
 reference harness kept the files written before a stop and finished after

@@ -55,9 +55,10 @@ pub struct ChatMessage {
     pub scope: Option<String>,
 }
 
-/// The `source` of a notice the daemon adds to a conversation about a task
-/// it resumed on its own after a restart (ADR-0017); clients show it as a
-/// notice, not as something the user typed.
+/// The `source` of a notice the daemon adds to a conversation: about a task
+/// it resumed on its own after a restart (ADR-0017), or about a request that
+/// was stopped before its answer (T-494). Clients show it as a notice, not
+/// as something the user typed.
 pub const TASK_NOTICE_SOURCE: &str = "task_notice";
 
 impl ChatMessage {

@@ -7,4 +7,5 @@ Instruction changes agents proposed through [improve-agents](skills/improve-agen
 - Reject: `loop.py reject <id>` drops it.
 
 <!-- pending:start -->
+- P111: stop-cli-chat-turn: in step 5, replace 'shows `This turn is dropped from the conversation` and the next request does not carry it' with 'shows `Stopped before a step was finished; say "go on" to continue.` and the next request carries it, followed by the note that it was stopped' (T-494 changed both)
 <!-- pending:end -->
