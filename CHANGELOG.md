@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.2.0-rc.3] — 2026-12-27
+
+The third pre-release of 0.2.0: what long sessions on a real model with 0.2.0-rc.2 ran into is fixed. To upgrade,
+replace the three programs and start `kotelid` again: sessions, logins, and settings stay as they are. Its
+programs are for the same systems. Not checked for it: anything on Windows.
+
 ### Fixed
 
 - **A stopped request is neither lost nor carried out unasked.** After `Esc` in the TUI, a question such as
