@@ -22,6 +22,12 @@ Task execution and history. Which capability to work on comes from
 
 ### Feedback from long sessions on 0.2.0-rc.2
 
+#### T-502: a file an agent writes ends with a newline
+- **Status**: ✅ done | **Priority**: medium | **Area**: `crates/agents/src/repository_tools.rs`, `crates/agents/src/worker/`
+- **Desc**: from the long sessions (T-494). None of the 23 files the model wrote ended with a newline. Direct requests showed why: the server's tool call lacks it, 4 of 4.
+- **Done**: `write_file` adds the final newline that its content lacks, in the content's own line ending, and the result says `(final newline added)`. Empty content, and a file that had none before, are written as sent. A worker's change is read back from the file, for the call's text is no longer what the file holds.
+- **Evidence**: tests seen failing first, one of them the proposal of a worker that still took the call's text. With the built programs on `unsloth/qwen4-35b-a3b`: a new `notes/todo.md` ended with a newline, and `bare.txt`, which had none, was replaced without one.
+
 #### T-501: a refused `/undo` says which files stand in the way
 - **Status**: ✅ done | **Priority**: low | **Area**: `crates/application/src/chat_undo.rs`
 - **Desc**: from the long sessions (T-494). `/undo` over a file the user had edited since was rightly refused, with "Merge conflict: december.txt - content changed since snapshot (expected …, found …)" and two hashes of 64 digits.

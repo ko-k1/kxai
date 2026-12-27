@@ -570,6 +570,27 @@ impl RepositoryWriteFile {
         }
     }
 
+    /// The newline `content` lacks at its end as the text of the file at
+    /// `path`, if it lacks one.
+    ///
+    /// WHY added here (T-502): a model's server can drop it from the call, as
+    /// one did in 23 of 23 files of the long sessions, and then every file an
+    /// agent writes ends in the middle of a line. A file that has none keeps
+    /// none: that is how someone wants it.
+    async fn missing_newline(&self, path: &Path, content: &str) -> &'static str {
+        if content.is_empty()
+            || content.ends_with('\n')
+            || content.len() + 2 > MAX_REPOSITORY_TOOL_FILE_BYTES
+        {
+            return "";
+        }
+        match self.repo.read_file(path).await {
+            Ok(old) if !old.is_empty() && !old.ends_with(b"\n") => "",
+            _ if content.contains("\r\n") => "\r\n",
+            _ => "\n",
+        }
+    }
+
     /// Whether the file at `path` has any content; read only when the
     /// repository cannot tell its size.
     async fn holds_something(&self, path: &Path) -> Result<bool, RepoError> {
@@ -643,6 +664,8 @@ impl Tool for RepositoryWriteFile {
             ));
         }
 
+        let newline = self.missing_newline(&path, content).await;
+        let content = format!("{content}{newline}");
         let written = match self.read_first(&path).await {
             Ok(Some(ReadFirst::Changed)) => {
                 return ToolResult::Error(format!(
@@ -667,8 +690,14 @@ impl Tool for RepositoryWriteFile {
                 if let Some(seen) = &self.seen {
                     seen.wrote(&path, content.as_bytes());
                 }
+                // WHY said: the file is not byte for byte what was sent.
+                let added = if newline.is_empty() {
+                    ""
+                } else {
+                    " (final newline added)"
+                };
                 ToolResult::Text(format!(
-                    "wrote {} lines to {}",
+                    "wrote {} lines to {}{added}",
                     content.lines().count(),
                     path.display()
                 ))
@@ -2722,6 +2751,61 @@ mod tests {
             .await;
 
         assert!(matches!(result, ToolResult::Error(message) if message.contains("tool limit")));
+    }
+
+    /// T-502, live: no file a local model wrote ended with a newline, for its
+    /// server leaves it out of the call.
+    #[tokio::test]
+    async fn a_written_file_ends_with_a_newline_unless_it_had_none() {
+        // (what the file held, what is written, what it holds then)
+        let cases: [(Option<&str>, &str, &str); 9] = [
+            (None, "one\ntwo", "one\ntwo\n"),
+            (None, "one\ntwo\n", "one\ntwo\n"),
+            (None, "one\r\ntwo", "one\r\ntwo\r\n"),
+            (None, "", ""),
+            (Some(""), "one", "one\n"),
+            (Some("old\n"), "one", "one\n"),
+            (Some("old"), "one", "one"),
+            (Some("old"), "one\n", "one\n"),
+            (Some("a\r\nb"), "one\r\ntwo", "one\r\ntwo"),
+        ];
+        for (old, sent, held) in cases {
+            let repo = Arc::new(TestRepository::new());
+            let path = Path::new("a.txt");
+            if let Some(old) = old {
+                repo.write_file(path, old.as_bytes()).await.unwrap();
+            }
+            let tool = RepositoryWriteFile::new(repo.clone(), vec![path.to_path_buf()]);
+
+            let result = tool
+                .call(serde_json::json!({ "path": "a.txt", "content": sent }))
+                .await;
+
+            let holds = String::from_utf8(repo.read_file(path).await.unwrap()).unwrap();
+            assert_eq!(holds, held, "{sent:?} over {old:?}");
+            let ToolResult::Text(said) = result else {
+                panic!("{result:?}");
+            };
+            assert_eq!(
+                said.ends_with(" (final newline added)"),
+                sent != held,
+                "{said}"
+            );
+        }
+    }
+
+    /// The version noted is the file's own, or the conversation's next write
+    /// would be refused as over someone else's change.
+    #[tokio::test]
+    async fn a_file_given_its_newline_can_be_written_again() {
+        let repo = Arc::new(TestRepository::new());
+        let tools = conversation(&repo);
+        for content in ["one", "two"] {
+            let args = serde_json::json!({ "path": "a.txt", "content": content });
+            let result = call(&tools, "write_file", args).await;
+            assert!(matches!(result, ToolResult::Text(_)), "{result:?}");
+        }
+        assert_eq!(repo.read_file(Path::new("a.txt")).await.unwrap(), b"two\n");
     }
 
     /// A conversation's file tools on `repo`, which may write any file.

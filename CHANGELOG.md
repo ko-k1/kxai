@@ -37,6 +37,9 @@
 - **A refused `/undo` says which files stand in the way and what to do.** It named the first file by two hashes
   of 64 digits. It says "a.txt was changed, b.txt was removed after the turn; take that back to undo the turn"
   now (T-501).
+- **A file an agent writes ends with a newline.** A model's server can leave the last one out of the call, as LM
+  Studio does, so every new file ended in the middle of a line. `write_file` adds it, and says so, unless the
+  file it replaces has none (T-502).
 
 ## [0.2.0-rc.2] — 2026-12-26
 

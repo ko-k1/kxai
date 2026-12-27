@@ -62,9 +62,13 @@ impl ChangeTracker {
         self.revision = self.revision.saturating_add(1);
     }
 
+    /// Note what `path` holds after a tool wrote it.
     pub async fn record_current_write(&mut self, path: PathBuf) {
-        if let Ok(content) = self.repo.read_file(&path).await {
-            self.record_write(path, content).await;
+        match self.repo.read_file(&path).await {
+            Ok(content) => self.record_write(path, content).await,
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "a written file could not be read back; its change is not proposed");
+            }
         }
     }
 
