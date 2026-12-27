@@ -1040,7 +1040,7 @@ mod tests {
 
         assert_eq!(
             std::fs::read_to_string(root.path().join("notes.txt")).unwrap(),
-            "from the daemon",
+            "from the daemon\n",
             "the daemon, not the client, must have written the file"
         );
         let events = published(&session).await;
@@ -1511,7 +1511,7 @@ mod tests {
 
         assert_eq!(
             std::fs::read_to_string(root.path().join("notes.txt")).unwrap(),
-            "from the daemon"
+            "from the daemon\n"
         );
         let events = published(&session).await;
         let Some(ChatAgentEvent::Transcript {

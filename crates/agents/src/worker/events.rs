@@ -396,17 +396,9 @@ impl ToolLoopObserver for WorkerLoopObserver {
         match result {
             ToolResult::Text(_) => {
                 info!(agent = %self.agent_id, tool = call.name, "tool succeeded");
-                if call.name == "write_file"
-                    && let (Some(path), Some(content)) = (
-                        call.args.get("path").and_then(|value| value.as_str()),
-                        call.args.get("content").and_then(|value| value.as_str()),
-                    )
-                {
-                    self.change_tracker
-                        .record_write(PathBuf::from(path), content.as_bytes().to_vec())
-                        .await;
-                }
-                if call.name == "edit_file"
+                // WHY the file and not the call's `content`: the tool may
+                // have ended it with a newline (T-502).
+                if matches!(call.name.as_str(), "write_file" | "edit_file")
                     && let Some(path) = call.args.get("path").and_then(|value| value.as_str())
                 {
                     self.change_tracker

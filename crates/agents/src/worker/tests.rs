@@ -395,6 +395,29 @@ async fn a_worker_out_of_budget_hands_on_the_change_it_made() {
     );
 }
 
+/// T-502: the change a worker proposes is what its file holds, the final
+/// newline `write_file` added included, not the text of its call.
+#[tokio::test]
+async fn a_workers_change_is_the_file_it_wrote() {
+    let repo = Arc::new(TestRepository::new());
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        response(
+            "creating",
+            5,
+            vec![tool_call(
+                "write_file",
+                json!({"path": "src/new.rs", "content": "pub fn new_item() {}"}),
+            )],
+        ),
+        response("done", 3, vec![]),
+    ]));
+
+    let (output, _) = run_worker(task("src/new.rs"), backend, repo).await;
+
+    assert_eq!(output.changes.len(), 1);
+    assert_eq!(output.changes[0].new_content, b"pub fn new_item() {}\n");
+}
+
 #[tokio::test]
 async fn worker_latency_uses_the_injected_monotonic_clock() {
     let repo = Arc::new(TestRepository::new());

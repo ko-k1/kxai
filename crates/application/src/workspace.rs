@@ -363,7 +363,7 @@ mod tests {
             base.read_file(std::path::Path::new("value.txt"))
                 .await
                 .unwrap(),
-            b"first"
+            b"first\n"
         );
         service.rollback(second.id).await.unwrap();
     }
