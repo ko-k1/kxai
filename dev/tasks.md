@@ -84,6 +84,14 @@ Task execution and history. Which capability to work on comes from
 
 ### Releases
 
+#### T-503: the cut of 0.2.0-rc.3, without the tag
+- **Status**: ✅ done | **Priority**: high | **Area**: `Cargo.toml`, `CHANGELOG.md`, `docs/operations/release.md`
+- **Desc**: asked whether to merge the last three fixes from the long sessions and then prepare rc.3 as its own pull request, the user (2026-12-27): "yes, merge all three in order and prepare rc.3".
+- **Done** (2026-12-27): the workspace version, its 13 packages in `Cargo.lock`, and the changelog's dated section with the nine fixes since rc.2 (T-494 to T-502). `dev/gaps.md` is as rc.2 left it, so the readiness conditions on it stand; no wire or stored format was broken, `session.messages` has one new optional field (`turns`, T-495).
+- **Evidence**: a home made by rc.2's programs, used by rc.3's, on `unsloth/qwen4-35b-a3b`: the login is there, `chat --resume` goes on in rc.2's session, and `/undo` takes back the file rc.2's turn had changed; clients of each version are answered by a daemon of the other. The full gate's result is in the pull request.
+- **UNVERIFIED**: anything on Windows; the release builds, which the tag's workflow makes and starts.
+- **Left to the user**: merge, then tag that commit `v0.2.0-rc.3`, which starts the release workflow; then the README's badge, `SECURITY.md`, the release page, and the status in `docs/operations/release.md`.
+
 #### T-493: the cut of 0.2.0-rc.2, without the tag
 - **Status**: ✅ done | **Priority**: high | **Area**: `Cargo.toml`, `CHANGELOG.md`, `docs/operations/release.md`
 - **Desc**: asked whether to merge I-105 and then prepare the `0.2.0-rc.2` pull request, the user (2026-12-26): "yes, merge them in order and prepare rc.2".
