@@ -6,6 +6,8 @@
 //! backends. Both hand back the same event stream and result, so the model's
 //! state machine is exercised identically either way.
 
+use std::sync::{Arc, OnceLock};
+
 use koteli_core::chat::{ChatConfig, ChatEvent, FailedTurn};
 use koteli_core::tool::ChatMessage;
 use koteli_shared::context::ContextManifest;
@@ -55,7 +57,15 @@ pub(crate) struct TurnStream {
     pub(crate) result: oneshot::Receiver<AgentTurnResult>,
     /// Drives the turn; aborting it stops this client's part of the turn.
     pub(crate) task: JoinHandle<()>,
+    /// The turn's run in the daemon, set once it runs there.
+    pub(crate) run: StartedRun,
 }
+
+/// Names the daemon's run of a turn as soon as it started.
+///
+/// WHY not only in the turn's result: a stop drops the result, and `/undo`
+/// must still name the turn to take its files back (T-495).
+pub(crate) type StartedRun = Arc<OnceLock<String>>;
 
 /// What took a message sent into a running turn.
 #[derive(Debug, Clone, PartialEq, Eq)]

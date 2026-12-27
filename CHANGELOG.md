@@ -9,6 +9,9 @@
   the request was gone, so "go on" made the model guess. Every client now keeps it, with a note that it was
   stopped: "go on" continues it, and anything else leaves it. `chat --resume` shows a request that was not
   finished and how to continue it (T-494).
+- **`/undo` in the TUI takes back a turn that was stopped or failed.** It was refused with "The last turn
+  failed. /retry it, or start a new prompt, before /undo", though the turn's edits stayed. After the TUI is
+  opened again, `/undo` takes back the files of the session's last turns too, not only their messages (T-495).
 - A new `koteli-cli chat` no longer replaces the stored conversation of an earlier one that had the same
   process number (T-494).
 

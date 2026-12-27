@@ -450,6 +450,14 @@ impl SessionStore {
             messages: record.messages[start..end].to_vec(),
             offset: len_u64(start),
             failed_turn: record.failed_turn.clone(),
+            turns: record
+                .turns
+                .into_iter()
+                .map(|mark| koteli_protocol::SessionTurn {
+                    run_id: mark.turn_id,
+                    start: mark.start,
+                })
+                .collect(),
         })
     }
 
@@ -1728,6 +1736,36 @@ mod tests {
         assert_eq!(tail.messages[0].content, "690");
         assert!(past.messages.is_empty());
         assert_eq!(past.offset, 700);
+    }
+
+    /// T-495: whichever part of the conversation it asks for, a client learns
+    /// which turns it can ask to undo, a stopped one included.
+    #[test]
+    fn a_page_names_the_turns_that_can_be_undone() {
+        let (_dir, store) = store();
+        let turn = |id: &str, history: Vec<ChatMessage>| TurnStart {
+            turn_id: Some(id.into()),
+            ..start("c1", Some(history), "x")
+        };
+        store.begin_turn(turn("r1", Vec::new())).unwrap();
+        let history = vec![ChatMessage::user("x"), ChatMessage::assistant("y")];
+        store.begin_turn(turn("r2", history)).unwrap();
+        store
+            .settle_running("c1", SessionOutcome::Cancelled)
+            .unwrap();
+        let named = |offset| -> Vec<_> {
+            let page = store.page("c1", offset, Some(1)).unwrap();
+            page.turns
+                .into_iter()
+                .map(|turn| (turn.run_id, turn.start))
+                .collect()
+        };
+
+        assert_eq!(named(0), [("r1".to_owned(), 0), ("r2".to_owned(), 2)]);
+        assert_eq!(named(5), named(0));
+
+        store.undo_turn("c1", "r2").unwrap();
+        assert_eq!(named(0), [("r1".to_owned(), 0)]);
     }
 
     #[test]

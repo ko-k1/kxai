@@ -252,6 +252,7 @@ impl crate::model::chat::TurnLauncher for RecordsSteers {
             events,
             result,
             task: tokio::spawn(async {}),
+            run: Default::default(),
         }
     }
 

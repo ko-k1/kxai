@@ -19,7 +19,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::{ChatSessionLedger, SharedDaemonEndpoint};
 use crate::model::chat::{
-    AgentTurnResult, SteerOutcome, TurnInput, TurnLauncher, TurnRequest, TurnStream,
+    AgentTurnResult, StartedRun, SteerOutcome, TurnInput, TurnLauncher, TurnRequest, TurnStream,
 };
 
 const NOT_CONNECTED: &str = "Not connected to the daemon; reconnect to send";
@@ -156,9 +156,11 @@ impl TurnLauncher for DaemonTurnLauncher {
     fn launch(&self, request: TurnRequest) -> TurnStream {
         let (event_tx, events) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
         let (result_tx, result) = oneshot::channel();
+        let run = StartedRun::default();
         let task = tokio::spawn(run_daemon_turn(
             self.endpoint.clone(),
             agent_start_params(self.profile_name.clone(), self.root.clone(), request),
+            run.clone(),
             event_tx,
             result_tx,
         ));
@@ -166,6 +168,7 @@ impl TurnLauncher for DaemonTurnLauncher {
             events,
             result,
             task,
+            run,
         }
     }
 }
@@ -330,6 +333,7 @@ async fn daemon_holds(
 async fn run_daemon_turn(
     endpoint: SharedDaemonEndpoint,
     params: ChatAgentStartParams,
+    run: StartedRun,
     events: mpsc::Sender<ChatEvent>,
     result: oneshot::Sender<AgentTurnResult>,
 ) {
@@ -358,6 +362,8 @@ async fn run_daemon_turn(
     endpoint
         .sessions()
         .record(&conversation_id, &started.session_id);
+    // One turn starts one run, so nothing else sets it.
+    run.get_or_init(|| started.session_id.clone());
     follow_agent_session(
         current,
         &client,
@@ -1018,6 +1024,7 @@ mod tests {
                         messages: wire_messages(&["earlier"]),
                         offset: 0,
                         failed_turn: None,
+                        turns: Vec::new(),
                     };
                     transport::send_frame(
                         &mut stream,
@@ -1317,6 +1324,7 @@ mod tests {
             mut events,
             result,
             task,
+            run,
         } = launcher.launch(turn_request(TurnInput::Fresh(vec![ChatMessage::user(
             "write it",
         )])));
@@ -1335,6 +1343,7 @@ mod tests {
             "{seen:?}"
         );
         assert_eq!(result.await.unwrap().messages.len(), 2);
+        assert_eq!(run.get().map(String::as_str), Some("turn-session"));
         task.await.unwrap();
         server.await.unwrap();
     }
@@ -1365,6 +1374,7 @@ mod tests {
             mut events,
             result,
             task,
+            ..
         } = launcher.launch(turn_request(TurnInput::Fresh(vec![ChatMessage::user(
             "now",
         )])));
@@ -1689,6 +1699,7 @@ mod tests {
             mut events,
             result,
             task,
+            ..
         } = launcher.launch(TurnRequest {
             skill: None,
             conversation_id: "conversation".into(),
@@ -1726,6 +1737,7 @@ mod tests {
             mut events,
             result,
             task,
+            ..
         } = launcher.launch(turn_request(TurnInput::Fresh(vec![ChatMessage::user(
             "now",
         )])));

@@ -48,7 +48,7 @@ pub use self::notifications::ChatNotification;
 pub use self::queue::QueuedMessage;
 pub use self::side_panel::SidePanel;
 pub(crate) use self::turn_launch::{
-    SteerOutcome, TurnInput, TurnLauncher, TurnRequest, TurnStream,
+    StartedRun, SteerOutcome, TurnInput, TurnLauncher, TurnRequest, TurnStream,
 };
 pub use self::workspace::{ChatTabId, ChatWorkspace, PaneLayout, SpatialDirection};
 
@@ -154,6 +154,8 @@ pub struct ChatModel {
     failed_turn: Option<FailedTurn>,
     active_failed_turn: Option<FailedTurn>,
     active_turn_had_tool: bool,
+    /// Names the running turn in the daemon, once it runs there.
+    active_run: StartedRun,
 
     pub thinking_started_at: Option<Instant>,
     retry_status: Option<(ChatRetryStatus, Instant)>,
@@ -259,6 +261,39 @@ pub(crate) struct UndoPlan {
     /// Daemon sessions that answered it, newest first; empty when this
     /// process did not run it.
     pub(crate) session_ids: Vec<String>,
+    /// The request before it, with where it stands.
+    pub(crate) previous: Option<(usize, String)>,
+    /// How many messages the tab holds.
+    pub(crate) messages: usize,
+}
+
+impl UndoPlan {
+    /// The runs among `turns`, which the daemon names for a conversation of
+    /// `stored` messages, that answered the request, newest first.
+    ///
+    /// WHY none when the lengths differ: the daemon then holds a turn this
+    /// tab does not show, or the other way round, and the files of a turn
+    /// the user does not see must not be taken back. A stopped turn that
+    /// kept nothing is the exception: only the tab holds its prompt.
+    pub(crate) fn runs_among(
+        &self,
+        turns: &[koteli_protocol::SessionTurn],
+        stored: u64,
+    ) -> Vec<String> {
+        let index = |at: u64| usize::try_from(at).unwrap_or(usize::MAX);
+        let kept_nothing = index(stored) <= self.prompt_index
+            && turns.last().is_some_and(|turn| turn.start == stored);
+        if index(stored) != self.messages && !kept_nothing {
+            return Vec::new();
+        }
+        let previous = self.previous.as_ref().map(|(at, _)| *at);
+        turns
+            .iter()
+            .rev()
+            .take_while(|turn| previous.is_none_or(|previous| index(turn.start) > previous))
+            .map(|turn| turn.run_id.clone())
+            .collect()
+    }
 }
 
 /// In-memory form of one turn-end footer awaiting session sync.
@@ -622,6 +657,7 @@ impl ChatModel {
             failed_turn: None,
             active_failed_turn: None,
             active_turn_had_tool: false,
+            active_run: StartedRun::default(),
             thinking_started_at: None,
             retry_status: None,
             stream_attempt_entry_start: None,

@@ -224,7 +224,7 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `chat_agent.input` | conversation ID, call ID, one line of `input` for a running interactive `bash` call | `delivered`; false when the call already ended |
 | `session.create` | `title?`, `unattended?` | the new session's summary, named by `session_id` |
 | `session.list` | — | `sessions` (each summary by `session_id`), `unreadable` (by `session_id`) |
-| `session.messages` | `session_id`, `offset?`, `limit?` | a page of the session's conversation: `summary` (by `session_id`), `messages`, `offset`, `failed_turn` |
+| `session.messages` | `session_id`, `offset?`, `limit?` | a page of the session's conversation: `summary` (by `session_id`), `messages`, `offset`, `failed_turn`, and `turns`, the turns `session.undo` can be asked to take back, oldest first, each its `run_id` and `start`, how many messages the session held when it began (absent from an older daemon) |
 | `session.send` | `session_id`, root, this turn's `messages` or `retry: true`, profile choices, `unattended?`, `skill?` (as on `chat_agent.start`); idempotent with a key | `run_id` of the turn, `next_cursor`, `status` |
 | `session.compact` | `session_id`, `target_tokens?`, `context_window?`, `expected_message_count` | as `conversation.compact`, its `summary` by `session_id` |
 | `session.rename` / `session.delete` / `session.permissions` | `session_id`, and `title` / — / `destructive_allowed` | as `conversation.rename` / `.delete` / `.permissions`, summaries by `session_id` |
@@ -835,11 +835,14 @@ transcript and its prompt returns to an empty composer; repeating it walks
 further back. The daemon keeps what takes a turn back for the last 20 turns
 of a session and 64 MiB in all, on disk as well as in memory (see the
 [conversational agent](conversational-agent.md)), so a reopened session's
-turns can still be undone after a daemon restart. For a turn the daemon kept
+turns can still be undone after a restart of the daemon or the TUI, which then
+asks the daemon which turns answered the prompt (`turns` of `session.messages`,
+T-495) and takes back none when the two hold different messages. A turn that
+was stopped or failed is taken back like any other, whatever of it was kept,
+and its `/retry` goes with it. For a turn the daemon kept
 nothing for (evicted, too large, or run by a daemon without a koteli home),
 `/undo` removes the turn and warns that its files were left as they are. It is
-refused, and changes nothing, while a turn runs, while a failed turn waits
-for `/retry`, and when a file the turn changed was edited since. A delegated
+refused, and changes nothing, while a turn runs, and when a file the turn changed was edited since. A delegated
 `run_coding_task` change stays, with a warning. The session file keeps the
 dropped messages in a compaction archive with method `undo`.
 `koteli-cli chat` has `/undo` too, with the same order: the turn's files are

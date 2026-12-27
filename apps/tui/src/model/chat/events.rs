@@ -190,8 +190,12 @@ impl ChatModel {
         if !self.agent_busy {
             return;
         }
+        let run = self.active_run.get().cloned();
         self.abort_active_turn();
         self.terminate_active_turn(Some(super::INTERRUPTED_STATUS.to_string()));
+        if let Some(run) = run {
+            self.remember_undoable_turn(run);
+        }
     }
 
     /// Abort the running worker and adopt its pre-turn snapshot as the
@@ -285,6 +289,7 @@ impl ChatModel {
         self.pending_response_footer = None;
         self.active_failed_turn = None;
         self.active_turn_had_tool = false;
+        self.active_run = Default::default();
         self.pending_confirmation = None;
         if was_remote {
             // The observed turn's owner persists its history: an observer
@@ -403,7 +408,7 @@ impl ChatModel {
     /// insertion point, and the new footer anchors after the prompt. Left
     /// unmerged, the footer would anchor before its prompt and reopen (or a
     /// later send merging the abandoned prompt) would render it above it.
-    fn merge_failed_prompt(&mut self) {
+    pub(crate) fn merge_failed_prompt(&mut self) {
         let Some(mut failed) = self.failed_turn.take() else {
             return;
         };
@@ -555,20 +560,16 @@ impl ChatModel {
         // completions must not disturb locally owned retry/sync state.
         let was_remote = self.remote_observation;
 
-        match self.result_rx.try_recv() {
+        let run = match self.result_rx.try_recv() {
             Ok(updated) => {
                 self.messages = updated.messages;
-                if updated.failed_turn.is_none()
-                    && let Some(session_id) = updated.session_id
-                {
-                    self.remember_undoable_turn(session_id);
-                }
                 // The observer doesn't own retry state: a replayed completion
                 // must not clobber a locally staged retry.
                 if !(was_remote && updated.failed_turn.is_none() && self.failed_turn.is_some()) {
                     self.failed_turn = updated.failed_turn;
                 }
                 self.invalidate_context_token_estimate();
+                updated.session_id
             }
             Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
                 self.pending_response_footer = Some(outcome);
@@ -587,10 +588,16 @@ impl ChatModel {
                         self.failed_turn = Some(failed);
                     }
                 }
+                self.active_run.get().cloned()
             }
-        }
+        };
 
         self.close_turn(outcome);
+        // WHY after closing: a failed turn's prompt joins the history there,
+        // and the turn is remembered by its prompt.
+        if let Some(run) = run {
+            self.remember_undoable_turn(run);
+        }
         true
     }
 
@@ -1050,6 +1057,7 @@ impl ChatModel {
             events,
             result,
             task,
+            run,
         } = self.launcher.launch(TurnRequest {
             // WHY taken: a skill runs with the turn it was typed for.
             skill: self.skill_next.take(),
@@ -1087,6 +1095,7 @@ impl ChatModel {
             ))
         });
         self.active_turn_had_tool = false;
+        self.active_run = run;
         self.task_handle = Some(task);
     }
 

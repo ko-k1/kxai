@@ -879,6 +879,7 @@ mod tests {
                 messages: vec![ChatMessage::user("first"), ChatMessage::assistant("one")],
                 offset: 0,
                 failed_turn: None,
+                turns: Vec::new(),
             })
         }
 
