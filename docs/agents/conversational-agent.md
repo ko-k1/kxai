@@ -695,7 +695,7 @@ from its overlay just before its commit.
 `chat_agent.undo` applies
 them as one change proposal, in the working tree for a turn in place
 (nothing copied into the content store, I-098 S7) and on the project store
-for a staged one, so a file edited since the turn refuses the whole undo
+for a staged one, so a file edited since the turn refuses the whole undo, naming each such file (T-501),
 before anything is written. Turns are taken
 back newest first, never while a turn runs in the session. Records are
 bounded (20 per session, 64 MiB in all). `kotelid` also writes each to

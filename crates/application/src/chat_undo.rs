@@ -10,12 +10,13 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use koteli_core::repository::Repository;
+use koteli_core::repository::{Repository, content_hash};
 use koteli_core::snapshot_pins::PinningRepository;
 use koteli_core::turn_ledger::LedgerUndo;
 use koteli_infrastructure::repository::{FilesystemRepository, WorkingTreeRepository};
 use koteli_infrastructure::undo_journal::{FileUndoJournal, UndoEntry};
-use koteli_shared::event::{ChangeProposal, FileChange};
+use koteli_shared::error::RepoError;
+use koteli_shared::event::{ChangeProposal, ChangeType, FileChange};
 use koteli_shared::id::{AgentId, ProposalId, TaskId};
 
 use crate::chat_tools::ChatPins;
@@ -142,6 +143,9 @@ pub struct UndoOutcome {
 pub enum UndoError {
     #[error("a later turn changed files too; undo it first")]
     NewerTurn,
+    /// What happened to files of the turn after it, one phrase each.
+    #[error("{0} after the turn; take that back to undo the turn")]
+    Edited(String),
     #[error("cannot undo the turn's file changes: {0}")]
     Apply(String),
 }
@@ -365,9 +369,7 @@ impl UndoStore {
         };
         if !record.inverse.is_empty() {
             let base = base(&record.root).map_err(UndoError::Apply)?;
-            apply(&record.root, record.inverse.clone(), base)
-                .await
-                .map_err(UndoError::Apply)?;
+            apply(&record.root, record.inverse.clone(), base).await?;
         }
         let removed = self.state().remove_turn(conversation_id, turn_id);
         if let Some(sequence) = removed {
@@ -405,7 +407,8 @@ pub(crate) struct UndoBase {
 }
 
 /// Commit `inverse` to the files at `root`, all or nothing, through `base`.
-async fn apply(root: &Path, inverse: Vec<FileChange>, base: UndoBase) -> Result<(), String> {
+async fn apply(root: &Path, inverse: Vec<FileChange>, base: UndoBase) -> Result<(), UndoError> {
+    let failed = |error: RepoError| UndoError::Apply(error.to_string());
     let UndoBase {
         pins,
         store_dir,
@@ -429,7 +432,7 @@ async fn apply(root: &Path, inverse: Vec<FileChange>, base: UndoBase) -> Result<
             Some(staging_root) => repository.with_staging_root(staging_root),
             None => Ok(repository),
         })
-        .map_err(|error| error.to_string())?;
+        .map_err(failed)?;
         Arc::new(repository)
     };
     let repository: Arc<dyn Repository> = match pins {
@@ -447,10 +450,7 @@ async fn apply(root: &Path, inverse: Vec<FileChange>, base: UndoBase) -> Result<
         .iter()
         .map(|change| PathBuf::from(&change.path))
         .collect();
-    let snapshot = repository
-        .snapshot(&scope)
-        .await
-        .map_err(|error| error.to_string())?;
+    let snapshot = repository.snapshot(&scope).await.map_err(failed)?;
     let id = ProposalId::new();
     repository
         .propose_change(ChangeProposal {
@@ -458,22 +458,62 @@ async fn apply(root: &Path, inverse: Vec<FileChange>, base: UndoBase) -> Result<
             task_id: TaskId::new(),
             agent_id: AgentId::new(),
             based_on_snapshot: snapshot.id,
-            changes: inverse,
+            changes: inverse.clone(),
             reasoning: "undo of a conversational agent turn".into(),
         })
         .await
-        .map_err(|error| error.to_string())?;
-    repository
-        .commit(id)
-        .await
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+        .map_err(failed)?;
+    match repository.commit(id).await {
+        Ok(_) => Ok(()),
+        Err(error @ RepoError::MergeConflict { .. }) => {
+            let edited = edited_since(repository.as_ref(), &inverse).await;
+            Err(match edited.is_empty() {
+                true => failed(error),
+                false => UndoError::Edited(edited),
+            })
+        }
+        Err(error) => Err(failed(error)),
+    }
+}
+
+/// What happened since the turn to each file `inverse` would restore; empty
+/// when all are as the turn left them.
+///
+/// WHY read again: the repository names the first file that differs, by the
+/// hashes of its two contents, which tells the user neither what to do nor
+/// about the next file (T-501).
+async fn edited_since(repository: &dyn Repository, inverse: &[FileChange]) -> String {
+    /// Files named before the rest are only counted.
+    const NAMED: usize = 5;
+
+    let mut edited = Vec::new();
+    for change in inverse {
+        let current = repository.read_file(Path::new(&change.path)).await;
+        let what = match (change.change_type, current) {
+            (ChangeType::Create, Ok(_)) => "was created again",
+            (ChangeType::Modify | ChangeType::Delete, Err(RepoError::FileNotFound(_))) => {
+                "was removed"
+            }
+            (ChangeType::Modify | ChangeType::Delete, Ok(content))
+                if (change.old_hash.as_ref())
+                    .is_some_and(|left| *left != content_hash(&content)) =>
+            {
+                "was changed"
+            }
+            _ => continue,
+        };
+        edited.push(format!("{} {what}", change.path));
+    }
+    let more = edited.len().saturating_sub(NAMED);
+    edited.truncate(NAMED);
+    if more > 0 {
+        edited.push(format!("{more} more were too"));
+    }
+    edited.join(", ")
 }
 
 #[cfg(test)]
 mod tests {
-    use koteli_shared::event::ChangeType;
-
     use super::*;
 
     fn modify(path: &str, from: &[u8], to: &[u8]) -> FileChange {
@@ -554,7 +594,7 @@ mod tests {
             .await;
 
         let error = store.undo("c", "t1").await.unwrap_err();
-        assert!(matches!(&error, UndoError::Apply(message) if message.contains("b.txt")));
+        assert!(matches!(&error, UndoError::Edited(message) if message.contains("b.txt")));
         assert_eq!(std::fs::read(root.path().join("a.txt")).unwrap(), b"after");
 
         std::fs::write(root.path().join("b.txt"), b"after").unwrap();
@@ -996,7 +1036,7 @@ mod tests {
             })
             .await;
 
-        assert!(refused.is_err(), "{refused:?}");
+        assert_eq!(refused, Err(UndoError::Edited("b.txt was changed".into())));
         assert_eq!(
             std::fs::read(project.path().join("a.txt")).unwrap(),
             b"turn"
@@ -1005,5 +1045,57 @@ mod tests {
             std::fs::read(project.path().join("b.txt")).unwrap(),
             b"the user's"
         );
+    }
+
+    /// T-501, live: a refused undo named the first file by two hashes of 64
+    /// digits. It says of every file what happened to it.
+    #[tokio::test]
+    async fn a_refused_undo_says_what_happened_to_each_file() {
+        for working_tree in [false, true] {
+            let project = tempfile::tempdir().unwrap();
+            let write = |path: &str, text: &str| {
+                std::fs::write(project.path().join(path), text).unwrap();
+            };
+            write("kept.txt", "turn");
+            write("edited.txt", "the user's");
+            write("back.txt", "the user's");
+            let store = UndoStore::default();
+            store
+                .record(
+                    "c",
+                    "t1",
+                    project.path(),
+                    vec![
+                        modify("kept.txt", b"turn", b"before"),
+                        modify("edited.txt", b"turn", b"before"),
+                        modify("gone.txt", b"turn", b"before"),
+                        create("back.txt", b"before"),
+                    ],
+                    false,
+                )
+                .await;
+            let undo = || {
+                store.undo_with_base("c", "t1", |_| {
+                    Ok(UndoBase {
+                        working_tree,
+                        ..UndoBase::default()
+                    })
+                })
+            };
+
+            let refused = undo().await.unwrap_err();
+            assert_eq!(
+                refused.to_string(),
+                "edited.txt was changed, gone.txt was removed, back.txt was created again \
+                 after the turn; take that back to undo the turn",
+                "in the working tree: {working_tree}"
+            );
+
+            // Taken back, as the message says, the undo goes through.
+            write("edited.txt", "turn");
+            write("gone.txt", "turn");
+            std::fs::remove_file(project.path().join("back.txt")).unwrap();
+            assert_eq!(undo().await.unwrap().reverted.len(), 4);
+        }
     }
 }
