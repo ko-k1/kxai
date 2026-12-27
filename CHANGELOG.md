@@ -31,6 +31,9 @@
   "Allow bash?" and shows the command or path first, then the other arguments a line each, with characters a
   terminal would act on written out, and the tool's description and warnings last; the TUI's box grows with the
   call up to half the room (T-499).
+- **Thinking "off" stops a local model from thinking.** `/models` showed `off` to anyone who had chosen no
+  level, and nothing was sent, so a model on LM Studio went on thinking. The pane now starts at `default`, the
+  model's own, and offers `off` where the server can be asked for it: LM Studio and Ollama (T-500).
 
 ## [0.2.0-rc.2] — 2026-12-26
 

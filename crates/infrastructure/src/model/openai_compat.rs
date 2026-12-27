@@ -5,6 +5,7 @@ use koteli_core::model::{ChatRetryStatus, ChatStreamDelta, ProviderState};
 use koteli_core::tool::ToolCall;
 use koteli_shared::context::LlmUsage;
 use koteli_shared::error::{LLMError, ProviderErrorKind};
+use koteli_shared::reasoning::{ReasoningEffort, thinking_can_be_turned_off};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -252,8 +253,12 @@ impl OpenAiCompatibleBackend {
             // WHY the top-level Chat Completions field: it is the one OpenAI
             // documents, and `low`/`medium`/`high` are the values every
             // reasoning model there accepts.
-            reasoning_effort: super::requested_effort(conversation.reasoning_effort)
-                .map(|level| level.as_str()),
+            reasoning_effort: match conversation.reasoning_effort {
+                Some(ReasoningEffort::Off) if thinking_can_be_turned_off(&self.provider_name) => {
+                    Some("none")
+                }
+                effort => super::requested_effort(effort).map(ReasoningEffort::as_str),
+            },
             // WHY with the tools still declared: see `Conversation::text_only`.
             tool_choice: (conversation.text_only && tools.is_some()).then_some("none"),
             tools,
@@ -2213,6 +2218,46 @@ mod usage_tests {
         for effort in [None, Some(ReasoningEffort::Off)] {
             let sent = body(effort);
             assert!(sent.get("reasoning_effort").is_none(), "{effort:?}: {sent}");
+        }
+    }
+
+    /// T-500, live: with thinking "off" a local model went on thinking, up to
+    /// minutes a turn, for the server was never told.
+    #[test]
+    fn thinking_off_is_asked_of_the_providers_that_take_it() {
+        use koteli_shared::reasoning::ReasoningEffort;
+
+        let sent = |provider, effort| {
+            let mut conversation =
+                Conversation::new(None, vec![crate::model::Message::user("hi")], 0);
+            conversation.reasoning_effort = effort;
+            let backend = zen_backend(&"127.0.0.1:1".parse().unwrap(), provider);
+            let body = serde_json::to_value(backend.chat_request(&conversation, true)).unwrap();
+            body.get("reasoning_effort").cloned()
+        };
+
+        for provider in ["lm-studio", "ollama"] {
+            assert_eq!(
+                sent(provider, Some(ReasoningEffort::Off)),
+                Some("none".into()),
+                "{provider}"
+            );
+            assert_eq!(
+                sent(provider, None),
+                None,
+                "{provider}: the model's default"
+            );
+            assert_eq!(
+                sent(provider, Some(ReasoningEffort::Low)),
+                Some("low".into())
+            );
+        }
+        for provider in ["openai", "openrouter", "kilo", "my-gateway"] {
+            assert_eq!(
+                sent(provider, Some(ReasoningEffort::Off)),
+                None,
+                "{provider}"
+            );
         }
     }
 

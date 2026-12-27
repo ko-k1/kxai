@@ -243,8 +243,9 @@ pub struct LlmRequestContext {
     /// first call of a user-initiated turn.
     #[serde(default)]
     pub automatic_continuation: bool,
-    /// The thinking level the provider adapter sends; `None` or `Off` sends
-    /// no reasoning setting (I-043).
+    /// The thinking level the provider adapter sends; `None` sends no
+    /// reasoning setting (I-043), and `Off` only where thinking can be turned
+    /// off (T-500).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<koteli_shared::reasoning::ReasoningEffort>,
     /// The model must answer in text: the request still declares its tools
@@ -390,8 +391,8 @@ pub struct Conversation {
     pub max_tokens: u64,
     /// Tool definitions available to the model.
     pub tools: Vec<ToolDef>,
-    /// The thinking level the adapter sends; `None` or `Off` sends none
-    /// (I-043). Set from [`LlmRequestContext::reasoning_effort`].
+    /// The thinking level the adapter sends; `None` sends none, and `Off`
+    /// only where thinking can be turned off (I-043, T-500). Set from [`LlmRequestContext::reasoning_effort`].
     pub reasoning_effort: Option<koteli_shared::reasoning::ReasoningEffort>,
     /// Ask for no tool call while still declaring [`Self::tools`]
     /// (`tool_choice` none). Set from [`LlmRequestContext::text_only`].

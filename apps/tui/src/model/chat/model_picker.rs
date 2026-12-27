@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use koteli_protocol::{AgentProfileEntry, ModelListResult};
-use koteli_shared::reasoning::ReasoningEffort;
+use koteli_shared::reasoning::{ReasoningEffort, thinking_can_be_turned_off};
 
 /// What answers this chat's turns, when it is not the agent role's own model.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -23,13 +23,17 @@ pub struct ModelChoice {
     /// The model as `provider/model`, sent as `model` (I-082 S8); wins over
     /// `profile`.
     pub model_id: Option<String>,
-    /// Thinking level sent with every turn; `None` or `Off` sends none.
+    /// Thinking level sent with every turn; `None` leaves it to the model.
     pub effort: Option<ReasoningEffort>,
 }
 
 impl ModelChoice {
     /// `model_id` chosen by name, as `/model provider/model` does.
+    ///
+    /// WHY `off` is dropped where it cannot be asked for: the title would say
+    /// "thinking off" over a model that thinks.
     pub fn named(model_id: &str, effort: Option<ReasoningEffort>) -> Self {
+        let effort = effort.filter(|level| *level != ReasoningEffort::Off || can_be_off(model_id));
         Self {
             profile: None,
             model: Some(model_id.to_owned()),
@@ -37,6 +41,12 @@ impl ModelChoice {
             effort,
         }
     }
+}
+
+/// Whether the provider of `model_id` can be asked not to think.
+fn can_be_off(model_id: &str) -> bool {
+    koteli_protocol::split_model_id(model_id)
+        .is_some_and(|(provider, _)| thinking_can_be_turned_off(provider))
 }
 
 /// What a row picks.
@@ -59,7 +69,8 @@ pub struct ModelPickerRow {
     pub group: String,
     /// What the row shows: the model, or `profile  model`.
     pub label: String,
-    /// Levels beyond `off` the row offers.
+    /// Levels the row offers beside the model's own default, `off` among
+    /// them only where it can be asked for.
     pub levels: Vec<ReasoningEffort>,
 }
 
@@ -71,7 +82,8 @@ pub struct ModelPicker {
     pub query: String,
     /// Index into [`Self::visible`].
     pub selection: usize,
-    pub effort: ReasoningEffort,
+    /// The level shown; `None` is the model's own default.
+    pub effort: Option<ReasoningEffort>,
     /// The daemon's model list has not arrived yet.
     pub loading: bool,
     /// Why some providers' own lists could not be read, one line each.
@@ -98,9 +110,11 @@ pub fn picker_rows(
     recent: &[String],
 ) -> Vec<ModelPickerRow> {
     let declared = |profile: Option<&AgentProfileEntry>| {
-        profile
-            .and_then(|profile| profile.reasoning.clone())
-            .unwrap_or_default()
+        let Some((profile, levels)) = profile.and_then(|p| Some((p, p.reasoning.as_ref()?))) else {
+            return Vec::new();
+        };
+        let off = thinking_can_be_turned_off(&profile.provider).then_some(ReasoningEffort::Off);
+        off.into_iter().chain(levels.iter().copied()).collect()
     };
     let mut rows = vec![ModelPickerRow {
         kind: ModelRowKind::Agent,
@@ -110,7 +124,17 @@ pub fn picker_rows(
         } else {
             role_model.to_owned()
         },
-        levels: declared(profiles.get(role_profile)),
+        levels: match profiles.get(role_profile) {
+            // WHY by the model: Auto has no profile of its own, and the row
+            // shows only the model that answers it.
+            None => profiles
+                .values()
+                .any(|p| p.model == role_model && thinking_can_be_turned_off(&p.provider))
+                .then_some(ReasoningEffort::Off)
+                .into_iter()
+                .collect(),
+            role => declared(role),
+        },
     }];
     rows.extend(recent.iter().map(|id| model_row("recent", id)));
     if profiles.values().any(|profile| profile.reasoning.is_some()) {
@@ -131,7 +155,11 @@ fn model_row(group: &str, id: &str) -> ModelPickerRow {
         kind: ModelRowKind::Model(id.to_owned()),
         group: group.to_owned(),
         label: id.to_owned(),
-        levels: ANY_LEVEL.to_vec(),
+        levels: can_be_off(id)
+            .then_some(ReasoningEffort::Off)
+            .into_iter()
+            .chain(ANY_LEVEL)
+            .collect(),
     }
 }
 
@@ -204,7 +232,7 @@ impl ModelPicker {
             rows,
             query: String::new(),
             selection: 0,
-            effort: current.effort.unwrap_or(ReasoningEffort::Off),
+            effort: current.effort,
             loading,
             problems: Vec::new(),
         };
@@ -231,9 +259,9 @@ impl ModelPicker {
         match selected {
             Some(ModelRowKind::Agent) if self.query.is_empty() => {
                 // WHY the level again: while the list loaded, the agent's
-                // row, which may offer no level, dropped it to `off`.
+                // row, which may offer no level, dropped it.
                 self.select_current(current);
-                self.effort = current.effort.unwrap_or(ReasoningEffort::Off);
+                self.effort = current.effort;
             }
             Some(kind) => {
                 if let Some(at) = self.visible().iter().position(|row| row.kind == kind) {
@@ -284,11 +312,12 @@ impl ModelPicker {
         self.keep_offered_effort();
     }
 
-    /// `off` and the selected row's levels, lowest first.
-    pub fn offered(&self) -> Vec<ReasoningEffort> {
-        let mut offered = vec![ReasoningEffort::Off];
+    /// The model's own default (`None`) and the selected row's levels, lowest
+    /// first.
+    pub fn offered(&self) -> Vec<Option<ReasoningEffort>> {
+        let mut offered = vec![None];
         if let Some(row) = self.selected() {
-            offered.extend(row.levels.iter().copied());
+            offered.extend(row.levels.iter().copied().map(Some));
         }
         offered
     }
@@ -315,7 +344,7 @@ impl ModelPicker {
     /// The choice the pane shows; `None` when the filter matches nothing.
     pub fn choice(&self) -> Option<ModelChoice> {
         let row = self.selected()?;
-        let effort = (self.effort != ReasoningEffort::Off).then_some(self.effort);
+        let effort = self.effort;
         Some(match &row.kind {
             ModelRowKind::Agent => ModelChoice {
                 effort,
@@ -363,10 +392,10 @@ impl ModelPicker {
     }
 
     /// WHY: a level the newly selected profile does not declare would be
-    /// refused by the daemon, so it falls back to `off`.
+    /// refused by the daemon, so it falls back to the model's default.
     fn keep_offered_effort(&mut self) {
         if !self.offered().contains(&self.effort) {
-            self.effort = ReasoningEffort::Off;
+            self.effort = None;
         }
     }
 }
@@ -389,7 +418,8 @@ impl super::ChatModel {
 
 /// `model` with the chosen level, as the footer and input title show it.
 pub fn model_label(model: &str, effort: Option<ReasoningEffort>) -> String {
-    match effort.filter(|level| *level != ReasoningEffort::Off) {
+    match effort {
+        Some(ReasoningEffort::Off) => format!("{model} · thinking off"),
         Some(level) => format!("{model} · {level}"),
         None => model.to_string(),
     }
@@ -514,7 +544,8 @@ mod tests {
         picker.push_query('w');
         assert_eq!(
             picker.offered(),
-            [ReasoningEffort::Off, ReasoningEffort::High]
+            [None, Some(ReasoningEffort::High)],
+            "no `off`: its provider is not known to take it"
         );
         picker.raise_effort();
         picker.raise_effort();
@@ -540,7 +571,47 @@ mod tests {
             picker.selected().unwrap().kind,
             ModelRowKind::Model("groq/qwen-32b".into())
         );
-        assert_eq!(picker.effort, ReasoningEffort::Low);
+        assert_eq!(picker.effort, Some(ReasoningEffort::Low));
+    }
+
+    /// T-500: the pane said `off` to everyone who had chosen nothing, and
+    /// nothing was sent. `off` is a choice of its own now, where it works.
+    #[test]
+    fn thinking_off_is_offered_and_chosen_where_it_can_be_asked_for() {
+        let mut local = entry("qwen", Some(vec![]));
+        local.provider = "lm-studio".into();
+        let profiles = HashMap::from([("ask".to_string(), local)]);
+        let recent = ["lm-studio/qwen".into(), "groq/qwen-32b".into()];
+        let rows = picker_rows("ask", "qwen", &profiles, &recent);
+        let mut picker = ModelPicker::new(rows, &ModelChoice::default(), false);
+
+        assert_eq!(picker.offered(), [None, Some(ReasoningEffort::Off)]);
+        // Live: Auto, where every chat starts, has no profile and had no level.
+        assert_eq!(
+            picker_rows("auto", "qwen", &profiles, &[])[0].levels,
+            [ReasoningEffort::Off]
+        );
+        assert!(
+            picker_rows("auto", "gpt", &profiles, &[])[0]
+                .levels
+                .is_empty()
+        );
+        assert_eq!(picker.choice(), Some(ModelChoice::default()));
+        picker.select_next();
+        picker.raise_effort();
+        let off = ModelChoice::named("lm-studio/qwen", Some(ReasoningEffort::Off));
+        assert_eq!(off.effort, Some(ReasoningEffort::Off));
+        assert_eq!(picker.choice(), Some(off));
+        picker.select_next();
+        assert_eq!(
+            picker.choice(),
+            Some(ModelChoice::named("groq/qwen-32b", None)),
+            "not where it would do nothing"
+        );
+        assert!(!picker.offered().contains(&Some(ReasoningEffort::Off)));
+
+        let switched = ModelChoice::named("groq/qwen-32b", Some(ReasoningEffort::Off));
+        assert_eq!(switched.effort, None, "nor when a chat changes model");
     }
 
     #[test]
@@ -591,7 +662,10 @@ mod tests {
     #[test]
     fn the_label_names_a_level_only_when_one_is_chosen() {
         assert_eq!(model_label("large", None), "large");
-        assert_eq!(model_label("large", Some(ReasoningEffort::Off)), "large");
+        assert_eq!(
+            model_label("large", Some(ReasoningEffort::Off)),
+            "large · thinking off"
+        );
         assert_eq!(
             model_label("large", Some(ReasoningEffort::High)),
             "large · high"

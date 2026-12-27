@@ -25,7 +25,8 @@ use serde::Deserialize;
 ///
 /// WHY `off` sends nothing rather than a provider's "none": older models
 /// reject an explicit off value, and sending nothing is what every adapter
-/// did before I-043.
+/// did before I-043. The OpenAI-compatible adapter asks the providers that
+/// take one first (T-500).
 pub(crate) fn requested_effort(
     effort: Option<koteli_shared::reasoning::ReasoningEffort>,
 ) -> Option<koteli_shared::reasoning::ReasoningEffort> {
