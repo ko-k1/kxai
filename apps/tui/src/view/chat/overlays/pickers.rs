@@ -94,7 +94,8 @@ pub(super) fn render_model_picker(
                 } else {
                     muted
                 };
-                spans.push(Span::styled(format!(" {level} "), style));
+                let name = level.map_or("default", |level| level.as_str());
+                spans.push(Span::styled(format!(" {name} "), style));
             }
         }
         body.push(Line::from(spans));

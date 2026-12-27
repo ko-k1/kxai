@@ -1065,7 +1065,7 @@ fn the_model_pane_lists_models_and_reverses_the_chosen_level() {
         .find(|row| row.contains("■ groq/llama-70b"))
         .unwrap_or_else(|| panic!("the chosen model is scrolled out of view:\n{text}"));
     assert!(
-        chosen.contains(" off ") && chosen.contains(" high "),
+        chosen.contains(" default ") && chosen.contains(" high "),
         "{chosen}"
     );
     let y = rows

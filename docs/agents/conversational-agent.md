@@ -201,8 +201,10 @@ two more things (I-043):
   daemon's configuration; only the profile's name crosses the wire. An
   unknown name refuses the turn (`agent profile "x" is not configured`).
 - `reasoning_effort`: `off`, `low`, `medium`, or `high`, carried on every
-  model call of the turn, continuations included. `off`, or no value, asks
-  for nothing. Any other level must be in the answering profile's
+  model call of the turn, continuations included. No value leaves the
+  thinking to the model; `off` asks for none where the provider takes that
+  (the table below), and every profile accepts it. Any other level must be in
+  the answering profile's
   `reasoning` list in `agents.toml`
   ([configuration](../architecture/configuration.md#agentstoml-and-prompts));
   otherwise the turn is refused, naming the profile, the level, and the key
@@ -219,7 +221,11 @@ the GUI's `/model provider/model`, which completes from `model.list` by every
 word typed after it and `/model default` resets (I-082 S8c).
 
 Each provider adapter sends the level in its own request, and sends nothing
-for `off` or no level (I-043 S2):
+for no level (I-043 S2). `off` is sent to LM Studio and Ollama only, as
+`reasoning_effort: "none"` (T-500): they take it for any model they serve,
+and their models think unless asked not to. Elsewhere it depends on the
+model, and one that must think refuses the request, so `off` sends nothing
+there and the TUI does not offer it.
 
 | Provider | `low` / `medium` / `high` |
 |---|---|

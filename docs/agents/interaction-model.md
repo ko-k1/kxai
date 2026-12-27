@@ -1025,14 +1025,16 @@ and every model the daemon's usable providers serve, grouped by provider, as
 arrives while the pane is open; a provider whose own list could not be read
 is named under it with the reason. Typing filters the rows (every word must
 appear in the heading or the model, ignoring case) and Backspace edits the
-filter; `↑`/`↓` pick the model, `←`/`→` step its level from `off` through
-the levels a profile declares, or `low`, `medium`, and `high` for a
-provider's model; Enter applies; Esc clears the filter, then closes.
+filter; `↑`/`↓` pick the model, `←`/`→` step its level from `default` (the
+model's own) through `off`, where the provider can be asked not to think
+(LM Studio, Ollama; T-500), and the levels a profile declares, or `low`,
+`medium`, and `high` for a provider's model; Enter applies; Esc clears the filter, then closes.
 `/model provider/model` chooses a model without the pane. The choice answers
 this chat's next turns as `model` (`provider/model`) or `model_profile`,
 survives an agent switch, and is saved with the session (`model_id`,
 `model_profile`, and `reasoning_effort` in the session index); the input
-title and each turn footer show it as `model · level`. The agent's tools and
+title and each turn footer show it as `model · level`, or `model · thinking
+off`. The agent's tools and
 prompt stay the role's
 ([choosing the model and thinking level](conversational-agent.md#choosing-the-model-and-thinking-level)).
 A reopened session whose profile the daemon no longer declares falls back to

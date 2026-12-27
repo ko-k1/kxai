@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ReasoningEffort {
-    /// Send no reasoning setting, as when none is chosen.
+    /// Do not think: asked of a provider that takes it
+    /// ([`thinking_can_be_turned_off`]); any other is sent no reasoning
+    /// setting, as when none is chosen.
     Off,
     Low,
     Medium,
@@ -37,6 +39,16 @@ impl ReasoningEffort {
     pub fn parse(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|level| level.as_str() == name)
     }
+}
+
+/// Whether `provider` can be asked for an answer without thinking.
+///
+/// WHY only these two: they take `reasoning_effort: "none"` for every model
+/// they serve (LM Studio measured, Ollama as documented), and their models
+/// think unless asked not to. Elsewhere it depends on the model, and one
+/// that must think refuses the whole request.
+pub fn thinking_can_be_turned_off(provider: &str) -> bool {
+    matches!(provider, "lm-studio" | "ollama")
 }
 
 impl std::fmt::Display for ReasoningEffort {

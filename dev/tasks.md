@@ -22,6 +22,13 @@ Task execution and history. Which capability to work on comes from
 
 ### Feedback from long sessions on 0.2.0-rc.2
 
+#### T-500: thinking "off" stops a local model from thinking
+- **Status**: ✅ done | **Priority**: medium | **Area**: `crates/shared/src/reasoning.rs`, `crates/infrastructure/src/model/openai_compat.rs`, `apps/tui/src/model/chat/model_picker.rs`
+- **Desc**: from the long sessions (T-494). `/models` showed `off` for every chat whose user had chosen no level, and `off` sent nothing, so a model that thinks by default thought on, once for 4½ minutes.
+- **Done**: `off` is sent to LM Studio and Ollama as `reasoning_effort: "none"`. The pane starts at `default`, which sends nothing, and offers `off` only where it can be asked for; the title says `thinking off`.
+- **Found on the way**: the pane's first row, the agent's own model, offered no level under Auto, where every chat starts, for Auto has no profile. It offers `off` by the model it shows.
+- **Evidence**: tests seen failing first. Direct requests to LM Studio with `unsloth/qwen4-35b-a3b`: 14 to 51 characters of thinking without a level, none with `none`, tools and streaming included. With the built programs on it: → and Enter on the pane's first row, then a turn of two tool calls without a thought. UNVERIFIED: Ollama, taken from its documentation; a model on either server that cannot think at all, which may refuse the setting; the providers whose models differ (OpenAI, OpenRouter, Kilo, Gemini) still offer no `off`.
+
 #### T-499: a permission prompt shows what the call does
 - **Status**: ✅ done | **Priority**: medium | **Area**: `crates/core/src/tool.rs`, `crates/core/src/chat.rs`, `crates/application/src/daemon/chat/subagents.rs`, `apps/tui/src/view/chat/confirmation.rs`
 - **Desc**: from the long sessions (T-494). The TUI's box was titled "Destructive command required" for `ls` as for `rm`, and its rows went to the tool's description, so the command to allow was not in it.
