@@ -311,11 +311,7 @@ impl OciSandboxRunner {
             )));
         }
         cleanup.disarm();
-        Ok(ProcessOutput {
-            exit_code: output.status.code().unwrap_or(-1),
-            stdout: output.stdout,
-            stderr: output.stderr,
-        })
+        Ok(output.into_output())
     }
 
     fn arguments(

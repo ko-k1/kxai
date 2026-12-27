@@ -22,6 +22,12 @@ Task execution and history. Which capability to work on comes from
 
 ### Feedback from long sessions on 0.2.0-rc.2
 
+#### T-498: a killed command says what killed it
+- **Status**: ✅ done | **Priority**: medium | **Area**: `crates/infrastructure/src/process.rs`, `crates/infrastructure/src/process/pty.rs`, `crates/protocol/src/tool_summary.rs`
+- **Desc**: from the long sessions (T-494). `pkill -f` matched the shell it ran in, twice; the result said "exit code: 1" and the model guessed. The terminal's library reports the signal, which was dropped, and a command stopped at its time limit said "exit code: -1".
+- **Done**: a process's output carries what killed it, a signal by name or its time limit, and the first line of the result says that in place of an exit code; clients show the same words on the call's row. The line still starts with `exit code:`, so an older client shows it as it is.
+- **Evidence**: tests seen failing first. With the built programs on `unsloth/qwen4-35b-a3b`: after `pkill -f 'http.server 8123'` the model said that the pattern had matched its own shell, and after `sleep 30` with a limit of 3 s that the limit had ended it. UNVERIFIED: Windows, where there are no signals and a time limit is an error of its own, as before.
+
 #### T-497: `Esc` stops the turn in the TUI while a command runs
 - **Status**: ✅ done | **Priority**: high | **Area**: `apps/tui/src/update/chat/bash_input.rs`, `apps/tui/src/update/chat.rs`
 - **Desc**: found while checking T-495. A running command takes the composer as its input line, and that line took every `Esc`, so the turn could not be stopped as "esc to interrupt" on the screen says, until `Ctrl+X` left the line.

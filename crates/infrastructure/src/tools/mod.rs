@@ -96,13 +96,18 @@ fn sanitize_pty_output(s: &str) -> String {
 /// Characters of stdout and of stderr a process tool returns.
 const PROCESS_STREAM_CHARS: usize = 4000;
 
-/// Render a finished process for the model: exit code, then whichever of
-/// stdout and stderr is non-empty, each truncated.
+/// Render a finished process for the model: its exit code or what killed it,
+/// then whichever of stdout and stderr is non-empty, each truncated.
 ///
 /// WHY one renderer: `run_command`, `bash`, and the workspace shell each
 /// formatted this text themselves (one with its own truncation copy).
 pub(crate) fn render_process_output(output: &crate::process::ProcessOutput) -> String {
-    let mut parts = vec![format!("exit code: {}", output.exit_code)];
+    // INVARIANT: starts with `exit code:`, which the clients look for when
+    // they sum a command's result up in one line.
+    let mut parts = vec![match &output.killed {
+        None => format!("exit code: {}", output.exit_code),
+        Some(killed) => format!("exit code: none, {killed}"),
+    }];
     for (label, bytes) in [("stdout", &output.stdout), ("stderr", &output.stderr)] {
         if !bytes.is_empty() {
             parts.push(format!(
@@ -180,6 +185,7 @@ mod tests {
     fn process_output_renders_both_streams_and_truncates() {
         let output = crate::process::ProcessOutput {
             exit_code: 2,
+            killed: None,
             stdout: "x".repeat(PROCESS_STREAM_CHARS + 1).into_bytes(),
             stderr: b"boom".to_vec(),
         };
@@ -195,11 +201,39 @@ mod tests {
     fn empty_streams_are_left_out() {
         let output = crate::process::ProcessOutput {
             exit_code: 0,
+            killed: None,
             stdout: Vec::new(),
             stderr: Vec::new(),
         };
 
         assert_eq!(super::render_process_output(&output), "exit code: 0");
+    }
+
+    #[test]
+    fn a_killed_process_says_what_killed_it() {
+        use crate::process::Killed;
+        for (killed, line) in [
+            (
+                Killed::Signal("Terminated".into()),
+                "exit code: none, killed by a signal: Terminated",
+            ),
+            (
+                Killed::TimeLimit(std::time::Duration::from_secs(60)),
+                "exit code: none, stopped at its time limit of 60s",
+            ),
+        ] {
+            let output = crate::process::ProcessOutput {
+                exit_code: -1,
+                killed: Some(killed),
+                stdout: b"hi".to_vec(),
+                stderr: Vec::new(),
+            };
+
+            assert_eq!(
+                super::render_process_output(&output),
+                format!("{line}\n\nstdout:\nhi")
+            );
+        }
     }
 
     #[test]
@@ -272,6 +306,7 @@ mod tests {
     fn render_process_output_sanitizes_pty_output() {
         let output = crate::process::ProcessOutput {
             exit_code: 0,
+            killed: None,
             stdout: "\x1b[32mok\x1b[0m\n50%\r100%\r\n".as_bytes().to_vec(),
             stderr: Vec::new(),
         };

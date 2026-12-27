@@ -23,6 +23,9 @@
   a stop the next message goes to the model again, not to the ended command (T-497).
 - A new `koteli-cli chat` no longer replaces the stored conversation of an earlier one that had the same
   process number (T-494).
+- **A command that was killed says what killed it.** Its result read "exit code: 1", or "-1" at its time limit,
+  so a model looked for a fault in what it had run. It reads "killed by a signal: Terminated" or "stopped at
+  its time limit of 60s" now, for the model and in every client (T-498).
 
 ## [0.2.0-rc.2] — 2026-12-26
 

@@ -86,7 +86,8 @@ pub fn tool_failure_summary(name: &str, output: &str) -> Option<String> {
     Some(truncate_summary(first, TOOL_SUMMARY_MAX_CHARS))
 }
 
-/// A `bash` or `run_command` result's exit code, when its output names one.
+/// A `bash` or `run_command` result's exit code, when its output names one:
+/// `none, ` and what killed it for a command that was killed.
 pub fn command_exit_code(output: &str) -> Option<&str> {
     output
         .lines()
@@ -157,8 +158,11 @@ fn command_output_summary(output: &str) -> String {
         .count();
     let rows = count_summary(rows, "line", "lines");
     match command_exit_code(output) {
-        Some(code) if code != "0" => format!("exit {code} · {rows}"),
-        _ => rows,
+        None | Some("0") => rows,
+        Some(code) => match code.strip_prefix("none, ") {
+            Some(killed) => format!("{killed} · {rows}"),
+            None => format!("exit {code} · {rows}"),
+        },
     }
 }
 
@@ -235,6 +239,11 @@ mod tests {
                 "bash",
                 "exit code: 101\nstdout:\na\nstderr:\nb\n",
                 "exit 101 · 2 lines",
+            ),
+            (
+                "bash",
+                "exit code: none, killed by a signal: Terminated\n\nstdout:\nhi",
+                "killed by a signal: Terminated · 1 line",
             ),
             (
                 "run_coding_task",

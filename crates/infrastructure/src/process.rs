@@ -206,9 +206,21 @@ impl ProcessError {
     }
 }
 
+/// What ended a process that did not end by itself.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Killed {
+    /// A signal, by the system's name for it: `Terminated`, `Killed`.
+    #[error("killed by a signal: {0}")]
+    Signal(String),
+    #[error("stopped at its time limit of {0:?}")]
+    TimeLimit(Duration),
+}
+
 #[derive(Debug)]
 pub struct ProcessOutput {
+    /// `-1` when the process was killed: it has none.
     pub exit_code: i32,
+    pub killed: Option<Killed>,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
 }
@@ -226,10 +238,24 @@ pub(crate) struct CapturedOutput {
     pub stderr: Vec<u8>,
 }
 
+/// The exit code of a process that ended, and what killed it if it was.
+///
+/// WHY the terminal library's status for every process: it names the signal,
+/// and gives a killed process the exit code 1, which reads as the command's
+/// own failure (T-498).
+fn how_it_ended(status: &portable_pty::ExitStatus) -> (i32, Option<Killed>) {
+    match status.signal() {
+        Some(signal) => (-1, Some(Killed::Signal(signal.to_owned()))),
+        None => (status.exit_code() as i32, None),
+    }
+}
+
 impl CapturedOutput {
     fn into_output(self) -> ProcessOutput {
+        let (exit_code, killed) = how_it_ended(&self.status.into());
         ProcessOutput {
-            exit_code: self.status.code().unwrap_or(-1),
+            exit_code,
+            killed,
             stdout: self.stdout,
             stderr: self.stderr,
         }
@@ -642,6 +668,30 @@ mod tests {
         run_bounded_output, run_bounded_output_streaming,
     };
     use crate::project_path::ProjectPathResolver;
+
+    /// T-498: the runner without a terminal names the signal too.
+    #[cfg(unix)]
+    #[test]
+    fn a_process_killed_by_a_signal_has_no_exit_code() {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::ExitStatus;
+
+        use super::{CapturedOutput, Killed};
+
+        // As `wait` reports them: the signal alone, or the exit code above it.
+        for (status, exit_code, killed) in [(9, -1, Some("Killed")), (3 << 8, 3, None)] {
+            let output = CapturedOutput {
+                status: ExitStatus::from_raw(status),
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            }
+            .into_output();
+
+            assert_eq!(output.exit_code, exit_code);
+            let killed = killed.map(|name| Killed::Signal(name.into()));
+            assert_eq!(output.killed, killed);
+        }
+    }
 
     #[cfg(windows)]
     fn sleeping_command() -> tokio::process::Command {
