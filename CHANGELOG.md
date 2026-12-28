@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The banner of a `koteli-cli chat` whose output is piped stays in one piece: a log line could land between
+  its rows. When the output takes no text, as on a full disk, the chat ends with an error instead of a panic
+  at the banner (T-504).
+
 ## [0.2.0-rc.3] — 2026-12-27
 
 The third pre-release of 0.2.0: what long sessions on a real model with 0.2.0-rc.2 ran into is fixed. To upgrade,

@@ -153,7 +153,7 @@ pub(super) async fn run_chat_session(
     system_prompt: Option<String>,
 ) -> CliResult<()> {
     super::prepare_chat(gateway, |status| {
-        print_banner(&BannerInfo::new_chat(status, root));
+        print_banner(&BannerInfo::new_chat(status, root))
     })
     .await?;
 

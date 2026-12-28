@@ -1,6 +1,6 @@
 ---
 title: Project Tasks
-last_updated: 2026-12-26
+last_updated: 2026-12-28
 ---
 
 # Project Tasks
@@ -19,6 +19,14 @@ Task execution and history. Which capability to work on comes from
 ## Active
 
 ## Completed
+
+### Found while 0.2.0-rc.3 was built
+
+#### T-504: a log line does not land inside the chat's banner
+- **Status**: ✅ done | **Priority**: low | **Area**: `apps/cli/src/commands/chat/banner.rs`
+- **Desc**: a CI run of `dev` failed ([52111218202](https://github.com/ko-k1/kxai/actions/runs/52111218202)) in `self_contained_chat_bootstraps_and_exits_cleanly_on_eof`: "code graph index built" stood between the banner's first two rows. Each row took stdout's lock anew, and a chat in its own process logs to stdout from other threads.
+- **Done**: the rows are one write. A banner that cannot be written is an error with exit code 1; `println!` panicked.
+- **Evidence**: a test that counts the writes, seen failing with six. The built program with `RUST_LOG=trace`: 10 of 6000 runs had a split banner before, none of 6000 after. With stdout on `/dev/full`: a panic and exit 101 before, `error: No space left on device (os error 28)` and exit 1 after. On a terminal the banner's bytes are the same.
 
 ### Feedback from long sessions on 0.2.0-rc.2
 
