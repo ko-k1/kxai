@@ -18,6 +18,8 @@
 
 ### Fixed
 
+- `koteli-cli login` no longer shows the API key as you type or paste it; it stayed readable on the screen and in
+  the terminal's history. `Ctrl+C` there ends the login with nothing saved (T-518).
 - A forked session's tab says so: its title was cut to the same words as its source's. `/sessions` keeps the
   `(fork)` mark, too (T-514).
 - **A turn that fills the model's context window goes on.** It failed, with raw JSON on LM Studio, and "go on"

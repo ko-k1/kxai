@@ -224,6 +224,13 @@ Task execution and history. Which capability to work on comes from
 - **Done**: the CLI says `Saved lm-studio without a key.` and names the command that adds it; the TUI's `/login` says the same in one notice. The login is kept as before, and the exit code and `--output json` are the same. `--key -` prompts on a terminal, as a login that needs a key does.
 - **Evidence**: tests seen failing on the old words in the CLI and the TUI; the built CLI against a server that answers 401.
 
+#### T-518: the key typed at `login` is not shown
+- **Status**: ✅ done | **Priority**: medium | **Area**: `apps/cli/src/commands/login.rs`
+- **Desc**: `koteli-cli login` read the key as an echoed line, so it stayed on the screen and in the terminal's scrollback. The TUI's `/login` hides it.
+- **Done**: on a terminal the key is read without echo, and the prompt says that it is not shown. `Ctrl+C`, and `Ctrl+D` before the first character, end the login with exit code 5 and nothing saved. A terminal that cannot hide it gets an error that names the pipe, not a visible prompt. A key piped to `--key -` is read as before.
+- **Evidence**: the built CLI in a pty, against a local server: a corrected key, a pasted one, a refused one, and `Ctrl+C`; the key was never on the screen, and `stty` showed echo on again each time. A test of the key presses.
+- **UNVERIFIED**: Windows; there is no automated test on a terminal.
+
 ### I-105: a newcomer's first hour
 
 #### T-492: the GUI says how to start a daemon

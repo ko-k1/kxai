@@ -850,13 +850,17 @@ opencode do, so no key is written into `koteli.toml` or the shell's
 environment (I-082 S6):
 
 ```text
-koteli-cli login openai                 # asks for the key on stdin
+koteli-cli login openai                 # asks for the key
 printf %s "$KEY" | koteli-cli login groq --key -
 koteli-cli login lm-studio --base-url http://192.168.0.200:1234/v1
 koteli-cli login kilo --key - --base-url https://api.kilo.ai/api/gateway
 koteli-cli login                        # lists logins, never their keys
 koteli-cli logout openai
 ```
+
+On a terminal, `login` shows nothing of the key as it is typed or pasted
+(T-518); Backspace and `Ctrl+U` correct it, and `Ctrl+C` ends the login with
+nothing saved. Otherwise it reads the key as a line from stdin.
 
 The TUI's `/login` and `/logout` keep logins in the same file under the same
 rules (I-082 S8b, [interaction model](../agents/interaction-model.md)).
