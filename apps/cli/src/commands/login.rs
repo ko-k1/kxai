@@ -5,6 +5,7 @@
 use std::io::{BufRead, IsTerminal, Write};
 
 use clap::Args;
+use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use koteli_application::provider_login::{self, LoginError, LoginNote};
 use koteli_infrastructure::model::provider::{CredentialStore, CredentialStoreError};
 use serde::Serialize;
@@ -192,8 +193,7 @@ fn print_list(entries: &[LoggedIn], output: OutputFormat, out: &mut impl Write) 
 fn read_key(provider: &str) -> CliResult<String> {
     let stdin = std::io::stdin();
     if stdin.is_terminal() {
-        eprint!("API key for {}: ", provider.trim());
-        std::io::stderr().flush().map_err(CliError::internal)?;
+        return read_hidden_key(provider);
     }
     let mut line = String::new();
     stdin
@@ -203,6 +203,102 @@ fn read_key(provider: &str) -> CliResult<String> {
     Ok(line.trim().to_owned())
 }
 
+/// The key typed or pasted at a terminal, which shows none of it: it stayed
+/// readable on the screen and in its scrollback (T-518).
+fn read_hidden_key(provider: &str) -> CliResult<String> {
+    let hidden = HiddenInput::start().map_err(|error| {
+        CliError::OperationFailed(format!(
+            "this terminal cannot hide the key as you type it ({error}): pipe it to \
+             `koteli-cli login {} --key -`",
+            provider.trim()
+        ))
+    })?;
+    // WHY after the start: nothing typed from here on is echoed.
+    eprint!("API key for {} (not shown as you type): ", provider.trim());
+    std::io::stderr().flush().map_err(CliError::internal)?;
+    let mut line = KeyLine::default();
+    let typed = loop {
+        match crossterm::event::read().map(|event| line.take(event)) {
+            Ok(Typed::More) => {}
+            Ok(typed) => break Ok(typed),
+            Err(error) => break Err(CliError::internal(error)),
+        }
+    };
+    drop(hidden);
+    eprintln!();
+    match typed? {
+        Typed::Cancelled => Err(CliError::OperationFailed(
+            "no key was given, so nothing was saved".into(),
+        )),
+        Typed::More | Typed::Done => Ok(line.key.trim().to_owned()),
+    }
+}
+
+/// The terminal without echo, given back on drop, also when reading fails.
+struct HiddenInput;
+
+impl HiddenInput {
+    fn start() -> std::io::Result<Self> {
+        crossterm::terminal::enable_raw_mode()?;
+        Ok(Self)
+    }
+}
+
+impl Drop for HiddenInput {
+    fn drop(&mut self) {
+        if let Err(error) = crossterm::terminal::disable_raw_mode() {
+            eprintln!("\nwarning: could not give the terminal back ({error}): type `reset`");
+        }
+    }
+}
+
+/// What an event did to the key being typed.
+#[derive(Debug, PartialEq, Eq)]
+enum Typed {
+    More,
+    Done,
+    Cancelled,
+}
+
+/// The key as typed so far.
+#[derive(Default)]
+struct KeyLine {
+    key: String,
+}
+
+impl KeyLine {
+    fn take(&mut self, event: Event) -> Typed {
+        let key = match event {
+            Event::Paste(text) => {
+                self.key.push_str(&text);
+                return Typed::More;
+            }
+            Event::Key(key) if key.kind != KeyEventKind::Release => key,
+            _ => return Typed::More,
+        };
+        // WHY not with Alt: AltGr, which types characters, arrives as both.
+        let control = key.modifiers.contains(KeyModifiers::CONTROL)
+            && !key.modifiers.contains(KeyModifiers::ALT);
+        match key.code {
+            KeyCode::Enter => return Typed::Done,
+            // A line feed, as in a key pasted with the end of its line.
+            KeyCode::Char('j') if control => return Typed::Done,
+            KeyCode::Char('c') if control => return Typed::Cancelled,
+            KeyCode::Char('d') if control && self.key.is_empty() => return Typed::Cancelled,
+            KeyCode::Char('u') if control => self.key.clear(),
+            KeyCode::Char('h') if control => {
+                self.key.pop();
+            }
+            KeyCode::Backspace => {
+                self.key.pop();
+            }
+            KeyCode::Char(typed) if !control => self.key.push(typed),
+            _ => {}
+        }
+        Typed::More
+    }
+}
+
 fn store_error(error: CredentialStoreError) -> CliError {
     CliError::OperationFailed(error.to_string())
 }
@@ -210,6 +306,35 @@ fn store_error(error: CredentialStoreError) -> CliError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_is_read_from_its_key_presses() {
+        use crossterm::event::KeyEvent;
+
+        let mut line = KeyLine::default();
+        let mut press = |code, modifiers| line.take(Event::Key(KeyEvent::new(code, modifiers)));
+        let (plain, control) = (KeyModifiers::NONE, KeyModifiers::CONTROL);
+        for typed in "wrong".chars() {
+            assert_eq!(press(KeyCode::Char(typed), plain), Typed::More);
+        }
+        press(KeyCode::Char('u'), control);
+        for typed in "sk-Ab".chars() {
+            press(KeyCode::Char(typed), plain);
+        }
+        press(KeyCode::Backspace, plain);
+        // AltGr, as Windows reports it.
+        press(KeyCode::Char('@'), control | KeyModifiers::ALT);
+        // Neither a cursor key nor Ctrl+D within a key is part of it.
+        press(KeyCode::Left, plain);
+        assert_eq!(press(KeyCode::Char('d'), control), Typed::More);
+        assert_eq!(press(KeyCode::Enter, plain), Typed::Done);
+        assert_eq!(press(KeyCode::Char('c'), control), Typed::Cancelled);
+        assert_eq!(line.take(Event::Paste("-end".into())), Typed::More);
+        assert_eq!(line.key, "sk-A@-end");
+
+        let ctrl_d = Event::Key(KeyEvent::new(KeyCode::Char('d'), control));
+        assert_eq!(KeyLine::default().take(ctrl_d), Typed::Cancelled);
+    }
 
     /// T-516: "Logged in … uses one now" stood beside "asks for a key: log in
     /// again with one".
