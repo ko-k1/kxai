@@ -40,6 +40,8 @@
 - A client that follows a turn no longer waits without end when its link goes silent just as it starts to:
   after 5 s it takes the link as dropped and reconnects. `koteli-cli ask` waited until its `--timeout`, or
   forever without one (T-505).
+- An idle TUI no longer opens a new connection to the daemon every second; its look for a turn another client
+  started keeps one (T-512).
 - **A turn left running is found again.** On leaving, the TUI said to reopen koteli to follow it, and the
   reopened TUI showed nothing of it. Its start screen now names the turns still running or waiting for an
   answer, `/sessions` marks them `running`, and the line said on leaving names `/sessions` (T-508).

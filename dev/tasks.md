@@ -30,6 +30,14 @@ Task execution and history. Which capability to work on comes from
 - **Evidence**: tests seen failing first for the provider's words, the compactor, and the TUI's notice. With the built programs on a stand-in server with a window of 6,000 tokens that refuses in LM Studio's own words: rc.3 failed at the 6th of the reads one message asked for and again on each "go on"; now the same message ran 51 calls to its answer, "go on" and two more messages were answered, and `/compact` stored the model's summary, with the window known (2 refusals, compacted by itself at the third message) and not known (3 refusals).
 - **UNVERIFIED**: LM Studio itself, which has asked for a token since 2026-12-28; the size fields of vLLM, Anthropic, and Gemini, taken from their documentation (Kilo's was read from its public list); Ollama, which does not say its window in the list and cuts a long request without a word.
 
+### An idle TUI, from long sessions on 0.2.0-rc.3
+
+#### T-512: an idle TUI keeps one connection for its look for a live turn
+- **Status**: ✅ done | **Priority**: low | **Area**: `apps/tui/src/daemon/chat.rs`, `apps/tui/src/app/chat/live.rs`
+- **Desc**: after a session's first turn, an idle TUI asked the daemon each second whether another client's turn runs there, on a new connection each time: a login and a status more to answer and log, 140 links in two and a half minutes.
+- **Done**: the look keeps its connection for the next one. A connection that closed (a daemon started again) or goes to another daemon is replaced; one that went silent is replaced by the client itself.
+- **Evidence**: test seen failing without keeping it. The built TUI in a pty behind a proxy that counts links: none opened in 12 idle seconds; after every open link went silent, it opened one again and went on.
+
 ### Found while 0.2.0-rc.3 was built
 
 #### T-505: following a turn gives up on a link that goes silent as it opens

@@ -9,7 +9,8 @@ mod service;
 
 pub use chat::DaemonChatBackend;
 pub(crate) use chat::{
-    DaemonTurnLauncher, LiveChatObservation, cancel_live_conversation, observe_live_conversation,
+    DaemonTurnLauncher, LiveChatObservation, LiveLink, cancel_live_conversation,
+    observe_live_conversation,
 };
 pub(crate) use conversation::{
     ConversationEdit, Forked, MemoryAnswer, MemoryAsk, approve_mcp, edit_daemon_conversation,

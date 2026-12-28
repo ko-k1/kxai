@@ -12,6 +12,7 @@ impl App {
             return;
         };
         let ledger = self.connection.chat_daemon_endpoint.sessions().clone();
+        let link = self.chat.live_link.clone();
         let Some((tab_id, known_message_count, busy)) =
             self.chat.workspace.as_ref().and_then(|workspace| {
                 let tab_id = workspace.tab_for_session(session_id)?;
@@ -38,6 +39,7 @@ impl App {
         let task = tokio::spawn(async move {
             let result = crate::daemon::observe_live_conversation(
                 endpoint,
+                link,
                 ledger,
                 session_id.to_string(),
                 known_message_count,
