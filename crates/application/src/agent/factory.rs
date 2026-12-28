@@ -624,7 +624,8 @@ impl ApplicationBehaviorFactory {
             backend: Arc::from(backend),
             model,
             prompt: role.prompt.map(str::to_owned),
-            context_window: None,
+            // The daemon's, never the role's: that one sizes another model.
+            context_window: self.profiles.resolve(None)?.context_window,
             permissions: role.profile.map(|profile| profile.tool_permissions),
             local: koteli_infrastructure::model::provider::provider_runs_locally(
                 &endpoint.provider,

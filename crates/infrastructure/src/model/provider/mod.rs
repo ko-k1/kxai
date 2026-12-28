@@ -7,7 +7,8 @@ mod factory;
 mod presets;
 
 pub use catalog::{
-    MAX_MODELS_PER_PROVIDER, MODEL_LIST_TIMEOUT, ModelListError, ModelListRequest, list_models,
+    MAX_MODELS_PER_PROVIDER, MODEL_LIST_TIMEOUT, ModelListError, ModelListRequest,
+    list_context_windows, list_models,
 };
 pub use credential_store::{
     CREDENTIALS_FILE, CREDENTIALS_VERSION, CredentialStore, CredentialStoreError, StoredProvider,

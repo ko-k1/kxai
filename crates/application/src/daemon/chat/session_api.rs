@@ -1,6 +1,7 @@
 //! `conversation.*`: the conversations the daemon keeps (ADR-0015).
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use koteli_protocol::{
     ChatAgentStartParams, ChatFailedTurn, ChatSessionStartResult, SessionCompactParams,
@@ -12,7 +13,7 @@ use koteli_protocol::{
 use tracing::warn;
 
 use super::session_store::{SessionError, SessionRecord, TurnRecorder, TurnStart, valid_id};
-use super::{ChatService, ChatSessionError, TurnSource, unfinished};
+use super::{COMPACTOR_PROFILE, ChatService, ChatSessionError, TurnSource, unfinished};
 
 /// What the stored conversation gives the turn that starts on it.
 pub(super) struct Recording {
@@ -169,6 +170,24 @@ impl ChatService {
         Ok(SessionDeletedResult { deleted })
     }
 
+    /// The model that summarizes `record`: the `compactor` profile's, else
+    /// the session's own.
+    ///
+    /// WHY its own: the profile is commented out in the `agents.toml` koteli
+    /// writes, so by default no model was asked, and a compaction kept the
+    /// first 160 characters of each message (T-506).
+    async fn compactor(
+        &self,
+        record: &SessionRecord,
+    ) -> Result<Arc<dyn koteli_core::chat::ChatBackend>, koteli_core::chat::ChatFailure> {
+        if self.behaviors.profiles().contains_key(COMPACTOR_PROFILE) {
+            return self.backend(Some(COMPACTOR_PROFILE)).await;
+        }
+        self.session_backend(record)
+            .await
+            .map_err(|error| koteli_core::chat::ChatFailure::invalid(error.to_string()))
+    }
+
     /// Summarize a stored conversation's older turns into one message, cut
     /// between whole turns as the caller's target asks.
     ///
@@ -231,10 +250,10 @@ impl ChatService {
             super::scopes::without_ephemeral(removed, |message| message.scope.as_deref());
         let summarized = summarized.as_slice();
         let max_output_tokens = summary_output_limit(params.context_window);
-        // WHY the `compactor` profile: the one clients compacted with, so a
-        // configured summary model keeps answering.
-        let response = match self.backend(Some("compactor")).await {
-            Ok(backend) => extract_session_summary(summarized, &*backend, max_output_tokens).await,
+        let response = match self.compactor(&record).await {
+            Ok(backend) => {
+                extract_session_summary(summarized, &*backend, params.context_window).await
+            }
             Err(failure) => Err(failure),
         };
         let (candidate, telemetry, token_usage, mut method) = match response {
@@ -1231,8 +1250,10 @@ mod tests {
             .unwrap();
 
         assert_eq!(compacted.removed_messages, 2, "{compacted:?}");
-        let method = compacted.method.as_deref().unwrap();
-        assert!(["llm", "local_fallback"].contains(&method), "{method}");
+        // T-506: no `compactor` profile is set up here, so the session's own
+        // model is asked; this one repeats the request, which is no summary.
+        assert!(compacted.token_usage > 0, "{compacted:?}");
+        assert_eq!(compacted.method.as_deref(), Some("local_fallback"));
         let stored = chat
             .get_conversation(SessionMessagesParams {
                 session_id: "c1".into(),

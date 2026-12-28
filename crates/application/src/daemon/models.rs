@@ -25,6 +25,14 @@ use super::DaemonApplicationError;
 /// How long a provider's own list is reused before it is asked again.
 pub const MODEL_LIST_TTL: Duration = Duration::from_secs(10 * 60);
 
+/// How long a local server's context windows are reused, and how long a
+/// provider that did not say them is not asked again: a local model may be
+/// loaded again with another window at any time.
+const LOCAL_WINDOW_TTL: Duration = Duration::from_secs(30);
+
+/// How long a turn or a status waits for a provider's context windows.
+const WINDOW_TIMEOUT: Duration = Duration::from_millis(1_500);
+
 /// The offline provider's one model.
 pub const MOCK_MODEL: &str = "mock";
 
@@ -51,6 +59,15 @@ pub struct ModelCatalogService {
     home: Option<PathBuf>,
     environment_key: EnvironmentKey,
     cache: Mutex<HashMap<String, Cached>>,
+    windows: Mutex<HashMap<String, CachedWindows>>,
+}
+
+/// The context windows a provider said its models have; none when it was
+/// asked and did not say.
+struct CachedWindows {
+    endpoint: (Option<String>, Option<String>),
+    read_at: Instant,
+    by_model: HashMap<String, u64>,
 }
 
 struct Cached {
@@ -75,7 +92,67 @@ impl ModelCatalogService {
             home,
             environment_key,
             cache: Mutex::new(HashMap::new()),
+            windows: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// The context window `provider` says `model` has, or `None` when it
+    /// does not say or does not answer in [`WINDOW_TIMEOUT`].
+    ///
+    /// WHY asked and not configured: `context_window` is commented out in
+    /// the `koteli.toml` koteli writes, so no session was ever compacted by
+    /// itself, though LM Studio and most gateways say the size (T-506).
+    pub(crate) async fn context_window(&self, provider: &str, model: &str) -> Option<u64> {
+        if provider == "mock" {
+            return None;
+        }
+        let request = self.endpoint(provider).ok()?;
+        let endpoint = endpoint_of(&request);
+        // WHY held while asking: a status and a turn at the same time ask
+        // once, and the wait is bounded.
+        let mut windows = self.windows.lock().await;
+        let fresh = windows.get(provider).is_some_and(|cached| {
+            let lasting = !cached.by_model.is_empty() && !provider::provider_runs_locally(provider);
+            let ttl = if lasting {
+                MODEL_LIST_TTL
+            } else {
+                LOCAL_WINDOW_TTL
+            };
+            cached.endpoint == endpoint && cached.read_at.elapsed() < ttl
+        });
+        if !fresh {
+            let asked =
+                tokio::time::timeout(WINDOW_TIMEOUT, provider::list_context_windows(&request));
+            let by_model = match asked.await {
+                Ok(Ok(by_model)) => by_model,
+                Ok(Err(error)) => {
+                    tracing::debug!(provider, %error, "a provider did not say its context windows");
+                    HashMap::new()
+                }
+                Err(_) => {
+                    tracing::debug!(
+                        provider,
+                        "a provider's context windows did not come in time"
+                    );
+                    HashMap::new()
+                }
+            };
+            windows.insert(
+                provider.to_owned(),
+                CachedWindows {
+                    endpoint,
+                    read_at: Instant::now(),
+                    by_model,
+                },
+            );
+        }
+        windows.get(provider)?.by_model.get(model).copied()
+    }
+
+    /// [`Self::context_window`] of the model the daemon was started with.
+    pub(crate) async fn daemon_context_window(&self) -> Option<u64> {
+        let model = self.daemon.model.as_deref()?;
+        self.context_window(&self.daemon.provider, model).await
     }
 
     #[cfg(test)]
@@ -314,6 +391,15 @@ pub fn no_model_line(usable: &[String]) -> String {
     }
 }
 
+/// The window to plan with: what the user set, unless the model's own is
+/// smaller.
+pub(crate) fn smaller_window(set: Option<u64>, said: Option<u64>) -> Option<u64> {
+    match (set, said) {
+        (Some(set), Some(said)) => Some(set.min(said)),
+        (set, said) => set.or(said),
+    }
+}
+
 /// What a cached list was read with; a different one asks again.
 fn endpoint_of(request: &ModelListRequest) -> (Option<String>, Option<String>) {
     (request.base_url.clone(), request.api_key.clone())
@@ -462,6 +548,45 @@ mod tests {
             .collect();
         assert_eq!(summary, vec![("mock", false)]);
         assert!(catalog.usable_providers().is_empty());
+    }
+
+    /// T-506: the size is asked once for a turn and the statuses around it,
+    /// and a provider that does not say it leaves the window unknown.
+    #[tokio::test]
+    async fn a_models_context_window_is_what_its_provider_says() {
+        let (url, served) = model_server(
+            200,
+            r#"{"data":[{"id":"configured","context_length":32000}]}"#,
+        );
+        let catalog =
+            ModelCatalogService::new(daemon_on(&url), None).with_environment_key(no_environment);
+
+        assert_eq!(catalog.daemon_context_window().await, Some(32_000));
+        let provider = "koteli-catalog-daemon";
+        assert_eq!(
+            catalog.context_window(provider, "configured").await,
+            Some(32_000)
+        );
+        assert_eq!(catalog.context_window(provider, "other").await, None);
+        assert_eq!(served.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(catalog.context_window("mock", MOCK_MODEL).await, None);
+        assert_eq!(catalog.context_window("nobody", "m").await, None);
+
+        for (status, body) in [(200, r#"{"data":[{"id":"configured"}]}"#), (500, "{}")] {
+            let (url, _) = model_server(status, body);
+            let silent = ModelCatalogService::new(daemon_on(&url), None)
+                .with_environment_key(no_environment);
+            assert_eq!(silent.daemon_context_window().await, None, "{status}");
+        }
+    }
+
+    #[test]
+    fn the_smaller_of_the_set_and_the_said_window_counts() {
+        assert_eq!(smaller_window(Some(200_000), Some(65_536)), Some(65_536));
+        assert_eq!(smaller_window(Some(8_000), Some(65_536)), Some(8_000));
+        assert_eq!(smaller_window(None, Some(65_536)), Some(65_536));
+        assert_eq!(smaller_window(Some(8_000), None), Some(8_000));
+        assert_eq!(smaller_window(None, None), None);
     }
 
     /// I-088 S1: a login made after the catalog was built counts at once,

@@ -167,7 +167,7 @@ impl ChatService {
     /// The model the session's next turn would run on, resolved as a turn
     /// resolves it: its model, else in auto mode the model last picked, else
     /// its agent's or model profile's.
-    async fn session_backend(
+    pub(super) async fn session_backend(
         &self,
         record: &SessionRecord,
     ) -> Result<Arc<dyn ChatBackend>, ChatSessionError> {

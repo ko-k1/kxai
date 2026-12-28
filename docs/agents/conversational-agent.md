@@ -54,8 +54,8 @@ model choices, messages with tool calls and results, the last turn's outcome
 (`running`, `completed`, `failed`, `cancelled`, `interrupted`), and the turn a
 retry replays. `session.send` runs a turn with only its new messages and
 the daemon supplies the history; `session.compact` replaces older whole
-turns with one summary (the `compactor` profile, else a summary built from the
-messages), and `session.undo` also takes the turn out of the session's
+turns with one summary (by the `compactor` profile, else the session's model,
+else built from the messages), and `session.undo` also takes the turn out of the session's
 conversation, by the turn starts the record keeps (I-045 S4a);
 `session.list`, `messages` (paged), `create`, `rename`, `delete`, and
 `permissions` complete the set (the `conversation.*` names they had before

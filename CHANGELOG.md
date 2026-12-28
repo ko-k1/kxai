@@ -4,6 +4,16 @@
 
 ### Fixed
 
+- **A turn that fills the model's context window goes on.** It failed, with raw JSON on LM Studio, and "go on"
+  failed the same way each time until `/compact`. The daemon now leaves old tool output out of what it sends,
+  and only when that is not enough older tool calls and turns; the session keeps everything (T-506).
+- **koteli knows how large the context window is** when LM Studio, OpenRouter, Kilo, vLLM, Anthropic, or Gemini
+  says so, so a session is compacted by itself and the TUI shows how full it is. It knew only what
+  `context_window` in `koteli.toml` said, which is not set by default. A larger one set there no longer hides
+  the model's own (T-506).
+- **`/compact` asks the session's model for the summary.** Without a `compactor` profile, which is commented out
+  by default, it kept the first 160 characters of each older message. When the model gives no summary, the TUI
+  says so (T-506).
 - The banner of a `koteli-cli chat` whose output is piped stays in one piece: a log line could land between
   its rows. When the output takes no text, as on a full disk, the chat ends with an error instead of a panic
   at the banner (T-504).
