@@ -58,6 +58,8 @@
   forever without one (T-505).
 - An idle TUI no longer opens a new connection to the daemon every second; its look for a turn another client
   started keeps one (T-512).
+- While a repeated request waits for its answer, the TUI says so and which attempt it is. It said "retrying 5/6
+  in 0s" for as long as that took, up to two minutes on a slow server (T-523).
 - **A turn left running is found again.** On leaving, the TUI said to reopen koteli to follow it, and the
   reopened TUI showed nothing of it. Its start screen now names the turns still running or waiting for an
   answer, `/sessions` marks them `running`, and the line said on leaving names `/sessions` (T-508).

@@ -38,6 +38,12 @@ Task execution and history. Which capability to work on comes from
 - **Done**: the look keeps its connection for the next one. A connection that closed (a daemon started again) or goes to another daemon is replaced; one that went silent is replaced by the client itself.
 - **Evidence**: test seen failing without keeping it. The built TUI in a pty behind a proxy that counts links: none opened in 12 idle seconds; after every open link went silent, it opened one again and went on.
 
+#### T-523: the TUI says that a repeated request waits for its answer
+- **Status**: ✅ done | **Priority**: low | **Area**: `apps/tui/src/model/chat/events.rs`
+- **Desc**: once a retry's wait was over the line stood at "retrying 5/6 in 0s · timeout" until the answer began. On a slow LM Studio that was up to two minutes for each attempt, and it read as stuck.
+- **Done**: from then on the line reads "waiting for the answer, attempt 5 of 6". `koteli-cli` and the desktop app print a retry once, as it happens, and are unchanged.
+- **Evidence**: test seen failing first. The built TUI in a pty on a stand-in server that answers 503, then takes 8 s: "retrying 2/6 in 2s · server error", "… in 1s …", then "waiting for the answer, attempt 2 of 6" until the first word.
+
 ### Found while 0.2.0-rc.3 was built
 
 #### T-505: following a turn gives up on a link that goes silent as it opens
