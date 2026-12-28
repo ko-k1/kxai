@@ -296,11 +296,24 @@ pub enum LLMError {
     #[error("{reason}")]
     InvalidResponse { reason: String },
 
-    #[error("Context overflow: {tokens} tokens, limit {limit}")]
+    /// A request longer than the model's context window; 0 where the
+    /// provider did not say how long it was, or how long it may be.
+    #[error("{}", context_window_full(*.tokens, *.limit))]
     ContextOverflow { tokens: u64, limit: u64 },
 
     #[error("Rate limited, retry after {retry_after:?}")]
     RateLimited { retry_after: Duration },
+}
+
+fn context_window_full(tokens: u64, limit: u64) -> String {
+    let counted = match (tokens, limit) {
+        (0, _) | (_, 0) => String::new(),
+        _ => format!(": {tokens} tokens, limit {limit}"),
+    };
+    format!(
+        "Context window full{counted}. Start a new session, compact this one (/compact in the \
+         TUI), or give the model a larger window"
+    )
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

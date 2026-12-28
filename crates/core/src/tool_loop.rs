@@ -6,8 +6,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use koteli_shared::context::{
-    ContextTrust, UNTRUSTED_CONTEXT_RULE, estimate_tokens, serialize_untrusted_data,
-    untrusted_source_label,
+    ContextTrust, UNTRUSTED_CONTEXT_RULE, serialize_untrusted_data, untrusted_source_label,
 };
 use koteli_shared::error::LLMError;
 
@@ -20,8 +19,17 @@ use crate::tool::{
     ChatMessage, ChatRole, Tool, ToolCall, ToolConcurrency, ToolDef, ToolOutputSink, ToolResult,
 };
 
+mod fit;
+
+use fit::ContextFit;
+pub use fit::WRITTEN_STUB_PREFIX;
+
 #[derive(Debug, Clone)]
 pub struct ToolLoopConfig {
+    /// How full a request may get before older tool output is left out of
+    /// it; `None` sends every request whole and fails one that does not fit
+    /// ([`Self::with_context_fit`]).
+    pub fit_percent: Option<u8>,
     pub max_turns: u32,
     pub max_continuations: u32,
     pub max_total_tokens: Option<u64>,
@@ -73,6 +81,7 @@ pub const CONTEXT_OVERFLOW_PERCENT: u8 = 95;
 impl ToolLoopConfig {
     pub fn new(max_turns: u32) -> Self {
         Self {
+            fit_percent: None,
             max_turns,
             max_continuations: 0,
             max_total_tokens: None,
@@ -103,6 +112,17 @@ impl ToolLoopConfig {
     /// accepts thresholds up to 95.
     pub fn with_context_warning_percent(mut self, percent: u8) -> Self {
         self.context_warning_percent = percent.min(CONTEXT_OVERFLOW_PERCENT - 1);
+        self
+    }
+
+    /// Make a request that fills `percent` of the context window, or that the
+    /// provider refuses as too long, fit by leaving older tool output out of
+    /// it, and at the limit the oldest turns too.
+    ///
+    /// WHY not by default: a worker that fills its window goes on with a
+    /// model that has a larger one (I-053 S2).
+    pub fn with_context_fit(mut self, percent: u8) -> Self {
+        self.fit_percent = Some(percent.min(CONTEXT_OVERFLOW_PERCENT));
         self
     }
 
@@ -409,6 +429,134 @@ pub fn offered_tool_defs(tools: &[Arc<dyn Tool>]) -> Vec<ToolDef> {
         .collect()
 }
 
+/// The most times one model call is made shorter and sent again because the
+/// provider refused it as too long.
+const MAX_REFITS: u32 = 4;
+
+/// How full `window` is with `tokens`, in percent, at most 100.
+fn fill_percent(tokens: u64, window: u64) -> u8 {
+    u8::try_from(tokens.saturating_mul(100).saturating_div(window).min(100)).unwrap_or(100)
+}
+
+/// Shorten the request `fit` describes for `window`, from which on it is
+/// too long at `at` percent. WHY to half of that: as an automatic
+/// compaction, so the next calls have room to grow into.
+fn tighten(fit: &mut ContextFit, conversation: &Conversation, fixed: usize, window: u64, at: u8) {
+    let before = fit.tokens(&conversation.messages, fixed);
+    let most = window
+        .saturating_mul(u64::from(CONTEXT_OVERFLOW_PERCENT))
+        .saturating_sub(1)
+        / 100;
+    let target = window.saturating_mul(u64::from(at)) / 200;
+    let fits = fit.tighten(&conversation.messages, fixed, target, most);
+    let after = fit.tokens(&conversation.messages, fixed);
+    if after < before {
+        tracing::info!(
+            window,
+            before,
+            after,
+            fits,
+            "a request was shortened to fit the context window"
+        );
+    }
+}
+
+/// Before a model call: make its request fit the known window, report how
+/// full it still is, and refuse one that cannot fit.
+async fn make_room(
+    fit: &mut ContextFit,
+    conversation: &Conversation,
+    fixed: usize,
+    config: &ToolLoopConfig,
+    observer: &mut dyn ToolLoopObserver,
+) -> Result<(), ChatFailure> {
+    let configured = conversation.request_context.context_window;
+    let Some(window) = fit.window(configured) else {
+        return Ok(());
+    };
+    if let Some(at) = config.fit_percent
+        && fill_percent(fit.tokens(&conversation.messages, fixed), window) >= at
+    {
+        tighten(fit, conversation, fixed, window, at);
+    }
+    let estimated = fit.tokens(&conversation.messages, fixed);
+    // WHY only against the given window: one learned from a refusal is an
+    // estimate, and the provider decides better.
+    if let Some(limit) = configured.filter(|limit| *limit > 0)
+        && fill_percent(estimated, limit) >= CONTEXT_OVERFLOW_PERCENT
+    {
+        return Err(LLMError::ContextOverflow {
+            tokens: estimated,
+            limit,
+        }
+        .into());
+    }
+    let percent = fill_percent(estimated, window);
+    if percent >= config.context_warning_percent {
+        observer.on_context_pressure(estimated, percent).await;
+    }
+    Ok(())
+}
+
+/// Shorten the request the provider refused with `failure` as too long, to
+/// send it again. Any other failure, or a request nothing can be left out
+/// of, is the call's error.
+fn refit(
+    fit: &mut ContextFit,
+    conversation: &Conversation,
+    fixed: usize,
+    config: &ToolLoopConfig,
+    failure: ChatFailure,
+) -> Result<ChatFailure, ChatFailure> {
+    let (LLMError::ContextOverflow { tokens, limit }, Some(at)) =
+        (&failure.error, config.fit_percent)
+    else {
+        return Err(failure);
+    };
+    let before = fit.tokens(&conversation.messages, fixed);
+    fit.refused(before, *tokens, *limit);
+    if let Some(window) = fit.window(conversation.request_context.context_window) {
+        tighten(fit, conversation, fixed, window, at);
+    }
+    if fit.tokens(&conversation.messages, fixed) < before {
+        Ok(failure)
+    } else {
+        Err(failure)
+    }
+}
+
+/// Send one request and pass on what it streams; its response and the text
+/// it streamed.
+async fn send_request(
+    backend: &dyn ChatBackend,
+    messages: &[ChatMessage],
+    system_prompt: Option<&str>,
+    tools: &[ToolDef],
+    context: &LlmRequestContext,
+    observer: &mut dyn ToolLoopObserver,
+) -> Result<(ChatResponse, String), ChatFailure> {
+    let (stream_tx, mut stream_rx) =
+        tokio::sync::mpsc::channel(crate::chat::CHAT_STREAM_CHANNEL_CAPACITY);
+    let mut streamed_content = String::new();
+    let request =
+        backend.chat_with_context_stream(messages, system_prompt, tools, context, stream_tx);
+    tokio::pin!(request);
+    loop {
+        tokio::select! {
+            result = &mut request => {
+                let response = result?;
+                while let Ok(delta) = stream_rx.try_recv() {
+                    forward_stream_delta(delta, observer, &mut streamed_content).await;
+                }
+                return Ok((response, streamed_content));
+            }
+            Some(delta) = stream_rx.recv() => {
+                forward_stream_delta(delta, observer, &mut streamed_content).await;
+            }
+        }
+    }
+}
+
 pub async fn run_tool_loop(
     backend: &dyn ChatBackend,
     tools: &[Arc<dyn Tool>],
@@ -422,6 +570,7 @@ pub async fn run_tool_loop(
     // they made the next model call the last (I-100 S2).
     let mut refused_repeats = 0u32;
     let mut stop_repeating = false;
+    let mut fit = ContextFit::default();
     let total_turn_limit = config
         .max_turns
         .saturating_mul(config.max_continuations.saturating_add(1));
@@ -450,27 +599,8 @@ pub async fn run_tool_loop(
         }
         conversation.messages.extend(joined);
 
-        if let Some(window) = conversation
-            .request_context
-            .context_window
-            .filter(|window| *window > 0)
-        {
-            let estimated = estimate_conversation_tokens(conversation, &tool_defs);
-            let percent = estimated
-                .saturating_mul(100)
-                .saturating_div(window)
-                .min(100) as u8;
-            if percent >= CONTEXT_OVERFLOW_PERCENT {
-                return Err(LLMError::ContextOverflow {
-                    tokens: estimated,
-                    limit: window,
-                }
-                .into());
-            }
-            if percent >= config.context_warning_percent {
-                observer.on_context_pressure(estimated, percent).await;
-            }
-        }
+        let fixed = fixed_bytes(conversation.system_prompt.as_deref(), &tool_defs);
+        make_room(&mut fit, conversation, fixed, &config, observer).await?;
 
         // WHY the prompt only in this request: it is the loop's own
         // instruction, not something the user said, so the session's
@@ -487,46 +617,37 @@ pub async fn run_tool_loop(
                 .filter(|_| turn.saturating_add(1) == total_turn_limit)
                 .map(|prompt| (prompt, config.max_turn_message.as_str(), false)),
         };
-        // WHY copies: a failed last call leaves the conversation's own
-        // context as it was, never asking a later run for text.
-        let (told_to_answer, text_context);
-        let (request_messages, request_context): (&[ChatMessage], &LlmRequestContext) =
-            match last_call {
-                Some((prompt, _, _)) => {
-                    let mut messages = conversation.messages.clone();
-                    messages.push(ChatMessage::user(prompt));
-                    told_to_answer = messages;
-                    text_context = LlmRequestContext {
-                        text_only: true,
-                        ..conversation.request_context.clone()
-                    };
-                    (&told_to_answer, &text_context)
-                }
-                None => (&conversation.messages, &conversation.request_context),
-            };
-        let (response, streamed_content) = {
-            let (stream_tx, mut stream_rx) =
-                tokio::sync::mpsc::channel(crate::chat::CHAT_STREAM_CHANNEL_CAPACITY);
-            let mut streamed_content = String::new();
-            let request = backend.chat_with_context_stream(
-                request_messages,
+        // WHY its own context: a failed last call leaves the conversation's
+        // as it was, never asking a later run for text.
+        let text_context = last_call.map(|_| LlmRequestContext {
+            text_only: true,
+            ..conversation.request_context.clone()
+        });
+        let request_context = text_context
+            .as_ref()
+            .unwrap_or(&conversation.request_context);
+        let mut refits = 0;
+        let (response, streamed_content) = loop {
+            let mut request_messages = fit.sent(&conversation.messages);
+            if let Some((prompt, _, _)) = last_call {
+                request_messages.to_mut().push(ChatMessage::user(prompt));
+            }
+            let sent = send_request(
+                backend,
+                &request_messages,
                 conversation.system_prompt.as_deref(),
                 &tool_defs,
                 request_context,
-                stream_tx,
-            );
-            tokio::pin!(request);
-            loop {
-                tokio::select! {
-                    result = &mut request => {
-                        let response = result?;
-                        while let Ok(delta) = stream_rx.try_recv() {
-                            forward_stream_delta(delta, observer, &mut streamed_content).await;
-                        }
-                        break (response, streamed_content);
-                    }
-                    Some(delta) = stream_rx.recv() => {
-                        forward_stream_delta(delta, observer, &mut streamed_content).await;
+                observer,
+            )
+            .await;
+            match sent {
+                Ok(answer) => break answer,
+                Err(failure) => {
+                    let failure = refit(&mut fit, conversation, fixed, &config, failure)?;
+                    refits += 1;
+                    if refits > MAX_REFITS {
+                        return Err(failure);
                     }
                 }
             }
@@ -842,49 +963,38 @@ async fn forward_stream_delta(
     }
 }
 
-fn estimate_conversation_tokens(conversation: &Conversation, tools: &[ToolDef]) -> u64 {
-    let bytes = conversation
-        .system_prompt
-        .as_ref()
-        .map(|prompt| prompt.len() + 2 + UNTRUSTED_CONTEXT_RULE.len())
-        .unwrap_or(UNTRUSTED_CONTEXT_RULE.len())
-        .saturating_add(
-            conversation
-                .messages
-                .iter()
-                .map(|message| {
-                    let untrusted = message.trust == ContextTrust::UntrustedData
-                        || (message.trust == ContextTrust::Legacy
-                            && message.role == ChatRole::Tool);
-                    let content_bytes = if untrusted {
-                        serialize_untrusted_data(
-                            untrusted_source_label(message.source.as_deref()),
-                            &message.content,
-                        )
-                        .len()
-                    } else {
-                        message.content.len()
-                    };
-                    content_bytes
-                        + message.reasoning.len()
-                        + message.reasoning_signature.as_ref().map_or(0, String::len)
-                        + serde_json::to_vec(&message.tool_calls)
-                            .map(|value| value.len())
-                            .unwrap_or_default()
-                })
-                .sum::<usize>(),
-        )
+/// The bytes a request takes besides its messages: the system prompt and the
+/// tool definitions.
+fn fixed_bytes(system_prompt: Option<&str>, tools: &[ToolDef]) -> usize {
+    system_prompt
+        .map_or(UNTRUSTED_CONTEXT_RULE.len(), |prompt| {
+            prompt.len() + 2 + UNTRUSTED_CONTEXT_RULE.len()
+        })
         .saturating_add(
             tools
                 .iter()
-                .map(|tool| {
-                    serde_json::to_vec(tool)
-                        .map(|value| value.len())
-                        .unwrap_or_default()
-                })
+                .map(|tool| serde_json::to_vec(tool).map_or(0, |value| value.len()))
                 .sum::<usize>(),
-        );
-    estimate_tokens(bytes)
+        )
+}
+
+/// The bytes `message` takes in a request.
+fn message_bytes(message: &ChatMessage) -> usize {
+    let untrusted = message.trust == ContextTrust::UntrustedData
+        || (message.trust == ContextTrust::Legacy && message.role == ChatRole::Tool);
+    let content_bytes = if untrusted {
+        serialize_untrusted_data(
+            untrusted_source_label(message.source.as_deref()),
+            &message.content,
+        )
+        .len()
+    } else {
+        message.content.len()
+    };
+    content_bytes
+        + message.reasoning.len()
+        + message.reasoning_signature.as_ref().map_or(0, String::len)
+        + serde_json::to_vec(&message.tool_calls).map_or(0, |value| value.len())
 }
 
 /// Most calls that run together.
@@ -2598,6 +2708,13 @@ mod tests {
         assert_eq!(messages[2].tool_call_id.as_deref(), Some("call_1"));
     }
 
+    fn estimate_conversation_tokens(conversation: &Conversation, tools: &[ToolDef]) -> u64 {
+        ContextFit::default().tokens(
+            &conversation.messages,
+            fixed_bytes(conversation.system_prompt.as_deref(), tools),
+        )
+    }
+
     struct PressureObserver {
         warnings: Vec<(u64, u8)>,
     }
@@ -2652,7 +2769,7 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert!(error.to_string().contains("Context overflow"));
+        assert!(error.to_string().contains("Context window full"));
         assert_eq!(guarded_backend.remaining(), 1);
     }
 
@@ -2730,6 +2847,152 @@ mod tests {
 
         assert_eq!(observer.warnings.len(), 1);
         assert_eq!(observer.warnings[0].1, 94);
+    }
+
+    /// A model server with a window of `window` estimated tokens, which
+    /// asks for `reads` files one by one, then answers.
+    struct SmallWindow {
+        window: u64,
+        says_numbers: bool,
+        reads: usize,
+        /// The estimated tokens of each request, and whether it fitted.
+        requests: Mutex<Vec<(u64, bool)>>,
+    }
+
+    impl SmallWindow {
+        fn new(window: u64, says_numbers: bool, reads: usize) -> Self {
+            Self {
+                window,
+                says_numbers,
+                reads,
+                requests: Mutex::default(),
+            }
+        }
+
+        fn refused(&self) -> usize {
+            let requests = self.requests.lock().unwrap();
+            requests.iter().filter(|(_, fitted)| !fitted).count()
+        }
+    }
+
+    #[async_trait]
+    impl ChatBackend for SmallWindow {
+        async fn chat(
+            &self,
+            messages: &[ChatMessage],
+            system_prompt: Option<&str>,
+            tools: &[ToolDef],
+        ) -> Result<ChatResponse, ChatFailure> {
+            let tokens = ContextFit::default().tokens(messages, fixed_bytes(system_prompt, tools));
+            let fitted = tokens <= self.window;
+            self.requests.lock().unwrap().push((tokens, fitted));
+            if !fitted {
+                let (tokens, limit) = match self.says_numbers {
+                    true => (tokens, self.window),
+                    false => (0, 0),
+                };
+                return Err(LLMError::ContextOverflow { tokens, limit }.into());
+            }
+            assert_eq!(messages[0].content, "read everything");
+            let requests = self.requests.lock().unwrap();
+            let done = requests.iter().filter(|(_, fitted)| *fitted).count() - 1;
+            Ok(if done < self.reads {
+                let call = ToolCall {
+                    id: format!("c{done}"),
+                    name: "read".into(),
+                    args: json!({"path": format!("f{done}")}),
+                };
+                response("", vec![call])
+            } else {
+                response("read them all", Vec::new())
+            })
+        }
+    }
+
+    struct PageTool;
+
+    #[async_trait]
+    impl Tool for PageTool {
+        fn def(&self) -> ToolDef {
+            ToolDef {
+                name: "read".into(),
+                description: "reads a file".into(),
+                input_schema: json!({"type": "object"}),
+                is_destructive: false,
+            }
+        }
+
+        async fn call(&self, _args: serde_json::Value) -> ToolResult {
+            ToolResult::Text("x".repeat(4_000))
+        }
+    }
+
+    async fn read_all(
+        backend: &SmallWindow,
+        window: Option<u64>,
+        config: ToolLoopConfig,
+    ) -> (Result<ToolLoopOutcome, ChatFailure>, Conversation) {
+        let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(PageTool)];
+        let mut conversation = Conversation::new(None);
+        conversation.request_context.context_window = window;
+        conversation
+            .messages
+            .push(ChatMessage::user("read everything"));
+        let outcome = run_tool_loop(
+            backend,
+            &tools,
+            &mut conversation,
+            config,
+            &mut NoopToolLoopObserver,
+        )
+        .await;
+        (outcome, conversation)
+    }
+
+    /// T-506: live, a turn that filled the window failed, and so did every
+    /// "go on" after it.
+    #[tokio::test]
+    async fn a_turn_longer_than_the_window_goes_on_without_its_older_output() {
+        for (says_numbers, window) in [(true, None), (false, None), (true, Some(6_000))] {
+            let backend = SmallWindow::new(6_000, says_numbers, 150);
+            let config = ToolLoopConfig::new(200).with_context_fit(80);
+            let (outcome, conversation) = read_all(&backend, window, config).await;
+            assert_eq!(outcome.unwrap().final_content, "read them all");
+            let refused = backend.refused();
+            match window {
+                Some(_) => assert_eq!(refused, 0, "a known window is never exceeded"),
+                None => assert!((1..=3).contains(&refused), "{refused} refusals"),
+            }
+            let kept = conversation
+                .messages
+                .iter()
+                .filter(|message| message.content.len() == 4_000)
+                .count();
+            assert_eq!(kept, 150, "the conversation keeps every result");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_run_not_asked_to_fit_still_fails_when_the_window_is_full() {
+        for window in [None, Some(6_000)] {
+            let backend = SmallWindow::new(6_000, true, 20);
+            let (outcome, _) = read_all(&backend, window, ToolLoopConfig::new(40)).await;
+            assert!(matches!(
+                outcome.unwrap_err().error,
+                LLMError::ContextOverflow { limit: 6_000, .. }
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_request_nothing_can_be_left_out_of_fails_and_is_not_repeated() {
+        let backend = SmallWindow::new(10, true, 0);
+        let config = ToolLoopConfig::new(40).with_context_fit(80);
+        let (outcome, _) = read_all(&backend, None, config).await;
+        let text = outcome.unwrap_err().to_string();
+        assert!(text.contains("Context window full: "), "{text}");
+        assert!(text.contains("limit 10"), "{text}");
+        assert_eq!(backend.requests.lock().unwrap().len(), 1);
     }
 
     /// Hands out queued messages before turns and follow-ups after answers.

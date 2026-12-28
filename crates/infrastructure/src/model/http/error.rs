@@ -116,12 +116,11 @@ pub fn classify_http_error(
     // WHY its own error: a full context window is no fault of the request's
     // shape, and the runtime can continue the attempt on a larger window
     // (I-053 S2).
-    if parsed.as_ref().is_some_and(is_context_length_exceeded) {
+    if matches!(status_code, 400 | 413 | 422 | 500)
+        && let Some(error) = context_overflow(body_text, parsed.as_ref())
+    {
         return ClassifiedProviderError {
-            error: LLMError::ContextOverflow {
-                tokens: 0,
-                limit: 0,
-            },
+            error,
             retryable: false,
         };
     }
@@ -159,13 +158,11 @@ pub fn classify_stream_error(
     retry_after: Option<Duration>,
     value: &serde_json::Value,
 ) -> ClassifiedProviderError {
-    let message = said(&value.to_string(), Some(value));
-    if is_context_length_exceeded(value) {
+    let body = value.to_string();
+    let message = said(&body, Some(value));
+    if let Some(error) = context_overflow(&body, Some(value)) {
         return ClassifiedProviderError {
-            error: LLMError::ContextOverflow {
-                tokens: 0,
-                limit: 0,
-            },
+            error,
             retryable: false,
         };
     }
@@ -237,16 +234,60 @@ pub fn classify_llm_error(error: LLMError) -> ClassifiedProviderError {
     ClassifiedProviderError { error, retryable }
 }
 
-/// Whether a provider's error body says the request did not fit the model's
-/// context window (`context_length_exceeded`).
-fn is_context_length_exceeded(value: &serde_json::Value) -> bool {
-    let error = value.get("error").unwrap_or(value);
-    ["code", "type"].into_iter().any(|key| {
-        error
-            .get(key)
-            .and_then(serde_json::Value::as_str)
-            .is_some_and(|code| code.eq_ignore_ascii_case("context_length_exceeded"))
-    })
+/// The error of a request the provider refused as longer than the model's
+/// context window, when its error `body` says so.
+///
+/// WHY by the words too: only OpenAI and its followers have a code for it.
+/// LM Studio wraps llama.cpp's whole answer in its message, and Anthropic and
+/// Gemini call it an invalid request (T-506).
+fn context_overflow(body: &str, value: Option<&serde_json::Value>) -> Option<LLMError> {
+    const CODES: [&str; 2] = ["context_length_exceeded", "exceed_context_size_error"];
+    // llama.cpp and LM Studio; Anthropic; OpenAI, vLLM and OpenRouter; Gemini.
+    const WORDS: [&str; 5] = [
+        "exceed_context_size_error",
+        "exceeds the available context size",
+        "prompt is too long",
+        "maximum context length",
+        "input token count",
+    ];
+    let by_code = value.is_some_and(|value| {
+        let error = value.get("error").unwrap_or(value);
+        ["code", "type"].into_iter().any(|key| {
+            error
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|code| CODES.iter().any(|known| code.eq_ignore_ascii_case(known)))
+        })
+    });
+    let body = body.to_ascii_lowercase();
+    if !by_code && !WORDS.iter().any(|words| body.contains(words)) {
+        return None;
+    }
+    let (tokens, limit) = overflow_counts(&body).unwrap_or_default();
+    Some(LLMError::ContextOverflow { tokens, limit })
+}
+
+/// How long a refused request was and how long it may be, where the
+/// provider's words, in lower case, hold both.
+fn overflow_counts(body: &str) -> Option<(u64, u64)> {
+    let after = |words: &str| {
+        let rest = &body[body.find(words)? + words.len()..];
+        let rest = rest.trim_start_matches(|c: char| !c.is_ascii_digit());
+        let digits = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        rest[..digits].parse::<u64>().ok()
+    };
+    [
+        ("n_prompt_tokens", "n_ctx"),
+        ("prompt is too long", " > "),
+        ("requested", "maximum context length"),
+        ("resulted in", "maximum context length"),
+        ("input token count", "maximum number of tokens allowed"),
+    ]
+    .into_iter()
+    .filter_map(|(tokens, limit)| Some((after(tokens)?, after(limit)?)))
+    .find(|(tokens, limit)| tokens > limit)
 }
 
 fn machine_error_classification(value: &serde_json::Value) -> Option<(ProviderErrorKind, bool)> {

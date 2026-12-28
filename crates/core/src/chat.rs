@@ -815,6 +815,7 @@ impl ConversationalAgent {
             let mut config = ToolLoopConfig::new(self.config.max_turns)
                 .with_max_continuations(self.config.max_turn_continuations)
                 .with_context_warning_percent(self.config.auto_compact_threshold)
+                .with_context_fit(self.config.auto_compact_threshold)
                 .with_max_identical_calls(MAX_IDENTICAL_TOOL_CALLS);
             let limit = self
                 .config
