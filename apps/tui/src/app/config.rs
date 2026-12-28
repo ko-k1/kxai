@@ -464,55 +464,6 @@ fn resolve_allow_destructive_in(
     }
 }
 
-/// Keep the personal file out of version control when the directory has no
-/// ignore file yet, as `/init` would have written it.
-fn write_gitignore_if_missing(koteli_path: &Path) {
-    if let Err(error) = koteli_application::daemon::write_project_gitignore(koteli_path) {
-        tracing::warn!(
-            "could not write {}/.gitignore: {error}",
-            koteli_path.display()
-        );
-    }
-}
-
-pub(crate) fn persist_allow_destructive(koteli_path: &Path) {
-    if let Err(error) = set_allow_destructive(koteli_path) {
-        tracing::error!("{error}");
-    }
-}
-
-/// Set `allow_destructive = true` in the project's personal
-/// `koteli.local.toml`, keeping every other key.
-///
-/// WHY the personal file: "allow for this directory" is one user's choice. In
-/// the shared file it would reach everyone who clones the repository, and
-/// that file may not relax confirmations anyway. A file that exists but
-/// cannot be read or parsed is left untouched: rewriting it from an empty
-/// table would erase its settings.
-fn set_allow_destructive(koteli_path: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(koteli_path)
-        .map_err(|error| format!("failed to create koteli dir: {error}"))?;
-    write_gitignore_if_missing(koteli_path);
-    let toml_path = koteli_path.join(config_dir::LOCAL_CONFIG_FILE);
-    let mut cfg = match std::fs::read_to_string(&toml_path) {
-        Ok(contents) => toml::from_str::<toml::value::Table>(&contents).map_err(|error| {
-            format!(
-                "not saving allow_destructive: {} does not parse ({error})",
-                toml_path.display()
-            )
-        })?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => toml::value::Table::new(),
-        Err(error) => {
-            return Err(format!("failed to read {}: {error}", toml_path.display()));
-        }
-    };
-    cfg.insert("allow_destructive".into(), toml::Value::Boolean(true));
-    let contents = toml::to_string_pretty(&toml::Value::Table(cfg))
-        .map_err(|error| format!("failed to serialize {}: {error}", toml_path.display()))?;
-    std::fs::write(&toml_path, contents)
-        .map_err(|error| format!("failed to write {}: {error}", toml_path.display()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -627,35 +578,6 @@ mod tests {
         assert!(!names(&ask).contains(&"write_file"));
 
         std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn allow_for_this_directory_goes_to_the_personal_file_and_keeps_its_settings() {
-        let dir = test_dir("allow-keep");
-        let local = dir.join(config_dir::LOCAL_CONFIG_FILE);
-        let shared = dir.join(config_dir::CONFIG_FILE);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(&local, "theme = \"dark\"\n").unwrap();
-        std::fs::write(&shared, "# shared with the team\n").unwrap();
-
-        set_allow_destructive(&dir).unwrap();
-
-        let saved: toml::value::Table =
-            toml::from_str(&std::fs::read_to_string(&local).unwrap()).unwrap();
-        let shared_after = std::fs::read_to_string(&shared).unwrap();
-        let ignore = std::fs::read_to_string(dir.join(".gitignore")).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(saved["theme"].as_str(), Some("dark"));
-        assert_eq!(saved["allow_destructive"].as_bool(), Some(true));
-        assert_eq!(
-            shared_after, "# shared with the team\n",
-            "the shared file is untouched"
-        );
-        assert!(
-            ignore
-                .lines()
-                .any(|line| line == config_dir::LOCAL_CONFIG_FILE)
-        );
     }
 
     /// A home and a project with the given `koteli.toml` contents at each level.
@@ -816,20 +738,5 @@ mod tests {
         assert!(persist_tui_preferences_to(&path, &preferences).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn unparsable_config_is_left_untouched() {
-        let dir = test_dir("allow-broken");
-        let toml_path = dir.join(config_dir::LOCAL_CONFIG_FILE);
-        std::fs::create_dir_all(&dir).unwrap();
-        let broken = "workers = 2\nthis is not toml\n";
-        std::fs::write(&toml_path, broken).unwrap();
-
-        let result = set_allow_destructive(&dir);
-        let after = std::fs::read_to_string(&toml_path).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-        assert!(result.is_err());
-        assert_eq!(after, broken);
     }
 }

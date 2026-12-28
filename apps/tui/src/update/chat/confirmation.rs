@@ -80,11 +80,6 @@ pub(super) fn handle_confirmation_key(
                         let _ = pc.response_tx.send(ConfirmationAction::AllowSession);
                     }
                     2 => {
-                        let koteli_path = chat.project_root.join(".koteli");
-                        crate::app::persist_allow_destructive(&koteli_path);
-                        let _ = pc.response_tx.send(ConfirmationAction::AllowDir);
-                    }
-                    3 => {
                         pc.ask_mode = true;
                         // WHY: still the same prompt, so still a wait.
                         chat.set_waiting(&pc.id, true);
@@ -103,7 +98,7 @@ pub(super) fn handle_confirmation_key(
             | KeyCode::Char('l')
             | KeyCode::Char('j') => {
                 let pc = chat.pending_confirmation.as_mut().unwrap();
-                pc.selection = (pc.selection + 1) % 5;
+                pc.selection = (pc.selection + 1) % 4;
                 false
             }
             KeyCode::BackTab
@@ -112,7 +107,7 @@ pub(super) fn handle_confirmation_key(
             | KeyCode::Char('h')
             | KeyCode::Char('k') => {
                 let pc = chat.pending_confirmation.as_mut().unwrap();
-                pc.selection = (pc.selection + 4) % 5;
+                pc.selection = (pc.selection + 3) % 4;
                 false
             }
             _ => false,
@@ -172,10 +167,44 @@ mod tests {
                 .as_ref()
                 .unwrap()
                 .selection,
-            4
+            3
         );
 
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// T-510: "Allow on this dir" asked again in the same chat, and turned
+    /// the prompts off for good from the next start of the TUI, unsaid.
+    #[test]
+    fn each_button_gives_its_answer_and_none_saves_a_permission() {
+        use crossterm::event::KeyCode;
+        let mut given = Vec::new();
+        for moves in 0..4 {
+            let root = test_root("confirm-answers");
+            let mut app = test_app(&root);
+            app.chat_model_mut().unwrap().project_root = root.clone();
+            let mut answer = pending_confirmation_for_test(&mut app);
+            for _ in 0..moves {
+                press(&mut app, KeyCode::Tab);
+            }
+
+            press(&mut app, KeyCode::Enter);
+
+            let prompt = app.chat_model().unwrap().pending_confirmation.as_ref();
+            given.push(match (answer.try_recv(), prompt) {
+                (Ok(ConfirmationAction::AllowOnce), None) => "once",
+                (Ok(ConfirmationAction::AllowSession), None) => "session",
+                (Ok(ConfirmationAction::Deny), None) => "deny",
+                (Err(_), Some(prompt)) if prompt.ask_mode => "ask agent",
+                other => panic!("{moves}: {:?}", other.0),
+            });
+            assert!(
+                !root.join(".koteli/koteli.local.toml").exists(),
+                "{moves}: a permission was saved"
+            );
+            let _ = std::fs::remove_dir_all(root);
+        }
+        assert_eq!(given, ["once", "session", "ask agent", "deny"]);
     }
 
     /// Moving the choice slides its tint from the button it left, in the

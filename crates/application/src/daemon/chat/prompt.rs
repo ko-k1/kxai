@@ -50,7 +50,6 @@ pub(super) fn typed_prompt(id: &str, name: &str, details: &str) -> ChatAgentEven
             vec![
                 PromptAnswer::AllowOnce,
                 PromptAnswer::AllowSession,
-                PromptAnswer::AllowDir,
                 PromptAnswer::Deny,
             ],
             // A message instead of a result: "use a different path".
@@ -81,7 +80,7 @@ mod tests {
                 PromptKind::ToolPermission {
                     tool: "write_file".into(),
                 },
-                4,
+                3,
                 true,
             ),
             (

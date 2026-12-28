@@ -123,10 +123,12 @@ project file sets, a `.koteli/.gitignore`, the root `.agentignore`, and a
 starting root `AGENTS.md`
 ([project instructions](../agents/conversational-agent.md#project-instructions)),
 each only when missing; it writes no `agents.toml`, which the daemon reads
-from `~/.koteli` alone (I-016 S4). One other path writes a project `.koteli`:
-answering a TUI confirmation with "allow for this directory" saves
+from `~/.koteli` alone (I-016 S4). No answer to a confirmation writes a
+project `.koteli`: until 0.2.0-rc.3 the TUI's "Allow on this dir" saved
 `allow_destructive = true` into the personal `.koteli/koteli.local.toml`,
-and writes the `.gitignore` when the directory has none
+which let every later chat there run without asking and said so nowhere
+(T-510). Such a file still applies; delete the line to be asked again, or
+write it by hand to stop being asked
 ([committed project configuration](#committed-project-configuration-design)).
 Clients find the daemon
 through its record in `~/.koteli/runtime/<project-hash>/daemon.json`, which
@@ -1181,7 +1183,7 @@ through git. This section designs what that takes.
   relaxes a boundary.
 - Whether "allow for this directory" should instead live under
   `~/.koteli/runtime/<project-hash>/`, leaving the project with no personal
-  file at all.
+  file at all. Settled since: no answer saves anything (T-510).
 
 ### Decisions to make
 

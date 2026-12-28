@@ -37,7 +37,8 @@ pub enum ChatConfirmationAction {
     AllowOnce,
     /// Run this call and stop asking for the rest of the session.
     AllowSession,
-    /// Run this call and stop asking within the same directory.
+    /// Run this call only, as `AllowOnce`: what a client before 0.2.0-rc.4
+    /// may still answer. No prompt offers it since T-510.
     AllowDir,
     /// Refuse and hand the agent a message instead of a result.
     AskAgent { message: String },
@@ -210,6 +211,7 @@ pub enum PromptKind {
 pub enum PromptAnswer {
     AllowOnce,
     AllowSession,
+    /// Offered only by a daemon before 0.2.0-rc.4 (T-510).
     AllowDir,
     Deny,
 }

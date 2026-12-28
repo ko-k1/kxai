@@ -15,7 +15,7 @@ mod state;
 
 pub(crate) use self::config::{
     FileIcons, MouseMode, SynchronizedOutputMode, TuiPreferences, initialize_project_config,
-    persist_allow_destructive, persist_tui_preferences,
+    persist_tui_preferences,
 };
 #[cfg(test)]
 pub(crate) use self::config::{MousePreferences, RenderPreferences, UiPreferences};
