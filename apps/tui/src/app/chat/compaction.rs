@@ -171,7 +171,7 @@ impl App {
             let response = koteli_application::compaction::llm_extract::extract_session_summary(
                 &removed_for_task,
                 &backend,
-                max_output_tokens,
+                context_window,
             )
             .await;
             let (candidate, telemetry, token_usage, mut method, mut error) = match response {
@@ -328,6 +328,7 @@ impl App {
             pending.kept = all.split_off(split);
             pending.removed = all;
         }
+        let shortened = result.method == "local_fallback";
         let mut replacement = vec![ChatMessage::compacted(summary.clone())];
         replacement.extend(pending.kept.clone());
         let after_tokens = koteli_application::compaction::estimate_messages_tokens(&replacement);
@@ -370,6 +371,12 @@ impl App {
             (Ok(()), Some(chat)) => {
                 chat.last_telemetry = telemetry;
                 chat.apply_persisted_compaction(summary, pending.kept);
+                if shortened {
+                    chat.notify_warn(
+                        "The model gave no summary, so only the start of each older message \
+                         is kept.",
+                    );
+                }
                 if let Some(mut turn) = pending.queued_turn {
                     chat.fit_prepared_turn(&mut turn);
                     chat.send_prepared(turn);
@@ -624,6 +631,31 @@ mod tests {
             daemon_split: None,
         };
         (pending, result)
+    }
+
+    /// T-506: without a model's summary most of the older text is gone, and
+    /// "Conversation compacted." alone did not say so.
+    #[tokio::test]
+    async fn a_compaction_without_the_models_summary_says_so() {
+        for (method, told) in [("llm", false), ("local_fallback", true)] {
+            let root = std::env::temp_dir().join(format!("koteli-compact-{}", Uuid::now_v7()));
+            let mut app = app_with_three_turns(&root);
+            let session_id = app.session.store.current_id.unwrap();
+            let tab_id = app.chat.workspace.as_ref().unwrap().focused_tab_id();
+            let removed = app.chat_model().unwrap().messages[..2].to_vec();
+            let (mut pending, mut result) = returned(session_id, removed);
+            pending.raw_message_count = 6;
+            result.method = method.into();
+            app.chat_model_mut().unwrap().notifications.clear();
+            app.finish_chat_compaction(tab_id, pending, result);
+
+            let chat = app.chat_model().unwrap();
+            let shown: Vec<_> = chat.notifications.iter().map(|n| n.text.as_str()).collect();
+            assert!(shown.contains(&"Conversation compacted."), "{shown:?}");
+            let said = shown.iter().any(|text| text.contains("gave no summary"));
+            assert_eq!(said, told, "{method}: {shown:?}");
+            let _ = std::fs::remove_dir_all(root);
+        }
     }
 
     /// A summary that cannot be stored still counts its tokens, and when

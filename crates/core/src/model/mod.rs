@@ -53,6 +53,9 @@ pub enum MessageRole {
     Tool,
 }
 
+/// The source of a compaction's summary ([`Message::compacted`]).
+pub(crate) const COMPACTED_HISTORY: &str = "compacted_history";
+
 /// One provider-neutral model message with trust and tool-call metadata.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Message {
@@ -186,6 +189,7 @@ impl Message {
     }
 
     /// Construct an untrusted assistant-role history summary.
+    /// The summary a compaction puts in place of older messages.
     pub fn compacted(content: impl Into<String>) -> Self {
         Self {
             role: MessageRole::Assistant,
@@ -196,7 +200,7 @@ impl Message {
             tool_call_id: None,
             tool_calls: Vec::new(),
             trust: ContextTrust::UntrustedData,
-            source: Some("compacted_history".into()),
+            source: Some(COMPACTED_HISTORY.into()),
             images: Vec::new(),
             scope: None,
         }

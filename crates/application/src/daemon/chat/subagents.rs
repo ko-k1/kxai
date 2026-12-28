@@ -301,6 +301,9 @@ impl AgentTool {
     fn loop_config(&self, agent: &Agent) -> ToolLoopConfig {
         let refused = koteli_core::chat::MAX_REFUSED_REPEATS;
         let mut config = ToolLoopConfig::new(self.max_turns)
+            // WHY only at the limit: at the warning before it the agent is
+            // told to answer with what it has.
+            .with_context_fit(koteli_core::tool_loop::CONTEXT_OVERFLOW_PERCENT)
             .with_max_identical_calls(koteli_core::chat::MAX_IDENTICAL_TOOL_CALLS)
             .with_final_answer(format!(
                 "This is your last reply: you have reached your turn limit, and no tool \

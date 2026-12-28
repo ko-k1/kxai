@@ -20,6 +20,16 @@ Task execution and history. Which capability to work on comes from
 
 ## Completed
 
+### Feedback from long sessions on 0.2.0-rc.3
+
+#### T-506: a session on a full context window goes on
+- **Status**: ✅ done | **Priority**: high | **Area**: `crates/core/src/tool_loop/fit.rs`, `crates/infrastructure/src/model/http/error.rs`, `crates/infrastructure/src/model/provider/catalog.rs`, `crates/application/src/daemon/` (`models.rs`, `chat/session_api.rs`), `crates/application/src/compaction/llm_extract.rs`
+- **Desc**: from sessions of rc.3 on LM Studio. (1) A turn that filled the window failed with raw JSON and "say go on", which failed the same way each time; only `/compact` freed the session. (2) koteli did not know the window, so it never compacted by itself, though LM Studio says it. (3) `/compact` asked no model, because the `compactor` profile is commented out by default, and kept the first 160 characters of each message.
+- **Decided by the user** (2026-12-28): the three as one change.
+- **Done**: a request that fills the window, or that the provider refuses as too long, is sent without older tool output, and only when that is not enough without older calls and turns; the session keeps all of it. The daemon asks the provider for the window. The session's own model writes the summary, from a transcript cut to its window. See [chat compaction](../docs/architecture/smart-compaction.md).
+- **Evidence**: tests seen failing first for the provider's words, the compactor, and the TUI's notice. With the built programs on a stand-in server with a window of 6,000 tokens that refuses in LM Studio's own words: rc.3 failed at the 6th of the reads one message asked for and again on each "go on"; now the same message ran 51 calls to its answer, "go on" and two more messages were answered, and `/compact` stored the model's summary, with the window known (2 refusals, compacted by itself at the third message) and not known (3 refusals).
+- **UNVERIFIED**: LM Studio itself, which has asked for a token since 2026-12-28; the size fields of vLLM, Anthropic, and Gemini, taken from their documentation (Kilo's was read from its public list); Ollama, which does not say its window in the list and cuts a long request without a word.
+
 ### Found while 0.2.0-rc.3 was built
 
 #### T-505: following a turn gives up on a link that goes silent as it opens

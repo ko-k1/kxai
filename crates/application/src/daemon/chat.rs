@@ -332,6 +332,9 @@ fn confined_turn_root(project_root: &Path, requested: &str) -> Result<PathBuf, S
     Ok(root)
 }
 
+/// The profile that summarizes a session when `agents.toml` has it.
+pub(crate) const COMPACTOR_PROFILE: &str = "compactor";
+
 #[derive(Clone)]
 pub struct ChatService {
     behaviors: Arc<ApplicationBehaviorFactory>,
@@ -583,6 +586,26 @@ impl ChatService {
         LLMError::InvalidResponse {
             reason: error.to_string(),
         }
+    }
+
+    /// The context window the provider says the turn's model has: `model`
+    /// (`provider/model`), else `profile`'s, else the daemon's own.
+    async fn said_context_window(&self, model: Option<&str>, profile: Option<&str>) -> Option<u64> {
+        let catalog = self.models.as_ref()?;
+        if let Some((provider, model)) = model.and_then(koteli_protocol::split_model_id) {
+            return catalog.context_window(provider, model).await;
+        }
+        let Some(profile) = profile.and_then(|name| self.behaviors.profiles().get(name)) else {
+            return catalog.daemon_context_window().await;
+        };
+        // WHY not with a server of its own: the catalog knows only the
+        // provider's.
+        if profile.base_url.is_some() {
+            return None;
+        }
+        catalog
+            .context_window(&profile.provider, &profile.model)
+            .await
     }
 
     /// The backend `model` (`provider/model`) answers with, prompt and
@@ -1204,7 +1227,7 @@ impl ChatService {
                 .then(|| self.remembered_model())
                 .flatten()
         });
-        let resolved = match model.as_deref() {
+        let mut resolved = match model.as_deref() {
             Some(model) => self
                 .resolve_named_model(role.as_deref(), model)
                 .await
@@ -1225,6 +1248,14 @@ impl ChatService {
                     ))
                 })?,
         };
+        resolved.context_window = super::models::smaller_window(
+            resolved.context_window,
+            self.said_context_window(
+                model.as_deref(),
+                params.model_profile.as_deref().or(role.as_deref()),
+            )
+            .await,
+        );
         let invalid = |message: String| {
             ChatSessionError::Provider(koteli_protocol::ChatFailure::invalid(message))
         };
@@ -2051,11 +2082,21 @@ impl ChatService {
         stream: Option<mpsc::Sender<ChatStreamDelta>>,
     ) -> Result<ChatResponse, ChatFailure> {
         let mut params = chat_request_to_core(params);
-        let resolved = self
-            .behaviors
-            .resolve_chat_backend(params.profile_name.as_deref())
-            .await
-            .map_err(|error| ChatFailure::from(self.backend_refusal(&error)))?;
+        // WHY: a client compacts through this profile, which `agents.toml`
+        // need not have; the model turns run on answers then (T-506).
+        let own_model = params.profile_name.as_deref() == Some(COMPACTOR_PROFILE)
+            && !self.behaviors.profiles().contains_key(COMPACTOR_PROFILE);
+        let resolved = match self.remembered_model().filter(|_| own_model) {
+            Some(model) => self
+                .resolve_named_model(None, &model)
+                .await
+                .map_err(ChatFailure::invalid)?,
+            None => self
+                .behaviors
+                .resolve_chat_backend(params.profile_name.as_deref().filter(|_| !own_model))
+                .await
+                .map_err(|error| ChatFailure::from(self.backend_refusal(&error)))?,
+        };
         let system_prompt =
             effective_system_prompt(resolved.prompt.as_deref(), params.system_prompt.as_deref());
         params.request_context.context_window = resolved.context_window;

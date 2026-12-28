@@ -799,6 +799,10 @@ impl DaemonApplication {
         };
         let total_events = self.events.next_cursor().await;
         let (llm_provider, llm_model, provider_status) = self.model_status().await;
+        let said = match (&llm_provider, &llm_model) {
+            (Some(provider), Some(model)) => self.models.context_window(provider, model).await,
+            _ => None,
+        };
         let node = self
             .node
             .as_ref()
@@ -818,7 +822,7 @@ impl DaemonApplication {
             llm_model,
             provider_status: Some(provider_status),
             provider_statuses: self.behaviors.profile_statuses().await,
-            context_window: self.status.context_window,
+            context_window: super::models::smaller_window(self.status.context_window, said),
             auto_compact: self.status.auto_compact,
             auto_compact_threshold: Some(self.status.auto_compact_threshold),
             default_agent: Some(self.status.default_agent.clone()),

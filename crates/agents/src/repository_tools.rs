@@ -710,9 +710,7 @@ impl Tool for RepositoryWriteFile {
     }
 }
 
-/// The start of the one-line note that stands in for an earlier
-/// `write_file` call's content once the model has seen it answered.
-pub(crate) const WRITTEN_STUB_PREFIX: &str = "[written: ";
+pub(crate) use koteli_core::tool_loop::WRITTEN_STUB_PREFIX;
 
 /// Whether `content` is only that note, so writing it would replace a file
 /// with the note.

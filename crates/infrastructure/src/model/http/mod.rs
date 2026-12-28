@@ -634,6 +634,72 @@ mod tests {
         }
     }
 
+    /// T-506: LM Studio's words came through a stream as raw JSON, and the
+    /// session could not go on. The first is what it sent, live.
+    #[test]
+    fn a_refusal_for_length_is_known_by_each_providers_words() {
+        let lm_studio = serde_json::json!({"error": {"message": concat!(
+            "Engine protocol predict request returned 400: {\"error\":{\"code\":400,\"message\":",
+            "\"request (90123 tokens) exceeds the available context size (65536 tokens), try ",
+            "increasing it\",\"type\":\"exceed_context_size_error\",\"n_prompt_tokens\":90123,",
+            "\"n_ctx\":65536}}"
+        )}});
+        let of = |message: &str| serde_json::json!({"error": {"message": message}});
+        for (body, tokens, limit) in [
+            (lm_studio, 90_123, 65_536),
+            (
+                serde_json::json!({"type": "error", "error": {"type": "invalid_request_error",
+                    "message": "prompt is too long: 205000 tokens > 200000 maximum"}}),
+                205_000,
+                200_000,
+            ),
+            (
+                of(
+                    "This model's maximum context length is 32768 tokens. However, you requested \
+                    33192 tokens (25000 in the messages, 8192 in the completion).",
+                ),
+                33_192,
+                32_768,
+            ),
+            (
+                of(
+                    "The input token count (1050000) exceeds the maximum number of tokens allowed \
+                    (1048576).",
+                ),
+                1_050_000,
+                1_048_576,
+            ),
+            (of("the prompt is too long"), 0, 0),
+        ] {
+            let streamed = classify_stream_error("test", "model", None, 1, None, &body);
+            let answered = classify_http_error(
+                "test",
+                StatusCode::BAD_REQUEST,
+                &HeaderMap::new(),
+                &body.to_string(),
+            );
+            for classified in [streamed, answered] {
+                let koteli_shared::error::LLMError::ContextOverflow {
+                    tokens: counted,
+                    limit: window,
+                } = classified.error
+                else {
+                    panic!("{body}: {:?}", classified.error);
+                };
+                assert_eq!((counted, window), (tokens, limit), "{body}");
+                assert!(!classified.retryable);
+            }
+        }
+        // The same words about a rate are no window.
+        let busy = classify_http_error(
+            "test",
+            StatusCode::TOO_MANY_REQUESTS,
+            &HeaderMap::new(),
+            r#"{"error":{"message":"input token count per minute exceeded"}}"#,
+        );
+        assert_eq!(busy.error.provider_kind(), ProviderErrorKind::RateLimit);
+    }
+
     #[test]
     fn retry_headers_override_default_backoff() {
         assert_eq!(

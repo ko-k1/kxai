@@ -14,8 +14,8 @@ use uuid::Uuid;
 
 use super::http::{
     ClassifiedProviderError, RESPONSE_HEADER_TIMEOUT, RetryPolicy, STREAM_IDLE_TIMEOUT,
-    classify_llm_error, provider_client, read_response_body_with_idle_timeout, request_id,
-    run_with_retries, send_once,
+    classify_llm_error, classify_stream_error, provider_client,
+    read_response_body_with_idle_timeout, request_id, run_with_retries, send_once,
 };
 use super::secret::SecretString;
 use super::stream::{
@@ -828,6 +828,21 @@ impl OpenAiCompatibleBackend {
                             ))
                         })?;
                     let choice = chat_resp.choices.into_iter().next().ok_or_else(|| {
+                        // WHY: a local server may answer 200 and put its
+                        // refusal in the body, as LM Studio's streams do.
+                        if let Ok(body) =
+                            serde_json::from_slice::<serde_json::Value>(&response_body)
+                            && body.get("error").is_some_and(|error| !error.is_null())
+                        {
+                            return classify_stream_error(
+                                &self.provider_name,
+                                &self.model,
+                                response_request_id.clone(),
+                                attempt,
+                                None,
+                                &body,
+                            );
+                        }
                         ClassifiedProviderError::terminal(provider_response_error(
                             &self.provider_name,
                             &self.model,
@@ -1749,6 +1764,27 @@ mod usage_tests {
                 let limits: Vec<bool> = bodies.iter().map(limited).collect();
                 assert_eq!(limits, [true, false], "streamed {streamed}");
             }
+        }
+    }
+
+    /// T-506: LM Studio answers 200 and says in the body that the request is
+    /// too long.
+    #[tokio::test]
+    async fn a_refusal_in_a_successful_answer_is_the_calls_error() {
+        let full: fn(&serde_json::Value) -> (u16, String) = |body| {
+            let refusal = r#"{"error":{"message":"request (90 tokens) exceeds the available context size (60 tokens), try increasing it"}}"#;
+            match body["stream"] == true {
+                true => (200, format!("event: error\ndata: {refusal}\n\n")),
+                false => (200, refusal.into()),
+            }
+        };
+        for streamed in [true, false] {
+            let (answer, _, _) = ask_server(full, 100, streamed).await;
+            let refused = answer.err();
+            assert!(
+                matches!(refused, Some(LLMError::ContextOverflow { .. })),
+                "streamed {streamed}: {refused:?}"
+            );
         }
     }
 

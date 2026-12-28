@@ -36,7 +36,8 @@ mod taught_memory;
 use std::time::Duration;
 
 use fixture_model::{
-    ANSWER_PREFIX, CHAT_COMMAND_PROMPT, CHAT_FIX_PROMPT, CHAT_WRITE, COMMAND_PREFIX, FIXTURE_MODELS,
+    ANSWER_PREFIX, CHAT_COMMAND_PROMPT, CHAT_FIX_PROMPT, CHAT_WRITE, COMMAND_PREFIX,
+    FIXTURE_MODELS, FIXTURE_WINDOW,
 };
 use harness::{LOGIN_KEY, Run, Scenario, UTIL_RS};
 
@@ -271,6 +272,7 @@ fn a_logged_in_provider_answers_with_its_stored_key() {
 
     // I-082 S7: the logged-in provider's own list is read with the stored
     // key, and `mock` is always there.
+    let lists_before = scenario.model.model_lists();
     let models = scenario.cli(&["--output", "json", "models"], READ_DEADLINE);
     assert_eq!(models.code, Some(0), "{models}");
     let listed = models.json();
@@ -291,14 +293,12 @@ fn a_logged_in_provider_answers_with_its_stored_key() {
         "mock is not listed: {listed}"
     );
     assert!(
-        scenario
-            .model
-            .seen()
-            .iter()
-            .any(|line| line == "model list"),
-        "the fixture was never asked for its models: {:?}",
-        scenario.model.seen()
+        scenario.model.model_lists() > lists_before,
+        "the fixture was not asked for its models"
     );
+    // T-506: nothing sets a context window here, so it is the provider's.
+    let status = scenario.cli(&["--output", "json", "status"], READ_DEADLINE);
+    assert_eq!(status.json()["context_window"], FIXTURE_WINDOW, "{status}");
     let text = scenario.cli(&["models", "--provider", "stub"], READ_DEADLINE);
     assert_eq!(text.code, Some(0), "{text}");
     assert!(text.stdout.contains("stub/stub-large"), "{text}");

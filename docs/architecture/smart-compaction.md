@@ -10,7 +10,7 @@ reading_order: 3
 # Chat Compaction Architecture
 
 Status: **Current — production path; removed prototypes are not capabilities** as
-of 2026-11-24.
+of 2026-12-28.
 
 Conversations are compacted in the daemon, which holds the copy every client
 shares ([ADR-0015](../adr/0015-daemon-owned-conversations.md)); the TUI keeps
@@ -29,19 +29,25 @@ Manual `/compact` and automatic threshold compaction take the same path:
    (`conversation.compact` with `target_tokens`, `context_window`, and the
    message count it holds as `expected_message_count`);
 3. the daemon splits history only at a complete conversation-turn boundary,
-   asks its `compactor` chat profile for a summary, accepts the summary only
-   when it shrinks the removed context, falls back to a structured local
-   summary when the LLM fails or does not shrink, and stores the result;
+   asks a model for a summary, accepts the summary only when it shrinks the
+   removed context, falls back to a structured local summary when the LLM
+   fails or does not shrink, and stores the result;
 4. the TUI applies the same cut (the daemon's `removed_messages`) to its local
    copy, retaining the current turn and any queued user turn, and
    transactionally persists the archive, replacement message log, and session
    index.
 
+The model is the `compactor` profile's when `agents.toml` has one, else the
+session's own, resolved as its next turn resolves it (T-506: the profile is
+commented out by default, and until then no model was asked). The TUI says so
+when a compaction ended with the local summary.
+
 When the daemon cannot compact (it is not connected, is older than
 `conversation.compact`, does not hold the conversation, or holds a copy of a
 different length), the TUI runs the same split, summary, shrink check, and
-fallback itself, against the `compactor` profile through the daemon's chat
-completion, and persists as in step 4.
+fallback itself, against the same model through the daemon's chat completion
+(there without a `compactor` profile the last picked model answers), and
+persists as in step 4.
 
 The application owns each compaction task. Closing its tab drops the pending
 compaction and aborts the task. Only one compaction can run per tab.
@@ -75,6 +81,54 @@ turns, the queued turn, and room for one more of its size — and:
   fixed part takes most of the window, and says so once per tab: a larger
   window or a higher threshold is needed.
 
+## The context window
+
+The window everything here is planned with is the smaller of two:
+
+- `context_window` in `koteli.toml` or in the agent's profile;
+- what the model's provider says when the daemon asks it (T-506): LM Studio
+  the window the model is loaded with (`GET /api/v0/models`,
+  `loaded_context_length`), the others in their model list (`context_length`,
+  `max_model_len`, Anthropic's `max_input_tokens`, Gemini's
+  `inputTokenLimit`).
+
+The daemon asks when a turn starts and for its status, waits at most 1.5 s, and
+reuses the answer for 10 minutes, a local server's for 30 s, since a model may
+be loaded again with another window. LM Studio says it only once the model is
+loaded, and Ollama's list does not hold it; the window is unknown then, and
+only the section below applies.
+
+## When a turn fills the window
+
+A compaction runs between turns and keeps the latest turn whole, so one long
+turn can still fill the window. The tool loop then shortens the request
+(`crates/core/src/tool_loop/fit.rs`, T-506), when the request reaches
+`auto_compact_threshold` of a known window, or when the provider refuses it as
+too long. What it leaves out, oldest first, down to half that threshold:
+
+1. the output of tool calls the model has already answered, and the text of
+   files it wrote; a note stands in its place;
+
+and only while the request is still over 95 % of the window:
+
+2. the middle of the newest results, when they take more than half the room;
+3. earlier tool calls with their results;
+4. whole earlier turns, but not a compaction's summary.
+
+Only the request is shortened: the session, `/undo`, and a later compaction
+have every message. A refusal's own counts set the window for the rest of the
+turn; without counts it is taken to be a tenth under what was refused. When
+nothing more can be left out the turn fails with "Context window full" and what
+to do. `ContextWarning` is sent only when the shortened request is still at the
+threshold.
+
+An agent of the `agent` tool is told to answer at 80 % and shortens its requests
+only at 95 %. A worker does not shorten: it goes on with a model that has a
+larger window ([model router](../operations/model-router.md)).
+
+Other harnesses make room in the same place: opencode and Claude Code leave out
+old tool output and compact while a turn runs, Codex drops the oldest items.
+
 ## Summary contract
 
 `llm_extract::extract_session_summary` asks the compactor to preserve:
@@ -92,8 +146,15 @@ conversation ledger every later turn is given
 so the summary keeps goals, decisions with their reasons, and outstanding
 requests instead of restating task results.
 
-The prompt does not create CCR/offload markers. A candidate must be non-empty,
-fit its output limit, and estimate smaller than the removed messages.
+The transcript the compactor reads holds each tool call and at most 2,000
+characters of its result, and is cut to half the model's window: every message
+shorter first, then the middle ones left out. When the model still refuses it
+as too long, it is sent at half the length, up to three times. The request names
+the summary's limit and allows four times as much output, which a model that
+thinks first needs.
+
+The prompt does not create CCR/offload markers. A candidate must be non-empty
+and estimate smaller than the removed messages.
 
 The deterministic fallback groups goals, decisions, files/symbols, tool
 results, constraints, and current state. It is subject to the same shrink

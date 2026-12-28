@@ -64,8 +64,8 @@ transport controller or UI rendering.
 **Change Proposal** — A packaged set of file changes produced by a worker, submitted for validation and merge.
 
 **Chat Compaction** — The implemented TUI manual/automatic whole-turn
-reduction flow. It requests a shrinking summary from the daemon `compactor`
-profile, falls back to a structured local summary, retains the current and
+reduction flow. It requests a shrinking summary from the session's model, or
+the `compactor` profile's where there is one, falls back to a structured local summary, retains the current and
 queued turn, and transactionally writes a versioned archive, message log, and
 session index.
 

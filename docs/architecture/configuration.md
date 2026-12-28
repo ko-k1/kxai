@@ -148,7 +148,8 @@ home directory: `~/.koteli` is the user level, so it is never a project root.
 | `auto_compact` | `true` |
 | `auto_compact_threshold` | `80` |
 | `default_agent` | `auto` (auto mode: no agent profile chosen; every client starts a new conversation with it) |
-| model/base URL/temperature/context window | provider default or unset |
+| model/base URL/temperature | provider default or unset |
+| context window | what the model's provider says ([the context window](smart-compaction.md#the-context-window)) |
 
 No provider, credential, config file, network service, or environment variable
 is required to start the default daemon. The current project is opened as the
@@ -167,7 +168,7 @@ with the way to move them (I-082 S10, [migration](../migrations/2026-12-models-l
 
 ```toml
 # llm_temperature = 0.7
-# context_window = 200000
+# context_window = 200000   # to use less than the model's own, which its provider is asked for
 
 auto_compact = true
 auto_compact_threshold = 80
@@ -618,7 +619,7 @@ backup-model`), in `task cost`, and in the task and chat series by model of
 
 Eight optional profile names have a system role, and examples are commented
 out in the seeded `agents.toml`: `compactor` summarizes chat history for
-[smart compaction](smart-compaction.md), and `reviewer` runs the independent
+[smart compaction](smart-compaction.md) in place of the session's own model, and `reviewer` runs the independent
 review of high-risk changes ([adaptive orchestration](../core/adaptive-orchestration.md#what-exists-today)).
 The review uses only `reviewer`'s provider and model, never its prompt or
 tools; without it the review runs on the implementer's model, and a

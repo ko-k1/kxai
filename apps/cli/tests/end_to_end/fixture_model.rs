@@ -55,6 +55,9 @@ use std::thread::JoinHandle;
 
 use serde_json::{Value, json};
 
+/// The context window `GET /models` gives each model: one no test fills.
+pub const FIXTURE_WINDOW: u64 = 1_000_000;
+
 /// The models `GET /models` lists, as an OpenAI-compatible server does.
 pub const FIXTURE_MODELS: [&str; 2] = ["stub", "stub-large"];
 
@@ -321,6 +324,7 @@ type GuidanceLog = Arc<Mutex<Vec<(String, Guidance)>>>;
 pub struct FixtureModel {
     port: u16,
     seen: Arc<Mutex<Vec<String>>>,
+    model_lists: Arc<AtomicUsize>,
     keys: Arc<Mutex<Vec<String>>>,
     asked: Arc<Mutex<Vec<String>>>,
     routing: Arc<Mutex<Vec<String>>>,
@@ -344,6 +348,7 @@ struct AgentCount {
 #[derive(Clone)]
 struct Logs {
     seen: Arc<Mutex<Vec<String>>>,
+    model_lists: Arc<AtomicUsize>,
     keys: Arc<Mutex<Vec<String>>>,
     asked: Arc<Mutex<Vec<String>>>,
     routing: Arc<Mutex<Vec<String>>>,
@@ -360,6 +365,7 @@ impl FixtureModel {
         let port = listener.local_addr().expect("fixture model address").port();
         let logs = Logs {
             seen: Arc::new(Mutex::new(Vec::new())),
+            model_lists: Arc::new(AtomicUsize::new(0)),
             keys: Arc::new(Mutex::new(Vec::new())),
             asked: Arc::new(Mutex::new(Vec::new())),
             routing: Arc::new(Mutex::new(Vec::new())),
@@ -388,6 +394,7 @@ impl FixtureModel {
         Self {
             port,
             seen: logs.seen,
+            model_lists: logs.model_lists,
             keys: logs.keys,
             asked: logs.asked,
             routing: logs.routing,
@@ -421,6 +428,13 @@ impl FixtureModel {
 
     pub fn seen(&self) -> Vec<String> {
         self.seen.lock().expect("fixture log").clone()
+    }
+
+    /// How often the model list was asked for. WHY apart from
+    /// [`Self::seen`]: the daemon reads the context window there when it
+    /// likes (T-506), and that is no call of the model.
+    pub fn model_lists(&self) -> usize {
+        self.model_lists.load(Ordering::SeqCst)
     }
 
     /// The `model` each chat request named, in arrival order.
@@ -478,10 +492,7 @@ fn serve(stream: TcpStream, edit: WorkerEdit, logs: &Logs) {
     let request = match incoming {
         Incoming::Chat(request) => request,
         Incoming::ModelList => {
-            logs.seen
-                .lock()
-                .expect("fixture log")
-                .push("model list".into());
+            logs.model_lists.fetch_add(1, Ordering::SeqCst);
             let _sent = write_model_list(stream);
             return;
         }
@@ -892,7 +903,7 @@ fn read_request(stream: &TcpStream) -> Option<(Incoming, String)> {
 fn write_model_list(mut stream: TcpStream) -> std::io::Result<()> {
     let data: Vec<Value> = FIXTURE_MODELS
         .iter()
-        .map(|id| json!({"id": id, "object": "model"}))
+        .map(|id| json!({"id": id, "object": "model", "context_length": FIXTURE_WINDOW}))
         .collect();
     let body = json!({"object": "list", "data": data}).to_string();
     write!(
