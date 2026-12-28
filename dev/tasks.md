@@ -98,7 +98,7 @@ Task execution and history. Which capability to work on comes from
 - **Done** (2026-12-27): the workspace version, its 13 packages in `Cargo.lock`, and the changelog's dated section with the nine fixes since rc.2 (T-494 to T-502). `dev/gaps.md` is as rc.2 left it, so the readiness conditions on it stand; no wire or stored format was broken, `session.messages` has one new optional field (`turns`, T-495).
 - **Evidence**: a home made by rc.2's programs, used by rc.3's, on `unsloth/qwen4-35b-a3b`: the login is there, `chat --resume` goes on in rc.2's session, and `/undo` takes back the file rc.2's turn had changed; clients of each version are answered by a daemon of the other. The full gate's result is in the pull request.
 - **UNVERIFIED**: anything on Windows; the release builds, which the tag's workflow makes and starts.
-- **Left to the user**: merge, then tag that commit `v0.2.0-rc.3`, which starts the release workflow; then the README's badge, `SECURITY.md`, the release page, and the status in `docs/operations/release.md`.
+- **Tagged and published** (2026-12-28): the user: "merge #834 once CI passes and push the tag", and "yes" to publishing the page. The tag is on `b6272f17`; [run 52133418168](https://github.com/ko-k1/kxai/actions/runs/52133418168) built the three tarballs and started all nine programs, the Apple Silicon ones on a second try, for GitHub had no free machine for the first. The [release page](https://github.com/ko-k1/kxai/releases/tag/v0.2.0-rc.3) has them with their checksums, which match the files it serves.
 
 #### T-493: the cut of 0.2.0-rc.2, without the tag
 - **Status**: ✅ done | **Priority**: high | **Area**: `Cargo.toml`, `CHANGELOG.md`, `docs/operations/release.md`
