@@ -148,7 +148,7 @@ async fn resume_chat(conversation_id: &str, options: resume::ResumeOptions) -> C
         &status,
         conversation_id,
         &options.root,
-    ));
+    ))?;
     let gateway = daemon.into_chat();
     let mut view = transcript::ChatView::for_this_terminal();
     // WHY not on Windows: its console hands the box no line it edited itself,
@@ -193,10 +193,10 @@ pub(crate) fn forward_stdin() -> tokio::sync::mpsc::Receiver<String> {
 /// so, and the error after it says how to set one up (I-088 S2).
 async fn prepare_chat(
     gateway: &mut (impl ChatGateway + StatusGateway),
-    show: impl FnOnce(&koteli_protocol::DaemonStatusResult),
+    show: impl FnOnce(&koteli_protocol::DaemonStatusResult) -> std::io::Result<()>,
 ) -> CliResult<()> {
     let status = gateway.status().await?;
-    show(&status);
+    show(&status)?;
     let _backend = gateway.chat_backend().await?;
     Ok(())
 }
@@ -270,9 +270,12 @@ mod tests {
         for (kind, expected_status) in [(FailureKind::Unavailable, 3), (FailureKind::Internal, 1)] {
             let mut gateway = FailingChatGateway(kind);
             let mut shown = 0;
-            let error = prepare_chat(&mut gateway, |_| shown += 1)
-                .await
-                .expect_err("failing gateway must fail chat preparation");
+            let error = prepare_chat(&mut gateway, |_| {
+                shown += 1;
+                Ok(())
+            })
+            .await
+            .expect_err("failing gateway must fail chat preparation");
             assert_eq!(error.exit_status(), expected_status);
             // I-088 S2: the banner is up before the failure that follows it.
             assert_eq!(shown, 1);

@@ -1,7 +1,7 @@
 //! The rows `koteli-cli chat` opens with: the koteli mark on the left and,
 //! beside it, what the chat runs on.
 
-use std::io::IsTerminal;
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use koteli_protocol::{AUTO_AGENT, DaemonStatusResult};
@@ -82,7 +82,7 @@ impl BannerInfo {
 
 /// Print the banner: the mark and the status rows on a terminal wide enough
 /// for both, the status rows alone and unstyled when stdout is not one.
-pub(super) fn print_banner(info: &BannerInfo) {
+pub(super) fn print_banner(info: &BannerInfo) -> io::Result<()> {
     let styled = std::io::stdout().is_terminal();
     let width = crossterm::terminal::size()
         .ok()
@@ -90,9 +90,19 @@ pub(super) fn print_banner(info: &BannerInfo) {
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from);
-    for line in banner_lines(info, width, styled, home.as_deref()) {
-        println!("{line}");
-    }
+    let rows = banner_lines(info, width, styled, home.as_deref());
+    write_rows(&mut io::stdout(), &rows)
+}
+
+/// Write the rows as one piece.
+///
+/// WHY one write: a chat that runs in its own process logs to stdout from
+/// other threads, and stdout is locked for each write alone, so a log line
+/// could land between two rows.
+fn write_rows(out: &mut impl Write, rows: &[String]) -> io::Result<()> {
+    let mut text = rows.join("\n");
+    text.push('\n');
+    out.write_all(text.as_bytes())
 }
 
 /// The banner's lines for a terminal `width` columns wide, if known.
@@ -256,6 +266,47 @@ mod tests {
             }
         }
         kept
+    }
+
+    /// Keeps each write apart, as each takes stdout's lock anew.
+    #[derive(Default)]
+    struct Writes(Vec<String>);
+
+    impl Write for Writes {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.push(String::from_utf8_lossy(bytes).into_owned());
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_rows_are_one_write_so_no_log_line_lands_between_them() {
+        let info = BannerInfo::new_chat(&status(), "/srv/project");
+        let mut out = Writes::default();
+
+        write_rows(&mut out, &banner_lines(&info, None, false, None)).unwrap();
+
+        assert_eq!(
+            out.0,
+            [format!(
+                "koteli cli {}\nprovider mock · model mock-backend\nagent build · /srv/project\n",
+                version()
+            )]
+        );
+    }
+
+    #[test]
+    fn a_banner_that_cannot_be_written_is_an_error() {
+        // A full output: it takes no byte.
+        let mut full: &mut [u8] = &mut [];
+
+        let error = write_rows(&mut full, &["koteli cli".to_owned()]).unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::WriteZero);
     }
 
     #[test]
