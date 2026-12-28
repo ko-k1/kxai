@@ -187,6 +187,16 @@ Task execution and history. Which capability to work on comes from
 - **Evidence**: test seen failing without it. The built TUI in a pty with a stub model that counts: 2387 shown after a call of 1357 + 966 tokens, 4739 after 3749 + 966, and 4739 after closing and reopening.
 - **Left**: after a compaction, a reopened session starts from the TUI's own estimate until its next call, since the stored last call is the compactor's.
 
+### A compaction in sight, from the last long sessions on a real model
+
+#### T-521: the TUI shows a running compaction and the message it holds
+- **Status**: ✅ done | **Priority**: high | **Area**: `apps/tui/src/model/chat/compacting.rs`, `apps/tui/src/app/chat/{compaction,turn}.rs`, `apps/tui/src/view/chat.rs`, `apps/tui/src/view/chat/queue.rs`, `apps/tui/src/update/mod.rs`
+- **Desc**: a message sent to a nearly full session starts a compaction first. The composer was emptied, a short notice passed, and for the next 12 minutes 42 seconds the window showed neither the message nor that anything ran.
+- **Done**: while a compaction runs the row above the composer reads "Compacting the conversation…" with a clock, and the message it holds stands under it as "↳ queued". Both go when it ends, whatever came of it. The two passing notices are gone, since the row says the same for as long as it is true.
+- **Left as it was**: `Esc` does not stop a compaction. The daemon would go on with it, and its copy of the conversation would differ from the tab's.
+- **Evidence**: tests for the state, the row, the strip and the redraw, each seen failing with its part of the change broken. The built TUI and daemon in a pty on a stand-in server, with a summary of 28 s at 100x30 and of 16 s after `/compact` at 80x24: the row and the held message show within a second, the clock runs, and the message is sent when the compaction ends.
+- **UNVERIFIED**: Windows.
+
 ### What a call to Anthropic costs, found with T-517
 
 #### T-519: a turn's calls to Anthropic read the conversation from its cache

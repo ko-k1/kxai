@@ -49,6 +49,11 @@ fallback itself, against the same model through the daemon's chat completion
 (there without a `compactor` profile the last picked model answers), and
 persists as in step 4.
 
+While a compaction runs, the row above the TUI's composer reads `Compacting the
+conversation…` with a running clock, and the message it holds back stands
+under it as `↳ queued  <message>` (T-521). `Esc` does not stop it: the daemon
+would go on, and its copy and the tab's would differ.
+
 The application owns each compaction task. Closing its tab drops the pending
 compaction and aborts the task. Only one compaction can run per tab.
 

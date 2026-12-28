@@ -153,10 +153,15 @@ impl App {
             .as_ref()
             .is_some_and(|workspace| workspace.focused_tab_id() == tab_id);
         if let Some(pending) = self.chat.pending_compactions.get_mut(&tab_id) {
-            if pending.queued_turn.is_none() {
+            let held = pending.queued_turn.is_none().then(|| {
+                let prompt = turn.visible_prompt.clone();
                 pending.queued_turn = Some(turn);
-            }
+                prompt
+            });
             if let Some(chat) = self.tab_chat_mut(tab_id) {
+                if let Some(prompt) = held {
+                    chat.hold_while_compacting(prompt);
+                }
                 chat.notify_info("Queued until compaction finishes.");
             }
             return Ok(());

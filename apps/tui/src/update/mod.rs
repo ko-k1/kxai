@@ -94,7 +94,7 @@ pub fn poll_visible(app: &mut App, elapsed: Duration, animate: bool) -> bool {
 
     let chat_is_busy = app
         .chat_workspace()
-        .is_some_and(|workspace| workspace.tabs().iter().any(|tab| tab.chat.agent_busy));
+        .is_some_and(|workspace| workspace.tabs().iter().any(|tab| tab.chat.is_working()));
     if (chat_is_busy || agent_tab_is_working(app) || search_is_reading(app)) && !elapsed.is_zero() {
         // One full shimmer sweep every two seconds.
         app.render.thinking_wave_phase = (app.render.thinking_wave_phase
@@ -256,7 +256,7 @@ pub fn has_high_frequency_work(app: &App) -> bool {
         || app.render.fades.is_running()
         || app
             .chat_workspace()
-            .is_some_and(|workspace| workspace.tabs().iter().any(|tab| tab.chat.agent_busy))
+            .is_some_and(|workspace| workspace.tabs().iter().any(|tab| tab.chat.is_working()))
 }
 
 #[cfg(test)]
@@ -283,6 +283,25 @@ mod tests {
         }]);
         graph.add_node(AgentId::new(), None, "code", &task.to_string());
         (app, task)
+    }
+
+    /// T-521: the clock of a compaction runs though no turn does.
+    #[test]
+    fn a_compacting_chat_is_drawn_anew_until_the_compaction_ends() {
+        let mut app = App::new_disconnected();
+        app.mode = crate::model::Mode::Chat;
+        assert!(!has_high_frequency_work(&app));
+
+        app.chat_model_mut().unwrap().begin_compacting(None);
+        assert!(has_high_frequency_work(&app));
+        let before = app.render.thinking_wave_phase;
+        assert!(poll_visible(&mut app, Duration::from_millis(100), true));
+        assert_ne!(app.render.thinking_wave_phase, before);
+
+        app.chat_model_mut().unwrap().end_compacting();
+        let settled = app.render.thinking_wave_phase;
+        poll_visible(&mut app, Duration::from_millis(100), true);
+        assert_eq!(app.render.thinking_wave_phase, settled);
     }
 
     #[test]
