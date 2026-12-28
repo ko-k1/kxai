@@ -633,10 +633,12 @@ impl Thread {
                 id,
                 title,
                 details,
-                answers,
+                mut answers,
                 accepts_text,
                 ..
             } => {
+                // An older daemon offers it, though it allows the one call.
+                answers.retain(|answer| *answer != PromptAnswer::AllowDir);
                 self.items.push(TranscriptItem::Confirm {
                     id,
                     name: title,
@@ -5012,6 +5014,43 @@ mod tests {
                 answers: vec![PromptAnswer::AllowOnce, PromptAnswer::Deny],
                 accepts_text: true,
             },
+        );
+    }
+
+    /// T-510: a daemon before 0.2.0-rc.4 offers "Allow in this directory",
+    /// which allowed the one call only.
+    #[test]
+    fn an_older_daemons_answer_for_the_directory_is_not_offered() {
+        let mut model = running_thread();
+        event(
+            &mut model,
+            ChatAgentEvent::Prompt {
+                id: "call-1".into(),
+                kind: koteli_protocol::PromptKind::ToolPermission {
+                    tool: "bash".into(),
+                },
+                title: "Allow bash?".into(),
+                details: "ls".into(),
+                answers: vec![
+                    PromptAnswer::AllowOnce,
+                    PromptAnswer::AllowSession,
+                    PromptAnswer::AllowDir,
+                    PromptAnswer::Deny,
+                ],
+                accepts_text: true,
+            },
+        );
+
+        let Some(TranscriptItem::Confirm { answers, .. }) = thread(&model).items.last() else {
+            panic!("no prompt card");
+        };
+        assert_eq!(
+            answers,
+            &[
+                PromptAnswer::AllowOnce,
+                PromptAnswer::AllowSession,
+                PromptAnswer::Deny
+            ]
         );
     }
 

@@ -8,6 +8,14 @@
   typed a `q` otherwise. `Ctrl+C` with nothing selected did nothing; it now says that a second press leaves, and
   what becomes of a running turn. The start screen and `F1` name both (T-507).
 
+### Removed
+
+- **"Allow on this dir" at an approval prompt.** In the TUI it kept asking in the same chat, and from the next
+  start ran every command in that folder without asking, with nothing on the screen to say so; in the desktop
+  app it allowed the one call. "This session" stays. **A folder where you chose it still does not ask:** delete
+  `allow_destructive = true` from its `.koteli/koteli.local.toml`. Who wants that can write the line by hand
+  (T-510).
+
 ### Fixed
 
 - **A turn that fills the model's context window goes on.** It failed, with raw JSON on LM Studio, and "go on"

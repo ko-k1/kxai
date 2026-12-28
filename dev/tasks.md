@@ -45,6 +45,16 @@ Task execution and history. Which capability to work on comes from
 - **Done**: the rows are one write. A banner that cannot be written is an error with exit code 1; `println!` panicked.
 - **Evidence**: a test that counts the writes, seen failing with six. The built program with `RUST_LOG=trace`: 10 of 6000 runs had a split banner before, none of 6000 after. With stdout on `/dev/full`: a panic and exit 101 before, `error: No space left on device (os error 28)` and exit 1 after. On a terminal the banner's bytes are the same.
 
+### What an approval saves, from long sessions on 0.2.0-rc.3
+
+#### T-510: no answer to a prompt turns the prompts off for good
+- **Status**: ✅ done | **Priority**: high | **Area**: `apps/tui/src/update/chat/confirmation.rs`, `apps/tui/src/app/config.rs`, `crates/application/src/daemon/chat/prompt.rs`, `apps/gui/src/model.rs`
+- **Desc**: "Allow on this dir" asked again for the next command of the same chat, and wrote `allow_destructive = true` to the project's `.koteli/koteli.local.toml`: after the TUI was opened again, `rm` ran with no prompt, and nothing on the screen said so. In the GUI the same answer allowed the one call.
+- **Decided by the user** (2026-12-28): remove the answer from both.
+- **Done**: the TUI has four buttons and writes no permission; the daemon no longer offers the answer, and the GUI leaves out one that an older daemon offers. `allow_destructive` in the files works as before, those the button wrote included. The wire and the decision records keep `allow_dir`, which allows one call, for an older client may still send it.
+- **Evidence**: tests seen failing first in the TUI, the daemon, and the GUI. The built programs in a pty: four buttons; the second command of a chat asked again; after "This session" the next ran unasked; a new chat after reopening asked, and the project had no `.koteli`.
+- **UNVERIFIED**: the GUI's window, whose list of answers is tested without drawing it; Windows.
+
 ### Leaving and reopening the TUI, from long sessions on 0.2.0-rc.3
 
 #### T-507: the TUI is left with Ctrl+Q or a second Ctrl+C

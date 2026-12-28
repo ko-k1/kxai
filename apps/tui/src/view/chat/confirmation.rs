@@ -228,13 +228,7 @@ fn confirmation_button_line(
     max_width: usize,
     slide: Option<(usize, Motion)>,
 ) -> Line<'static> {
-    let buttons = [
-        " Allow once ",
-        " This session ",
-        " Allow on this dir ",
-        " Ask agent ",
-        " Deny ",
-    ];
+    let buttons = [" Allow once ", " This session ", " Ask agent ", " Deny "];
     let under = panel_under();
     let tint = chosen_tint(under);
     let blends = matches!(
@@ -602,6 +596,12 @@ mod tests {
         assert!(lines.len() <= 5);
         assert!(lines.iter().all(|line| line.width() <= 32));
         assert!(text.contains("Allow once"));
+        // T-510: no answer for the directory.
+        let wide = lines_text(&confirmation_lines(&pc, 100, 5)).join("\n");
+        assert!(
+            wide.contains(" Allow once    This session    Ask agent    Deny "),
+            "{wide}"
+        );
         assert!(text.contains("Enter confirm"));
     }
 
