@@ -35,7 +35,7 @@ use model_picker::handle_model_picker_key;
 pub(crate) use mouse::{hover_targets, on_mouse};
 use preferences::handle_statusbar_preferences_key;
 use session_picker::handle_session_picker_key;
-use shell_trigger::{is_control_c_key, should_open_shell_from_key};
+use shell_trigger::{is_control_c_key, is_control_q_key, should_open_shell_from_key};
 use slash::{handle_slash_command, handle_theme_picker_key, tick_theme_picker};
 
 pub fn tick(app: &mut App) -> bool {
@@ -92,6 +92,34 @@ fn shown_transcript_mut(
         .map(|tab| tab.chat.shown_transcript_mut(agent_shown))
 }
 
+/// How long after one Ctrl+C a second one leaves, as with Esc on a turn.
+const LEAVE_ARMED: Duration = Duration::from_secs(2);
+
+/// Ctrl+C with nothing selected: say that a second press leaves, or leave.
+///
+/// WHY two presses: Ctrl+C also copies a selection, and one pressed after
+/// the selection was cleared must not close the TUI (T-507).
+fn leave_on_second_press(app: &mut App) -> bool {
+    let armed = app
+        .chat
+        .leave_armed_at
+        .is_some_and(|at| at.elapsed() < LEAVE_ARMED);
+    if armed {
+        return true;
+    }
+    app.chat.leave_armed_at = Some(Instant::now());
+    if let Some(chat) = app.chat_model_mut() {
+        chat.notify_info(if !chat.agent_busy {
+            "Press Ctrl+C again to leave koteli."
+        } else if chat.turn_outlives_quit() || chat.remote_observation {
+            "Press Ctrl+C again to leave koteli; the turn goes on. Esc twice stops it."
+        } else {
+            "Press Ctrl+C again to leave koteli, which stops this turn."
+        });
+    }
+    false
+}
+
 pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     use crossterm::event::{KeyCode, KeyModifiers};
 
@@ -109,6 +137,11 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     if app.chat_model().is_none() {
         app.mode = Mode::TaskList;
         return false;
+    }
+
+    // WHY not from the shell pane: every key there but Ctrl+X is the shell's.
+    if is_control_q_key(key) && !app.shell_input_active() {
+        return true;
     }
 
     if let Some(handled) = handle_statusbar_preferences_key(app, key) {
@@ -158,7 +191,7 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     }
 
     if is_control_c_key(key) {
-        return false;
+        return leave_on_second_press(app);
     }
 
     let focused_tab = app

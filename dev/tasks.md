@@ -35,6 +35,15 @@ Task execution and history. Which capability to work on comes from
 - **Done**: the rows are one write. A banner that cannot be written is an error with exit code 1; `println!` panicked.
 - **Evidence**: a test that counts the writes, seen failing with six. The built program with `RUST_LOG=trace`: 10 of 6000 runs had a split banner before, none of 6000 after. With stdout on `/dev/full`: a panic and exit 101 before, `error: No space left on device (os error 28)` and exit 1 after. On a terminal the banner's bytes are the same.
 
+### Leaving and reopening the TUI, from long sessions on 0.2.0-rc.3
+
+#### T-507: the TUI is left with Ctrl+Q or a second Ctrl+C
+- **Status**: ✅ done | **Priority**: medium | **Area**: `apps/tui/src/update/chat.rs`, `apps/tui/src/view/chat/`
+- **Desc**: `Ctrl+C` with nothing selected did nothing and said nothing, idle or in a turn. `Ctrl+Q`, which the approval prompt teaches, typed a `q` anywhere else. Only `/exit` left, which the chat screen did not say.
+- **Done**: `Ctrl+Q` leaves from the chat whatever is open on it. `Ctrl+C` says that a second press within two seconds leaves, and whether that stops the running turn. The start screen and `F1` name the keys.
+- **Evidence**: tests seen failing first. The built program in a pty: left by two `Ctrl+C` idle and in a turn, and by `Ctrl+Q` with a draft typed and at an approval prompt; a second `Ctrl+C` 2.5 s later only said it again; after both turns the terminal said that they keep running.
+- **UNVERIFIED**: Windows, and a terminal that keeps `Ctrl+Q` for itself (some close their window with it), where `Ctrl+C` twice and `/exit` remain.
+
 ### Feedback from long sessions on 0.2.0-rc.2
 
 #### T-502: a file an agent writes ends with a newline
