@@ -258,6 +258,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// T-516: "Logged in" stood beside "asks for a key: log in again".
+    #[tokio::test]
+    async fn a_login_whose_server_asks_for_a_key_is_not_called_logged_in() {
+        let root = test_root("login-pane-no-key");
+        let mut app = test_app(&root);
+        let dir = root.join("koteli-home");
+        app.connection.login_dir = Some(dir.clone());
+        let url = server("401 Unauthorized").await;
+
+        log_in_to(&mut app, "acme", &url, "");
+        answered(&mut app).await;
+
+        let chat = app.chat_model().unwrap();
+        assert!(chat.login_pane.is_none());
+        assert_eq!(
+            last_notice(&app),
+            "acme is saved without a key, but its server asks for one (HTTP 401): \
+             /login again with one."
+        );
+        assert!(
+            (chat.notifications.iter()).all(|notice| !notice.text.contains("Logged in")),
+            "one thing is said"
+        );
+        assert_eq!(provider_login::logged_in_in(&dir).unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     /// The review of I-105: the server's answer kept the login at once, so an
     /// Esc pressed before the TUI had read that answer cancelled nothing.
     #[tokio::test]

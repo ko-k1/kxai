@@ -5,7 +5,7 @@
 use std::io::{BufRead, IsTerminal, Write};
 
 use clap::Args;
-use koteli_application::provider_login::{self, LoginError};
+use koteli_application::provider_login::{self, LoginError, LoginNote};
 use koteli_infrastructure::model::provider::{CredentialStore, CredentialStoreError};
 use serde::Serialize;
 
@@ -58,9 +58,9 @@ pub async fn handle_login(command: LoginCommand, output: OutputFormat) -> CliRes
     };
     let needs_key = key_needed(&provider, command.base_url.as_deref())?;
     let key = match command.key.as_deref() {
-        Some("-") => Some(read_key(&provider, false)?),
+        Some("-") => Some(read_key(&provider)?),
         Some(key) => Some(key.to_owned()),
-        None if needs_key => Some(read_key(&provider, true)?),
+        None if needs_key => Some(read_key(&provider)?),
         None => None,
     };
     let dir = provider_login::user_koteli_dir().map_err(login_error)?;
@@ -77,21 +77,46 @@ pub async fn handle_login(command: LoginCommand, output: OutputFormat) -> CliRes
         }
         _ => String::new(),
     };
+    let (said, note) = outcome(&entry, &stored_as, given, kept.note);
     let mut stdout = std::io::stdout().lock();
     match output {
         OutputFormat::Json => write_json_line(&mut stdout, &entry)?,
-        OutputFormat::Text => writeln!(
-            stdout,
-            "Logged in to {}.{stored_as} `koteli-cli models` lists its models, and `ask --model` uses one now.",
-            entry.provider
-        )
-        .map_err(CliError::internal)?,
+        OutputFormat::Text => writeln!(stdout, "{said}").map_err(CliError::internal)?,
     }
     // WHY stderr: stdout stays what a script parses.
-    if let Some(note) = kept.note {
+    if let Some(note) = note {
         eprintln!("note: {note}");
     }
     Ok(())
+}
+
+/// What a kept login says, and the note beside it. `given` is the base URL
+/// the user typed, which a login again needs, too.
+fn outcome(
+    entry: &LoggedIn,
+    stored_as: &str,
+    given: Option<&str>,
+    note: Option<LoginNote>,
+) -> (String, Option<String>) {
+    let provider = &entry.provider;
+    if let Some(LoginNote::KeyAsked { status }) = note {
+        let base_url = given.map_or_else(String::new, |url| format!(" --base-url {url}"));
+        return (
+            format!("Saved {provider} without a key.{stored_as}"),
+            Some(format!(
+                "its server asks for one (HTTP {status}), so no turn can run on it yet: \
+                 `koteli-cli login {provider}{base_url} --key -` asks you for the key."
+            )),
+        );
+    }
+    let said = format!(
+        "Logged in to {provider}.{stored_as} `koteli-cli models` lists its models, and \
+         `ask --model` uses one now."
+    );
+    match note {
+        Some(LoginNote::Unchecked(note)) => (said, Some(note)),
+        _ => (said, None),
+    }
 }
 
 pub fn handle_logout(command: LogoutCommand, output: OutputFormat) -> CliResult<()> {
@@ -164,9 +189,9 @@ fn print_list(entries: &[LoggedIn], output: OutputFormat, out: &mut impl Write) 
     }
 }
 
-fn read_key(provider: &str, prompt: bool) -> CliResult<String> {
+fn read_key(provider: &str) -> CliResult<String> {
     let stdin = std::io::stdin();
-    if prompt && stdin.is_terminal() {
+    if stdin.is_terminal() {
         eprint!("API key for {}: ", provider.trim());
         std::io::stderr().flush().map_err(CliError::internal)?;
     }
@@ -185,6 +210,42 @@ fn store_error(error: CredentialStoreError) -> CliError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T-516: "Logged in … uses one now" stood beside "asks for a key: log in
+    /// again with one".
+    #[test]
+    fn a_login_whose_server_asks_for_a_key_is_not_called_logged_in() {
+        let entry = LoggedIn {
+            provider: "lm-studio".into(),
+            has_key: false,
+            base_url: Some("http://studio:1234/v1".into()),
+        };
+        let given = Some("http://studio:1234/v1");
+        let asked = Some(LoginNote::KeyAsked { status: 401 });
+
+        assert_eq!(
+            outcome(&entry, "", given, asked.clone()),
+            (
+                "Saved lm-studio without a key.".into(),
+                Some(
+                    "its server asks for one (HTTP 401), so no turn can run on it yet: \
+                     `koteli-cli login lm-studio --base-url http://studio:1234/v1 --key -` \
+                     asks you for the key."
+                        .into()
+                )
+            )
+        );
+        let (_, note) = outcome(&entry, "", None, asked);
+        assert!(
+            note.unwrap()
+                .contains("`koteli-cli login lm-studio --key -`")
+        );
+        for note in [None, Some(LoginNote::Unchecked("not reached".into()))] {
+            let (said, beside) = outcome(&entry, "", given, note.clone());
+            assert!(said.starts_with("Logged in to lm-studio."), "{said}");
+            assert_eq!(beside.is_some(), note.is_some());
+        }
+    }
 
     fn login(
         store: &mut CredentialStore,

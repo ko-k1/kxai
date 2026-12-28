@@ -873,8 +873,10 @@ login.
 Before a login is kept, its server is asked for its models (I-105 S3). A key it
 refuses (HTTP 401) is not kept, so it replaces no working one, and `login` exits
 2 saying so. Any other answer keeps the login, with a note on stderr of what to
-look at: a server that did not answer within 10 s, one that asks for a key when
-none was given, or one that lists no models there.
+look at: a server that did not answer within 10 s, or one that lists no models
+there. A server that asks for a key when none was given makes `login` say
+`Saved <provider> without a key.`, not "Logged in", and name the command that
+asks for the key; `/login` in the TUI says the same (T-516).
 
 The file is `~/.koteli/credentials.json`, version 1, owner-only (mode
 0600 on Unix) and replaced atomically; a file of another version or one that
