@@ -62,6 +62,13 @@ estimates the projected request tokens and starts compaction when:
 projected_tokens * 100 >= context_window * threshold_percent
 ```
 
+The estimate follows what the daemon last sent for the chat (T-513): each model
+call reports its size, from which the TUI takes the part that is not messages
+(system prompt and tool definitions) and how the provider's count compares with
+koteli's estimate of four bytes a token. Before a tab's first call, it counts
+the prompt and tools the TUI knows. The context meter in the status bar and
+`/context` show the same number; while a turn runs they grow with each call.
+
 Thresholds outside 51–95 percent are rejected. If the prepared turn is still
 too large after compaction, attachment fallbacks are reduced before the turn
 is sent.

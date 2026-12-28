@@ -1,5 +1,6 @@
 mod agent;
 mod agent_view;
+mod context_size;
 pub(crate) mod daemon_list;
 mod editing;
 mod entry;
@@ -123,6 +124,11 @@ pub struct ChatModel {
     pub messages: Vec<ChatMessage>,
     conversation_id: Option<String>,
     estimated_context_tokens_cache: Cell<Option<u64>>,
+    /// What this chat's last model call showed about a request's size.
+    sent_request: Option<context_size::SentRequest>,
+    /// What the running turn's last model call left in the context, which
+    /// `messages` holds only once the turn has ended.
+    turn_context_tokens: Option<u64>,
     pub model_name: String,
     pub project_root: std::path::PathBuf,
     /// Where this tab's turns run.
@@ -412,20 +418,56 @@ pub(crate) struct PendingResponseFooter {
 }
 
 impl ChatModel {
+    /// Tokens the next request would hold, as nearly as this client can
+    /// tell: it grows with each model call of the running turn.
     pub fn estimated_context_tokens(&self) -> u64 {
+        let turn = self.turn_context_tokens.unwrap_or_default();
         if self.messages.is_empty() {
-            return 0;
+            return turn;
         }
-        if let Some(tokens) = self.estimated_context_tokens_cache.get() {
-            return tokens;
+        let stored = self
+            .estimated_context_tokens_cache
+            .get()
+            .unwrap_or_else(|| {
+                let tokens = self.request_tokens(&self.messages);
+                self.estimated_context_tokens_cache.set(Some(tokens));
+                tokens
+            });
+        stored.max(turn)
+    }
+
+    /// Tokens of a request holding `messages`, measured by the last one the
+    /// daemon sent for this chat; before that, from the prompt and tools this
+    /// client knows.
+    fn request_tokens(&self, messages: &[ChatMessage]) -> u64 {
+        use koteli_core::model::context::estimate_request_tokens;
+        match self.sent_request {
+            Some(sent) => {
+                let messages = estimate_request_tokens(None, messages, &[])
+                    .saturating_sub(estimate_request_tokens(None, &[], &[]));
+                sent.to_counted(sent.fixed().saturating_add(messages))
+            }
+            None => {
+                estimate_request_tokens(Some(&self.config.system_prompt), messages, &self.tool_defs)
+            }
         }
-        let tokens = koteli_core::model::context::estimate_request_tokens(
-            Some(&self.config.system_prompt),
-            &self.messages,
-            &self.tool_defs,
-        );
-        self.estimated_context_tokens_cache.set(Some(tokens));
-        tokens
+    }
+
+    /// What `total` tokens leave for history, in the estimate compaction
+    /// cuts by.
+    fn history_budget(&self, total: u64) -> u64 {
+        match self.sent_request {
+            Some(sent) => sent.to_estimated(total).saturating_sub(sent.fixed()),
+            None => total.saturating_sub(self.fixed_request_tokens()),
+        }
+    }
+
+    /// Learn from a model call of this chat how large its requests are.
+    fn note_sent_request(&mut self, telemetry: &LlmCallTelemetry) {
+        if let Some(sent) = context_size::SentRequest::of(telemetry) {
+            self.sent_request = Some(sent);
+            self.invalidate_context_token_estimate();
+        }
     }
 
     fn invalidate_context_token_estimate(&self) {
@@ -435,21 +477,11 @@ impl ChatModel {
     pub fn projected_context_tokens_for(&self, turn: &[ChatMessage]) -> u64 {
         let mut messages = self.messages.clone();
         messages.extend_from_slice(turn);
-        koteli_core::model::context::estimate_request_tokens(
-            Some(&self.config.system_prompt),
-            &messages,
-            &self.tool_defs,
-        )
+        self.request_tokens(&messages)
     }
 
     pub fn compaction_message_target(&self) -> Option<u64> {
-        let window = self.context_window?;
-        let fixed = koteli_core::model::context::estimate_request_tokens(
-            Some(&self.config.system_prompt),
-            &[],
-            &self.tool_defs,
-        );
-        Some((window / 2).saturating_sub(fixed))
+        Some(self.history_budget(self.context_window? / 2))
     }
 
     pub fn should_auto_compact_turn(&self, turn: &[ChatMessage]) -> bool {
@@ -463,11 +495,7 @@ impl ChatModel {
 
     /// The request's fixed part: system prompt and tool definitions.
     fn fixed_request_tokens(&self) -> u64 {
-        koteli_core::model::context::estimate_request_tokens(
-            Some(&self.config.system_prompt),
-            &[],
-            &self.tool_defs,
-        )
+        self.request_tokens(&[])
     }
 
     fn auto_compaction_trigger(&self, window: u64) -> u64 {
@@ -484,9 +512,7 @@ impl ChatModel {
         let window = self.context_window?;
         let summary = koteli_application::compaction::summary_output_limit(Some(window));
         Some(
-            (self.auto_compaction_trigger(window) / 2)
-                .saturating_sub(self.fixed_request_tokens())
-                .saturating_sub(summary),
+            self.history_budget((self.auto_compaction_trigger(window) / 2).saturating_sub(summary)),
         )
     }
 
@@ -520,21 +546,20 @@ impl ChatModel {
             // queued turn alone are what exceed the trigger.
             return unhelpful;
         };
-        let removed =
-            koteli_application::compaction::estimate_messages_tokens(&self.messages[..split]);
+        let counted = |messages: &[ChatMessage]| {
+            let tokens = koteli_application::compaction::estimate_messages_tokens(messages);
+            self.sent_request
+                .map_or(tokens, |sent| sent.to_counted(tokens))
+        };
+        let removed = counted(&self.messages[..split]);
         let summary =
             koteli_application::compaction::summary_output_limit(Some(window)).min(removed);
         let mut kept = self.messages[split..].to_vec();
         kept.extend_from_slice(turn);
-        let after = koteli_core::model::context::estimate_request_tokens(
-            Some(&self.config.system_prompt),
-            &kept,
-            &self.tool_defs,
-        )
-        .saturating_add(summary);
+        let after = self.request_tokens(&kept).saturating_add(summary);
         // WHY room for one more turn: a compaction landing just under the
         // trigger would be due again as soon as the answer arrives.
-        let next_turn = koteli_application::compaction::estimate_messages_tokens(turn);
+        let next_turn = counted(turn);
         if after.saturating_add(next_turn) >= self.auto_compaction_trigger(window) {
             unhelpful
         } else {
@@ -636,6 +661,8 @@ impl ChatModel {
             messages: Vec::new(),
             conversation_id: None,
             estimated_context_tokens_cache: Cell::new(None),
+            sent_request: None,
+            turn_context_tokens: None,
             model_name: String::new(),
             project_root: std::env::current_dir().unwrap_or_default(),
             launcher,
@@ -1189,6 +1216,68 @@ mod tests {
 
         let next = [ChatMessage::user("r".repeat(200))];
         assert_eq!(chat.auto_compaction_for(&next), AutoCompaction::NotDue);
+    }
+
+    /// T-513: the meter counted the prompt and tools this client knows, not
+    /// those the daemon sends, and stood still while a turn ran.
+    #[test]
+    fn the_context_size_follows_what_the_daemon_really_sent() {
+        let mut chat = chat_with_history(4_000, 51, 20, 4, 200);
+        let turn = [ChatMessage::user("q")];
+        let own = chat.estimated_context_tokens();
+        assert_eq!(chat.auto_compaction_for(&turn), AutoCompaction::NotDue);
+        let manual = chat.compaction_message_target().unwrap();
+
+        // The request really had 1,200 more tokens of prompt and tools, and
+        // the provider counts a tenth more than koteli estimates.
+        let estimated = own + 1_200;
+        let component = koteli_shared::context::ContextComponent {
+            source_label: "system_prompt".into(),
+            role: "system".into(),
+            trust: koteli_shared::context::ContextTrust::SystemInstruction,
+            bytes: 0,
+            estimated_tokens: chat.fixed_request_tokens() + 1_200,
+            digest: String::new(),
+        };
+        let telemetry = LlmCallTelemetry {
+            manifest: ContextManifest {
+                purpose: "chat".into(),
+                estimated_input_tokens: estimated,
+                components: vec![component],
+                ..ContextManifest::default()
+            },
+            usage: koteli_shared::context::LlmUsage {
+                status: koteli_shared::context::LlmUsageStatus::Exact,
+                input_tokens: Some(estimated * 11 / 10),
+                output_tokens: Some(700),
+                total_tokens: Some(estimated * 11 / 10 + 700),
+                ..Default::default()
+            },
+        };
+        chat.agent_busy = true;
+        let (events, event_rx) = mpsc::channel(4);
+        chat.event_rx = event_rx;
+        events
+            .try_send(ChatEvent::LlmCallCompleted(telemetry))
+            .unwrap();
+        chat.poll_events();
+
+        let near = |got: u64, want: u64| {
+            assert!(got.abs_diff(want) <= 5, "{got} is not about {want}");
+        };
+        // The running turn's answer is not in `messages` yet.
+        near(chat.estimated_context_tokens(), estimated * 11 / 10 + 700);
+        chat.interrupt();
+        near(chat.estimated_context_tokens(), estimated * 11 / 10);
+        assert!(matches!(
+            chat.auto_compaction_for(&turn),
+            AutoCompaction::Compact { .. } | AutoCompaction::Unhelpful { .. }
+        ));
+        assert!(chat.compaction_message_target().unwrap() < manual - 1_000);
+
+        chat.start_new_session();
+        assert_eq!(chat.estimated_context_tokens(), 0);
+        assert_eq!(chat.sent_request, None);
     }
 
     #[test]

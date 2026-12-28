@@ -25,6 +25,9 @@
   says so, so a session is compacted by itself and the TUI shows how full it is. It knew only what
   `context_window` in `koteli.toml` said, which is not set by default. A larger one set there no longer hides
   the model's own (T-506).
+- **The TUI's context meter shows what is really used.** It counted a shorter prompt and fewer tools than the
+  daemon sends, 1,725 tokens for a request of 2,803, so automatic compaction started late too; and it stood still
+  while a turn ran. It now follows each request's real size (T-513).
 - **`/compact` asks the session's model for the summary.** Without a `compactor` profile, which is commented out
   by default, it kept the first 160 characters of each older message. When the model gives no summary, the TUI
   says so (T-506).

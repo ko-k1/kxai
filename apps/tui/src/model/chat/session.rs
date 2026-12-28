@@ -61,6 +61,11 @@ impl ChatModel {
             .as_ref()
             .filter(|telemetry| telemetry.manifest.purpose == "chat")
             .map(|telemetry| telemetry.manifest.clone());
+        self.sent_request = None;
+        self.turn_context_tokens = None;
+        if let Some(telemetry) = &last_telemetry {
+            self.note_sent_request(telemetry);
+        }
         self.last_telemetry = last_telemetry.clone();
         self.session_synced_telemetry = last_telemetry;
         self.auto_compact_override = auto_compact_override;
@@ -240,6 +245,8 @@ impl ChatModel {
         self.session_synced_telemetry = None;
         self.last_telemetry = None;
         self.last_chat_manifest = None;
+        self.sent_request = None;
+        self.turn_context_tokens = None;
         self.auto_compact_override = None;
         self.pending_response_footer = None;
         self.turn_footers.clear();
