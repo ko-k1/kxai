@@ -102,11 +102,32 @@ impl AnthropicBackend {
         // `none` is a choice the API allows while the model thinks.
         let tool_choice = (conversation.text_only && !conversation.tools.is_empty())
             .then_some(AnthropicToolChoice { r#type: "none" });
+        // WHY only with tools: a write to the cache costs a quarter more than
+        // plain input, which pays off when the next call repeats it. An
+        // agent's calls do; a compaction or another single question does not.
+        let repeated = !conversation.tools.is_empty();
+        let mut messages = convert_messages(&conversation.messages);
+        // WHY not with `text_only`: another `tool_choice` starts the messages'
+        // cache anew, and no later request has this one.
+        if repeated && !conversation.text_only {
+            mark_last_block(&mut messages);
+        }
         AnthropicRequest {
             model: self.model.clone(),
             max_tokens,
-            messages: convert_messages(&conversation.messages),
-            system: conversation.system_prompt,
+            messages,
+            // WHY a mark of its own: tools and prompt are the same in another
+            // session, a subagent, or after the messages changed.
+            system: conversation
+                .system_prompt
+                .filter(|prompt| !prompt.trim().is_empty())
+                .map(|text| {
+                    [AnthropicSystemBlock {
+                        r#type: "text",
+                        text,
+                        cache_control: repeated.then_some(CacheControl::EPHEMERAL),
+                    }]
+                }),
             // WHY dropped with a level: the API refuses non-default sampling
             // while the model thinks.
             temperature: self.temperature.filter(|_| effort.is_none()),
@@ -140,7 +161,7 @@ struct AnthropicRequest {
     max_tokens: u64,
     messages: Vec<AnthropicMessage>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    system: Option<String>,
+    system: Option<[AnthropicSystemBlock; 1]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     temperature: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -153,6 +174,31 @@ struct AnthropicRequest {
     tool_choice: Option<AnthropicToolChoice>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     stream: bool,
+}
+
+#[derive(Serialize)]
+struct AnthropicSystemBlock {
+    r#type: &'static str,
+    text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cache_control: Option<CacheControl>,
+}
+
+/// Marks a block up to which the API keeps the request, for five minutes, so
+/// a request that starts the same reads that part at a fraction of its price
+/// (T-519).
+///
+/// WHY on blocks, not once at the top level: a server that only speaks this
+/// API may refuse a field it does not know there, as Amazon Bedrock does.
+#[derive(Serialize)]
+struct CacheControl {
+    r#type: &'static str,
+}
+
+impl CacheControl {
+    const EPHEMERAL: Self = Self {
+        r#type: "ephemeral",
+    };
 }
 
 #[derive(Serialize)]
@@ -548,6 +594,25 @@ fn convert_messages(msgs: &[super::Message]) -> Vec<AnthropicMessage> {
     result
 }
 
+/// Mark the last block the API can keep the conversation up to.
+fn mark_last_block(messages: &mut [AnthropicMessage]) {
+    let keepable = |block: &&mut serde_json::Value| {
+        let kind = block.get("type").and_then(serde_json::Value::as_str);
+        let empty = block
+            .get("text")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|text| text.trim().is_empty());
+        // WHY: neither thinking nor empty text can hold a mark.
+        !matches!(kind, Some("thinking" | "redacted_thinking")) && !empty
+    };
+    let last = (messages.iter_mut().rev())
+        .flat_map(|message| message.content.iter_mut().rev())
+        .find(keepable);
+    if let Some(block) = last {
+        block["cache_control"] = serde_json::json!(CacheControl::EPHEMERAL);
+    }
+}
+
 fn validate_stop_reason(reason: Option<&str>) -> Result<(), String> {
     match reason {
         None => Err("Anthropic response did not include a stop reason".into()),
@@ -845,6 +910,68 @@ mod usage_tests {
         }
         .normalized();
         assert_eq!((partial.input_tokens, partial.total_tokens), (None, None));
+    }
+
+    /// T-519: every call of a turn paid the full price for the conversation
+    /// it repeats.
+    #[test]
+    fn a_turn_s_request_marks_what_the_next_one_repeats() {
+        use koteli_core::model::{Message, ToolDef};
+
+        let backend = AnthropicBackend::new(AnthropicConfig {
+            base_url: "http://localhost".into(),
+            api_key: "test".into(),
+            model: "claude-opus-5-6".into(),
+            max_tokens: 4000,
+            temperature: None,
+        })
+        .unwrap();
+        let body = |messages: &[Message], tools: bool, text_only: bool| {
+            let mut conversation = Conversation::new(Some("Be brief.".into()), messages.into(), 0);
+            if tools {
+                conversation.tools = vec![ToolDef {
+                    name: "read_file".into(),
+                    description: "reads".into(),
+                    input_schema: serde_json::json!({"type": "object"}),
+                    is_destructive: false,
+                }];
+            }
+            conversation.text_only = text_only;
+            serde_json::to_value(backend.request(conversation, false)).unwrap()
+        };
+        let marked = |body: &serde_json::Value| {
+            let text = body.to_string();
+            (
+                body["system"][0]["cache_control"]["type"] == "ephemeral",
+                text.matches("cache_control").count(),
+            )
+        };
+        let mut messages = vec![Message::user("first"), Message::assistant("second")];
+        messages.push(Message::user("third"));
+
+        let turn = body(&messages, true, false);
+        assert_eq!(marked(&turn), (true, 2), "{turn}");
+        assert_eq!(turn["system"][0]["text"], "Be brief.");
+        let last = &turn["messages"][2]["content"][0];
+        assert_eq!(last["text"], "third");
+        assert_eq!(last["cache_control"]["type"], "ephemeral");
+
+        // The turn's last allowed call forbids tools, which no later request
+        // repeats: only the prompt before it is read again.
+        assert_eq!(marked(&body(&messages, true, true)), (true, 1));
+        // A compaction or another single question is never repeated.
+        assert_eq!(marked(&body(&messages, false, false)), (false, 0));
+
+        // A block of thinking cannot hold a mark.
+        let mut thinking = Message::assistant("");
+        thinking.reasoning = "hm".into();
+        thinking.reasoning_signature = Some("sig".into());
+        let ends_thinking = body(&[Message::user("first"), thinking], true, false);
+        assert_eq!(marked(&ends_thinking), (true, 2), "{ends_thinking}");
+        assert_eq!(
+            ends_thinking["messages"][0]["content"][0]["cache_control"]["type"],
+            "ephemeral"
+        );
     }
 
     /// I-100 S1: a turn's last allowed call keeps its tools declared and

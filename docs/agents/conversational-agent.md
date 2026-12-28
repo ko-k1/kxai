@@ -252,6 +252,30 @@ which takes a `~/.koteli` profile and refuses without one), on 2026-11-20:
 | Mistral, `ministral-3b-2512` | `400`, `reasoning_effort is not enabled for this model`: the field is known, and this model is one a profile must not declare `reasoning` for |
 | Anthropic, Gemini | not run: no profile for them (UNVERIFIED) |
 
+## Prompt caching
+
+Each model call repeats the whole conversation. Anthropic can keep it, but only
+when the request marks up to where (T-519), so for provider `anthropic` koteli
+marks two blocks (`cache_control`, with the default lifetime of five minutes):
+the system prompt, which holds for the tools before it too, and the last block
+of the conversation. The next call reads everything up to there at a fraction of
+the input price, and writing it costs a quarter more than plain input
+([prices](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#pricing)).
+
+- Only a request that offers tools is marked: an agent's next call repeats it. A
+  compaction or a side question is asked once, so a mark would only cost more.
+- The last allowed call of a turn, which forbids tools, marks the system prompt
+  only, since no later request repeats its messages with that choice.
+- A request must start exactly as the one before. A turn only adds to the end; a
+  shortened request ([full window](../architecture/smart-compaction.md#when-a-turn-fills-the-window)),
+  a compaction, or another model, agent, or thinking level starts anew.
+- After a pause of over five minutes, the next call writes the conversation
+  again.
+- A Claude model behind an OpenAI-compatible gateway gets no marks.
+
+The status bar can show the cached share of the last call (`/preferences`), and
+[`[prices]`](../architecture/configuration.md) takes a price for each kind.
+
 ## Routing
 
 A default turn is not routed: `[router] mode` is `off` unless set
