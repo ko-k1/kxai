@@ -276,6 +276,7 @@ impl ChatModel {
     /// never diverge between paths.
     fn close_turn(&mut self, outcome: PendingResponseFooter) {
         let was_remote = self.remote_observation;
+        self.turn_context_tokens = None;
         self.agent_busy = false;
         self.thinking_anim = None;
         self.thinking_started_at = None;
@@ -494,6 +495,9 @@ impl ChatModel {
         self.unhelpful_auto_compaction_reported = false;
         self.model_name = model_name;
         self.last_chat_manifest = None;
+        // `sent_request` stays: another agent's or model's requests are nearer
+        // to it than to what this client knows, until the next call says.
+        self.turn_context_tokens = None;
         self.thinking_started_at = None;
         self.interrupt_arm_at = None;
         if let Some(handle) = self.task_handle.take() {
@@ -725,6 +729,11 @@ impl ChatModel {
                 ChatEvent::LlmCallCompleted(telemetry) => {
                     if telemetry.manifest.purpose != "compaction" {
                         self.last_chat_manifest = Some(telemetry.manifest.clone());
+                    }
+                    if telemetry.manifest.purpose == "chat" {
+                        self.note_sent_request(&telemetry);
+                        self.turn_context_tokens =
+                            Some(super::context_size::context_after(&telemetry));
                     }
                     self.last_telemetry = Some(telemetry);
                 }

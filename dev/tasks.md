@@ -161,6 +161,15 @@ Task execution and history. Which capability to work on comes from
 - **UNVERIFIED**: anything on Windows, and how the GUI's new hint looks.
 - **Tagged and published** (2026-12-27): the user: "yes, cancel the outdated runs, merge #822, push the tag" and "yes, publish the rc.2 page and open the pull request". The tag is on `e64e8091`; [run 51960093642](https://github.com/ko-k1/kxai/actions/runs/51960093642) built the three tarballs and started all nine programs, and the [release page](https://github.com/ko-k1/kxai/releases/tag/v0.2.0-rc.2) has them with their checksums, which match GitHub's digests.
 
+### The context meter, from long sessions on 0.2.0-rc.3
+
+#### T-513: the context meter follows what the daemon really sent
+- **Status**: ✅ done | **Priority**: medium | **Area**: `apps/tui/src/model/chat/context_size.rs`, `apps/tui/src/model/chat/mod.rs`
+- **Desc**: the meter showed 1725 for a request of 2803 tokens. It estimated from the TUI's own prompt and tools, not from what the daemon sends, and moved only when a turn ended. The threshold of automatic compaction and both history budgets used the same number.
+- **Done**: from each model call of the chat the TUI learns the request's fixed part and how the provider counts, and uses both for the meter, `/context`, the threshold, and the budgets; while a turn runs, the meter is at least what its last call left. A reopened session has it from its stored last call. The provider's total is used, since Anthropic's `input_tokens` leaves out cached input.
+- **Evidence**: test seen failing without it. The built TUI in a pty with a stub model that counts: 2387 shown after a call of 1357 + 966 tokens, 4739 after 3749 + 966, and 4739 after closing and reopening.
+- **Left**: after a compaction, a reopened session starts from the TUI's own estimate until its next call, since the stored last call is the compactor's.
+
 ### Taking a turn back, from long sessions on 0.2.0-rc.3
 
 #### T-509: `/undo` removes the folders a turn made and names what it remembered
