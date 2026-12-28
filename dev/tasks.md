@@ -22,6 +22,13 @@ Task execution and history. Which capability to work on comes from
 
 ### Found while 0.2.0-rc.3 was built
 
+#### T-505: following a turn gives up on a link that goes silent as it opens
+- **Status**: ✅ done | **Priority**: medium | **Area**: `crates/client/src/client.rs`, `apps/cli/tests/end_to_end/interruptions.rs`
+- **Desc**: `ask_notices_a_link_gone_silent_and_reconnects` failed once in a gate run: `ask` waited its whole 150 s. The test had frozen the links within milliseconds of the third login. An attach opened its connection with no limit, the only place in the client without one, so a lost answer to the login was waited for without end. The TUI and the GUI follow turns through the same call.
+- **Done**: an attach whose connection is not open within 5 s fails as a dropped link, on which every client reconnects.
+- **Evidence**: two tests seen failing first, one in the client and one end to end. With the built programs behind a proxy that holds back the daemon's answers on `ask`'s third connection: stopped by `--timeout` after 25.1 s before, answered after 6.1 s with one "reconnecting" line now.
+- **UNVERIFIED**: the TUI and the GUI on such a link; a real network that drops at that moment.
+
 #### T-504: a log line does not land inside the chat's banner
 - **Status**: ✅ done | **Priority**: low | **Area**: `apps/cli/src/commands/chat/banner.rs`
 - **Desc**: a CI run of `dev` failed ([52111218202](https://github.com/ko-k1/kxai/actions/runs/52111218202)) in `self_contained_chat_bootstraps_and_exits_cleanly_on_eof`: "code graph index built" stood between the banner's first two rows. Each row took stdout's lock anew, and a chat in its own process logs to stdout from other threads.

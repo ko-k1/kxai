@@ -1380,7 +1380,7 @@ impl DaemonClient {
     ) -> Result<ChatCompletionResult, ClientError> {
         let session_id = session_id.into();
         let request_id = 1;
-        let mut stream = open_socket(&self.endpoint).await?;
+        let mut stream = open_stream(&self.endpoint, DAEMON_ANSWER_TIMEOUT).await?;
         let mut events: Vec<String> = events.iter().map(|name| (*name).to_owned()).collect();
         // WHY asked only of a daemon that lists them: with none coming, a
         // quiet turn would read as a silent link (I-092, D37).
@@ -1413,12 +1413,7 @@ impl DaemonClient {
             let received = match silence {
                 Some(limit) => tokio::time::timeout(limit, connection::recv_frame(&mut stream))
                     .await
-                    .map_err(|_| {
-                        ClientError::Io(std::io::Error::new(
-                            std::io::ErrorKind::TimedOut,
-                            format!("no word from the daemon for {} s", limit.as_secs()),
-                        ))
-                    })?,
+                    .map_err(|_| no_word_for(limit))?,
                 None => connection::recv_frame(&mut stream).await,
             };
             let Some(value) = received? else {
@@ -1550,6 +1545,24 @@ impl DaemonClient {
                 ))
             })?
     }
+}
+
+/// [`open_socket`] for a stream that has no other limit, within `limit`.
+///
+/// WHY an [`ClientError::Io`]: the daemon answered this client just before,
+/// so no answer now is the link, and every client reconnects on this kind.
+async fn open_stream(endpoint: &DaemonEndpoint, limit: Duration) -> Result<Transport, ClientError> {
+    tokio::time::timeout(limit, open_socket(endpoint))
+        .await
+        .map_err(|_| no_word_for(limit))?
+}
+
+/// The daemon said nothing for `limit` on a connection that should have.
+fn no_word_for(limit: Duration) -> ClientError {
+    ClientError::Io(std::io::Error::new(
+        std::io::ErrorKind::TimedOut,
+        format!("no word from the daemon for {limit:?}"),
+    ))
 }
 
 /// Open a socket to `endpoint` and authenticate it.
@@ -2438,6 +2451,38 @@ mod tests {
             [RpcMethod::DaemonStatus.as_str()],
             "the request itself never went out on the silent link"
         );
+    }
+
+    /// Following a turn once had no limit on opening its connection: a link
+    /// that went silent during the login was waited for forever (T-505).
+    #[tokio::test]
+    async fn a_stream_gives_up_on_a_link_gone_silent_while_it_opens() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
+        endpoint.auth_token = Some(koteli_protocol::ClientToken::new("koteli_ct_test"));
+        let server = tokio::spawn(async move {
+            let (mut silent, _) = listener.accept().await.unwrap();
+            let login = receive_request(&mut silent).await;
+            // Read on without an answer, until the client hangs up.
+            let ended = connection::recv_frame(&mut silent).await;
+            (login.method, matches!(ended, Ok(None)))
+        });
+
+        let opened = open_stream(&endpoint, Duration::from_millis(100));
+        let error = tokio::time::timeout(Duration::from_secs(5), opened)
+            .await
+            .expect("it gives up by itself")
+            .err()
+            .expect("nothing answered the login");
+
+        // The kind every client takes as a dropped link, and reconnects.
+        assert!(
+            matches!(&error, ClientError::Io(io) if io.kind() == std::io::ErrorKind::TimedOut),
+            "{error}"
+        );
+        let (method, hung_up) = server.await.unwrap();
+        assert_eq!(method, RpcMethod::Authenticate.as_str());
+        assert!(hung_up, "the silent connection is closed");
     }
 
     #[tokio::test]

@@ -352,6 +352,8 @@ struct LinkCutter {
     links: std::sync::Arc<std::sync::Mutex<Vec<std::net::TcpStream>>>,
     /// Each open link's flag: set, it passes nothing on, its sockets open.
     freezes: std::sync::Arc<std::sync::Mutex<Vec<std::sync::Arc<std::sync::atomic::AtomicBool>>>>,
+    /// How many more links open before one that is silent from its start.
+    until_silent: std::sync::Arc<std::sync::Mutex<Option<usize>>>,
     /// Until when a new link is closed at once, as a network still down.
     down_until: std::sync::Arc<std::sync::Mutex<Option<Instant>>>,
 }
@@ -363,7 +365,9 @@ impl LinkCutter {
         let links = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let down_until = std::sync::Arc::new(std::sync::Mutex::new(None::<Instant>));
         let freezes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let until_silent = std::sync::Arc::new(std::sync::Mutex::new(None::<usize>));
         let (kept, down, flags) = (links.clone(), down_until.clone(), freezes.clone());
+        let countdown = until_silent.clone();
         std::thread::spawn(move || {
             for client in listener.incoming().flatten() {
                 if down
@@ -388,7 +392,13 @@ impl LinkCutter {
                     ),
                 ];
                 kept.lock().unwrap().extend([client, daemon]);
-                let frozen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let silent = {
+                    let mut left = countdown.lock().unwrap();
+                    let silent = *left == Some(0);
+                    *left = left.and_then(|left| left.checked_sub(1));
+                    silent
+                };
+                let frozen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(silent));
                 flags.lock().unwrap().push(frozen.clone());
                 for (mut from, mut to) in pairs {
                     let frozen = frozen.clone();
@@ -408,7 +418,12 @@ impl LinkCutter {
                                 break;
                             }
                         }
-                        let _ = to.shutdown(std::net::Shutdown::Both);
+                        // WHY not while frozen: a dead network passes no
+                        // close on either, as the daemon's of a link that
+                        // never logged in.
+                        if !frozen.load(std::sync::atomic::Ordering::SeqCst) {
+                            let _ = to.shutdown(std::net::Shutdown::Both);
+                        }
                     });
                 }
             }
@@ -417,8 +432,15 @@ impl LinkCutter {
             port,
             links,
             freezes,
+            until_silent,
             down_until,
         }
+    }
+
+    /// Make the link that opens after `count` more ones silent from its
+    /// start; those before and after it pass.
+    fn silence_after(&self, count: usize) {
+        *self.until_silent.lock().unwrap() = Some(count);
     }
 
     /// Make every open link silent, as a dropped network leaves one: it
@@ -630,6 +652,42 @@ fn ask_notices_a_link_gone_silent_and_reconnects() {
     wait_for_logins(&scenario, 3);
 
     assert_eq!(cutter.freeze(), 3, "every link was open");
+    let run = finished(child, ASK_DEADLINE);
+
+    assert_eq!(
+        run.code,
+        Some(0),
+        "{run}\ndaemon log:\n{}",
+        scenario.daemon_log()
+    );
+    assert!(run.stdout.contains(SLOW_DONE), "the answer arrived: {run}");
+    assert_eq!(
+        run.stderr.matches("reconnecting").count(),
+        1,
+        "one line says so: {run}"
+    );
+}
+
+/// The connection a turn is followed on once had no limit on its opening: a
+/// link gone silent at that moment left `ask` waiting until its own timeout,
+/// or forever without one (T-505).
+#[test]
+fn ask_reconnects_when_the_link_it_follows_its_turn_on_goes_silent_as_it_opens() {
+    let scenario = Scenario::start(append_marker);
+    let cutter = remote_through_a_cutter(&scenario);
+    // `ask` opens one link for its requests, one to see that the daemon still
+    // answers, and then the one it follows the turn on.
+    cutter.silence_after(2);
+    let child = scenario.spawn_cli(&[
+        "--daemon",
+        "cut",
+        "ask",
+        "--yes",
+        "--timeout",
+        "40",
+        SLOW_PROMPT,
+    ]);
+
     let run = finished(child, ASK_DEADLINE);
 
     assert_eq!(
