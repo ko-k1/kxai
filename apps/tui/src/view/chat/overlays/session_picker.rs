@@ -13,7 +13,7 @@ use crate::app::{SessionCatalogView, SessionListItem, short_session_id};
 use crate::model::chat::ChatModel;
 use crate::theme::*;
 
-use crate::markdown::{ellipsize, pad_to_width, str_display_width};
+use crate::markdown::{ellipsize, ellipsize_title, pad_to_width, str_display_width};
 
 use super::centered_window_start;
 
@@ -213,7 +213,7 @@ fn render_session_delete_confirmation(
             Span::styled(short_id, Style::default().fg(theme().muted)),
             Span::raw("  "),
             Span::styled(
-                ellipsize(&title, max_title_width.max(12)),
+                ellipsize_title(&title, max_title_width.max(12)),
                 Style::default().fg(theme().text),
             ),
         ]),
@@ -260,7 +260,7 @@ pub(super) fn session_line(
     max_width: usize,
 ) -> Line<'static> {
     let marker = if is_current { "*" } else { " " };
-    let title = ellipsize(&info.picker_title(), max_width.saturating_sub(36).max(12));
+    let title = ellipsize_title(&info.picker_title(), max_width.saturating_sub(36).max(12));
     let updated = info.updated_label();
     let style = if selected {
         Style::default().bg(theme().selected)

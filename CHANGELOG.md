@@ -18,6 +18,8 @@
 
 ### Fixed
 
+- A forked session's tab says so: its title was cut to the same words as its source's. `/sessions` keeps the
+  `(fork)` mark, too (T-514).
 - **A turn that fills the model's context window goes on.** It failed, with raw JSON on LM Studio, and "go on"
   failed the same way each time until `/compact`. The daemon now leaves old tool output out of what it sends,
   and only when that is not enough older tool calls and turns; the session keeps everything (T-506).

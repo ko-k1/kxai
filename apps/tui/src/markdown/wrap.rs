@@ -47,6 +47,21 @@ pub(crate) fn ellipsize(text: &str, max_width: usize) -> String {
     out
 }
 
+/// What the daemon ends a fork's title with (`session.fork`).
+const FORK_MARK: &str = " (fork)";
+
+/// A session's title in at most `max_width` cells. A fork's keeps its mark:
+/// cut like any text, it read as the session it was made from (T-514).
+pub(crate) fn ellipsize_title(title: &str, max_width: usize) -> String {
+    // The least of the title itself worth keeping the mark beside.
+    const LEAST: usize = 4;
+    let room = max_width.saturating_sub(str_display_width(FORK_MARK));
+    match title.strip_suffix(FORK_MARK) {
+        Some(source) if room >= LEAST => format!("{}{FORK_MARK}", ellipsize(source, room)),
+        _ => ellipsize(title, max_width),
+    }
+}
+
 /// `text` followed by spaces up to `max_width` terminal cells; text already
 /// that wide comes back as it is. `format!("{text:<width$}")` pads by
 /// `char`s, so a wide character there takes two cells and pushes the next
@@ -111,6 +126,24 @@ mod tests {
                 "{text:?}"
             );
         }
+    }
+
+    /// T-514: a fork's title is its source's with a mark at the end, which
+    /// the cut took, so both read the same.
+    #[test]
+    fn a_cut_session_title_keeps_its_fork_mark() {
+        assert_eq!(
+            ellipsize_title("tell me about the fox (fork)", 18),
+            "tell me ab… (fork)"
+        );
+        assert_eq!(ellipsize_title("Parser (fork)", 18), "Parser (fork)");
+        assert_eq!(
+            ellipsize_title("tell me about the fox", 18),
+            "tell me about the…"
+        );
+        assert_eq!(ellipsize_title("漢字漢字漢字 (fork)", 12), "漢字… (fork)");
+        // No room for the mark and any of the title.
+        assert_eq!(ellipsize_title("a title (fork)", 8), "a title…");
     }
 
     #[test]
