@@ -76,6 +76,21 @@ impl WorkingTreeRepository {
             .map_err(RepoError::from)
     }
 
+    /// Remove each of `dirs` that is empty, in their order: list a directory
+    /// after those in it. One that holds anything, is gone, or is reached
+    /// through a link stays as it is.
+    pub fn remove_empty_dirs(&self, dirs: &[PathBuf]) {
+        for dir in dirs {
+            let Ok(full) = validate_workspace_path(dir).and_then(|dir| self.resolve(&dir)) else {
+                continue;
+            };
+            // `remove_dir` removes only an empty directory.
+            if let Err(error) = std::fs::remove_dir(&full) {
+                tracing::debug!(path = %full.display(), %error, "directory kept");
+            }
+        }
+    }
+
     fn is_pruned(relative: &Path) -> bool {
         relative.components().any(|component| match component {
             Component::Normal(part) => part

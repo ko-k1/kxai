@@ -6,7 +6,7 @@
 //! every reference harness writes; what made the overlay worth keeping was
 //! the undo it carried, and the ledger carries the same inverse.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -36,6 +36,9 @@ pub struct LedgerUndo {
     /// The turn ran a command in the project, which may have changed files
     /// no snapshot holds (those `.gitignore` or the agent policy hides).
     pub ran_command: bool,
+    /// The directories the turn made, project-relative, each before the one
+    /// it lies in, so taking the turn back can remove those left empty.
+    pub made_dirs: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -57,6 +60,8 @@ pub struct TurnLedger {
     untaken: Mutex<Vec<String>>,
     /// Whether the turn ran a command in the project.
     ran_command: AtomicBool,
+    /// The directories the turn made.
+    made_dirs: Mutex<BTreeSet<PathBuf>>,
     /// INVARIANT: held while an inverse is taken and handed on, so the sink
     /// is told the inverses in the order they were taken and the last one
     /// it keeps is the newest.
@@ -120,6 +125,14 @@ impl TurnLedger {
         self.ran_command.store(true, Ordering::Relaxed);
     }
 
+    /// Note directories the turn made, project-relative.
+    pub fn note_made_dirs(&self, dirs: impl IntoIterator<Item = PathBuf>) {
+        self.made_dirs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .extend(dirs);
+    }
+
     /// What takes the turn back as it stands, and what it cannot.
     pub fn undo(&self) -> LedgerUndo {
         LedgerUndo {
@@ -130,6 +143,15 @@ impl TurnLedger {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .clone(),
             ran_command: self.ran_command.load(Ordering::Relaxed),
+            // WHY from the last: a path sorts after each directory it lies in.
+            made_dirs: self
+                .made_dirs
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .iter()
+                .rev()
+                .cloned()
+                .collect(),
         }
     }
 
@@ -220,8 +242,16 @@ impl Repository for LedgerRepository {
                 Err(RepoError::FileNotFound(_)) => None,
                 Err(error) => return Err(error),
             };
+            let mut made = Vec::new();
+            for dir in path.ancestors().skip(1) {
+                if dir.as_os_str().is_empty() || self.inner.exists(dir).await? {
+                    break;
+                }
+                made.push(dir.to_path_buf());
+            }
             self.inner.write_file(path, content).await?;
             self.ledger.record(path, before, Some(content.to_vec()));
+            self.ledger.note_made_dirs(made);
         }
         self.ledger.flush().await;
         Ok(())
@@ -362,7 +392,13 @@ mod tests {
             unimplemented!("not used by these tests")
         }
         async fn exists(&self, path: &Path) -> Result<bool, RepoError> {
-            Ok(self.0.lock().unwrap().contains_key(path))
+            // A file, or a directory some file lies in.
+            Ok(self
+                .0
+                .lock()
+                .unwrap()
+                .keys()
+                .any(|key| key.starts_with(path)))
         }
         async fn glob(&self, _: &str) -> Result<Vec<PathBuf>, RepoError> {
             Ok(self.0.lock().unwrap().keys().cloned().collect())
@@ -443,5 +479,27 @@ mod tests {
         let now = ledger.inverse();
         assert_eq!(last, now.iter().map(change).collect::<Vec<_>>());
         assert_eq!(ledger.paths(), ["a.rs", "b.rs"]);
+    }
+
+    /// T-509: a write that made its directories left them behind, empty,
+    /// when the turn was taken back.
+    #[tokio::test]
+    async fn the_directories_a_write_makes_are_noted_innermost_first() {
+        let files = Arc::new(Files::default());
+        files
+            .write_file(Path::new("old/a.txt"), b"a")
+            .await
+            .unwrap();
+        let ledger = Arc::new(TurnLedger::new());
+        let repository = LedgerRepository::new(files, ledger.clone());
+
+        for path in ["b.txt", "old/b.txt", "old/new/deep/c.txt", "old/new/d.txt"] {
+            repository.write_file(Path::new(path), b"x").await.unwrap();
+        }
+
+        assert_eq!(
+            ledger.undo().made_dirs,
+            [PathBuf::from("old/new/deep"), PathBuf::from("old/new")]
+        );
     }
 }

@@ -115,6 +115,16 @@ Task execution and history. Which capability to work on comes from
 - **UNVERIFIED**: anything on Windows, and how the GUI's new hint looks.
 - **Tagged and published** (2026-12-27): the user: "yes, cancel the outdated runs, merge #822, push the tag" and "yes, publish the rc.2 page and open the pull request". The tag is on `e64e8091`; [run 51960093642](https://github.com/ko-k1/kxai/actions/runs/51960093642) built the three tarballs and started all nine programs, and the [release page](https://github.com/ko-k1/kxai/releases/tag/v0.2.0-rc.2) has them with their checksums, which match GitHub's digests.
 
+### Taking a turn back, from long sessions on 0.2.0-rc.3
+
+#### T-509: `/undo` removes the folders a turn made and names what it remembered
+- **Status**: ✅ done | **Priority**: medium | **Area**: `crates/core/src/turn_ledger.rs`, `crates/infrastructure/src/repository/snapshots.rs`, `crates/application/src/chat_undo.rs`, `crates/application/src/daemon/chat/remember.rs`
+- **Desc**: `/undo` of a turn that sorted 40 files put every file back and left its 11 folders, empty. `/undo` of a turn that remembered a line left it in `MEMORY.md` without a word.
+- **Done**: the ledger notes the directories a write or a command makes, and the undo removes those that are empty then, so one the user has since used stays, as does an empty one of the user's own. A remembered line is named as not taken back, with `/memory` as the way to remove it.
+- **Evidence**: tests seen failing first in each layer. The built programs in a pty: after a command that made three folders and moved a photo into one, `/undo` left the project's list of files and folders as it was, the user's own empty folder included; after a remembered line it said "Not taken back: what it remembered, which /memory lists and can remove." The list costs 12 ms on this repository and 40 ms on 6,245 files in a debug build, beside git's own walk.
+- **Left**: a restored file has the date of the undo, and after a daemon restart the folders stay, for the stored undo record holds neither; both wait for the user, as the record's format is persisted.
+- **UNVERIFIED**: Windows; a turn under `[subagents] run_coding_task = true`, whose staged writes note neither.
+
 ### I-105: a newcomer's first hour
 
 #### T-492: the GUI says how to start a daemon

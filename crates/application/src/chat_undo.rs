@@ -42,6 +42,10 @@ struct UndoRecord {
     delegated: bool,
     /// What `/undo` cannot take back, each said once.
     notes: Vec<String>,
+    /// The directories the turn made, each before the one it lies in.
+    ///
+    /// Not in the stored record: after a daemon restart they stay, empty.
+    made_dirs: Vec<PathBuf>,
     /// Insertion order across the daemon, for byte-bound eviction.
     sequence: u64,
 }
@@ -53,6 +57,9 @@ impl UndoRecord {
             .map(|change| change.new_content.len() + change.path.len())
             .sum::<usize>()
             + self.notes.iter().map(String::len).sum::<usize>()
+            + (self.made_dirs.iter())
+                .map(|dir| dir.as_os_str().len())
+                .sum::<usize>()
     }
 }
 
@@ -179,6 +186,7 @@ impl UndoStore {
                     inverse: entry.inverse,
                     delegated: entry.delegated,
                     notes: entry.notes,
+                    made_dirs: Vec::new(),
                     sequence: entry.sequence,
                 };
                 // WHY: a daemon killed between keeping a turn's newer record
@@ -233,6 +241,7 @@ impl UndoStore {
             inverse,
             delegated,
             Vec::new(),
+            Vec::new(),
         )
         .await;
     }
@@ -256,15 +265,25 @@ impl UndoStore {
             inverse,
             mut untaken,
             ran_command,
+            made_dirs,
         } = undo;
-        let kept = !inverse.is_empty() || delegated || !untaken.is_empty();
+        let kept = !inverse.is_empty() || delegated || !untaken.is_empty() || !made_dirs.is_empty();
         if kept && ran_command {
             untaken.push(HIDDEN_UNTAKEN.to_owned());
         }
-        self.record_with_notes(conversation_id, turn_id, root, inverse, delegated, untaken)
-            .await;
+        self.record_with_notes(
+            conversation_id,
+            turn_id,
+            root,
+            inverse,
+            delegated,
+            untaken,
+            made_dirs,
+        )
+        .await;
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn record_with_notes(
         &self,
         conversation_id: &str,
@@ -273,9 +292,10 @@ impl UndoStore {
         inverse: Vec<FileChange>,
         delegated: bool,
         notes: Vec<String>,
+        made_dirs: Vec<PathBuf>,
     ) {
         let replaced = self.state().remove_turn(conversation_id, turn_id);
-        if inverse.is_empty() && !delegated && notes.is_empty() {
+        if inverse.is_empty() && !delegated && notes.is_empty() && made_dirs.is_empty() {
             self.forget(&Vec::from_iter(replaced)).await;
             return;
         }
@@ -289,6 +309,7 @@ impl UndoStore {
                 inverse,
                 delegated,
                 notes,
+                made_dirs,
                 sequence,
             };
             let bytes = record.bytes();
@@ -370,6 +391,9 @@ impl UndoStore {
         if !record.inverse.is_empty() {
             let base = base(&record.root).map_err(UndoError::Apply)?;
             apply(&record.root, record.inverse.clone(), base).await?;
+        }
+        if !record.made_dirs.is_empty() {
+            WorkingTreeRepository::new(record.root.clone()).remove_empty_dirs(&record.made_dirs);
         }
         let removed = self.state().remove_turn(conversation_id, turn_id);
         if let Some(sequence) = removed {
@@ -522,6 +546,15 @@ mod tests {
             old_hash: Some(koteli_core::repository::content_hash(from)),
             new_content: to.to_vec(),
             change_type: ChangeType::Modify,
+        }
+    }
+
+    fn delete(path: &str, content: &[u8]) -> FileChange {
+        FileChange {
+            path: path.into(),
+            old_hash: Some(content_hash(content)),
+            new_content: Vec::new(),
+            change_type: ChangeType::Delete,
         }
     }
 
@@ -911,6 +944,7 @@ mod tests {
                     inverse: vec![modify("a.txt", b"turn", b"before")],
                     untaken: vec![untaken.into()],
                     ran_command: true,
+                    ..LedgerUndo::default()
                 },
                 false,
             )
@@ -924,6 +958,7 @@ mod tests {
                     inverse: Vec::new(),
                     untaken: vec![untaken.into()],
                     ran_command: true,
+                    ..LedgerUndo::default()
                 },
                 false,
             )
@@ -954,6 +989,58 @@ mod tests {
         assert_eq!(first.reverted, ["a.txt"]);
         assert_eq!(first.not_taken_back, [untaken, HIDDEN_UNTAKEN]);
         assert_eq!(std::fs::read(root.path().join("a.txt")).unwrap(), b"before");
+    }
+
+    /// T-509: a turn that sorted files into new folders left the folders
+    /// behind, empty, when it was taken back.
+    #[tokio::test]
+    async fn an_undo_removes_the_folders_the_turn_made_if_they_are_empty() {
+        let root = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        for dir in ["2026/may", "2026/june", "mine"] {
+            std::fs::create_dir_all(root.path().join(dir)).unwrap();
+        }
+        std::fs::write(root.path().join("2026/may/photo.jpg"), b"photo").unwrap();
+        // Saved there by the user after the turn.
+        std::fs::write(root.path().join("2026/june/note.txt"), b"note").unwrap();
+        let store = UndoStore::open(FileUndoJournal::new(home.path().join("undo"))).await;
+        store
+            .record_in_place(
+                "c",
+                "t1",
+                root.path(),
+                LedgerUndo {
+                    inverse: vec![
+                        delete("2026/may/photo.jpg", b"photo"),
+                        create("photo.jpg", b"photo"),
+                    ],
+                    made_dirs: ["2026/may", "2026/june", "2026", "gone", "../outside"]
+                        .map(PathBuf::from)
+                        .to_vec(),
+                    ..LedgerUndo::default()
+                },
+                false,
+            )
+            .await;
+
+        let undone = store
+            .undo_with_base("c", "t1", |_| {
+                Ok(UndoBase {
+                    working_tree: true,
+                    ..UndoBase::default()
+                })
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(undone.reverted, ["2026/may/photo.jpg", "photo.jpg"]);
+        assert!(root.path().join("photo.jpg").is_file());
+        assert!(!root.path().join("2026/may").exists(), "left empty");
+        assert!(
+            root.path().join("2026/june/note.txt").is_file(),
+            "the user's"
+        );
+        assert!(root.path().join("mine").is_dir(), "not the turn's");
     }
 
     /// I-098 S7 (F2): a daemon whose turns write in place takes a turn back

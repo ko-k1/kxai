@@ -17,6 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use ignore::gitignore::Gitignore;
@@ -42,12 +43,15 @@ pub const SNAPSHOT_NEW_FILE_BYTES: u64 = 16 * 1024 * 1024;
 /// (`gc.auto=0`), and each turn's undo record holds what its `/undo` needs.
 pub const SNAPSHOT_PRUNE_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
-/// One snapshot of the project's files: a git tree id, and the files over
-/// [`SNAPSHOT_NEW_FILE_BYTES`] it left out.
+/// One snapshot of the project's files: a git tree id, the files over
+/// [`SNAPSHOT_NEW_FILE_BYTES`] it left out, and the project's directories.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotTree {
     id: String,
     left_out: BTreeMap<PathBuf, LeftOut>,
+    /// WHY listed apart: git records no directory, so one a command made
+    /// could not be told from the user's own (T-509).
+    dirs: Arc<BTreeSet<PathBuf>>,
 }
 
 /// What a snapshot saw of a file it left out.
@@ -66,6 +70,11 @@ impl SnapshotTree {
     /// Whether this snapshot left `path` out for its size.
     pub fn left_out(&self, path: &Path) -> bool {
         self.left_out.contains_key(path)
+    }
+
+    /// The directories of this snapshot that `earlier` did not have.
+    pub fn dirs_made_since(&self, earlier: &SnapshotTree) -> Vec<PathBuf> {
+        self.dirs.difference(&earlier.dirs).cloned().collect()
     }
 
     /// The files left out of this snapshot or of `earlier` that differ
@@ -213,6 +222,12 @@ impl ProjectSnapshots {
     /// [`SNAPSHOT_NEW_FILE_BYTES`] the snapshots hold nothing of.
     pub async fn snapshot(&self) -> Result<SnapshotTree, SnapshotError> {
         let excluded = self.index.lock().await;
+        // WHY beside git: walking the project takes about as long as git's
+        // own walk, and nothing changes the project while either runs.
+        let dirs = {
+            let (work_tree, excluded) = (self.work_tree.clone(), excluded.clone());
+            tokio::task::spawn_blocking(move || directories(&work_tree, excluded))
+        };
         // WHY the untracked files only: a file the snapshots already hold
         // has earlier content to restore, and git stores only what changed.
         let untracked = self
@@ -277,7 +292,12 @@ impl ProjectSnapshots {
                 detail: format!("not a tree id: {tree:?}"),
             });
         }
-        Ok(SnapshotTree { id: tree, left_out })
+        let dirs = dirs.await.map_err(std::io::Error::other)?;
+        Ok(SnapshotTree {
+            id: tree,
+            left_out,
+            dirs: Arc::new(dirs),
+        })
     }
 
     /// Remove the objects older than `age` that the index does not hold:
@@ -432,6 +452,30 @@ fn path_of(name: &[u8]) -> PathBuf {
 
 fn null_device() -> &'static str {
     if cfg!(windows) { "NUL" } else { "/dev/null" }
+}
+
+/// The directories under `root`, relative to it, that neither the project's
+/// `.gitignore` files nor `excluded` hide; one that cannot be read has none.
+fn directories(root: &Path, excluded: Gitignore) -> BTreeSet<PathBuf> {
+    let base = root.to_path_buf();
+    ignore::WalkBuilder::new(root)
+        .standard_filters(false)
+        .git_ignore(true)
+        .require_git(false)
+        .filter_entry(move |entry| {
+            let Ok(path) = entry.path().strip_prefix(&base) else {
+                return false;
+            };
+            path.as_os_str().is_empty()
+                || (entry.file_type().is_some_and(|kind| kind.is_dir())
+                    && entry.file_name() != ".git"
+                    && !excluded.matched_path_or_any_parents(path, true).is_ignore())
+        })
+        .build()
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.path().strip_prefix(root).ok().map(Path::to_path_buf))
+        .filter(|path| !path.as_os_str().is_empty())
+        .collect()
 }
 
 #[cfg(test)]

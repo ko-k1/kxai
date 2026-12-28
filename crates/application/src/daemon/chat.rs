@@ -1395,6 +1395,7 @@ impl ChatService {
             Arc::new(remember::Remember::new(
                 self.taught_memory(),
                 params.conversation_id.clone(),
+                workspace.ledger(),
             )) as Arc<dyn koteli_core::tool::Tool>
         });
         // WHY only when the model may load one, and with `read`: with no
