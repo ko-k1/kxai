@@ -486,6 +486,11 @@ pub struct ChatSessionResolveResult {
     /// waiting for one must stop. Absent from older daemons.
     #[serde(default)]
     pub interrupted: bool,
+    /// How long the run has taken: until now while it runs, or until its
+    /// end. A client that joins late cannot know it. Absent from older
+    /// daemons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elapsed_ms: Option<u64>,
 }
 
 #[cfg(test)]

@@ -1220,6 +1220,37 @@ async fn arm_interrupt_on_remote_observation_arms_suppression_window() {
     );
 }
 
+/// T-515: a turn that ran on while the TUI was closed ended in "0s".
+#[tokio::test]
+async fn a_followed_turn_is_timed_from_its_start() {
+    let footer = |running: bool, elapsed: Option<u64>| {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (event_tx, event_rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        let (result_tx, result_rx) = tokio::sync::oneshot::channel();
+        let sent = vec![ChatMessage::user("hi")];
+        chat.observe_remote_turn(sent.clone(), event_rx, result_rx, tokio::spawn(async {}));
+        chat.time_observed_turn(running, elapsed.map(Duration::from_secs));
+        event_tx.try_send(ChatEvent::Done).unwrap();
+        let _ = result_tx.send(AgentTurnResult {
+            session_id: None,
+            messages: sent,
+            failed_turn: None,
+        });
+        chat.poll_events();
+        chat.poll_events();
+        let footer = (chat.entries.iter())
+            .find(|entry| entry.kind == ChatEntryKind::ResponseFooter)
+            .expect("the turn ended");
+        footer.text.split('|').nth(2).unwrap().to_owned()
+    };
+
+    assert_eq!(footer(true, Some(83)), "1m 23s");
+    assert_eq!(footer(false, Some(83)), "1m 23s");
+    // An older daemon does not say: no time rather than a wrong one.
+    assert_eq!(footer(false, None), "");
+    assert_eq!(footer(true, None), "0s");
+}
+
 #[tokio::test]
 async fn new_observation_clears_previous_suppression_window() {
     let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());

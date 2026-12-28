@@ -135,6 +135,14 @@ Task execution and history. Which capability to work on comes from
 - **Evidence**: tests seen failing first. The built program in a pty at 100 and 80 columns: left in a turn, reopened, the turn named, marked, opened live from the list, and stopped with `Esc` twice; the same for a turn that waited at an approval prompt, which the reopened TUI then showed.
 - **UNVERIFIED**: Windows. The GUI is unchanged.
 
+### A followed turn's time, from long sessions on 0.2.0-rc.3
+
+#### T-515: a turn found again shows how long it took
+- **Status**: ✅ done | **Priority**: low | **Area**: `crates/protocol/src/chat.rs`, `crates/application/src/daemon/chat/session.rs`, `apps/tui/src/model/chat/events.rs`
+- **Desc**: a turn left running and found ended by the reopened TUI closed with "Auto · small · 0s": the TUI timed a followed turn from when it joined it.
+- **Done**: `session.run` for a session's newest run also gives `elapsed_ms`, an optional field: the time since the run began, or its whole length once it has ended. The TUI's clock and the footer use it. From an older daemon, a turn that has ended shows no time. `koteli-cli chat --resume` already left it out, and the GUI shows none.
+- **Evidence**: tests seen failing without it, in the daemon and the TUI. The built TUI in a pty: reopened 10 s into a turn, its clock said 00:10; closed until the turn had ended, the footer said 54s for a turn that ran from 20:11:34 to 20:12:28.
+
 ### Releases
 
 #### T-503: the cut of 0.2.0-rc.3, without the tag

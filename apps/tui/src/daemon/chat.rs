@@ -40,6 +40,9 @@ pub(crate) struct LiveChatObservation {
     pub(crate) result_rx: oneshot::Receiver<AgentTurnResult>,
     pub(crate) task: tokio::task::JoinHandle<()>,
     pub(crate) status: ChatSessionStatus,
+    /// How long the turn had run when it was found, or took if it has
+    /// ended; `None` from an older daemon.
+    pub(crate) elapsed: Option<std::time::Duration>,
 }
 
 /// Plain completions through the daemon, for work that is not an agent turn
@@ -716,6 +719,7 @@ pub(crate) async fn observe_live_conversation(
     let (result_tx, result_rx) = oneshot::channel();
     let initial_messages = chat_request_to_core(binding.request.clone()).messages;
     let status = binding.status;
+    let elapsed = binding.elapsed_ms.map(std::time::Duration::from_millis);
     // Followed to its end here (or detached by this tab's user, who then sees
     // the interruption marker): either way, never replayed again.
     ledger.record(&conversation_id, &binding.session_id);
@@ -742,6 +746,7 @@ pub(crate) async fn observe_live_conversation(
         result_rx,
         task,
         status,
+        elapsed,
     }))
 }
 
@@ -892,6 +897,7 @@ mod tests {
                 },
             },
             interrupted,
+            elapsed_ms: None,
         }
     }
 
@@ -1409,6 +1415,7 @@ mod tests {
                 &mut control,
                 ChatSessionResolveResult {
                     oldest_cursor: 7,
+                    elapsed_ms: Some(83_000),
                     ..resolve_result(
                         "long-turn",
                         ChatSessionStatus::Running,
@@ -1446,6 +1453,10 @@ mod tests {
         .await
         .unwrap()
         .unwrap();
+        assert_eq!(
+            observation.elapsed,
+            Some(std::time::Duration::from_secs(83))
+        );
         observation.task.await.unwrap();
         server.await.unwrap();
     }

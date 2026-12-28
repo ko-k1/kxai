@@ -567,7 +567,8 @@ fn footer_pieces(text: &str) -> Vec<(String, Style)> {
                 .add_modifier(Modifier::BOLD),
         ));
     }
-    for part in rest {
+    // An unknown time is empty (T-515).
+    for part in rest.iter().filter(|part| !part.is_empty()) {
         pieces.push((" · ".to_string(), Style::default()));
         let is_error = part.starts_with("error") || *part == "interrupted";
         let color = if is_error {
@@ -886,6 +887,10 @@ mod tests {
 
     #[test]
     fn response_footer_starts_with_agent_name_without_meta_label() {
+        // A turn whose time is not known (T-515) shows no gap for it.
+        let untimed = render_response_footer("Build|m||error: boom", 80);
+        assert_eq!(lines_text(&untimed), ["Build · m · error: boom"]);
+
         let lines = render_response_footer("Build|tokens 10|interrupted", 80);
         let text = line_text(&lines[0]);
 
