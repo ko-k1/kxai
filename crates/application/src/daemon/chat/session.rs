@@ -73,6 +73,8 @@ pub(super) struct SessionSnapshot {
     /// Oldest cursor still in the replay buffer; `next_cursor` when empty.
     pub oldest_cursor: u64,
     pub terminal: Option<SessionTerminal>,
+    /// Time from its start to now, or to its end.
+    pub elapsed: Duration,
 }
 
 pub(super) struct ChatSession {
@@ -156,6 +158,8 @@ struct ChatSessionState {
     replay: VecDeque<ChatSessionDelta>,
     next_cursor: u64,
     terminal: Option<SessionTerminal>,
+    /// How long the run took, once it has ended.
+    ran_for: Option<Duration>,
 }
 
 /// Keep one full live tail per call in the replay.
@@ -201,6 +205,7 @@ impl ChatSession {
                 replay: VecDeque::new(),
                 next_cursor: 0,
                 terminal: None,
+                ran_for: None,
             }),
             updates,
             status: AtomicU8::new(STATUS_RUNNING),
@@ -322,6 +327,7 @@ impl ChatSession {
                 .front()
                 .map_or(state.next_cursor, |delta| delta.cursor),
             terminal: state.terminal.clone(),
+            elapsed: state.ran_for.unwrap_or_else(|| self.started.elapsed()),
         }
     }
 
@@ -565,7 +571,12 @@ impl ChatSession {
         {
             return false;
         }
-        self.state.lock().await.terminal = Some(terminal);
+        let ran_for = self.started.elapsed();
+        {
+            let mut state = self.state.lock().await;
+            state.terminal = Some(terminal);
+            state.ran_for = Some(ran_for);
+        }
         let _ = self.updates.send(SessionUpdate::Terminal);
         // INVARIANT: only the call that won the status exchange gets here, so
         // a started turn announces exactly one end — an interrupt included,
@@ -579,7 +590,7 @@ impl ChatSession {
             if let Err(error) = announcer.events.publish(ended).await {
                 warn!(turn = %self.id, %error, "could not announce the chat turn's end");
             }
-            announcer.turn_times.record(outcome, self.started.elapsed());
+            announcer.turn_times.record(outcome, ran_for);
         }
         true
     }
@@ -1094,6 +1105,24 @@ mod tests {
             )),
             "a finished call keeps no live tail"
         );
+    }
+
+    /// T-515: a client that joins late asks how long the run has taken, which
+    /// stands still once the run has ended.
+    #[tokio::test]
+    async fn a_run_s_elapsed_time_stops_at_its_end() {
+        let session = ChatSession::new("timed".into(), request());
+        let pause = Duration::from_millis(30);
+        tokio::time::sleep(pause).await;
+        let running = session.snapshot().await.elapsed;
+        assert!(running >= pause, "{running:?}");
+
+        session.finish(Ok(completion("done"))).await;
+        let ended = session.snapshot().await.elapsed;
+        tokio::time::sleep(pause).await;
+
+        assert!(ended >= running);
+        assert_eq!(session.snapshot().await.elapsed, ended);
     }
 
     #[tokio::test]

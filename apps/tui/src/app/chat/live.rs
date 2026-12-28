@@ -225,6 +225,7 @@ impl App {
                         observation.result_rx,
                         observation.task,
                     );
+                    tab.chat.time_observed_turn(live, observation.elapsed);
                     if live {
                         tab.chat
                             .notify_info("Following this session's live turn from another client.");

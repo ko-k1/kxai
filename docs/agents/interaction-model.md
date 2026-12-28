@@ -230,7 +230,7 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `session.rename` / `session.delete` / `session.permissions` | `session_id`, and `title` / — / `destructive_allowed` | as `conversation.rename` / `.delete` / `.permissions`, summaries by `session_id` |
 | `session.attach` | `run_id`, or `session_id` for the session's newest run; `cursor?`, `events?` | delta frames naming the run `run_id`, then the run's result |
 | `session.cancel` | `session_id` | `cancelled` |
-| `session.run` | `run_id`, or `session_id` | that run's state (`run_id`, `status`, cursors, `result?`, `failure?`), or the session's newest run (`session_id`, `run_id`, `status`, cursors, `request`, `interrupted`) |
+| `session.run` | `run_id`, or `session_id` | that run's state (`run_id`, `status`, cursors, `result?`, `failure?`), or the session's newest run (`session_id`, `run_id`, `status`, cursors, `request`, `interrupted`, and `elapsed_ms?`: how long it has run, or ran) |
 | `session.confirm` | `run_id` (or `session_id` for the newest run), `confirmation_id`, `action` | `delivered` |
 | `session.input` | `session_id`, `call_id`, `input` | `delivered` |
 | `session.undo` | `session_id`, `run_id` of the turn to take back | as `chat_agent.undo` |

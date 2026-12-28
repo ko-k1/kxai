@@ -218,7 +218,7 @@ impl ChatModel {
         let elapsed = self
             .thinking_started_at
             .map(|t| Self::format_elapsed(t.elapsed()))
-            .unwrap_or_else(|| "0s".to_string());
+            .unwrap_or_default();
         let model = match self.model_display() {
             model if model.is_empty() => "unknown".to_string(),
             model => model,
@@ -671,6 +671,17 @@ impl ChatModel {
         self.active_failed_turn = None;
         self.active_turn_had_tool = false;
         self.task_handle = Some(task_handle);
+    }
+
+    /// Time the turn [`Self::observe_remote_turn`] just took on as the daemon
+    /// does: it began when it was sent, not when this tab joined it (T-515).
+    /// From a daemon that does not say, a turn that runs is timed from here,
+    /// and one that has ended has no time to show.
+    pub(crate) fn time_observed_turn(&mut self, running: bool, elapsed: Option<Duration>) {
+        let began = elapsed.and_then(|elapsed| Instant::now().checked_sub(elapsed));
+        if began.is_some() || !running {
+            self.thinking_started_at = began;
+        }
     }
 
     pub fn poll_events(&mut self) -> bool {

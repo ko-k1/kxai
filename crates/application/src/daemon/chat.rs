@@ -2032,6 +2032,7 @@ impl ChatService {
             oldest_cursor: snapshot.oldest_cursor,
             request: session.request.clone(),
             interrupted,
+            elapsed_ms: u64::try_from(snapshot.elapsed.as_millis()).ok(),
         })
     }
 

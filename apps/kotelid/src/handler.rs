@@ -1440,6 +1440,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(binding.session_id, started.session_id);
+        assert!(binding.elapsed_ms.is_some(), "a late client's only clock");
         assert_eq!(
             binding.request.request_context.conversation_id.as_deref(),
             Some("persisted-session")
