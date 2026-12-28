@@ -437,7 +437,8 @@ that goes silent without closing, as a dropped network can leave one, is
 noticed by the daemon's heartbeats (I-092 S3b,
 [ADR-0017](../adr/0017-interrupted-work-resumes.md)): a client that hears
 nothing for 45 s on an attach that asked for them takes the link as
-dropped and reconnects the same way. Heartbeats watch the turn's own
+dropped and reconnects the same way, and so does one whose attach gets no
+answer to its login within 5 s. Heartbeats watch the turn's own
 connection only; the one a client sends its requests on is checked when it
 is used ([endpoint discovery](#endpoint-discovery)). Exit status: 0 when the turn
 completed and none of its tasks failed, 2 for an empty prompt or bad root,

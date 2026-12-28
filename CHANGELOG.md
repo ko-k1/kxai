@@ -7,6 +7,9 @@
 - The banner of a `koteli-cli chat` whose output is piped stays in one piece: a log line could land between
   its rows. When the output takes no text, as on a full disk, the chat ends with an error instead of a panic
   at the banner (T-504).
+- A client that follows a turn no longer waits without end when its link goes silent just as it starts to:
+  after 5 s it takes the link as dropped and reconnects. `koteli-cli ask` waited until its `--timeout`, or
+  forever without one (T-505).
 
 ## [0.2.0-rc.3] — 2026-12-27
 
