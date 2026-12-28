@@ -631,9 +631,12 @@ failures and backpressure.
   answer`, and the wait is left out of the call's time. A worker's question (`ask_human`)
   opens as a question instead (` A worker asks `): the question, then an
   answer box; Enter sends the typed answer, and Enter alone or `Esc`
-  declines it. `Ctrl+Q` quits while any prompt is open, as quitting mid-turn
-  does: the prompt stays unanswered in the daemon, for another client or
-  the session's unattended wait. A reopened session follows a running turn live; when the daemon
+  declines it. `Ctrl+Q` leaves the TUI from the chat whatever is open on it,
+  a prompt included, which then stays unanswered in the daemon, for another
+  client or the session's unattended wait; only the terminal pane's shell
+  gets the key itself. `Ctrl+C` with nothing selected says that a second
+  press within two seconds leaves, and what becomes of a running turn; the
+  draft stays (T-507). The start screen and `F1` name the keys. A reopened session follows a running turn live; when the daemon
   no longer streams it, the tab reads the stored session once
   (`session.messages`), appends a turn that finished meanwhile to the local
   session, and offers `/retry` for one the daemon could not finish
@@ -814,7 +817,8 @@ screen cells: the selection stays on its text while the transcript scrolls,
 streams, or re-wraps, dragging past the top or bottom edge scrolls,
 double-click selects a word, triple-click a line, and `Shift`+click extends.
 Releasing the button copies the selection, and so does `Ctrl+C` (or
-`Ctrl+Shift+C`) while one exists; `Esc` clears it. A copy joins soft-wrapped
+`Ctrl+Shift+C`) while one exists; `Esc` clears it, and `Ctrl+C` then leaves
+on a second press. A copy joins soft-wrapped
 rows, keeps line breaks, and leaves out padding, headers, markers, and text
 hidden in collapsed entries. `/copy` copies the last answer's markdown
 source. Locally the text goes to `wl-copy`, `xclip` or `xsel`, `pbcopy`, or

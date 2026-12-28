@@ -25,6 +25,8 @@ pub(super) fn help_rows() -> Vec<HelpRow> {
         Header(" Keyboard Shortcuts"),
         Key("F1", "Toggle this help"),
         Key("Esc", "Close help"),
+        Key("Ctrl+Q", "Leave koteli; a running turn goes on"),
+        Key("Ctrl+C", "Copy the selection; twice with none: leave"),
         Key("↑ / ↓  PgUp / PgDn", "Scroll this help while it is open"),
         Key("Enter", "Send (into the running turn)"),
         Key("Shift+Enter", "New line"),

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **`Ctrl+Q` leaves the TUI from anywhere in the chat.** It did so only while an approval prompt was open, and
+  typed a `q` otherwise. `Ctrl+C` with nothing selected did nothing; it now says that a second press leaves, and
+  what becomes of a running turn. The start screen and `F1` name both (T-507).
+
 ### Fixed
 
 - **A turn that fills the model's context window goes on.** It failed, with raw JSON on LM Studio, and "go on"

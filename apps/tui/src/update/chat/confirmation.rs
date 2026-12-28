@@ -7,15 +7,13 @@ pub(super) fn handle_confirmation_key(
     chat: &mut ChatModel,
     key: &crossterm::event::KeyEvent,
 ) -> bool {
-    use crossterm::event::{KeyCode, KeyModifiers};
+    use crossterm::event::KeyCode;
 
     // WHY a quit key here: every other key answers the prompt, so without
     // one the TUI could not be left while a prompt waits. The prompt stays
     // unanswered: its answer channel drops, which sends nothing, and the
     // daemon keeps it for another client or the unattended wait (ADR-0015).
-    if matches!(key.code, KeyCode::Char('q') | KeyCode::Char('Q'))
-        && key.modifiers.contains(KeyModifiers::CONTROL)
-    {
+    if super::is_control_q_key(key) {
         return true;
     }
 

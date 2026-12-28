@@ -1634,6 +1634,22 @@ fn quit_leaves_daemon_turns_running_and_says_so() {
         app.sync_chat_session();
         assert!(app.chat_model().unwrap().agent_busy, "{turn:?}");
 
+        // T-507: Ctrl+C says beforehand what leaving does to the turn.
+        assert!(!on_key(
+            &mut app,
+            &crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char('c'),
+                crossterm::event::KeyModifiers::CONTROL,
+            )
+        ));
+        assert_eq!(
+            last_notice(&app).ends_with("which stops this turn."),
+            matches!(turn, Turn::InProcess),
+            "{turn:?}: {}",
+            last_notice(&app)
+        );
+        assert!(!app.chat_model().unwrap().is_interrupt_armed(), "{turn:?}");
+
         let left_running = app.sync_chat_session_for_quit();
         let notice = app.take_quit_notice();
 
@@ -2570,11 +2586,14 @@ fn token_only_dirty_state_does_not_create_session() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// T-507: Ctrl+C did nothing and said nothing, idle or in a turn, and Ctrl+Q
+/// typed a `q`, though the approval prompt teaches it as the way out.
 #[test]
-fn chat_ctrl_c_is_consumed_without_quitting_or_editing_input() {
+fn ctrl_c_says_how_to_leave_and_leaves_when_pressed_again() {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-    let root = test_root("ctrl-c-noop");
+    let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    let root = test_root("ctrl-c-leaves");
     let mut app = test_app(&root);
     {
         let chat = app.chat_model_mut().unwrap();
@@ -2582,17 +2601,63 @@ fn chat_ctrl_c_is_consumed_without_quitting_or_editing_input() {
         chat.cursor = chat.input.len();
     }
 
-    assert!(!on_key(
-        &mut app,
-        &KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)
-    ));
-
+    assert!(!on_key(&mut app, &ctrl_c), "one press leaves nothing");
     let chat = app.chat_model().unwrap();
     assert!(matches!(app.mode, Mode::Chat));
-    assert_eq!(chat.input, "draft");
-    assert_eq!(chat.cursor, "draft".len());
+    assert_eq!((chat.input.as_str(), chat.cursor), ("draft", 5));
+    assert_eq!(last_notice(&app), "Press Ctrl+C again to leave koteli.");
+
+    assert!(on_key(&mut app, &ctrl_c), "a second press leaves");
 
     let _ = std::fs::remove_dir_all(root);
+}
+
+fn last_notice(app: &App) -> &str {
+    app.chat_model()
+        .and_then(|chat| chat.notifications.last())
+        .map_or("", |notice| notice.text.as_str())
+}
+
+#[test]
+fn a_second_ctrl_c_much_later_only_says_how_to_leave_again() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    let root = test_root("ctrl-c-late");
+    let mut app = test_app(&root);
+    let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert!(!on_key(&mut app, &ctrl_c));
+    app.chat.leave_armed_at = Instant::now().checked_sub(Duration::from_secs(3));
+
+    assert!(!on_key(&mut app, &ctrl_c));
+    assert!(on_key(&mut app, &ctrl_c));
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn ctrl_q_leaves_the_chat_whatever_is_open_on_it() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    let ctrl_q = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL);
+    type Open = fn(&mut crate::model::chat::ChatModel);
+    let states: [(&str, Open); 5] = [
+        ("a draft", |chat| chat.input = "draft".into()),
+        ("a running turn", |chat| chat.agent_busy = true),
+        ("the help", |chat| chat.show_help = true),
+        ("the about pane", |chat| chat.show_about = true),
+        ("the session list", |chat| chat.show_session_picker = true),
+    ];
+    for (what, open) in states {
+        let root = test_root("ctrl-q-leaves");
+        let mut app = test_app(&root);
+        open(app.chat_model_mut().unwrap());
+        let before = app.chat_model().unwrap().input.clone();
+
+        assert!(on_key(&mut app, &ctrl_q), "{what}");
+        assert_eq!(app.chat_model().unwrap().input, before, "{what}");
+
+        let _ = std::fs::remove_dir_all(root);
+    }
 }
 
 #[test]
