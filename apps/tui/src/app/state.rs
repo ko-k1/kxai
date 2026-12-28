@@ -124,6 +124,8 @@ pub struct ChatWorkspaceState {
     /// The daemon's conversations as it last listed them (ADR-0015).
     pub(super) daemon_conversations: Vec<koteli_protocol::SessionSummary>,
     pub(super) pending_daemon_list: Option<chat::PendingDaemonList>,
+    /// Name the daemon's running turns when its next list arrives.
+    pub(super) tell_running: bool,
     pub(super) pending_daemon_open: Option<chat::PendingDaemonOpen>,
     /// A rename or delete the daemon applies before this TUI does.
     pub(super) pending_daemon_edit: Option<chat::PendingDaemonEdit>,
@@ -173,6 +175,8 @@ pub struct SessionListItem {
     pub model: String,
     /// The prompt it waits on in the daemon, if any (ADR-0015).
     pub awaiting: Option<String>,
+    /// Its turn is running in the daemon, as last listed.
+    pub running: bool,
 }
 
 impl SessionCatalogView {
@@ -191,6 +195,7 @@ impl SessionCatalogView {
         let local_ids: std::collections::HashSet<Uuid> =
             local.iter().map(|session| session.id).collect();
         let mut awaiting = HashMap::new();
+        let mut running = std::collections::HashSet::new();
         let mut daemon_only = Vec::new();
         for summary in daemon {
             let Ok(id) = Uuid::parse_str(&summary.session_id) else {
@@ -198,6 +203,9 @@ impl SessionCatalogView {
             };
             if let Some(prompt) = summary.awaiting.as_deref() {
                 awaiting.insert(id, prompt);
+            }
+            if crate::model::chat::daemon_list::turn_runs(summary) {
+                running.insert(id);
             }
             if !local_ids.contains(&id) {
                 daemon_only.push((id, summary));
@@ -215,6 +223,7 @@ impl SessionCatalogView {
                 agent: session.agent.clone(),
                 model: session.model.clone(),
                 awaiting: awaiting_on(&session.id),
+                running: running.contains(&session.id),
             })
             .collect();
         sessions.extend(
@@ -229,6 +238,7 @@ impl SessionCatalogView {
                     agent: crate::model::chat::daemon_list::DAEMON_AGENT.into(),
                     model: String::new(),
                     awaiting: awaiting_on(&id),
+                    running: running.contains(&id),
                 }),
         );
         Self {

@@ -144,7 +144,8 @@ The TUI answers prompts as before: its confirmation's `Ask agent` choice
 sends typed text, which a worker's question takes as its answer.
 
 The TUI's session picker lists the daemon's sessions, those another
-client started included, marked `awaiting you` while a prompt waits, and
+client started included, marked `awaiting you` while a prompt waits and
+`running` while a turn runs, and
 opens one it never had into a local session under the same id (I-046 S1,
 [TUI](interaction-model.md#tui-koteli)). Renaming or deleting a session
 there changes the daemon's record first (`session.rename`,

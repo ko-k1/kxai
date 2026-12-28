@@ -287,6 +287,17 @@ pub(super) fn session_line(
         Span::raw("  "),
         Span::styled(pad_to_width(title, 24), title_style),
         Span::raw("  "),
+        // WHY before the counts and the date: a narrow list cuts the row's end.
+        Span::styled(
+            state_label(info),
+            Style::default()
+                .fg(if info.awaiting.is_some() {
+                    theme().warn
+                } else {
+                    theme().accent
+                })
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::styled(
             format!("{:>3} msg", info.message_count),
             Style::default().fg(theme().text),
@@ -295,20 +306,15 @@ pub(super) fn session_line(
         Span::styled(info.agent.clone(), Style::default().fg(theme().muted)),
         Span::raw("  "),
         Span::styled(updated, Style::default().fg(theme().muted)),
-        Span::styled(
-            awaiting_label(info.awaiting.as_deref()),
-            Style::default()
-                .fg(theme().warn)
-                .add_modifier(Modifier::BOLD),
-        ),
     ])
     .style(style)
 }
 
-/// A row's mark while its conversation waits on a prompt (ADR-0015).
-fn awaiting_label(awaiting: Option<&str>) -> String {
-    match awaiting {
-        Some(prompt) => format!("  awaiting you: {prompt}"),
+/// A row's mark while its turn runs, or waits on a prompt (ADR-0015).
+fn state_label(info: &SessionListItem) -> String {
+    match info.awaiting.as_deref() {
+        Some(prompt) => format!("awaiting you: {prompt}  "),
+        None if info.running => "running  ".to_owned(),
         None => String::new(),
     }
 }

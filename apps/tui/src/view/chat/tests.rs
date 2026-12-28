@@ -98,6 +98,7 @@ fn session_info(id: Uuid, title: &str) -> crate::app::SessionListItem {
         agent: "Ask".to_string(),
         model: "unit-model".to_string(),
         awaiting: None,
+        running: false,
     }
 }
 
