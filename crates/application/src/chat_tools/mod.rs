@@ -23,7 +23,7 @@ use koteli_core::turn_checks::TurnChecks;
 use koteli_core::turn_ledger::{LedgerRepository, LedgerSink, TurnLedger};
 use koteli_infrastructure::process::{AgentSandboxConfig, AgentShellMode, OciSandboxRunner};
 use koteli_infrastructure::repository::{
-    FilesystemRepository, ProjectSnapshots, WorkingTreeRepository,
+    FilesystemRepository, ProjectSnapshots, WorkingTreeRepository, in_git_repository,
 };
 use koteli_infrastructure::tools::{
     AgentIgnorePolicy, AgentIgnoreRepository, CommandTool, CommandToolConfig, InPlace, KeptOutside,
@@ -601,6 +601,17 @@ fn bash_with_audit(
     }
 }
 
+/// The ledger of a turn that writes in place under `root`: it keeps the
+/// files' dates for `/undo`, but not in a git repository
+/// ([`in_git_repository`]).
+fn turn_ledger(root: &Path) -> TurnLedger {
+    if in_git_repository(root) {
+        return TurnLedger::new();
+    }
+    let files = WorkingTreeRepository::new(root.to_path_buf());
+    TurnLedger::with_file_dates(Arc::new(move |path| files.file_date(path)))
+}
+
 /// Compose one turn's workspace without sealing it; see
 /// [`per_agent_runtime_with_shell`] for the rules.
 pub(crate) fn turn_workspace(
@@ -625,7 +636,7 @@ pub(crate) fn turn_workspace(
         in_place,
         seen,
     } = base;
-    let in_place = in_place.map(|in_place| (Arc::new(TurnLedger::new()), in_place));
+    let in_place = in_place.map(|in_place| (Arc::new(turn_ledger(Path::new(root_dir))), in_place));
     // WHY none in place: pins hold a commit back from running task workers
     // and hand it to the world (C1), and a turn that writes in place has no
     // commit; its path runs without `run_coding_task`'s workers.
@@ -1240,6 +1251,28 @@ mod tests {
             checked.file_len(Path::new("notes.md")).await.unwrap(),
             Some(3)
         );
+    }
+
+    /// T-511: a turn that writes in place keeps a file's date from before
+    /// its write, but in a git repository.
+    #[tokio::test]
+    async fn a_turns_ledger_knows_the_files_dates_outside_a_git_repository() {
+        let root = tempfile::tempdir().unwrap();
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        let file = std::fs::File::create(root.path().join("a.txt")).unwrap();
+        file.set_modified(old).unwrap();
+        let folder = root.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+
+        assert_eq!(
+            turn_ledger(root.path()).date_of(Path::new("a.txt")),
+            Some(old)
+        );
+        assert_eq!(turn_ledger(root.path()).date_of(Path::new("none")), None);
+        std::fs::create_dir(root.path().join(".git")).unwrap();
+        std::fs::write(folder.join("b.txt"), b"b").unwrap();
+        assert_eq!(turn_ledger(root.path()).date_of(Path::new("a.txt")), None);
+        assert_eq!(turn_ledger(&folder).date_of(Path::new("b.txt")), None);
     }
 
     /// I-099 S3: a chat turn's `grep_code` over a real working tree never

@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::SystemTime;
 
 use async_trait::async_trait;
 use koteli_shared::error::RepoError;
@@ -39,11 +40,19 @@ pub struct LedgerUndo {
     /// The directories the turn made, project-relative, each before the one
     /// it lies in, so taking the turn back can remove those left empty.
     pub made_dirs: Vec<PathBuf>,
+    /// The date each file the inverse writes had before the turn, by its
+    /// path there, as far as it is known (T-511).
+    pub dates: BTreeMap<String, SystemTime>,
 }
+
+/// Tells a project file's modification date by its project-relative path.
+pub type FileDate = dyn Fn(&Path) -> Option<SystemTime> + Send + Sync;
 
 #[derive(Debug, Clone)]
 struct Entry {
     before: Option<Vec<u8>>,
+    /// The date the file had with `before`.
+    dated: Option<SystemTime>,
     after: Option<Vec<u8>>,
 }
 
@@ -62,6 +71,8 @@ pub struct TurnLedger {
     ran_command: AtomicBool,
     /// The directories the turn made.
     made_dirs: Mutex<BTreeSet<PathBuf>>,
+    /// Asked for a file's date before a write; `None`: dates are not kept.
+    file_date: Option<Arc<FileDate>>,
     /// INVARIANT: held while an inverse is taken and handed on, so the sink
     /// is told the inverses in the order they were taken and the last one
     /// it keeps is the newest.
@@ -82,6 +93,19 @@ impl TurnLedger {
         Self::default()
     }
 
+    /// A ledger that keeps the date each file had, as `file_date` tells it.
+    pub fn with_file_dates(file_date: Arc<FileDate>) -> Self {
+        Self {
+            file_date: Some(file_date),
+            ..Self::default()
+        }
+    }
+
+    /// The date of the file at `path` now, when this ledger keeps dates.
+    pub fn date_of(&self, path: &Path) -> Option<SystemTime> {
+        self.file_date.as_ref().and_then(|date| date(path))
+    }
+
     /// Tell `sink` of the inverse after each change from now on. Only the
     /// first sink is kept: returns `false` when one was already set.
     pub fn set_sink(&self, sink: Arc<dyn LedgerSink>) -> bool {
@@ -96,6 +120,17 @@ impl TurnLedger {
     /// `path` went from `before` to `after` (`None`: no file). The first
     /// `before` of a path is kept, the last `after`.
     pub fn record(&self, path: &Path, before: Option<Vec<u8>>, after: Option<Vec<u8>>) {
+        self.record_dated(path, before, None, after);
+    }
+
+    /// [`Self::record`], with the date the file had with `before`.
+    pub fn record_dated(
+        &self,
+        path: &Path,
+        before: Option<Vec<u8>>,
+        dated: Option<SystemTime>,
+        after: Option<Vec<u8>>,
+    ) {
         let key = path.to_string_lossy().replace('\\', "/");
         let mut entries = self
             .entries
@@ -104,7 +139,11 @@ impl TurnLedger {
         entries
             .entry(key)
             .and_modify(|entry| entry.after = after.clone())
-            .or_insert(Entry { before, after });
+            .or_insert(Entry {
+                before,
+                dated,
+                after,
+            });
     }
 
     /// Note what `/undo` cannot take back; a note already made is not
@@ -152,7 +191,19 @@ impl TurnLedger {
                 .rev()
                 .cloned()
                 .collect(),
+            dates: self.dates(),
         }
+    }
+
+    /// The dates of the files the inverse writes.
+    fn dates(&self) -> BTreeMap<String, SystemTime> {
+        self.entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .filter(|(_, entry)| entry.before.is_some() && entry.before != entry.after)
+            .filter_map(|(path, entry)| Some((path.clone(), entry.dated?)))
+            .collect()
     }
 
     /// The paths this turn changed, sorted.
@@ -249,8 +300,10 @@ impl Repository for LedgerRepository {
                 }
                 made.push(dir.to_path_buf());
             }
+            let dated = self.ledger.date_of(path);
             self.inner.write_file(path, content).await?;
-            self.ledger.record(path, before, Some(content.to_vec()));
+            self.ledger
+                .record_dated(path, before, dated, Some(content.to_vec()));
             self.ledger.note_made_dirs(made);
         }
         self.ledger.flush().await;
@@ -348,6 +401,49 @@ mod tests {
             ]
         );
         assert_eq!(ledger.paths(), ["edited.rs", "gone.rs", "made.rs"]);
+    }
+
+    /// T-511: the date kept is the one from before the turn's first change,
+    /// and only for a file the inverse writes.
+    #[tokio::test]
+    async fn the_undo_holds_the_date_each_file_had_before_the_turn() {
+        use std::sync::atomic::AtomicU64;
+        use std::time::{Duration, UNIX_EPOCH};
+        let clock = AtomicU64::new(1);
+        let ledger = Arc::new(TurnLedger::with_file_dates(Arc::new(move |_| {
+            Some(UNIX_EPOCH + Duration::from_secs(clock.fetch_add(1, Ordering::Relaxed)))
+        })));
+        let files = Arc::new(Files::default());
+        files.write_file(Path::new("a.txt"), b"one").await.unwrap();
+        let repository = LedgerRepository::new(files, ledger.clone());
+        for (path, content) in [("a.txt", "two"), ("a.txt", "three"), ("made.txt", "new")] {
+            repository
+                .write_file(Path::new(path), content.as_bytes())
+                .await
+                .unwrap();
+        }
+        let later = UNIX_EPOCH + Duration::from_secs(99);
+        ledger.record_dated(
+            Path::new("a.txt"),
+            Some(b"three".to_vec()),
+            Some(later),
+            None,
+        );
+        ledger.record_dated(
+            Path::new("gone.txt"),
+            Some(b"x".to_vec()),
+            Some(later),
+            None,
+        );
+        ledger.record(Path::new("undated.txt"), Some(b"x".to_vec()), None);
+
+        assert_eq!(
+            ledger.undo().dates,
+            BTreeMap::from([
+                ("a.txt".to_owned(), UNIX_EPOCH + Duration::from_secs(1)),
+                ("gone.txt".to_owned(), later),
+            ])
+        );
     }
 
     #[test]

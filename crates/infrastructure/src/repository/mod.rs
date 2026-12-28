@@ -21,7 +21,7 @@ pub use snapshots::{
     ProjectSnapshots, SNAPSHOT_NEW_FILE_BYTES, SNAPSHOT_PRUNE_AGE, SnapshotChange, SnapshotError,
     SnapshotTree,
 };
-pub use working_tree::WorkingTreeRepository;
+pub use working_tree::{WorkingTreeRepository, in_git_repository};
 
 /// Create `path` holding `contents`, flushed to disk before returning.
 ///

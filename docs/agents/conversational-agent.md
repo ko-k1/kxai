@@ -688,9 +688,13 @@ in `MEMORY.md` until `/memory` removes it (T-509), and, when the turn ran a
 command, what its commands did to files `.gitignore` or the agent policy
 hides. It removes the directories the turn made if they are empty then; git
 records no directory, so each snapshot lists the project's, those hidden from
-it aside. That list is not in the stored record: a turn undone after a daemon
-restart leaves its empty directories (T-509). A restored file has the date of
-the undo, not its earlier one. The TUI
+it aside (T-509). Outside a git repository a restored file gets back the
+modification date it had before the turn, which the file tools and the
+snapshots note there (T-511). In a git repository it has the date of the
+undo, as after a `git checkout`: `make` and `cargo` rebuild what is newer
+than their last output, so a file with its old date would pass for built
+after a build in between. A project built outside git has that limit: touch
+the restored files, or build it from clean. The TUI
 shows each as a warning and `koteli-cli chat` as a `Not taken back:` line.
 A turn whose only change no snapshot held keeps a record of the notes
 alone, so its `/undo` still names them; a turn that ran a command and
@@ -709,7 +713,9 @@ bounded (20 per session, 64 MiB in all). `kotelid` also writes each to
 `~/.koteli/runtime/<project-hash>/undo/<sequence>.json` (format version 1:
 the session and turn ids, the project root, whether the turn delegated,
 each inverse change with its content in base64, and, when there are any,
-the notes of what it cannot take back, a field an older daemon ignores) and loads them at start,
+three fields an older daemon ignores: `notes`, what it cannot take back;
+`dates`, nanoseconds since 1970 by path; `made_dirs`, the directories the
+turn made) and loads them at start,
 so they survive a restart; an undone or evicted record's file is deleted,
 and one that does not parse or that a newer koteli wrote is skipped with a
 warning and left in place. Like worker checkpoints, the files hold earlier

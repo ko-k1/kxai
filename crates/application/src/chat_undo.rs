@@ -6,14 +6,17 @@
 //! restart keeps them; without a home they live in memory only, and after a
 //! restart the client undoes the transcript alone.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use koteli_core::repository::{Repository, content_hash};
 use koteli_core::snapshot_pins::PinningRepository;
 use koteli_core::turn_ledger::LedgerUndo;
-use koteli_infrastructure::repository::{FilesystemRepository, WorkingTreeRepository};
+use koteli_infrastructure::repository::{
+    FilesystemRepository, WorkingTreeRepository, in_git_repository,
+};
 use koteli_infrastructure::undo_journal::{FileUndoJournal, UndoEntry};
 use koteli_shared::error::RepoError;
 use koteli_shared::event::{ChangeProposal, ChangeType, FileChange};
@@ -43,9 +46,9 @@ struct UndoRecord {
     /// What `/undo` cannot take back, each said once.
     notes: Vec<String>,
     /// The directories the turn made, each before the one it lies in.
-    ///
-    /// Not in the stored record: after a daemon restart they stay, empty.
     made_dirs: Vec<PathBuf>,
+    /// The date each file the inverse writes had, by its path there.
+    dates: BTreeMap<String, SystemTime>,
     /// Insertion order across the daemon, for byte-bound eviction.
     sequence: u64,
 }
@@ -59,6 +62,9 @@ impl UndoRecord {
             + self.notes.iter().map(String::len).sum::<usize>()
             + (self.made_dirs.iter())
                 .map(|dir| dir.as_os_str().len())
+                .sum::<usize>()
+            + (self.dates.keys())
+                .map(|path| path.len() + size_of::<SystemTime>())
                 .sum::<usize>()
     }
 }
@@ -135,6 +141,11 @@ impl UndoState {
     }
 }
 
+/// Whether `undo` holds anything `/undo` could take back or name.
+fn takes_back(undo: &LedgerUndo) -> bool {
+    !undo.inverse.is_empty() || !undo.untaken.is_empty() || !undo.made_dirs.is_empty()
+}
+
 /// What taking a turn back did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UndoOutcome {
@@ -186,7 +197,8 @@ impl UndoStore {
                     inverse: entry.inverse,
                     delegated: entry.delegated,
                     notes: entry.notes,
-                    made_dirs: Vec::new(),
+                    made_dirs: entry.made_dirs,
+                    dates: entry.dates,
                     sequence: entry.sequence,
                 };
                 // WHY: a daemon killed between keeping a turn's newer record
@@ -238,10 +250,11 @@ impl UndoStore {
             conversation_id,
             turn_id,
             root,
-            inverse,
+            LedgerUndo {
+                inverse,
+                ..LedgerUndo::default()
+            },
             delegated,
-            Vec::new(),
-            Vec::new(),
         )
         .await;
     }
@@ -258,44 +271,26 @@ impl UndoStore {
         conversation_id: &str,
         turn_id: &str,
         root: &Path,
-        undo: LedgerUndo,
+        mut undo: LedgerUndo,
         delegated: bool,
     ) {
-        let LedgerUndo {
-            inverse,
-            mut untaken,
-            ran_command,
-            made_dirs,
-        } = undo;
-        let kept = !inverse.is_empty() || delegated || !untaken.is_empty() || !made_dirs.is_empty();
-        if kept && ran_command {
-            untaken.push(HIDDEN_UNTAKEN.to_owned());
+        if undo.ran_command && (delegated || takes_back(&undo)) {
+            undo.untaken.push(HIDDEN_UNTAKEN.to_owned());
         }
-        self.record_with_notes(
-            conversation_id,
-            turn_id,
-            root,
-            inverse,
-            delegated,
-            untaken,
-            made_dirs,
-        )
-        .await;
+        self.record_with_notes(conversation_id, turn_id, root, undo, delegated)
+            .await;
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn record_with_notes(
         &self,
         conversation_id: &str,
         turn_id: &str,
         root: &Path,
-        inverse: Vec<FileChange>,
+        undo: LedgerUndo,
         delegated: bool,
-        notes: Vec<String>,
-        made_dirs: Vec<PathBuf>,
     ) {
         let replaced = self.state().remove_turn(conversation_id, turn_id);
-        if inverse.is_empty() && !delegated && notes.is_empty() && made_dirs.is_empty() {
+        if !delegated && !takes_back(&undo) {
             self.forget(&Vec::from_iter(replaced)).await;
             return;
         }
@@ -306,10 +301,11 @@ impl UndoStore {
             let record = UndoRecord {
                 turn_id: turn_id.to_owned(),
                 root: root.to_path_buf(),
-                inverse,
+                inverse: undo.inverse,
                 delegated,
-                notes,
-                made_dirs,
+                notes: undo.untaken,
+                made_dirs: undo.made_dirs,
+                dates: undo.dates,
                 sequence,
             };
             let bytes = record.bytes();
@@ -335,6 +331,8 @@ impl UndoStore {
                 delegated: record.delegated,
                 inverse: record.inverse,
                 notes: record.notes,
+                dates: record.dates,
+                made_dirs: record.made_dirs,
             };
             if let Err(error) = journal.save(&entry).await {
                 tracing::warn!(
@@ -392,8 +390,11 @@ impl UndoStore {
             let base = base(&record.root).map_err(UndoError::Apply)?;
             apply(&record.root, record.inverse.clone(), base).await?;
         }
-        if !record.made_dirs.is_empty() {
-            WorkingTreeRepository::new(record.root.clone()).remove_empty_dirs(&record.made_dirs);
+        let files = WorkingTreeRepository::new(record.root.clone());
+        files.remove_empty_dirs(&record.made_dirs);
+        // WHY asked again: the turn, or the user since, may have run `git init`.
+        if !record.dates.is_empty() && !in_git_repository(&record.root) {
+            files.restore_dates(&record.dates);
         }
         let removed = self.state().remove_turn(conversation_id, turn_id);
         if let Some(sequence) = removed {
@@ -765,6 +766,8 @@ mod tests {
                     delegated: false,
                     inverse: vec![create(path, b"")],
                     notes: Vec::new(),
+                    dates: BTreeMap::new(),
+                    made_dirs: Vec::new(),
                 })
                 .await
                 .unwrap();
@@ -1003,7 +1006,8 @@ mod tests {
         std::fs::write(root.path().join("2026/may/photo.jpg"), b"photo").unwrap();
         // Saved there by the user after the turn.
         std::fs::write(root.path().join("2026/june/note.txt"), b"note").unwrap();
-        let store = UndoStore::open(FileUndoJournal::new(home.path().join("undo"))).await;
+        let journal = || FileUndoJournal::new(home.path().join("undo"));
+        let store = UndoStore::open(journal()).await;
         store
             .record_in_place(
                 "c",
@@ -1023,7 +1027,9 @@ mod tests {
             )
             .await;
 
-        let undone = store
+        // After a daemon restart, too (T-511).
+        let undone = UndoStore::open(journal())
+            .await
             .undo_with_base("c", "t1", |_| {
                 Ok(UndoBase {
                     working_tree: true,
@@ -1041,6 +1047,63 @@ mod tests {
             "the user's"
         );
         assert!(root.path().join("mine").is_dir(), "not the turn's");
+    }
+
+    /// T-511: a restored file has the date it had before the turn, also
+    /// after a daemon restart, but in a git repository, where a build since
+    /// would take it for built.
+    #[tokio::test]
+    async fn an_undo_restores_the_files_dates_outside_a_git_repository() {
+        let old = std::time::UNIX_EPOCH + std::time::Duration::new(1_000_000_000, 5);
+        for git in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let home = tempfile::tempdir().unwrap();
+            for name in ["edited.txt", "mine.txt"] {
+                std::fs::write(root.path().join(name), b"turn").unwrap();
+            }
+            let journal = || FileUndoJournal::new(home.path().join("undo"));
+            let dates = ["edited.txt", "gone.txt", "../outside.txt"].map(|name| (name.into(), old));
+            UndoStore::open(journal())
+                .await
+                .record_in_place(
+                    "c",
+                    "t1",
+                    root.path(),
+                    LedgerUndo {
+                        inverse: vec![
+                            modify("edited.txt", b"turn", b"before"),
+                            create("gone.txt", b"was here"),
+                        ],
+                        dates: BTreeMap::from(dates),
+                        ..LedgerUndo::default()
+                    },
+                    false,
+                )
+                .await;
+            if git {
+                std::fs::create_dir(root.path().join(".git")).unwrap();
+            }
+
+            UndoStore::open(journal())
+                .await
+                .undo_with_base("c", "t1", |_| {
+                    Ok(UndoBase {
+                        working_tree: true,
+                        ..UndoBase::default()
+                    })
+                })
+                .await
+                .unwrap();
+
+            let date = |name: &str| {
+                let meta = std::fs::metadata(root.path().join(name)).unwrap();
+                meta.modified().unwrap()
+            };
+            for name in ["edited.txt", "gone.txt"] {
+                assert_eq!(date(name) == old, !git, "{name}, git: {git}");
+            }
+            assert!(date("mine.txt") > old, "not the turn's");
+        }
     }
 
     /// I-098 S7 (F2): a daemon whose turns write in place takes a turn back

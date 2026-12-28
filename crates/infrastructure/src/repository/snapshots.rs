@@ -24,6 +24,7 @@ use ignore::gitignore::Gitignore;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
+use crate::repository::in_git_repository;
 use crate::tools::build_matcher;
 
 /// The largest file a snapshot takes in when it holds no earlier content of
@@ -52,6 +53,9 @@ pub struct SnapshotTree {
     /// WHY listed apart: git records no directory, so one a command made
     /// could not be told from the user's own (T-509).
     dirs: Arc<BTreeSet<PathBuf>>,
+    /// Each file's modification date, which git does not record either;
+    /// empty in a git repository ([`in_git_repository`], T-511).
+    dates: Arc<BTreeMap<PathBuf, SystemTime>>,
 }
 
 /// What a snapshot saw of a file it left out.
@@ -75,6 +79,11 @@ impl SnapshotTree {
     /// The directories of this snapshot that `earlier` did not have.
     pub fn dirs_made_since(&self, earlier: &SnapshotTree) -> Vec<PathBuf> {
         self.dirs.difference(&earlier.dirs).cloned().collect()
+    }
+
+    /// The modification date the file at `path` had, if it was kept.
+    pub fn date_of(&self, path: &Path) -> Option<SystemTime> {
+        self.dates.get(path).copied()
     }
 
     /// The files left out of this snapshot or of `earlier` that differ
@@ -224,9 +233,12 @@ impl ProjectSnapshots {
         let excluded = self.index.lock().await;
         // WHY beside git: walking the project takes about as long as git's
         // own walk, and nothing changes the project while either runs.
-        let dirs = {
+        let listing = {
             let (work_tree, excluded) = (self.work_tree.clone(), excluded.clone());
-            tokio::task::spawn_blocking(move || directories(&work_tree, excluded))
+            tokio::task::spawn_blocking(move || {
+                let dated = !in_git_repository(&work_tree);
+                listing(&work_tree, excluded, dated)
+            })
         };
         // WHY the untracked files only: a file the snapshots already hold
         // has earlier content to restore, and git stores only what changed.
@@ -292,11 +304,12 @@ impl ProjectSnapshots {
                 detail: format!("not a tree id: {tree:?}"),
             });
         }
-        let dirs = dirs.await.map_err(std::io::Error::other)?;
+        let (dirs, dates) = listing.await.map_err(std::io::Error::other)?;
         Ok(SnapshotTree {
             id: tree,
             left_out,
             dirs: Arc::new(dirs),
+            dates: Arc::new(dates),
         })
     }
 
@@ -454,11 +467,16 @@ fn null_device() -> &'static str {
     if cfg!(windows) { "NUL" } else { "/dev/null" }
 }
 
-/// The directories under `root`, relative to it, that neither the project's
-/// `.gitignore` files nor `excluded` hide; one that cannot be read has none.
-fn directories(root: &Path, excluded: Gitignore) -> BTreeSet<PathBuf> {
+/// The directories under `root` and, when `dated`, each file's modification
+/// date, by their path in it, but what the project's `.gitignore` files or
+/// `excluded` hide; a directory that cannot be read has nothing in it.
+fn listing(
+    root: &Path,
+    excluded: Gitignore,
+    dated: bool,
+) -> (BTreeSet<PathBuf>, BTreeMap<PathBuf, SystemTime>) {
     let base = root.to_path_buf();
-    ignore::WalkBuilder::new(root)
+    let entries = ignore::WalkBuilder::new(root)
         .standard_filters(false)
         .git_ignore(true)
         .require_git(false)
@@ -466,16 +484,33 @@ fn directories(root: &Path, excluded: Gitignore) -> BTreeSet<PathBuf> {
             let Ok(path) = entry.path().strip_prefix(&base) else {
                 return false;
             };
+            let is_dir = entry.file_type().is_some_and(|kind| kind.is_dir());
             path.as_os_str().is_empty()
-                || (entry.file_type().is_some_and(|kind| kind.is_dir())
+                || ((is_dir || dated)
                     && entry.file_name() != ".git"
-                    && !excluded.matched_path_or_any_parents(path, true).is_ignore())
+                    && !excluded
+                        .matched_path_or_any_parents(path, is_dir)
+                        .is_ignore())
         })
         .build()
-        .filter_map(Result::ok)
-        .filter_map(|entry| entry.path().strip_prefix(root).ok().map(Path::to_path_buf))
-        .filter(|path| !path.as_os_str().is_empty())
-        .collect()
+        .filter_map(Result::ok);
+    let (mut dirs, mut dates) = (BTreeSet::new(), BTreeMap::new());
+    for entry in entries {
+        let Ok(path) = entry.path().strip_prefix(root) else {
+            continue;
+        };
+        let Some(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() && !path.as_os_str().is_empty() {
+            dirs.insert(path.to_path_buf());
+        } else if kind.is_file()
+            && let Some(date) = entry.metadata().ok().and_then(|meta| meta.modified().ok())
+        {
+            dates.insert(path.to_path_buf(), date);
+        }
+    }
+    (dirs, dates)
 }
 
 #[cfg(test)]

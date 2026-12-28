@@ -13,9 +13,10 @@
 //! commit: a change whose `old_hash` no longer matches the file on disk is
 //! rejected as a conflict rather than silently overwriting a concurrent edit.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::RwLock;
+use std::time::SystemTime;
 
 use async_trait::async_trait;
 
@@ -38,6 +39,15 @@ use koteli_shared::id::{CommitId, ProposalId, SnapshotId};
 /// walking large generated trees to discard every entry afterwards. Do not add
 /// entries here expecting them to be enforced -- they will not be.
 const PRUNED_DIRECTORIES: [&str; 4] = ["target", ".git", "node_modules", ".koteli"];
+
+/// Whether `root` lies in a git repository.
+///
+/// WHY asked before a file's date is kept or put back (T-511): `make` and
+/// `cargo` rebuild what is newer than their last output, so in a project a
+/// file restored with its old date after a build would not be built again.
+pub fn in_git_repository(root: &Path) -> bool {
+    root.ancestors().any(|dir| dir.join(".git").exists())
+}
 
 /// A [`Repository`] over a plain working tree, with no object store.
 #[derive(Debug)]
@@ -87,6 +97,32 @@ impl WorkingTreeRepository {
             // `remove_dir` removes only an empty directory.
             if let Err(error) = std::fs::remove_dir(&full) {
                 tracing::debug!(path = %full.display(), %error, "directory kept");
+            }
+        }
+    }
+
+    /// When the file at `path` was last modified, if that can be told.
+    pub fn file_date(&self, path: &Path) -> Option<SystemTime> {
+        let path = validate_workspace_path(path).ok()?;
+        let full = self.resolve(&path).ok()?;
+        std::fs::metadata(full).ok()?.modified().ok()
+    }
+
+    /// Give each file the date named for it. One that is gone, is reached
+    /// through a link, or cannot be dated keeps the date it has.
+    pub fn restore_dates(&self, dates: &BTreeMap<String, SystemTime>) {
+        for (path, date) in dates {
+            let path = Path::new(path);
+            let Ok(full) = validate_workspace_path(path).and_then(|path| self.resolve(&path))
+            else {
+                continue;
+            };
+            let dated = std::fs::File::options()
+                .write(true)
+                .open(&full)
+                .and_then(|file| file.set_modified(*date));
+            if let Err(error) = dated {
+                tracing::debug!(path = %full.display(), %error, "date not restored");
             }
         }
     }
