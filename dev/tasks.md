@@ -30,6 +30,13 @@ Task execution and history. Which capability to work on comes from
 - **Evidence**: tests seen failing first for the provider's words, the compactor, and the TUI's notice. With the built programs on a stand-in server with a window of 6,000 tokens that refuses in LM Studio's own words: rc.3 failed at the 6th of the reads one message asked for and again on each "go on"; now the same message ran 51 calls to its answer, "go on" and two more messages were answered, and `/compact` stored the model's summary, with the window known (2 refusals, compacted by itself at the third message) and not known (3 refusals).
 - **UNVERIFIED**: LM Studio itself, which has asked for a token since 2026-12-28; the size fields of vLLM, Anthropic, and Gemini, taken from their documentation (Kilo's was read from its public list); Ollama, which does not say its window in the list and cuts a long request without a word.
 
+#### T-520: a compaction asks for its summary as a stream
+- **Status**: ✅ done | **Priority**: high | **Area**: `crates/core/src/chat.rs`, `crates/application/src/compaction/llm_extract.rs`, `crates/application/src/daemon/chat.rs`
+- **Desc**: on LM Studio, shared by two sessions, the compaction of a session of 59,200 tokens failed: six requests given up on after 120 s each, 12 min 42 s in all, then the local summary. The answer was asked for in one piece, so the server sent nothing before its last word. With the server to itself a like request, streamed, gave its first word after 93 s and was not done after 176 s.
+- **Done**: the summary is asked for as a stream that nobody watches, so the 120 s count from one word to the next. The daemon's plain `chat.completion`, through which the TUI compacts when the daemon cannot, does the same. Turns, background workers, and `/btw` streamed already.
+- **Evidence**: two tests seen failing first, one of the compactor and one of the daemon on a server that tells how it was asked. The built TUI and daemon on a stand-in server that needs 90 s to its first word and more than 120 s for the whole: before, given up on at 120 s and asked again; now the model's summary was stored after 125 s.
+- **UNVERIFIED**: LM Studio itself with this change; Windows.
+
 ### An idle TUI, from long sessions on 0.2.0-rc.3
 
 #### T-512: an idle TUI keeps one connection for its look for a live turn

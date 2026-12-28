@@ -387,6 +387,33 @@ pub trait ChatBackend: Send + Sync {
     }
 }
 
+/// `backend`'s whole answer, asked for as a stream that nobody watches.
+///
+/// WHY a stream: a server that is asked for an answer in one piece says
+/// nothing until the last word is written, so a slow one looks dead however
+/// well it works, and the wait for its first byte ends the request (T-520).
+pub async fn whole_answer(
+    backend: &dyn ChatBackend,
+    messages: &[ChatMessage],
+    system_prompt: Option<&str>,
+    tools: &[ToolDef],
+    request_context: &LlmRequestContext,
+) -> Result<ChatResponse, ChatFailure> {
+    let (stream_tx, mut stream_rx) = mpsc::channel(CHAT_STREAM_CHANNEL_CAPACITY);
+    let answer = backend.chat_with_context_stream(
+        messages,
+        system_prompt,
+        tools,
+        request_context,
+        stream_tx,
+    );
+    // INVARIANT: read while it is written; a full channel would hold the
+    // answer back for good.
+    let unwatched = async { while stream_rx.recv().await.is_some() {} };
+    let (answer, ()) = tokio::join!(answer, unwatched);
+    answer
+}
+
 pub struct Conversation {
     pub system_prompt: Option<String>,
     pub messages: Vec<ChatMessage>,

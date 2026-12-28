@@ -1,5 +1,5 @@
 use koteli_core::chat::{ChatBackend, ChatResponse};
-use koteli_core::chat::{ChatFailure, LlmRequestContext};
+use koteli_core::chat::{ChatFailure, LlmRequestContext, whole_answer};
 use koteli_core::tool::{ChatMessage, ChatRole};
 use koteli_shared::error::LLMError;
 
@@ -106,23 +106,23 @@ async fn ask(
         "Summarize the following conversation in at most {summary_tokens} tokens. Preserve user goals, key decisions, active todos, file paths, function names, tool commands, and important error messages. Output the summary in the Markdown format specified.\n\n{transcript}"
     );
 
-    backend
-        .chat_with_context(
-            &[koteli_core::tool::ChatMessage::untrusted_user(
-                user_prompt,
-                "compactor_transcript",
-            )],
-            Some(COMPACT_SYSTEM_PROMPT),
-            &[],
-            &LlmRequestContext {
-                purpose: "compaction".into(),
-                // WHY more than the summary may have: a model that thinks
-                // first spends its output on that, and answered nothing.
-                max_output_tokens: Some(summary_tokens.saturating_mul(4)),
-                ..LlmRequestContext::default()
-            },
-        )
-        .await
+    whole_answer(
+        backend,
+        &[koteli_core::tool::ChatMessage::untrusted_user(
+            user_prompt,
+            "compactor_transcript",
+        )],
+        Some(COMPACT_SYSTEM_PROMPT),
+        &[],
+        &LlmRequestContext {
+            purpose: "compaction".into(),
+            // WHY more than the summary may have: a model that thinks
+            // first spends its output on that, and answered nothing.
+            max_output_tokens: Some(summary_tokens.saturating_mul(4)),
+            ..LlmRequestContext::default()
+        },
+    )
+    .await
 }
 
 /// `messages` as numbered text of at most `most` bytes where that can be
@@ -186,7 +186,9 @@ mod tests {
     use std::sync::Mutex;
 
     use async_trait::async_trait;
+    use koteli_core::chat::{CHAT_STREAM_CHANNEL_CAPACITY, ChatStreamDelta};
     use koteli_core::tool::{ToolCall, ToolDef};
+    use tokio::sync::mpsc;
 
     use super::*;
 
@@ -239,6 +241,53 @@ mod tests {
                 telemetry: None,
             })
         }
+    }
+
+    /// Answers only as a stream, of more parts than a stream's channel holds.
+    struct AnswersAsStream;
+
+    #[async_trait]
+    impl ChatBackend for AnswersAsStream {
+        async fn chat(
+            &self,
+            _messages: &[ChatMessage],
+            _system_prompt: Option<&str>,
+            _tools: &[ToolDef],
+        ) -> Result<ChatResponse, ChatFailure> {
+            Err(ChatFailure::invalid("asked for in one piece"))
+        }
+
+        async fn chat_with_context_stream(
+            &self,
+            messages: &[ChatMessage],
+            _system_prompt: Option<&str>,
+            _tools: &[ToolDef],
+            _request_context: &LlmRequestContext,
+            stream_tx: mpsc::Sender<ChatStreamDelta>,
+        ) -> Result<ChatResponse, ChatFailure> {
+            for _ in 0..=CHAT_STREAM_CHANNEL_CAPACITY * 2 {
+                stream_tx
+                    .send(ChatStreamDelta::reasoning("thinking"))
+                    .await
+                    .map_err(|_| ChatFailure::invalid("nobody reads the stream"))?;
+            }
+            RecordsRequest::default()
+                .chat_with_context(messages, None, &[], &LlmRequestContext::default())
+                .await
+        }
+    }
+
+    /// T-520, live: a local model that needs more than two minutes to read a
+    /// session and write its summary never gave one, since an answer asked
+    /// for in one piece must begin within that time.
+    #[tokio::test]
+    async fn the_summary_is_asked_for_as_a_stream() {
+        let messages = [ChatMessage::user("fix the parser")];
+        let asked = extract_session_summary(&messages, &AnswersAsStream, None);
+        let answer = tokio::time::timeout(std::time::Duration::from_secs(5), asked)
+            .await
+            .expect("the stream is read while it is written");
+        assert_eq!(answer.unwrap().content, "summary");
     }
 
     /// Pins the request the compactor sends, so moving it changes nothing.

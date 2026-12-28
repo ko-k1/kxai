@@ -39,6 +39,7 @@ use koteli_agents::SeenFiles;
 use koteli_core::audit::DecisionRecorder;
 use koteli_core::chat::{
     CHAT_STREAM_CHANNEL_CAPACITY, ChatBackend, ChatFailure, ChatResponse, ChatStreamDelta,
+    whole_answer,
 };
 use koteli_infrastructure::model::SamplingChatBackend;
 use koteli_infrastructure::process::{AgentSandboxConfig, AgentShellMode};
@@ -2117,14 +2118,14 @@ impl ChatService {
                     .await
             }
             None => {
-                backend
-                    .chat_with_context(
-                        &params.messages,
-                        system_prompt,
-                        &params.tools,
-                        &params.request_context,
-                    )
-                    .await
+                whole_answer(
+                    &backend,
+                    &params.messages,
+                    system_prompt,
+                    &params.tools,
+                    &params.request_context,
+                )
+                .await
             }
         }
     }
