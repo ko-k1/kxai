@@ -1,6 +1,7 @@
 //! Shared model-provider HTTP execution, retries, limits, and error mapping.
 
 mod error;
+mod first_answer;
 
 use std::future::Future;
 use std::time::{Duration, SystemTime};
@@ -11,6 +12,8 @@ use koteli_shared::error::{LLMError, ProviderErrorKind};
 use reqwest::header::HeaderMap;
 use reqwest::{RequestBuilder, Response};
 use tokio::sync::mpsc::{Sender, channel};
+
+pub use first_answer::FirstAnswer;
 
 pub use error::{
     ClassifiedProviderError, classify_http_error, classify_llm_error, classify_reqwest_error,
@@ -185,10 +188,12 @@ where
 pub async fn send_once(
     provider: &str,
     model: &str,
-    timeout: Duration,
+    first_answer: impl Into<FirstAnswer>,
     attempt: usize,
     request: RequestBuilder,
 ) -> Result<Response, ClassifiedProviderError> {
+    let first_answer = first_answer.into();
+    let timeout = first_answer.limit;
     let sent = tokio::time::timeout(timeout, request.send()).await;
     match sent {
         Ok(Ok(mut response)) if response.status().is_success() => {
@@ -231,8 +236,8 @@ pub async fn send_once(
             classified.error = classified.error.with_provider_context(model, None, attempt);
             Err(classified)
         }
-        Err(_) => Err(ClassifiedProviderError::retryable(
-            LLMError::provider_error(
+        Err(_) => Err(ClassifiedProviderError {
+            error: LLMError::provider_error(
                 provider,
                 ProviderErrorKind::Timeout,
                 None,
@@ -242,7 +247,8 @@ pub async fn send_once(
                 ),
             )
             .with_provider_context(model, None, attempt),
-        )),
+            retryable: first_answer.ask_again,
+        }),
     }
 }
 

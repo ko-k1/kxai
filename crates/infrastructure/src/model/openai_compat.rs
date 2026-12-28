@@ -13,9 +13,9 @@ use tokio::sync::mpsc::Sender;
 use uuid::Uuid;
 
 use super::http::{
-    ClassifiedProviderError, RESPONSE_HEADER_TIMEOUT, RetryPolicy, STREAM_IDLE_TIMEOUT,
-    classify_llm_error, classify_stream_error, provider_client,
-    read_response_body_with_idle_timeout, request_id, run_with_retries, send_once,
+    ClassifiedProviderError, FirstAnswer, RetryPolicy, STREAM_IDLE_TIMEOUT, classify_llm_error,
+    classify_stream_error, provider_client, read_response_body_with_idle_timeout, request_id,
+    run_with_retries, send_once,
 };
 use super::secret::SecretString;
 use super::stream::{
@@ -96,14 +96,17 @@ pub(crate) struct OpenAiCompatibleBackend {
     temperature: Option<f64>,
     session_id: String,
     retries: RetryPolicy,
+    first_answer: FirstAnswer,
 }
 
 impl OpenAiCompatibleBackend {
     pub(crate) fn new(config: OpenAiCompatConfig) -> Result<Self, anyhow::Error> {
         config.validate()?;
         let client = provider_client()?;
+        let first_answer = FirstAnswer::of(&config.provider_name, &config.base_url);
         Ok(Self {
             client,
+            first_answer,
             base_url: config.base_url,
             api_key: config.api_key.into(),
             model: config.model,
@@ -797,7 +800,7 @@ impl OpenAiCompatibleBackend {
                     let sent = send_once(
                         &self.provider_name,
                         &self.model,
-                        RESPONSE_HEADER_TIMEOUT,
+                        self.first_answer,
                         attempt,
                         request,
                     )
@@ -934,7 +937,7 @@ impl OpenAiCompatibleBackend {
                     let sent = send_once(
                         &self.provider_name,
                         &self.model,
-                        RESPONSE_HEADER_TIMEOUT,
+                        self.first_answer,
                         attempt,
                         request,
                     )
@@ -951,7 +954,8 @@ impl OpenAiCompatibleBackend {
                         &self.model,
                         attempt,
                         &resp,
-                    );
+                    )
+                    .waiting(self.first_answer);
                     let mut accumulator = OpenAiStreamAccumulator::default();
                     drive_sse_stream(
                         resp,
@@ -1815,6 +1819,56 @@ mod usage_tests {
                 let got: Vec<bool> = bodies.iter().map(limited).collect();
                 assert_eq!(got, limits, "{why}, streamed {streamed}");
             }
+        }
+    }
+
+    /// T-522, live: a local server that read a long conversation for more than
+    /// two minutes was given up on and asked anew, up to six times.
+    #[tokio::test]
+    async fn a_silent_server_on_the_own_network_is_waited_for_once() {
+        for (first_answer, asked) in [(FirstAnswer::OWN_NETWORK, 1), (FirstAnswer::PROVIDER, 2)] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
+            let requests = Arc::new(AtomicUsize::new(0));
+            let count = requests.clone();
+            let server = tokio::spawn(async move {
+                let mut open = Vec::new();
+                while let Ok((socket, _)) = listener.accept().await {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    open.push(socket);
+                }
+            });
+            let mut backend = OpenAiCompatibleBackend::new(OpenAiCompatConfig {
+                base_url,
+                api_key: String::new(),
+                model: "m".into(),
+                provider_name: "vllm".into(),
+                temperature: None,
+            })
+            .unwrap()
+            .with_retries(RetryPolicy {
+                max_attempts: 2,
+                ..RetryPolicy::default()
+            });
+            assert_eq!(backend.first_answer, FirstAnswer::OWN_NETWORK);
+            backend.first_answer = FirstAnswer {
+                limit: std::time::Duration::from_millis(100),
+                ..first_answer
+            };
+            let (tx, _rx) = tokio::sync::mpsc::channel(64);
+
+            let error = backend
+                .think_stream(
+                    Conversation::new(None, vec![crate::model::Message::user("hi")], 0),
+                    tx,
+                )
+                .await
+                .err()
+                .expect("nothing was answered");
+
+            assert_eq!(error.provider_kind(), ProviderErrorKind::Timeout);
+            assert_eq!(requests.load(Ordering::SeqCst), asked, "{first_answer:?}");
+            server.abort();
         }
     }
 

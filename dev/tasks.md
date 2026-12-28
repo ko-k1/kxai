@@ -53,6 +53,16 @@ Task execution and history. Which capability to work on comes from
 - **Done**: the rows are one write. A banner that cannot be written is an error with exit code 1; `println!` panicked.
 - **Evidence**: a test that counts the writes, seen failing with six. The built program with `RUST_LOG=trace`: 10 of 6000 runs had a split banner before, none of 6000 after. With stdout on `/dev/full`: a panic and exit 101 before, `error: No space left on device (os error 28)` and exit 1 after. On a terminal the banner's bytes are the same.
 
+### Slow model servers, from the last long sessions on a real model
+
+#### T-522: a server on the user's own network has 10 minutes to its first word
+- **Status**: ✅ done | **Priority**: high | **Area**: `crates/infrastructure/src/model/http/` (`first_answer.rs`, `mod.rs`), `crates/infrastructure/src/model/stream.rs`, `crates/infrastructure/src/model/openai_compat.rs`
+- **Desc**: two sessions on one LM Studio, of 12,000 to 58,000 tokens: 14 requests were given up on after 120 s without a word and sent again, which cost 10 of the one turn's 28 minutes and 18 of the other's 40. One call got through on the sixth and last attempt; alone on the server the same took 86 s.
+- **Decided by the user** (2026-12-29): 10 minutes for a server on the own network, 120 s for the others.
+- **Done**: LM Studio, Ollama, and any OpenAI-compatible server at a private address or a local name have 10 minutes to the first word of an answer; from then on 120 s from one to the next, as before. An empty first piece, with which a server may open before it has read anything, is not a word. The request is not sent again by the client when the 10 minutes have passed, since six times that is an hour on a server that hangs; the turn resumes up to three times as after any outage.
+- **Evidence**: tests for the addresses, for the limit's end with the first word, and for the single request; the last two seen failing with each part of the change broken. The built TUI and daemon on a stand-in server: with 150 s to the first word, dev gave up on the request at 120 s and asked again, three times in a row without an answer until stopped; with 500 s the branch asked once and showed the answer after 8 min 25 s.
+- **UNVERIFIED**: LM Studio itself with this change; an Anthropic- or Gemini-style server on the own network, which keeps the shorter limits; Windows.
+
 ### What an approval saves, from long sessions on 0.2.0-rc.3
 
 #### T-510: no answer to a prompt turns the prompts off for good
