@@ -35,7 +35,8 @@ Task execution and history. Which capability to work on comes from
 - **Desc**: on LM Studio, shared by two sessions, the compaction of a session of 59,200 tokens failed: six requests given up on after 120 s each, 12 min 42 s in all, then the local summary. The answer was asked for in one piece, so the server sent nothing before its last word. With the server to itself a like request, streamed, gave its first word after 93 s and was not done after 176 s.
 - **Done**: the summary is asked for as a stream that nobody watches, so the 120 s count from one word to the next. The daemon's plain `chat.completion`, through which the TUI compacts when the daemon cannot, does the same. Turns, background workers, and `/btw` streamed already.
 - **Evidence**: two tests seen failing first, one of the compactor and one of the daemon on a server that tells how it was asked. The built TUI and daemon on a stand-in server that needs 90 s to its first word and more than 120 s for the whole: before, given up on at 120 s and asked again; now the model's summary was stored after 125 s.
-- **UNVERIFIED**: LM Studio itself with this change; Windows.
+- **Seen on LM Studio** (2026-12-29, `dev` 901772c4, `qwen4-35b-a3b` at 65,536): the same session, restored to before its failed compaction (180 messages, 59,900 tokens), while a second session asked the server too. The model's summary was stored after 5 min 58 s, with no request dropped; the time before, five were sent again and the local summary was taken after 12 min 42 s. The message it held was answered next, and its code compiled and printed what the answer said.
+- **UNVERIFIED**: Windows.
 
 ### An idle TUI, from long sessions on 0.2.0-rc.3
 
@@ -74,7 +75,7 @@ Task execution and history. Which capability to work on comes from
 - **Decided by the user** (2026-12-29): 10 minutes for a server on the own network, 120 s for the others.
 - **Done**: LM Studio, Ollama, and any OpenAI-compatible server at a private address or a local name have 10 minutes to the first word of an answer; from then on 120 s from one to the next, as before. An empty first piece, with which a server may open before it has read anything, is not a word. The request is not sent again by the client when the 10 minutes have passed, since six times that is an hour on a server that hangs; the turn resumes up to three times as after any outage.
 - **Evidence**: tests for the addresses, for the limit's end with the first word, and for the single request; the last two seen failing with each part of the change broken. The built TUI and daemon on a stand-in server: with 150 s to the first word, dev gave up on the request at 120 s and asked again, three times in a row without an answer until stopped; with 500 s the branch asked once and showed the answer after 8 min 25 s.
-- **UNVERIFIED**: LM Studio itself with this change; an Anthropic- or Gemini-style server on the own network, which keeps the shorter limits; Windows.
+- **UNVERIFIED**: a wait of more than 120 s for the first word on LM Studio itself (T-520's run dropped no request, but the time to the first word of its summary was not measured); an Anthropic- or Gemini-style server on the own network, which keeps the shorter limits; Windows.
 
 ### What an approval saves, from long sessions on 0.2.0-rc.3
 
@@ -217,7 +218,7 @@ Task execution and history. Which capability to work on comes from
 - **Desc**: a message sent to a nearly full session starts a compaction first. The composer was emptied, a short notice passed, and for the next 12 minutes 42 seconds the window showed neither the message nor that anything ran.
 - **Done**: while a compaction runs the row above the composer reads "Compacting the conversation…" with a clock, and the message it holds stands under it as "↳ queued". Both go when it ends, whatever came of it. The two passing notices are gone, since the row says the same for as long as it is true.
 - **Left as it was**: `Esc` does not stop a compaction. The daemon would go on with it, and its copy of the conversation would differ from the tab's.
-- **Evidence**: tests for the state, the row, the strip and the redraw, each seen failing with its part of the change broken. The built TUI and daemon in a pty on a stand-in server, with a summary of 28 s at 100x30 and of 16 s after `/compact` at 80x24: the row and the held message show within a second, the clock runs, and the message is sent when the compaction ends.
+- **Evidence**: tests for the state, the row, the strip and the redraw, each seen failing with its part of the change broken. The built TUI and daemon in a pty on a stand-in server, with a summary of 28 s at 100x30 and of 16 s after `/compact` at 80x24: the row and the held message show within a second, the clock runs, and the message is sent when the compaction ends. On LM Studio (T-520's run) both rows stood for the 5 min 58 s of the compaction.
 - **UNVERIFIED**: Windows.
 
 ### What a call to Anthropic costs, found with T-517
