@@ -5,7 +5,9 @@
 //! Like checkpoints, the files hold the earlier contents of the project's
 //! files; they stay under the user's koteli home.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -39,6 +41,10 @@ pub struct UndoEntry {
     /// What `/undo` cannot take back, each said once (ADR-0025 Decision 3,
     /// I-098 S7).
     pub notes: Vec<String>,
+    /// The date each file the inverse writes had, by its path there (T-511).
+    pub dates: BTreeMap<String, SystemTime>,
+    /// The directories the turn made, each before the one it lies in.
+    pub made_dirs: Vec<PathBuf>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -53,6 +59,12 @@ struct StoredEntry {
     /// a record without it loads with none (I-098 S7, the user's choice).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     notes: Vec<String>,
+    /// Nanoseconds since 1970 by path, optional as `notes` is (T-511).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    dates: BTreeMap<String, i64>,
+    /// Optional as `notes` is (T-511).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    made_dirs: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -180,6 +192,35 @@ fn encode(entry: &UndoEntry) -> StoredEntry {
             })
             .collect(),
         notes: entry.notes.clone(),
+        dates: entry
+            .dates
+            .iter()
+            .filter_map(|(path, date)| Some((path.clone(), to_nanos(*date)?)))
+            .collect(),
+        made_dirs: entry
+            .made_dirs
+            .iter()
+            .map(|dir| dir.to_string_lossy().replace('\\', "/"))
+            .collect(),
+    }
+}
+
+/// `date` as nanoseconds since 1970; `None` beyond the years 1677 to 2262.
+fn to_nanos(date: SystemTime) -> Option<i64> {
+    match date.duration_since(UNIX_EPOCH) {
+        Ok(since) => i64::try_from(since.as_nanos()).ok(),
+        Err(earlier) => i64::try_from(earlier.duration().as_nanos())
+            .ok()
+            .map(|nanos| -nanos),
+    }
+}
+
+fn from_nanos(nanos: i64) -> Option<SystemTime> {
+    let span = Duration::from_nanos(nanos.unsigned_abs());
+    if nanos < 0 {
+        UNIX_EPOCH.checked_sub(span)
+    } else {
+        UNIX_EPOCH.checked_add(span)
     }
 }
 
@@ -213,6 +254,12 @@ fn decode(sequence: u64, bytes: &[u8]) -> Result<UndoEntry, String> {
         delegated: stored.delegated,
         inverse,
         notes: stored.notes,
+        dates: stored
+            .dates
+            .into_iter()
+            .filter_map(|(path, nanos)| Some((path, from_nanos(nanos)?)))
+            .collect(),
+        made_dirs: stored.made_dirs.into_iter().map(PathBuf::from).collect(),
     })
 }
 
@@ -263,6 +310,8 @@ mod tests {
                 },
             ],
             notes: Vec::new(),
+            dates: BTreeMap::new(),
+            made_dirs: Vec::new(),
         }
     }
 
@@ -341,6 +390,40 @@ mod tests {
             wire["notes"],
             serde_json::json!(["what a command changed: git was not on the PATH"])
         );
+    }
+
+    /// T-511: dates and made directories round-trip as optional fields of
+    /// version 1, to the nanosecond; a record without them has none (the
+    /// pinned form below).
+    #[tokio::test]
+    async fn dates_and_made_directories_are_kept_across_a_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        let journal = FileUndoJournal::new(directory.path());
+        let mut dated = entry(1, "t1");
+        dated.dates = BTreeMap::from([
+            (
+                "new.txt".into(),
+                UNIX_EPOCH + Duration::new(1_700_000_000, 5),
+            ),
+            ("old.txt".into(), UNIX_EPOCH - Duration::from_secs(1)),
+        ]);
+        dated.made_dirs = vec!["2026/may".into(), "2026".into()];
+        journal.save(&dated).await.unwrap();
+        journal.save(&entry(2, "t2")).await.unwrap();
+
+        let loaded = journal.load().await;
+        assert_eq!(loaded[0].dates, dated.dates);
+        assert_eq!(loaded[0].made_dirs, dated.made_dirs);
+        assert!(loaded[1].dates.is_empty() && loaded[1].made_dirs.is_empty());
+        let wire = serde_json::to_value(encode(&dated)).unwrap();
+        assert_eq!(wire["version"], 1, "still format version 1");
+        assert_eq!(
+            wire["dates"],
+            serde_json::json!({"new.txt": 1_700_000_000_000_000_005_i64, "old.txt": -1_000_000_000})
+        );
+        assert_eq!(wire["made_dirs"], serde_json::json!(["2026/may", "2026"]));
+        let beyond = UNIX_EPOCH + Duration::from_secs(u64::from(u32::MAX) * 4);
+        assert_eq!(to_nanos(beyond), None);
     }
 
     #[test]

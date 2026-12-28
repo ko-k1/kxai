@@ -34,6 +34,9 @@
 - **`/undo` no longer leaves empty folders behind.** Those the turn made are removed when nothing is in them; a
   turn that sorted 40 files left 11. It also says when a line the turn remembered stays, and that `/memory`
   removes it (T-509).
+- **`/undo` gives restored files their old dates back** in a folder that is not a git repository; they had the
+  date of the undo. In a git repository they still do, so a build after it does not miss them. Folders the turn
+  made are removed after a restart of the daemon, too (T-511).
 - A client that follows a turn no longer waits without end when its link goes silent just as it starts to:
   after 5 s it takes the link as dropped and reconnects. `koteli-cli ask` waited until its `--timeout`, or
   forever without one (T-505).

@@ -160,8 +160,17 @@ Task execution and history. Which capability to work on comes from
 - **Desc**: `/undo` of a turn that sorted 40 files put every file back and left its 11 folders, empty. `/undo` of a turn that remembered a line left it in `MEMORY.md` without a word.
 - **Done**: the ledger notes the directories a write or a command makes, and the undo removes those that are empty then, so one the user has since used stays, as does an empty one of the user's own. A remembered line is named as not taken back, with `/memory` as the way to remove it.
 - **Evidence**: tests seen failing first in each layer. The built programs in a pty: after a command that made three folders and moved a photo into one, `/undo` left the project's list of files and folders as it was, the user's own empty folder included; after a remembered line it said "Not taken back: what it remembered, which /memory lists and can remove." The list costs 12 ms on this repository and 40 ms on 6,245 files in a debug build, beside git's own walk.
-- **Left**: a restored file has the date of the undo, and after a daemon restart the folders stay, for the stored undo record holds neither; both wait for the user, as the record's format is persisted.
+- **Left**: a restored file has the date of the undo, and after a daemon restart the folders stay, for the stored undo record holds neither: T-511.
 - **UNVERIFIED**: Windows; a turn under `[subagents] run_coding_task = true`, whose staged writes note neither.
+
+#### T-511: `/undo` restores the files' dates, and removes the turn's folders after a restart
+- **Status**: ✅ done | **Priority**: medium | **Area**: `crates/infrastructure/src/undo_journal.rs`, `crates/infrastructure/src/repository/{snapshots,working_tree}.rs`, `crates/core/src/turn_ledger.rs`, `crates/application/src/chat_undo.rs`
+- **Desc**: left by T-509. A photo a turn moved and `/undo` put back had today's date.
+- **Decided by the user** (2026-12-28): two optional fields in the stored undo record, within version 1; dates only in folders without git.
+- **Done**: the file tools and the snapshots note each changed file's date before the turn, outside a git repository only; the record stores `dates` and `made_dirs`; `/undo` applies both, and leaves the dates when the folder has become a git repository since.
+- **Evidence**: tests seen failing in all three crates with their part switched off. The built programs in a pty: a command moved two files into new folders, changed one and removed one; the daemon was stopped, a new one started, the session opened and `/undo` sent: the list of files, folders and dates (to the nanosecond) was the one from before the turn. Noting the dates adds about 10 ms to a snapshot of 6,240 files in a debug build.
+- **Left**: a project built outside git can take a restored file for built (documented). A turn under `[subagents] run_coding_task = true` notes neither.
+- **UNVERIFIED**: Windows.
 
 ### I-105: a newcomer's first hour
 

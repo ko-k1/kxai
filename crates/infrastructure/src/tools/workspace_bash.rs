@@ -233,7 +233,7 @@ async fn record_changes(
             .read(&after, &path)
             .await
             .map_err(|error| error.to_string())?;
-        ledger.record(&path, earlier, now);
+        ledger.record_dated(&path, earlier, before.date_of(&path), now);
         paths.push(path);
     }
     Ok(paths)
@@ -1120,11 +1120,14 @@ impl WorkspaceExecutor {
                 .take_while(|dir| !place.root.join(dir).exists())
                 .map(Path::to_path_buf)
                 .collect();
+            let dated = place.ledger.date_of(&path);
             if let Err(error) = write_or_delete(&paths, &path, changed.cloned(), "writing").await {
                 written = Err(error);
                 break;
             }
-            place.ledger.record(&path, now, changed.cloned());
+            place
+                .ledger
+                .record_dated(&path, now, dated, changed.cloned());
             place.ledger.note_made_dirs(made);
         }
         drop(changing);
@@ -1990,7 +1993,8 @@ mod tests {
         std::fs::write(project.path().join(".env"), "FIXTURE_ONLY=1\n").unwrap();
         let (_runtime, runner) = fake_oci_runtime();
         let policy = Arc::new(AgentIgnorePolicy::load(project.path()).unwrap());
-        let ledger = Arc::new(TurnLedger::new());
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
+        let ledger = Arc::new(TurnLedger::with_file_dates(Arc::new(move |_| Some(old))));
         let place = InPlace::new(project.path().to_path_buf(), ledger.clone(), None);
         let base = Arc::new(WorkingTreeRepository::new(project.path().to_path_buf()));
         let workspace = Arc::new(WorkspaceRepository::new(base));
@@ -2022,6 +2026,10 @@ mod tests {
         assert_eq!(read("gone.txt"), None);
         assert_eq!(read("theirs.txt").as_deref(), Some("user\n"));
         assert_eq!(read(".env").as_deref(), Some("FIXTURE_ONLY=1\n"));
+        assert_eq!(
+            ledger.undo().dates,
+            BTreeMap::from([("gone.txt".to_owned(), old), ("seed.txt".to_owned(), old)])
+        );
         let mut undone: Vec<_> = ledger
             .inverse()
             .into_iter()
@@ -2083,6 +2091,42 @@ mod tests {
             "seed\n"
         );
         assert!(ledger.inverse().is_empty());
+    }
+
+    /// T-511: a command's snapshot keeps the date of each file it changed,
+    /// moved, or removed, but in a git repository, where a build after the
+    /// turn would take a file with its old date for built.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_in_place_command_keeps_the_dates_of_the_files_it_changed_outside_git() {
+        let old = std::time::UNIX_EPOCH + std::time::Duration::new(1_000_000_000, 123_456_789);
+        for git in [false, true] {
+            let (project, _state, ledger, _place, bash) = in_place_bash(true).await;
+            // The fixture is a git repository.
+            if !git {
+                std::fs::remove_dir_all(project.path().join(".git")).unwrap();
+            }
+            for name in ["edited.txt", "gone.txt", "photo.jpg", "kept.txt"] {
+                let file = std::fs::File::create(project.path().join(name)).unwrap();
+                std::fs::write(project.path().join(name), name).unwrap();
+                file.set_modified(old).unwrap();
+            }
+
+            bash.call(json!({
+                "command": "echo x >> edited.txt; rm gone.txt; mkdir may; mv photo.jpg may/"
+            }))
+            .await;
+
+            let undo = ledger.undo();
+            assert_eq!(undo.inverse.len(), 4, "{:?}", undo.inverse);
+            let dated = ["edited.txt", "gone.txt", "photo.jpg"].map(|name| (name.to_owned(), old));
+            let expected = if git {
+                BTreeMap::new()
+            } else {
+                BTreeMap::from(dated)
+            };
+            assert_eq!(undo.dates, expected, "git: {git}");
+        }
     }
 
     /// A command that changes a file over the snapshot cap is told `/undo`
