@@ -40,7 +40,10 @@ Manual `/compact` and automatic threshold compaction take the same path:
 The model is the `compactor` profile's when `agents.toml` has one, else the
 session's own, resolved as its next turn resolves it (T-506: the profile is
 commented out by default, and until then no model was asked). The TUI says so
-when a compaction ended with the local summary.
+when a compaction ended with the local summary. The summary is asked for as a
+stream, though nothing shows it as it comes (T-520): asked for in one piece, a
+server sends nothing before the last word, and one that needed more than two
+minutes for the whole was given up on six times.
 
 When the daemon cannot compact (it is not connected, is older than
 `conversation.compact`, does not hold the conversation, or holds a copy of a

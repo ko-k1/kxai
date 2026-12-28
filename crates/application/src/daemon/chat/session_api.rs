@@ -1404,6 +1404,115 @@ mod tests {
         runtime.shutdown().await.unwrap();
     }
 
+    /// A model server that answers "streamed" to a request for a stream and
+    /// "in one piece" to any other.
+    fn server_that_tells_how_it_was_asked() -> String {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let (mut line, mut length) = (String::new(), 0);
+                while reader.read_line(&mut line).unwrap_or(0) > 2 {
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                    line.clear();
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let asked: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+                let (kind, answer) = if asked["stream"] == true {
+                    (
+                        "text/event-stream",
+                        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"streamed\"},\
+                         \"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+                    )
+                } else {
+                    (
+                        "application/json",
+                        "{\"data\":[{\"id\":\"m\"}],\"choices\":[{\"index\":0,\"message\":\
+                         {\"content\":\"in one piece\"},\"finish_reason\":\"stop\"}]}",
+                    )
+                };
+                let _sent = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{answer}",
+                    answer.len()
+                );
+            }
+        });
+        url
+    }
+
+    /// T-520: a slow server that is asked for an answer in one piece sends
+    /// nothing until it is done, and was given up on before that.
+    #[tokio::test]
+    async fn an_answer_nobody_watches_is_asked_for_as_a_stream() {
+        let project = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let mut config = crate::daemon::resolve_daemon_config(
+            crate::daemon::DaemonConfigOverrides {
+                llm_provider: Some("lm-studio".into()),
+                llm_model: Some("m".into()),
+                llm_base_url: Some(server_that_tells_how_it_was_asked()),
+                ..crate::daemon::DaemonConfigOverrides::default()
+            },
+            crate::daemon::DaemonFileConfig::default(),
+            project.path().to_path_buf(),
+        )
+        .unwrap();
+        config.execution_home = Some(home.path().to_path_buf());
+        let runtime = crate::daemon::bootstrap_daemon_runtime(&config)
+            .await
+            .unwrap();
+        let application = runtime.application();
+        let chat = application.chat();
+
+        // What the TUI asks when it compacts without the daemon's copy.
+        let answer = chat
+            .complete(
+                serde_json::from_value(serde_json::json!({
+                    "profile_name": "compactor",
+                    "messages": [ChatMessage::user("summarize")],
+                }))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(answer.content, "streamed");
+
+        let id = chat
+            .create_conversation(SessionCreateParams::default())
+            .await
+            .unwrap()
+            .session_id;
+        for question in ["first", "second"] {
+            let text = format!("{question} {}", "a long question ".repeat(50));
+            let turn = chat
+                .send_to_conversation(send(&id, project.path(), &text))
+                .await
+                .unwrap();
+            finished(chat, &turn.session_id).await;
+        }
+        let compacted = chat
+            .compact_conversation(SessionCompactParams {
+                session_id: id,
+                target_tokens: Some(1),
+                context_window: None,
+                expected_message_count: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(compacted.removed_messages, 2, "{compacted:?}");
+        assert_eq!(compacted.method.as_deref(), Some("llm"));
+        assert_eq!(compacted.summary_text.as_deref(), Some("streamed"));
+        runtime.shutdown().await.unwrap();
+    }
+
     async fn created_revision(chat: &ChatService, id: &str) -> u64 {
         let store = chat.conversations.clone();
         let id = id.to_owned();

@@ -39,6 +39,9 @@
 - **`/compact` asks the session's model for the summary.** Without a `compactor` profile, which is commented out
   by default, it kept the first 160 characters of each older message. When the model gives no summary, the TUI
   says so (T-506).
+- **A slow model server can finish the summary of a compaction.** All of it had to be written within two minutes:
+  on a local server compacting a long session failed after almost 13 minutes, and only the start of each older
+  message was kept (T-520).
 - The banner of a `koteli-cli chat` whose output is piped stays in one piece: a log line could land between
   its rows. When the output takes no text, as on a full disk, the chat ends with an error instead of a panic
   at the banner (T-504).
