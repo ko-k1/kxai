@@ -36,6 +36,9 @@
 - **The TUI's context meter shows what is really used.** It counted a shorter prompt and fewer tools than the
   daemon sends, 1,725 tokens for a request of 2,803, so automatic compaction started late too; and it stood still
   while a turn ran. It now follows each request's real size (T-513).
+- **The TUI shows that it is compacting.** The message that set a compaction off vanished until it ended, and
+  nothing on screen ran: 12 minutes on a slow server. Now the message shows at once as queued, under
+  "Compacting the conversation…" and a clock (T-521).
 - **`/compact` asks the session's model for the summary.** Without a `compactor` profile, which is commented out
   by default, it kept the first 160 characters of each older message. When the model gives no summary, the TUI
   says so (T-506).

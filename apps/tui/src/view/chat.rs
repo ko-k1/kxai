@@ -452,6 +452,8 @@ fn terminal_separator_text(state: TerminalState, focused: bool) -> (&'static str
 /// WHY: half a 60 fps frame; the rest of a cold answer highlights over the
 /// following frames instead of stalling the first.
 const HIGHLIGHT_FRAME_BUDGET: Duration = Duration::from_millis(8);
+/// The busy row's text while a compaction runs.
+const COMPACTING: &str = "Compacting the conversation…";
 
 struct ChatPaneRenderInput<'a> {
     area: Rect,
@@ -555,7 +557,7 @@ fn draw_chat_pane(
 
     // The busy row, then the queued strip, sit at the transcript's foot,
     // right above the composer.
-    let busy_height = u16::from(chat.agent_busy);
+    let busy_height = u16::from(chat.is_working());
     let queue_height = queue::queue_strip_height(chat);
     let parts = Layout::default()
         .direction(Direction::Vertical)
@@ -612,7 +614,7 @@ fn draw_chat_pane(
         true,
         |f| {
             if let Some(status_rect) = status_area {
-                render_busy_status(f, chat, status_rect);
+                render_busy_status(f, chat, thinking_wave_phase, status_rect);
             }
         },
     );
@@ -1145,8 +1147,26 @@ fn paint_sticky_header(f: &mut Frame, line: &Line<'static>, hovered: bool, conte
 }
 
 /// The busy row under the transcript: how to interrupt, and how long the
-/// turn has run.
-fn render_busy_status(f: &mut Frame, chat: &ChatModel, status_rect: Rect) {
+/// turn has run; or that the conversation is being compacted, and for how
+/// long.
+fn render_busy_status(
+    f: &mut Frame,
+    chat: &ChatModel,
+    thinking_wave_phase: f64,
+    status_rect: Rect,
+) {
+    if let Some(elapsed) = chat.compacting_for() {
+        // WHY no way to interrupt: Esc stops a turn, and the daemon would go
+        // on with a compaction this window had given up.
+        let width = COMPACTING.chars().count();
+        let elapsed = ChatModel::format_elapsed_short(elapsed);
+        let pad = (status_rect.width as usize).saturating_sub(width + elapsed.len() + 1);
+        let mut spans = shimmer::thinking_wave_spans(COMPACTING, thinking_wave_phase, 0, width);
+        spans.push(Span::raw(" ".repeat(pad)));
+        spans.push(Span::styled(elapsed, Style::default().fg(theme().muted)));
+        f.render_widget(Paragraph::new(Line::from(spans)), status_rect);
+        return;
+    }
     let elapsed = chat
         .elapsed_while_thinking()
         .map(ChatModel::format_elapsed_short)

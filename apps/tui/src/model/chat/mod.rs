@@ -1,5 +1,6 @@
 mod agent;
 mod agent_view;
+mod compacting;
 mod context_size;
 pub(crate) mod daemon_list;
 mod editing;
@@ -156,6 +157,8 @@ pub struct ChatModel {
     /// The daemon's answers, still on their way, for messages sent into the
     /// running turn, by their ids.
     steer_replies: Vec<(String, tokio::sync::oneshot::Receiver<SteerOutcome>)>,
+    /// The compaction that runs, for the row that shows it.
+    compacting: Option<compacting::Compacting>,
     pending_turn: Option<Vec<ChatMessage>>,
     failed_turn: Option<FailedTurn>,
     active_failed_turn: Option<FailedTurn>,
@@ -680,6 +683,7 @@ impl ChatModel {
             pending_input: None,
             queued: std::collections::VecDeque::new(),
             steer_replies: Vec::new(),
+            compacting: None,
             pending_turn: None,
             failed_turn: None,
             active_failed_turn: None,

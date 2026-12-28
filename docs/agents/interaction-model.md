@@ -962,7 +962,8 @@ none overtakes an older one still being sent into a turn. The daemon
 refuses a second turn while one runs, so waiting messages live in the TUI
 tab and are lost on quit. `↑` on an empty composer takes the newest waiting
 one back to edit (its row says `↑ edit`), ahead of the history; one sent
-into the turn stays. A turn that fails or is interrupted returns every
+into the turn stays, and so does one a compaction holds back, which stands
+first. A turn that fails or is interrupted returns every
 message not yet in it to the composer, oldest first and ahead of the draft,
 joined by blank lines, so nothing runs unasked; one it already read stays
 in the transcript and in the turn's retry. A tab out of sight sends its

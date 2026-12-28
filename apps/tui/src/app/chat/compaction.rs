@@ -216,6 +216,7 @@ impl App {
             });
         });
 
+        let held_prompt = queued_turn.as_ref().map(|turn| turn.visible_prompt.clone());
         self.chat.pending_compactions.insert(
             tab_id,
             PendingCompaction {
@@ -234,11 +235,7 @@ impl App {
             },
         );
         if let Some(chat) = self.chat_model_mut() {
-            chat.notify_info(if automatic {
-                "Auto-compacting before the queued turn…"
-            } else {
-                "Compacting conversation…"
-            });
+            chat.begin_compacting(held_prompt);
         }
         true
     }
@@ -288,6 +285,7 @@ impl App {
             .and_then(|workspace| workspace.tab_mut(tab_id))
             .map(|tab| &mut tab.chat)
         {
+            chat.end_compacting();
             chat.token_usage = cumulative_usage;
             if let Some(report) = result.telemetry.clone() {
                 chat.last_telemetry = Some(report);
@@ -531,7 +529,9 @@ mod tests {
             request.params
         });
 
+        assert!(app.chat_model().unwrap().compacting_for().is_none());
         app.compact_chat_session();
+        assert!(app.chat_model().unwrap().compacting_for().is_some());
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while !app.chat.pending_compactions.is_empty() {
             assert!(
@@ -548,6 +548,7 @@ mod tests {
 
         assert_eq!(sent["expected_message_count"], 6, "{sent}");
         let chat = app.chat_model().unwrap();
+        assert!(chat.compacting_for().is_none(), "its row goes with it");
         assert_eq!(chat.messages[0].content, "daemon summary");
         assert_eq!(chat.messages.len(), 5);
         assert!(chat.messages[1].content.starts_with("question 1"));
@@ -599,6 +600,42 @@ mod tests {
             "the log is untouched"
         );
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// T-521, live: for twelve minutes the window showed neither the message
+    /// just sent nor that anything ran.
+    #[tokio::test]
+    async fn a_compaction_shows_the_message_it_holds_until_it_ends() {
+        let root = tempfile::tempdir().unwrap();
+        for stored in [false, true] {
+            let mut app = app_with_three_turns(&root.path().join(stored.to_string()));
+            let tab_id = app.chat_workspace().unwrap().focused_tab_id();
+            let turn = PreparedChatTurn::text("and now the last step".into());
+
+            assert!(app.start_chat_compaction(Some(turn), true));
+            let chat = app.chat_model().unwrap();
+            assert!(chat.is_working());
+            assert_eq!(chat.held_prompt(), Some("and now the last step"));
+
+            let pending = app.chat.pending_compactions.remove(&tab_id).unwrap();
+            let summary = stored.then(|| "what was done".to_string());
+            app.finish_chat_compaction(
+                tab_id,
+                pending,
+                CompactorOutput {
+                    summary,
+                    error: None,
+                    telemetry: None,
+                    token_usage: 0,
+                    method: "llm".into(),
+                    daemon_split: None,
+                },
+            );
+            let chat = app.chat_model().unwrap();
+            assert!(chat.compacting_for().is_none(), "stored: {stored}");
+            assert_eq!(chat.held_prompt(), None);
+            assert_eq!(chat.queued_turn_prompt(), Some("and now the last step"));
+        }
     }
 
     /// A compaction whose summary returned for a session that spent 40

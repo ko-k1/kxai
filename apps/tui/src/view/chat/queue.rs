@@ -2,7 +2,8 @@
 //! composer, one muted row each. One sent into the running turn reads
 //! `steering` until the turn takes it in; one waiting for the next turn
 //! reads `queued`. The oldest is on top; the newest waiting one, which Up
-//! takes back to edit, carries the hint.
+//! takes back to edit, carries the hint. The message a running compaction
+//! holds back stands above them all: it is sent first, and stays put.
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -11,7 +12,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use crate::markdown::{ellipsize, str_display_width};
-use crate::model::chat::{ChatModel, QueuedMessage};
+use crate::model::chat::ChatModel;
 use crate::theme::theme;
 
 /// Rows the strip takes at most; past them the middle messages fold into
@@ -21,45 +22,65 @@ const QUEUED: &str = "↳ queued  ";
 const STEERING: &str = "↳ steering  ";
 const EDIT_HINT: &str = "↑ edit";
 
-/// Rows the strip needs: none without a queue.
+/// Rows the strip needs: none without a waiting message.
 pub(super) fn queue_strip_height(chat: &ChatModel) -> u16 {
-    chat.queued_messages().len().min(MAX_ROWS) as u16
+    let held = usize::from(chat.held_prompt().is_some());
+    (held + chat.queued_messages().len()).min(MAX_ROWS) as u16
+}
+
+#[derive(Clone, Copy)]
+struct StripMessage<'a> {
+    label: &'static str,
+    text: &'a str,
+    hint: bool,
 }
 
 enum StripRow<'a> {
-    Message {
-        message: &'a QueuedMessage,
-        hint: bool,
-    },
+    Message(StripMessage<'a>),
     More(usize),
 }
 
 pub(super) fn render_queue_strip(f: &mut Frame, chat: &ChatModel, area: Rect) {
     let queued = chat.queued_messages();
-    if queued.is_empty() {
-        return;
-    }
     // WHY the newest waiting one: Up takes it back; one sent into the turn
     // stays where it is.
     let editable = queued.iter().rposition(|message| !message.is_steering());
-    let row = |index: usize| StripRow::Message {
-        message: &queued[index],
-        hint: Some(index) == editable,
-    };
-    let rows: Vec<StripRow> = if queued.len() <= MAX_ROWS {
-        (0..queued.len()).map(row).collect()
-    } else {
-        vec![
-            row(0),
-            StripRow::More(queued.len() - 2),
-            row(queued.len() - 1),
-        ]
+    let held = chat.held_prompt().map(|text| StripMessage {
+        label: QUEUED,
+        text,
+        hint: false,
+    });
+    let messages: Vec<StripMessage> = held
+        .into_iter()
+        .chain(
+            queued
+                .iter()
+                .enumerate()
+                .map(|(index, message)| StripMessage {
+                    label: if message.is_steering() {
+                        STEERING
+                    } else {
+                        QUEUED
+                    },
+                    text: &message.input,
+                    hint: Some(index) == editable,
+                }),
+        )
+        .collect();
+    let rows: Vec<StripRow> = match messages.as_slice() {
+        [] => return,
+        [first, middle @ .., last] if messages.len() > MAX_ROWS => vec![
+            StripRow::Message(*first),
+            StripRow::More(middle.len()),
+            StripRow::Message(*last),
+        ],
+        all => all.iter().copied().map(StripRow::Message).collect(),
     };
     let width = area.width as usize;
     let lines: Vec<Line> = rows
         .into_iter()
         .map(|row| match row {
-            StripRow::Message { message, hint } => message_line(message, hint, width),
+            StripRow::Message(message) => message_line(message, width),
             StripRow::More(count) => Line::from(Span::styled(
                 format!("{}+{count} more", " ".repeat(str_display_width(QUEUED))),
                 Style::default().fg(theme().muted),
@@ -71,13 +92,9 @@ pub(super) fn render_queue_strip(f: &mut Frame, chat: &ChatModel, area: Rect) {
 
 /// `↳ queued  <the message on one line>  ↑ edit`, or `↳ steering  …` for
 /// one sent into the turn, cut to `width`.
-fn message_line(message: &QueuedMessage, hint: bool, width: usize) -> Line<'static> {
+fn message_line(message: StripMessage<'_>, width: usize) -> Line<'static> {
+    let StripMessage { label, text, hint } = message;
     let muted = Style::default().fg(theme().muted);
-    let label = if message.is_steering() {
-        STEERING
-    } else {
-        QUEUED
-    };
     let hint_text = if hint { EDIT_HINT } else { "" };
     let hint_width = str_display_width(hint_text);
     // WHY a gap of two only with a hint: it parts the message from it.
@@ -85,11 +102,7 @@ fn message_line(message: &QueuedMessage, hint: bool, width: usize) -> Line<'stat
     let room = width.saturating_sub(reserved);
     // WHY one line: the strip is a reminder; the whole message comes back
     // into the composer to be read and edited.
-    let flat = message
-        .input
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let text = ellipsize(&flat, room);
     let pad =
         width.saturating_sub(str_display_width(label) + str_display_width(&text) + hint_width);
@@ -153,6 +166,33 @@ mod tests {
                 "↳ queued  then fix them           ↑ edit",
             ]
         );
+    }
+
+    /// T-521: the message a compaction holds back is sent first, and Up
+    /// cannot take it back.
+    #[test]
+    fn the_message_a_compaction_holds_stands_first_without_the_edit_hint() {
+        let mut chat = chat_with(&[]);
+        chat.begin_compacting(None);
+        assert_eq!(queue_strip_height(&chat), 0, "/compact holds none");
+        chat.hold_while_compacting("the last\nstep".into());
+        assert_eq!(strip(&chat, 40), ["↳ queued  the last step"]);
+
+        for message in ["one", "two", "three"] {
+            chat.input = message.into();
+            chat.queue_input();
+        }
+        assert_eq!(
+            strip(&chat, 40),
+            [
+                "↳ queued  the last step",
+                "          +2 more",
+                "↳ queued  three                   ↑ edit",
+            ]
+        );
+        chat.end_compacting();
+        assert_eq!(strip(&chat, 40).len(), 3);
+        assert!(strip(&chat, 40)[0].contains("one"));
     }
 
     #[test]

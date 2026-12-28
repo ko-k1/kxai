@@ -219,6 +219,27 @@ fn queued_messages_wait_between_the_busy_row_and_the_composer() {
     assert_eq!(newest, AREA.height - 5, "right above the composer");
 }
 
+/// T-521: a compaction can take minutes on a slow server; the window shows
+/// that it runs, for how long, and the message that waits for it.
+#[test]
+fn a_compaction_shows_its_row_and_clock_and_the_message_it_holds() {
+    let mut chat = talking();
+    chat.begin_compacting(Some("and now the last step".into()));
+    let shown = settled(&mut chat);
+    let row = row_of(&shown, "Compacting the conversation…").expect("the compaction's row");
+    assert!(row_has(&shown, "00:00"), "its clock");
+    let held = row_of(&shown, "queued  and now the last step").expect("the held message");
+    assert_eq!(held, row + 1);
+    assert_eq!(held, AREA.height - 5, "right above the composer");
+    assert!(!row_has(&shown, "↑ edit"));
+    assert!(!row_has(&shown, "esc to interrupt"), "Esc stops a turn");
+
+    chat.end_compacting();
+    let ended = settled(&mut chat);
+    assert!(!row_has(&ended, "Compacting"));
+    assert!(!row_has(&ended, "queued"));
+}
+
 #[test]
 fn the_queued_strip_fades_in_and_out() {
     let mut chat = talking();
