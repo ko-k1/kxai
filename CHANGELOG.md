@@ -62,6 +62,9 @@
 - A client that follows a turn no longer waits without end when its link goes silent just as it starts to:
   after 5 s it takes the link as dropped and reconnects. `koteli-cli ask` waited until its `--timeout`, or
   forever without one (T-505).
+- **A slow model server on your own network is given time to read.** A request without an answer for two minutes
+  was dropped and sent again, and the server began anew: with two sessions on one LM Studio that happened 14
+  times. Such a server now has 10 minutes to its first word; a provider on the internet keeps the two (T-522).
 - An idle TUI no longer opens a new connection to the daemon every second; its look for a turn another client
   started keeps one (T-512).
 - While a repeated request waits for its answer, the TUI says so and which attempt it is. It said "retrying 5/6

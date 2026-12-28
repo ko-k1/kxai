@@ -16,8 +16,8 @@ use koteli_shared::error::{LLMError, ProviderErrorKind};
 use tokio::sync::mpsc::Sender;
 
 use super::http::{
-    ClassifiedProviderError, STREAM_IDLE_TIMEOUT, classify_reqwest_error, classify_stream_error,
-    next_with_idle_timeout, parse_retry_after, request_id,
+    ClassifiedProviderError, FirstAnswer, STREAM_IDLE_TIMEOUT, classify_reqwest_error,
+    classify_stream_error, next_with_idle_timeout, parse_retry_after, request_id,
 };
 use super::{SseDecoder, StreamSizeBudget};
 
@@ -68,6 +68,8 @@ pub(crate) struct StreamAttempt<'a> {
     pub attempt: usize,
     pub request_id: Option<String>,
     pub retry_after: Option<Duration>,
+    /// How long the first word may take; from then on the idle limit counts.
+    pub first_answer: FirstAnswer,
 }
 
 impl<'a> StreamAttempt<'a> {
@@ -86,7 +88,14 @@ impl<'a> StreamAttempt<'a> {
             attempt,
             request_id: request_id(response.headers()),
             retry_after: parse_retry_after(response.headers(), SystemTime::now()),
+            first_answer: FirstAnswer::PROVIDER,
         }
+    }
+
+    /// The same attempt, whose first word may take as long as `first_answer`.
+    pub(crate) fn waiting(mut self, first_answer: FirstAnswer) -> Self {
+        self.first_answer = first_answer;
+        self
     }
 
     /// A terminal "invalid response" error for this attempt.
@@ -179,23 +188,27 @@ pub(crate) async fn drive_sse_stream<A: SseAccumulator>(
 
     let mut stopped = false;
     let mut terminal = false;
+    // WHY by the text, not the events: a server may open its answer with an
+    // empty one before it has read the conversation.
+    let mut answering = false;
     'stream: loop {
         let wait = if terminal {
             TRAILING_EVENT_GRACE
-        } else {
+        } else if answering {
             STREAM_IDLE_TIMEOUT
+        } else {
+            attempt.first_answer.limit
         };
         let next = match next_with_idle_timeout(&mut stream, wait).await {
             Ok(next) => next,
             Err(_) if terminal => break,
             Err(_) => {
-                return Err(attempt.retryable(
+                let mut idle = attempt.retryable(
                     ProviderErrorKind::Timeout,
-                    format!(
-                        "{} stream was idle for {STREAM_IDLE_TIMEOUT:?}",
-                        attempt.label
-                    ),
-                ));
+                    format!("{} stream was idle for {wait:?}", attempt.label),
+                );
+                idle.retryable = answering || attempt.first_answer.ask_again;
+                return Err(idle);
             }
         };
         let Some(chunk) = next else { break };
@@ -218,6 +231,9 @@ pub(crate) async fn drive_sse_stream<A: SseAccumulator>(
             .map_err(|error| attempt.invalid_response(error.to_string()))?;
         for data in events {
             let (step, now_terminal) = apply(&data, &mut deltas)?;
+            answering |= deltas
+                .iter()
+                .any(|delta| !delta.content.is_empty() || !delta.reasoning.is_empty());
             forward_deltas(&mut deltas, stream_tx).await;
             terminal = now_terminal;
             if step == StreamStep::Stop {
@@ -386,6 +402,68 @@ mod tests {
 
         assert!(result.is_ok(), "{result:?}");
         assert_eq!(recording.seen, ["a", "FIN", "usage"]);
+    }
+
+    /// Serves the head of a stream, then each of `events` after its wait in
+    /// milliseconds, and drives it with `first_answer`.
+    async fn drive_slow(
+        events: &'static [(u64, &'static str)],
+        first_answer: FirstAnswer,
+    ) -> Result<(), ClassifiedProviderError> {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0; 4096];
+            let _ = socket.read(&mut request).await;
+            let head = b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n";
+            socket.write_all(head).await.unwrap();
+            for (wait, event) in events {
+                tokio::time::sleep(Duration::from_millis(*wait)).await;
+                let line = format!("data: {event}\n\n");
+                if socket.write_all(line.as_bytes()).await.is_err() {
+                    return;
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        });
+        let response = reqwest::get(format!("http://{address}/")).await.unwrap();
+        let attempt =
+            StreamAttempt::new("test", "Test", "model", 1, &response).waiting(first_answer);
+        let (tx, _rx) = channel(16);
+        let result = drive_sse_stream(
+            response,
+            &attempt,
+            &mut Recording::default(),
+            &tx,
+            "ended early",
+        )
+        .await;
+        server.abort();
+        result
+    }
+
+    /// T-522: the limit for the first word ends with it. An event without
+    /// text, with which a server may open before it has read anything, is
+    /// not yet one.
+    #[tokio::test]
+    async fn the_first_word_has_a_limit_of_its_own() {
+        let short = |ask_again| FirstAnswer {
+            limit: Duration::from_millis(400),
+            ask_again,
+        };
+
+        let kept = drive_slow(&[(50, "word"), (900, "END")], short(false)).await;
+        assert!(kept.is_ok(), "{kept:?}");
+
+        for events in [&[(900, "END")][..], &[(50, ""), (900, "END")]] {
+            for ask_again in [false, true] {
+                let late = drive_slow(events, short(ask_again)).await.unwrap_err();
+                assert_eq!(late.error.provider_kind(), ProviderErrorKind::Timeout);
+                assert!(late.error.to_string().contains("400ms"), "{late:?}");
+                assert_eq!(late.retryable, ask_again, "{events:?}");
+            }
+        }
     }
 
     #[tokio::test]

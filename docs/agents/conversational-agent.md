@@ -1213,6 +1213,15 @@ the project only then.
 
 ### Provider outages
 
+A request to which the server sends nothing for 120 s counts as failed. A model
+server on the user's own network has 10 minutes to its first word (T-522): it
+reads the whole conversation before it answers, one request after the other,
+and starts anew when it is asked again. That is LM Studio, Ollama, and any
+OpenAI-compatible server whose address is private or this machine, or whose
+name has no domain or ends in `.local`, `.lan`, `.internal`, `.localhost`, or
+`.home.arpa`. When the 10 minutes have passed, the client does not ask again
+itself; the turn resumes as below.
+
 The provider client retries a failed request itself: up to six attempts with
 2–30 s backoff, each wait shortened by up to half at random so a turn and
 its workers do not retry an overloaded endpoint in lockstep, a provider's
