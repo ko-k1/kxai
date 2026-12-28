@@ -437,6 +437,8 @@ impl ChatModel {
         self.thinking_started_at.map(|t| t.elapsed())
     }
 
+    /// The retry the turn waits for, counted down, and once it has been sent
+    /// that its answer is waited for: a slow server can take minutes to it.
     pub fn retry_status_text(&self) -> Option<String> {
         let (status, started_at) = self.retry_status.as_ref()?;
         let elapsed_ms = started_at
@@ -445,6 +447,12 @@ impl ChatModel {
             .try_into()
             .unwrap_or(u64::MAX);
         let seconds = status.delay_ms.saturating_sub(elapsed_ms).div_ceil(1000);
+        if seconds == 0 {
+            return Some(format!(
+                "waiting for the answer, attempt {} of {}",
+                status.attempt, status.max_attempts
+            ));
+        }
         Some(format!(
             "retrying {}/{} in {seconds}s · {}",
             status.attempt, status.max_attempts, status.message

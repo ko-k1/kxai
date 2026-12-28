@@ -690,6 +690,40 @@ fn retry_keeps_chat_busy_and_replaces_only_partial_stream_entries() {
     assert_eq!(chat.entries[0].text, "replacement");
 }
 
+/// T-523, live: "retrying 5/6 in 0s" stood for the two minutes in which the
+/// fifth attempt waited for a slow server, and read as stuck.
+#[test]
+fn a_retry_that_has_started_says_that_it_waits_for_the_answer() {
+    let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+    let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+    chat.event_rx = rx;
+    chat.agent_busy = true;
+    let retry = |delay_ms| {
+        ChatEvent::Retry(ChatRetryStatus {
+            attempt: 5,
+            max_attempts: 6,
+            delay_ms,
+            kind: ProviderErrorKind::Timeout,
+            message: "timeout".into(),
+            reset_partial: false,
+        })
+    };
+
+    tx.try_send(retry(60_000)).unwrap();
+    chat.poll_events();
+    assert_eq!(
+        chat.retry_status_text().as_deref(),
+        Some("retrying 5/6 in 60s · timeout")
+    );
+
+    tx.try_send(retry(0)).unwrap();
+    chat.poll_events();
+    assert_eq!(
+        chat.retry_status_text().as_deref(),
+        Some("waiting for the answer, attempt 5 of 6")
+    );
+}
+
 #[test]
 fn tool_actions_follow_events_and_cleanup_on_interrupt() {
     let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
