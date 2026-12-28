@@ -292,6 +292,11 @@ impl TurnWorkspace {
         self.in_place.is_some()
     }
 
+    /// The ledger of a turn that writes in place.
+    pub(crate) fn ledger(&self) -> Option<Arc<TurnLedger>> {
+        self.in_place.as_ref().map(|(ledger, _)| ledger.clone())
+    }
+
     pub(crate) fn shell(&self) -> Option<&Arc<WorkspaceExecutor>> {
         self.shell.as_ref()
     }

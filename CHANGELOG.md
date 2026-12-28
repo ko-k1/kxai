@@ -23,6 +23,9 @@
 - The banner of a `koteli-cli chat` whose output is piped stays in one piece: a log line could land between
   its rows. When the output takes no text, as on a full disk, the chat ends with an error instead of a panic
   at the banner (T-504).
+- **`/undo` no longer leaves empty folders behind.** Those the turn made are removed when nothing is in them; a
+  turn that sorted 40 files left 11. It also says when a line the turn remembered stays, and that `/memory`
+  removes it (T-509).
 - A client that follows a turn no longer waits without end when its link goes silent just as it starts to:
   after 5 s it takes the link as dropped and reconnects. `koteli-cli ask` waited until its `--timeout`, or
   forever without one (T-505).

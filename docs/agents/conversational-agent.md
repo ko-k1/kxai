@@ -683,8 +683,14 @@ after the restart. Without `git` on the `PATH` only the file tools' writes
 are kept: a command's result says `/undo` cannot take back what it changed,
 and an agent's command is refused. `/undo` names what it could not take
 back (`not_taken_back`, I-098 S7): a command's changes made without `git`, a
-file over the cap a command changed, and, when the turn ran a command, what
-its commands did to files `.gitignore` or the agent policy hides. The TUI
+file over the cap a command changed, a line the turn remembered, which stays
+in `MEMORY.md` until `/memory` removes it (T-509), and, when the turn ran a
+command, what its commands did to files `.gitignore` or the agent policy
+hides. It removes the directories the turn made if they are empty then; git
+records no directory, so each snapshot lists the project's, those hidden from
+it aside. That list is not in the stored record: a turn undone after a daemon
+restart leaves its empty directories (T-509). A restored file has the date of
+the undo, not its earlier one. The TUI
 shows each as a warning and `koteli-cli chat` as a `Not taken back:` line.
 A turn whose only change no snapshot held keeps a record of the notes
 alone, so its `/undo` still names them; a turn that ran a command and

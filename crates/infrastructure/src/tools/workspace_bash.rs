@@ -217,6 +217,7 @@ async fn record_changes(
         .changes(before, &after)
         .await
         .map_err(|error| error.to_string())?;
+    ledger.note_made_dirs(after.dirs_made_since(before));
     let mut paths = Vec::with_capacity(changes.len());
     for (path, _) in changes {
         // WHY not recorded: its earlier content is in no snapshot, so an
@@ -1113,11 +1114,18 @@ impl WorkspaceExecutor {
                 ));
                 continue;
             }
+            let made: Vec<PathBuf> = path
+                .ancestors()
+                .skip(1)
+                .take_while(|dir| !place.root.join(dir).exists())
+                .map(Path::to_path_buf)
+                .collect();
             if let Err(error) = write_or_delete(&paths, &path, changed.cloned(), "writing").await {
                 written = Err(error);
                 break;
             }
             place.ledger.record(&path, now, changed.cloned());
+            place.ledger.note_made_dirs(made);
         }
         drop(changing);
         place.ledger.flush().await;
@@ -2367,6 +2375,38 @@ mod tests {
                 ),
             ],
             "build output is not the turn's change to take back"
+        );
+    }
+
+    /// T-509: the folders a command makes are noted, one without a file and
+    /// one a stopped command made too; those it ran among, and what the
+    /// project ignores, are not.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_folders_an_in_place_command_makes_are_noted() {
+        let (project, _state, ledger, place, bash) = in_place_bash(true).await;
+        std::fs::create_dir(project.path().join("empty before")).unwrap();
+
+        let result = bash
+            .call(json!({ "command": "mkdir -p 'sorted/2026 may' none target/out && mv seed.txt 'sorted/2026 may/'" }))
+            .await;
+        assert!(matches!(result, ToolResult::Text(_)), "{result:?}");
+        let made = |names: &[&str]| names.iter().map(PathBuf::from).collect::<Vec<_>>();
+        assert_eq!(
+            ledger.undo().made_dirs,
+            made(&["sorted/2026 may", "sorted", "none"])
+        );
+
+        let slow = bash.call(json!({ "command": "mkdir late; sleep 30" }));
+        assert!(
+            tokio::time::timeout(Duration::from_secs(2), slow)
+                .await
+                .is_err()
+        );
+        place.settle_interrupted().await;
+        assert_eq!(
+            ledger.undo().made_dirs,
+            made(&["sorted/2026 may", "sorted", "none", "late"])
         );
     }
 
