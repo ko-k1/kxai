@@ -1973,6 +1973,45 @@ fn tab_bar_renders_animated_and_confirmation_statuses() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// T-514: a fork's tab was cut to the same words as its source's.
+#[test]
+fn tab_bar_tells_a_fork_from_its_source() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    let (source, fork) = (Uuid::now_v7(), Uuid::now_v7());
+    let catalog = SessionCatalogView {
+        sessions: vec![
+            session_info(source, "tell me about the fox"),
+            session_info(fork, "tell me about the fox (fork)"),
+        ],
+        current_id: None,
+    };
+    let mut workspace = ChatWorkspace::new(chat());
+    workspace.add_tab(Some(source), chat());
+    workspace.add_tab(Some(fork), chat());
+
+    let mut terminal = Terminal::new(TestBackend::new(60, 1)).unwrap();
+    terminal
+        .draw(|frame| {
+            render_tab_bar(
+                frame,
+                Rect::new(0, 0, 60, 1),
+                &workspace,
+                &mut ChatWorkspaceRenderState::default(),
+                &catalog,
+                TabBarMotion::default(),
+            );
+        })
+        .unwrap();
+
+    let bar: String = (terminal.backend().buffer().content().iter())
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(bar.contains(" 1 tell me about the… "), "{bar}");
+    assert!(bar.contains(" 2 tell me ab… (fork) "), "{bar}");
+}
+
 #[test]
 fn tab_bar_combines_split_tabs_and_separates_saved_tabs() {
     use ratatui::Terminal;

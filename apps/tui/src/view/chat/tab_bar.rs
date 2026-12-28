@@ -27,7 +27,7 @@ pub(super) struct TabBarMotion<'a> {
     pub(super) panes: Option<&'a HashMap<ChatTabId, ChatPaneRenderState>>,
 }
 
-use crate::markdown::{ellipsize, str_display_width};
+use crate::markdown::{ellipsize_title, str_display_width};
 
 pub(super) fn render_tab_bar(
     f: &mut Frame,
@@ -166,7 +166,7 @@ fn push_tab_bar_tab(
         None
     };
     let number = format!(" {}", index + 1);
-    let mut label = format!(" {}", ellipsize(title, 18));
+    let mut label = format!(" {}", ellipsize_title(title, 18));
     if !tab.chat.input.is_empty() {
         label.push_str(" D");
     }

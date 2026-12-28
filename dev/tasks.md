@@ -72,6 +72,15 @@ Task execution and history. Which capability to work on comes from
 - **Evidence**: tests seen failing first. The built program in a pty: left by two `Ctrl+C` idle and in a turn, and by `Ctrl+Q` with a draft typed and at an approval prompt; a second `Ctrl+C` 2.5 s later only said it again; after both turns the terminal said that they keep running.
 - **UNVERIFIED**: Windows, and a terminal that keeps `Ctrl+Q` for itself (some close their window with it), where `Ctrl+C` twice and `/exit` remain.
 
+### A fork's tab, from long sessions on 0.2.0-rc.3
+
+#### T-514: a fork's cut title keeps its mark
+- **Status**: ✅ done | **Priority**: low | **Area**: `apps/tui/src/markdown/wrap.rs`, `apps/tui/src/view/chat/tab_bar.rs`, `apps/tui/src/view/chat/overlays/session_picker.rs`
+- **Desc**: after `/fork`, tabs 2 and 3 read the same. The daemon titles the copy `<title> (fork)`, and the tab shows 18 cells of it.
+- **Done**: a title cut to fit keeps its `(fork)`, in the tab bar, `/sessions`, and its delete prompt. A copy forked with a request is titled after that, as before.
+- **Evidence**: tests seen failing on the plain cut; the built TUI in a pty shows `2 tell me ab… (fork)` beside its source.
+- **Left**: two forks of one session read the same, but for their tab's number.
+
 ### Feedback from long sessions on 0.2.0-rc.2
 
 #### T-502: a file an agent writes ends with a newline
