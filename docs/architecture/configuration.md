@@ -535,7 +535,9 @@ max_clients = 8
 and `get_task`. Each `[prices.models."<model>"]` table is keyed by the model
 name `task status` shows and needs `input` and `output` (USD per million
 tokens, finite, at least zero); `cached_input` and `cache_write` default to
-`input`, and reasoning tokens cost `output`. Costs are worked out when a task
+`input`, so set both for a Claude model, whose turns are mostly cached input
+([prompt caching](../agents/conversational-agent.md#prompt-caching)).
+Reasoning tokens cost `output`. Costs are worked out when a task
 is read, never stored, so a corrected price re-costs every task the daemon
 still knows. The policy gateway's question and the independent review are
 priced at the model they went to (the task's profile, or the `reviewer`

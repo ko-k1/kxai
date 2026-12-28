@@ -187,6 +187,17 @@ Task execution and history. Which capability to work on comes from
 - **Evidence**: test seen failing without it. The built TUI in a pty with a stub model that counts: 2387 shown after a call of 1357 + 966 tokens, 4739 after 3749 + 966, and 4739 after closing and reopening.
 - **Left**: after a compaction, a reopened session starts from the TUI's own estimate until its next call, since the stored last call is the compactor's.
 
+### What a call to Anthropic costs, found with T-517
+
+#### T-519: a turn's calls to Anthropic read the conversation from its cache
+- **Status**: ✅ done | **Priority**: medium | **Area**: `crates/infrastructure/src/model/anthropic.rs`
+- **Desc**: Anthropic caches only what a request marks with `cache_control`, and koteli marked nothing, so each call of a turn paid the full input price for the conversation it repeats.
+- **Decided by the user** (2026-12-28): turn it on.
+- **Done**: a request that offers tools marks its system prompt and its last block; a compaction, a side question, and other single calls mark nothing, since a write costs 1.25 times plain input. Marks are on blocks: the documentation says Amazon Bedrock refuses the top-level field. No setting.
+- **Evidence**: test seen failing without it. The built daemon and TUI on a stand-in that applies the documented rules (exact prefix, entries only at marks, 20 positions back): each of 9 requests in 3 turns repeated the one before exactly, all but the first read all of it from the cache, and with the compaction after them the input cost 0.25 to 0.29 of what it did. A background worker shortens what it sent before; worked out by the same rules, one that reads and edits in turn pays about half.
+- **UNVERIFIED**: Anthropic's own API, and real savings: there was no key to test with.
+- **Left**: a pause of over five minutes writes the conversation again; the one-hour lifetime costs twice plain input to write. Claude models behind an OpenAI-compatible gateway, such as Kilo or OpenRouter, get no marks; whether those gateways take them was not looked into.
+
 ### What a call to Anthropic counts, found with T-513
 
 #### T-517: cached input counts as input for Anthropic, too

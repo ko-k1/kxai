@@ -4,6 +4,10 @@
 
 ### Changed
 
+- **Turns on Claude models cost less with an Anthropic key.** koteli now asks Anthropic to keep the conversation
+  for five minutes, so each further call of a turn reads it at a fraction of the input price; writing it costs a
+  quarter more. In `[prices]`, set `cached_input` and `cache_write` for these models, or costs are shown as if
+  all input were new (T-519).
 - **`Ctrl+Q` leaves the TUI from anywhere in the chat.** It did so only while an approval prompt was open, and
   typed a `q` otherwise. `Ctrl+C` with nothing selected did nothing; it now says that a second press leaves, and
   what becomes of a running turn. The start screen and `F1` name both (T-507).
