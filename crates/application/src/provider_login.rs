@@ -142,9 +142,20 @@ pub fn logged_in_in(koteli_dir: &Path) -> Result<Vec<LoggedIn>, LoginError> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Kept {
     pub login: LoggedIn,
-    /// What its server said that the user should know, though the login
-    /// stands: it could not be reached, say.
-    pub note: Option<String>,
+    pub note: Option<LoginNote>,
+}
+
+/// What a login's server said that the user should know, though the login is
+/// kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoginNote {
+    /// No key was given and the server asks for one: no turn runs on it
+    /// before it has one.
+    ///
+    /// WHY apart: "Logged in" beside it told the user two things (T-516).
+    KeyAsked { status: u16 },
+    /// The login could not be checked, and why.
+    Unchecked(String),
 }
 
 /// Ask `provider`'s server whether it takes the login, then keep it in
@@ -170,7 +181,7 @@ pub async fn check_login(
     provider: &str,
     key: Option<&str>,
     base_url: Option<&str>,
-) -> Result<Option<String>, LoginError> {
+) -> Result<Option<LoginNote>, LoginError> {
     let provider = provider.trim();
     let mut asked = CredentialStore::default();
     login_into(&mut asked, provider, key, base_url)?;
@@ -198,7 +209,7 @@ pub fn keep_login(
 
 /// Ask `provider`'s server for its models with the login in `store`: its
 /// refusal of the key, or what else is worth a note.
-async fn check(provider: &str, store: &CredentialStore) -> Result<Option<String>, LoginError> {
+async fn check(provider: &str, store: &CredentialStore) -> Result<Option<LoginNote>, LoginError> {
     let login = store.providers.get(provider);
     let request = ModelListRequest {
         provider: provider.to_owned(),
@@ -214,17 +225,19 @@ async fn check(provider: &str, store: &CredentialStore) -> Result<Option<String>
                 status,
             });
         }
-        Err(ModelListError::Unauthorized(status)) if !has_key => Some(format!(
-            "{provider} asks for a key (HTTP {status}): log in again with one."
-        )),
-        Err(ModelListError::Unreachable | ModelListError::TimedOut) => Some(format!(
-            "{provider}'s server did not answer, so nothing was checked: make sure it runs \
-             before you ask."
-        )),
-        Err(error) => Some(format!(
+        Err(ModelListError::Unauthorized(status)) if !has_key => {
+            Some(LoginNote::KeyAsked { status })
+        }
+        Err(ModelListError::Unreachable | ModelListError::TimedOut) => {
+            Some(LoginNote::Unchecked(format!(
+                "{provider}'s server did not answer, so nothing was checked: make sure it runs \
+                 before you ask."
+            )))
+        }
+        Err(error) => Some(LoginNote::Unchecked(format!(
             "The login could not be checked ({error}): if a turn fails, check the base URL \
              and the key."
-        )),
+        ))),
     })
 }
 
@@ -419,7 +432,7 @@ mod tests {
             (
                 server("401 Unauthorized").await,
                 None,
-                "asks for a key (HTTP 401)",
+                "KeyAsked { status: 401 }",
             ),
             (
                 server("403 Forbidden").await,
@@ -432,7 +445,7 @@ mod tests {
                 .await
                 .unwrap();
 
-            let note = kept.note.unwrap();
+            let note = format!("{:?}", kept.note.unwrap());
             assert!(note.contains(expected), "{note}");
             assert_eq!(kept.login.base_url.as_deref(), Some(url.as_str()));
         }

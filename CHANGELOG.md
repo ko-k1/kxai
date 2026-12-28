@@ -43,6 +43,9 @@
 - **A turn left running is found again.** On leaving, the TUI said to reopen koteli to follow it, and the
   reopened TUI showed nothing of it. Its start screen now names the turns still running or waiting for an
   answer, `/sessions` marks them `running`, and the line said on leaving names `/sessions` (T-508).
+- A login without a key to a server that asks for one no longer says both "Logged in" and "log in again": it says
+  that it was saved without a key, and how to add it. `koteli-cli login … --key -` asks for the key on a terminal,
+  where it waited without a word (T-516).
 
 ## [0.2.0-rc.3] — 2026-12-27
 

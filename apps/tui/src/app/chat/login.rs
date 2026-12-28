@@ -1,7 +1,7 @@
 //! A login being checked with its provider's server for an open `/login`
 //! pane (I-105 S3).
 
-use koteli_application::provider_login::{self, LoginError};
+use koteli_application::provider_login::{self, LoginError, LoginNote};
 
 use super::*;
 use crate::model::chat::ChatTabId;
@@ -15,7 +15,7 @@ pub(in crate::app) struct PendingLogin {
     key: Option<String>,
     base_url: Option<String>,
     /// What the server said: a note, or its refusal.
-    rx: tokio::sync::oneshot::Receiver<Result<Option<String>, LoginError>>,
+    rx: tokio::sync::oneshot::Receiver<Result<Option<LoginNote>, LoginError>>,
     _task: OwnedTask,
 }
 
@@ -107,10 +107,17 @@ impl App {
         match result {
             Ok((provider, note)) => {
                 chat.login_pane = None;
-                chat.notify_info(format!(
-                    "Logged in to {provider}. /models lists its models."
-                ));
-                if let Some(note) = note {
+                if let Some(LoginNote::KeyAsked { status }) = note {
+                    chat.notify_warn(format!(
+                        "{provider} is saved without a key, but its server asks for one \
+                         (HTTP {status}): /login again with one."
+                    ));
+                } else {
+                    chat.notify_info(format!(
+                        "Logged in to {provider}. /models lists its models."
+                    ));
+                }
+                if let Some(LoginNote::Unchecked(note)) = note {
                     chat.notify_warn(note);
                 }
             }

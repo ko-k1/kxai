@@ -172,6 +172,14 @@ Task execution and history. Which capability to work on comes from
 - **Left**: a project built outside git can take a restored file for built (documented). A turn under `[subagents] run_coding_task = true` notes neither.
 - **UNVERIFIED**: Windows.
 
+### Logging in without a key, from long sessions on 0.2.0-rc.3
+
+#### T-516: a login whose server asks for a key says one thing
+- **Status**: ✅ done | **Priority**: low | **Area**: `crates/application/src/provider_login.rs`, `apps/cli/src/commands/login.rs`, `apps/tui/src/app/chat/login.rs`
+- **Desc**: `koteli-cli login lm-studio` for a server that wants a token said "Logged in to lm-studio. … `ask --model` uses one now." and below it "note: lm-studio asks for a key (HTTP 401): log in again with one."
+- **Done**: the CLI says `Saved lm-studio without a key.` and names the command that adds it; the TUI's `/login` says the same in one notice. The login is kept as before, and the exit code and `--output json` are the same. `--key -` prompts on a terminal, as a login that needs a key does.
+- **Evidence**: tests seen failing on the old words in the CLI and the TUI; the built CLI against a server that answers 401.
+
 ### I-105: a newcomer's first hour
 
 #### T-492: the GUI says how to start a daemon
