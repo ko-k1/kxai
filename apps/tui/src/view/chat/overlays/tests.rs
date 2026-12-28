@@ -53,6 +53,7 @@ fn picker_item(title: &str) -> SessionListItem {
         agent: "Ask".into(),
         model: String::new(),
         awaiting: None,
+        running: false,
     }
 }
 
@@ -211,6 +212,7 @@ fn a_waiting_conversation_says_so_in_the_picker() {
         agent: "daemon".into(),
         model: String::new(),
         awaiting: Some("ask_human".into()),
+        running: false,
     };
     let text = |info: &crate::app::SessionListItem| {
         session_line(info, false, false, 120)
@@ -223,6 +225,11 @@ fn a_waiting_conversation_says_so_in_the_picker() {
     let waiting = text(&info);
     info.awaiting = None;
     let idle = text(&info);
+    // T-508: a running turn's row looked like any other, with "0 msg".
+    info.running = true;
+    let running = text(&info);
+    info.awaiting = Some("ask_human".into());
+    let running_waiting = text(&info);
 
     assert!(waiting.contains("awaiting you: ask_human"), "{waiting}");
     assert!(
@@ -230,6 +237,23 @@ fn a_waiting_conversation_says_so_in_the_picker() {
         "only the daemon has it: {waiting}"
     );
     assert!(!idle.contains("awaiting"), "{idle}");
+    assert!(!idle.contains("running"), "{idle}");
+    assert!(running.contains("  running  "), "{running}");
+    assert_eq!(running_waiting, waiting, "what it waits on says more");
+
+    // On a 100-column terminal the list shows 64 columns of a row, and the
+    // mark stood behind its date.
+    info.title = "A title longer than the column the list has for it".into();
+    for (awaiting, mark) in [(None, "running"), (Some("bash".to_owned()), "awaiting you")] {
+        info.awaiting = awaiting;
+        let row: String = session_line(&info, false, false, 64)
+            .spans
+            .iter()
+            .map(|span| span.content.to_string())
+            .collect();
+        let shown: String = row.chars().take(64).collect();
+        assert!(shown.contains(mark), "{shown}");
+    }
 }
 use async_trait::async_trait;
 use koteli_core::chat::{ChatBackend, ChatConfig, ChatResponse};

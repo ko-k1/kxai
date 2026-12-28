@@ -43,6 +43,9 @@ impl App {
         self.connection.connected = true;
         self.connection.refused = None;
         self.connection.status_message = status_message;
+        // WHY: the farewell sends the user back to the turn it left running
+        // (T-508).
+        self.tell_of_running_turns();
         self.mode = if return_to_chat {
             Mode::Chat
         } else {

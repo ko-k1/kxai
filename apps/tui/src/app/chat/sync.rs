@@ -330,10 +330,13 @@ impl App {
 /// Tell the user which turns keep running, and how to stop them.
 fn quit_notice(left_running: &[String]) -> Option<String> {
     let (first, rest) = left_running.split_first()?;
-    let turns = if rest.is_empty() {
-        format!("A turn keeps running in kotelid: \"{first}\".")
+    let (turns, which) = if rest.is_empty() {
+        (
+            format!("A turn keeps running in kotelid: \"{first}\"."),
+            "it",
+        )
     } else {
-        format!(
+        let turns = format!(
             "{} turns keep running in kotelid: {}.",
             left_running.len(),
             left_running
@@ -341,9 +344,11 @@ fn quit_notice(left_running: &[String]) -> Option<String> {
                 .map(|title| format!("\"{title}\""))
                 .collect::<Vec<_>>()
                 .join(", ")
-        )
+        );
+        (turns, "one")
     };
     Some(format!(
-        "{turns} Reopen koteli to follow it; press Esc twice there to stop it."
+        "{turns} To follow or stop {which}, reopen koteli and open it with /sessions; \
+         there Esc twice stops it."
     ))
 }

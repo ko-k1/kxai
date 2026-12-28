@@ -1669,6 +1669,7 @@ fn quit_leaves_daemon_turns_running_and_says_so() {
                 assert!(notice.contains("keeps running in kotelid"), "{notice}");
                 assert!(notice.contains("\"long job\""), "{notice}");
                 assert!(notice.contains("Esc"), "{notice}");
+                assert!(notice.contains("/sessions"), "{notice}");
             }
             Turn::InProcess | Turn::Observed => {
                 assert!(left_running.is_empty(), "{turn:?}");

@@ -618,9 +618,12 @@ failures and backpressure.
   events keep at least five rows
 - **Chat Mode** — conversation + input panes + collapsible tool-call sidebar.
   Quitting leaves a turn this TUI started in the daemon running and prints,
-  once the terminal is restored, which turns keep running and that `Esc`
-  twice in a reopened TUI stops them; an in-process turn is interrupted
-  instead. A tool prompt offers allow once, per session, on this directory,
+  once the terminal is restored, which turns keep running, and that a
+  reopened TUI opens them with `/sessions`, where `Esc` twice stops one; an
+  in-process turn is interrupted instead. A TUI that connects while turns run
+  that no tab of it shows says so on its start screen, and that `/sessions`
+  opens them; it opens none by itself, for a turn may be another client's
+  (T-508). A tool prompt offers allow once, per session, on this directory,
   a message for the agent, and deny. It is titled ` Approval required `,
   names the tool (`Allow bash?`; a `run_coding_task` prompt asks to hand the
   change to a validated worker), and shows what the call does: the command or
@@ -644,7 +647,8 @@ failures and backpressure.
   picker (`/sessions`) also lists the daemon's sessions, those another
   client started included (`session.list`, asked each time the picker
   opens; such a row's agent column reads `daemon`), and marks a row
-  `awaiting you: <prompt>` while its turn waits; opening a session only
+  `awaiting you: <prompt>` while its turn waits and `running` while it runs;
+  opening a session only
   the daemon has reads it (`session.messages`) into a new local session under
   the same id and follows a running turn. Rename (F2, or `/rename` for the
   open session) and delete (Ctrl+D)

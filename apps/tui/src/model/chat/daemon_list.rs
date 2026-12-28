@@ -4,7 +4,7 @@
 //! local sessions; its view and its keys filter that one list.
 
 use chrono::{DateTime, Utc};
-use koteli_protocol::SessionSummary;
+use koteli_protocol::{SessionOutcome, SessionSummary};
 use uuid::Uuid;
 
 use crate::session::SessionInfo;
@@ -25,6 +25,42 @@ pub(crate) fn daemon_only(local: &[SessionInfo], daemon: &[SessionSummary], id: 
         && daemon
             .iter()
             .any(|summary| Uuid::parse_str(&summary.session_id).ok() == Some(id))
+}
+
+/// What a TUI that just connected says of the daemon's running turns, those
+/// of the sessions in `open` aside; `None` when there are none.
+///
+/// WHY said, not opened: the turn may be another client's, and a TUI started
+/// for new work must not land in it (T-508).
+pub(crate) fn running_notice(daemon: &[SessionSummary], open: &[Uuid]) -> Option<String> {
+    let running: Vec<&SessionSummary> = daemon
+        .iter()
+        .filter(|summary| turn_runs(summary))
+        // One without a UUID cannot be opened here, so the picker leaves it out.
+        .filter(|summary| Uuid::parse_str(&summary.session_id).is_ok_and(|id| !open.contains(&id)))
+        .collect();
+    let [one] = running.as_slice() else {
+        return (!running.is_empty()).then(|| {
+            format!(
+                "{} turns are still running. /sessions lists them.",
+                running.len()
+            )
+        });
+    };
+    let turn = match one.title.as_deref().map(str::trim) {
+        Some(title) if !title.is_empty() => format!("\"{title}\""),
+        _ => "A turn".to_owned(),
+    };
+    let state = match one.awaiting {
+        Some(_) => "waits for your answer",
+        None => "is still running",
+    };
+    Some(format!("{turn} {state}. /sessions opens it."))
+}
+
+/// Whether a turn of the session runs in the daemon, a waiting one included.
+pub(crate) fn turn_runs(summary: &SessionSummary) -> bool {
+    summary.awaiting.is_some() || summary.last_outcome == Some(SessionOutcome::Running)
 }
 
 #[cfg(test)]

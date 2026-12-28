@@ -116,6 +116,15 @@ Task execution and history. Which capability to work on comes from
 - **Limits**: a request whose turn failed is not put back in the CLI chat, since what a provider refused would fail the next turn too: send it again. A turn stopped partway and then a second one stopped lose the first one's calls from the TUI's conversation, as before; the files stay.
 - **Evidence**: tests seen failing first. On `unsloth/qwen4-35b-a3b`, the same request with and without the note: without it the model edited the file in 4 of 4 tries, with it in 0 of 9. With the built programs, TUI and `chat --resume`: a question after a stop left the files alone, "go on" did the stopped request, also after two stops in a row, after a stop partway, and after a daemon killed mid-turn. UNVERIFIED: other models, and Windows.
 
+### Finding a turn left running again, from long sessions on 0.2.0-rc.3
+
+#### T-508: a reopened TUI names the turns that still run
+- **Status**: ✅ done | **Priority**: medium | **Area**: `apps/tui/src/app/chat/daemon_list.rs`, `apps/tui/src/model/chat/daemon_list.rs`, `apps/tui/src/view/chat/overlays/session_picker.rs`
+- **Desc**: left with `/exit` in a turn, the TUI said "Reopen koteli to follow it". Reopened, it showed its empty start screen, and `/sessions` listed the running session with "0 msg" and no mark.
+- **Done**: a TUI that connects names on its start screen the turns that run or wait for an answer in the daemon. `/sessions` marks them `running`, beside the title, as it now does `awaiting you`, for a list under about 90 columns cut the mark off. The farewell names `/sessions`. None is opened by itself: it may be another client's.
+- **Evidence**: tests seen failing first. The built program in a pty at 100 and 80 columns: left in a turn, reopened, the turn named, marked, opened live from the list, and stopped with `Esc` twice; the same for a turn that waited at an approval prompt, which the reopened TUI then showed.
+- **UNVERIFIED**: Windows. The GUI is unchanged.
+
 ### Releases
 
 #### T-503: the cut of 0.2.0-rc.3, without the tag

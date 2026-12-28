@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::daemon::ConversationEdit;
-use crate::model::chat::daemon_list::daemon_only;
+use crate::model::chat::daemon_list::{daemon_only, running_notice};
 use crate::model::chat::stored::StoredConversation;
 
 /// A rename or delete the daemon is applying before the TUI does.
@@ -389,6 +389,32 @@ impl App {
             &self.chat.daemon_conversations,
             self.session.store.current_id,
         )
+    }
+
+    /// Name the turns that run in the daemon with no tab here showing them,
+    /// once it has listed them.
+    pub(in crate::app) fn tell_of_running_turns(&mut self) {
+        self.chat.tell_running = true;
+        self.refresh_daemon_conversations();
+    }
+
+    /// What to say of the running turns when [`Self::tell_of_running_turns`]
+    /// asked: once, and only on the start screen, where nothing else shows.
+    fn take_running_notice(&mut self) -> Option<String> {
+        if !std::mem::take(&mut self.chat.tell_running)
+            || !self.focused_tab_shows_new_session_page()
+        {
+            return None;
+        }
+        let open: Vec<Uuid> = self
+            .chat
+            .workspace
+            .as_ref()?
+            .tabs()
+            .iter()
+            .filter_map(|tab| tab.session_id)
+            .collect();
+        running_notice(&self.chat.daemon_conversations, &open)
     }
 
     /// Ask the daemon for its conversations; the picker shows them when the
@@ -1049,6 +1075,9 @@ impl App {
                     match result {
                         Ok(Some(listed)) => {
                             self.chat.daemon_conversations = listed;
+                            if let Some(notice) = self.take_running_notice() {
+                                self.notify_focused_chat(notice);
+                            }
                             changed = true;
                         }
                         // An older daemon keeps none: the picker shows local
@@ -1186,6 +1215,7 @@ mod tests {
                 agent: agent.into(),
                 model: model.into(),
                 awaiting: None,
+                running: false,
             };
         let catalog = crate::app::SessionCatalogView {
             sessions: vec![
@@ -1262,7 +1292,7 @@ mod tests {
                 destructive_allowed: false,
             }
         };
-        let daemon = [
+        let mut daemon = [
             daemon_summary(
                 mine.id.to_string(),
                 Some("the daemon's"),
@@ -1283,6 +1313,10 @@ mod tests {
             ),
             daemon_summary(untitled.to_string(), None, "not a time", None),
         ];
+
+        daemon[0].last_outcome = Some(koteli_protocol::SessionOutcome::Running);
+        daemon[1].last_outcome = Some(koteli_protocol::SessionOutcome::Completed);
+        daemon[3].last_outcome = Some(koteli_protocol::SessionOutcome::Running);
 
         let built = catalog(&[mine.clone(), quiet.clone()], &daemon, Some(quiet.id));
 
@@ -1340,6 +1374,71 @@ mod tests {
             ]
         );
         assert_eq!(built.current_id, Some(quiet.id));
+        let running: Vec<_> = built.sessions.iter().map(|item| item.running).collect();
+        // `theirs` waits on a prompt, which only a running turn does.
+        assert_eq!(running, [true, false, true, true]);
+    }
+
+    /// T-508: the farewell said to reopen koteli to follow the turn left
+    /// running, and the reopened TUI said nothing of it.
+    #[tokio::test]
+    async fn connecting_names_a_turn_left_running_and_how_to_open_it() {
+        let root = std::env::temp_dir().join(format!("koteli-left-running-{}", Uuid::now_v7()));
+        let mut app = App::new_disconnected();
+        app.session.store = SessionStore::new(&root);
+        let id = Uuid::now_v7();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint =
+            koteli_protocol::DaemonEndpoint::loopback(listener.local_addr().unwrap().port());
+        app.connection.chat_daemon_endpoint.replace(Some(endpoint));
+        let server = tokio::spawn(serve(listener, id));
+
+        app.tell_of_running_turns();
+        settle(&mut app).await;
+
+        let said = app.chat_model().unwrap().notifications.last().unwrap();
+        assert_eq!(
+            said.text,
+            "\"started in koteli-cli\" waits for your answer. /sessions opens it."
+        );
+        server.abort();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn only_running_turns_no_tab_shows_are_told_of() {
+        use koteli_protocol::SessionOutcome::{Completed, Running};
+        let listed = |title: Option<&str>, outcome, awaiting: Option<&str>| {
+            let mut listed = summary(Uuid::now_v7());
+            listed.title = title.map(str::to_owned);
+            listed.last_outcome = Some(outcome);
+            listed.awaiting = awaiting.map(str::to_owned);
+            listed
+        };
+        let one = listed(Some("long job"), Running, None);
+        let untitled = listed(None, Running, None);
+        let done = listed(Some("done"), Completed, None);
+        let waits = listed(Some("asks"), Running, Some("bash"));
+        let open = Uuid::parse_str(&one.session_id).unwrap();
+        let told = |daemon: &[&koteli_protocol::SessionSummary], open: &[Uuid]| {
+            let daemon: Vec<_> = daemon.iter().map(|&summary| summary.clone()).collect();
+            running_notice(&daemon, open)
+        };
+
+        assert_eq!(told(&[&done], &[]), None);
+        assert_eq!(told(&[&one, &done], &[open]), None);
+        assert_eq!(
+            told(&[&one, &done], &[]).as_deref(),
+            Some("\"long job\" is still running. /sessions opens it.")
+        );
+        assert_eq!(
+            told(&[&untitled], &[]).as_deref(),
+            Some("A turn is still running. /sessions opens it.")
+        );
+        assert_eq!(
+            told(&[&one, &waits, &untitled], &[]).as_deref(),
+            Some("3 turns are still running. /sessions lists them.")
+        );
     }
 
     fn summary(id: Uuid) -> koteli_protocol::SessionSummary {

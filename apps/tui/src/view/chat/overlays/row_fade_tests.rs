@@ -41,6 +41,7 @@ fn session(title: &str) -> SessionListItem {
         agent: "Ask".into(),
         model: String::new(),
         awaiting: None,
+        running: false,
     }
 }
 
