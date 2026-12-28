@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use koteli_application::protocol_conversion::{
     ClientAgentStep, chat_agent_event_to_core, chat_failure_to_core, chat_message_from_core,
@@ -12,7 +14,8 @@ use koteli_core::chat::{
 use koteli_core::tool::{ChatMessage, ToolDef};
 use koteli_protocol::{
     CHAT_AGENT_PURPOSE, ChatAgentStartParams, ChatSessionCancelledResult, ChatSessionDelta,
-    ChatSessionStatus, DaemonEndpoint, ProtocolErrorCode, SessionMessagesParams, SessionSendParams,
+    ChatSessionResolveResult, ChatSessionStatus, DaemonEndpoint, ProtocolErrorCode,
+    SessionMessagesParams, SessionSendParams,
 };
 use koteli_shared::error::{LLMError, ProviderErrorKind};
 use tokio::sync::{mpsc, oneshot};
@@ -646,6 +649,32 @@ fn daemon_failure(message: impl Into<String>) -> ChatFailure {
     LLMError::provider_error("kotelid", ProviderErrorKind::Network, None, None, message).into()
 }
 
+/// The connection a look for a live turn leaves for the next one.
+///
+/// WHY kept: an idle TUI looks once a second, and each connection of its own
+/// was a login and a status more for the daemon to answer and log (T-512).
+#[derive(Clone, Default)]
+pub(crate) struct LiveLink(Arc<std::sync::Mutex<Option<DaemonClient>>>);
+
+impl LiveLink {
+    /// The kept connection, if it goes to `endpoint`.
+    fn take(&self, endpoint: &DaemonEndpoint) -> Option<DaemonClient> {
+        self.slot()
+            .take()
+            .filter(|client| client.endpoint() == endpoint)
+    }
+
+    fn keep(&self, client: DaemonClient) {
+        *self.slot() = Some(client);
+    }
+
+    fn slot(&self) -> std::sync::MutexGuard<'_, Option<DaemonClient>> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
 /// Resolve the conversation's newest daemon session and, when it holds
 /// something this tab does not show, follow it.
 ///
@@ -656,59 +685,43 @@ fn daemon_failure(message: impl Into<String>) -> ChatFailure {
 /// sessions are followed: a turn is one of them from its prompt to its end.
 pub(crate) async fn observe_live_conversation(
     endpoint: DaemonEndpoint,
+    link: LiveLink,
     ledger: ChatSessionLedger,
     conversation_id: String,
     known_message_count: usize,
     resolve_attempts: usize,
 ) -> Result<Option<LiveChatObservation>, String> {
-    let mut client = DaemonClient::connect_endpoint(endpoint.clone())
+    let look = async |client: &mut DaemonClient| {
+        live_run(
+            client,
+            &ledger,
+            &conversation_id,
+            known_message_count,
+            resolve_attempts,
+        )
         .await
-        .map_err(|error| error.to_string())?;
-    let mut binding = None;
-    let resolve_attempts = resolve_attempts.max(1);
-    for attempt in 0..resolve_attempts {
-        let candidate = match client.chat_session_resolve(&conversation_id).await {
-            Ok(binding) => binding,
-            Err(koteli_client::ClientError::Daemon {
-                code: Some(koteli_protocol::ProtocolErrorCode::MethodNotFound),
-                ..
-            }) => return Ok(None),
-            Err(koteli_client::ClientError::Daemon {
-                code: Some(koteli_protocol::ProtocolErrorCode::NotFound),
-                ..
-            }) if attempt + 1 < resolve_attempts => {
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                continue;
-            }
-            Err(koteli_client::ClientError::Daemon {
-                code: Some(koteli_protocol::ProtocolErrorCode::NotFound),
-                ..
-            }) => return Ok(None),
-            Err(error) => return Err(error.to_string()),
-        };
-        if candidate.request.request_context.purpose != CHAT_AGENT_PURPOSE
-            || ledger.is_accounted(&conversation_id, &candidate.session_id)
-            || (candidate.interrupted && candidate.status != ChatSessionStatus::Running)
-        {
-            return Ok(None);
+    };
+    let kept = match link.take(&endpoint) {
+        // WHY a daemon's own refusal is the answer: any other failure is the
+        // kept connection's, closed by a restart of the daemon, say.
+        Some(mut client) => match look(&mut client).await {
+            answer @ (Ok(_) | Err(ClientError::Daemon { .. })) => Some((client, answer)),
+            Err(_) => None,
+        },
+        None => None,
+    };
+    let (client, found) = match kept {
+        Some(kept) => kept,
+        None => {
+            let mut client = DaemonClient::connect_endpoint(endpoint.clone())
+                .await
+                .map_err(|error| error.to_string())?;
+            let found = look(&mut client).await;
+            (client, found)
         }
-        if candidate.status == ChatSessionStatus::Running {
-            binding = Some(candidate);
-            break;
-        }
-        // A finished turn is worth replaying only when this tab has not seen
-        // it: its request outgrows what the tab already shows.
-        let state = client
-            .chat_session_get(candidate.session_id.clone())
-            .await
-            .map_err(|error| error.to_string())?;
-        let finished = state.failure.is_some() || state.status == ChatSessionStatus::Completed;
-        if finished && known_message_count < candidate.request.messages.len() {
-            binding = Some(candidate);
-        }
-        break;
-    }
-    let Some(binding) = binding else {
+    };
+    let Some(binding) = found.map_err(|error| error.to_string())? else {
+        link.keep(client);
         return Ok(None);
     };
 
@@ -743,6 +756,52 @@ pub(crate) async fn observe_live_conversation(
         task,
         status,
     }))
+}
+
+/// The conversation's run worth following: one that runs, or one that ended
+/// with more than the tab shows.
+async fn live_run(
+    client: &mut DaemonClient,
+    ledger: &ChatSessionLedger,
+    conversation_id: &str,
+    known_message_count: usize,
+    resolve_attempts: usize,
+) -> Result<Option<ChatSessionResolveResult>, ClientError> {
+    use koteli_protocol::ProtocolErrorCode::{MethodNotFound, NotFound};
+    let mut attempts = resolve_attempts.max(1);
+    let candidate = loop {
+        attempts -= 1;
+        match client.chat_session_resolve(conversation_id).await {
+            Ok(candidate) => break candidate,
+            Err(ClientError::Daemon {
+                code: Some(NotFound),
+                ..
+            }) if attempts > 0 => {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            Err(ClientError::Daemon {
+                code: Some(MethodNotFound | NotFound),
+                ..
+            }) => return Ok(None),
+            Err(error) => return Err(error),
+        }
+    };
+    if candidate.request.request_context.purpose != CHAT_AGENT_PURPOSE
+        || ledger.is_accounted(conversation_id, &candidate.session_id)
+        || (candidate.interrupted && candidate.status != ChatSessionStatus::Running)
+    {
+        return Ok(None);
+    }
+    if candidate.status == ChatSessionStatus::Running {
+        return Ok(Some(candidate));
+    }
+    // A finished turn is worth replaying only when this tab has not seen
+    // it: its request outgrows what the tab already shows.
+    let state = client
+        .chat_session_get(candidate.session_id.clone())
+        .await?;
+    let finished = state.failure.is_some() || state.status == ChatSessionStatus::Completed;
+    Ok((finished && known_message_count < candidate.request.messages.len()).then_some(candidate))
 }
 
 pub(crate) async fn cancel_live_conversation(
@@ -1438,6 +1497,7 @@ mod tests {
 
         let observation = observe_live_conversation(
             endpoint,
+            LiveLink::default(),
             ChatSessionLedger::default(),
             "conversation".into(),
             0,
@@ -1821,6 +1881,7 @@ mod tests {
             ..
         } = observe_live_conversation(
             endpoint,
+            LiveLink::default(),
             ChatSessionLedger::default(),
             "conversation".into(),
             0,
@@ -1890,6 +1951,7 @@ mod tests {
             ..
         } = observe_live_conversation(
             endpoint,
+            LiveLink::default(),
             ChatSessionLedger::default(),
             "conversation".into(),
             0,
@@ -1948,11 +2010,68 @@ mod tests {
             answer_status_probe(&mut control).await;
             answer_resolve(&mut control, result).await;
         });
-        let observation = observe_live_conversation(endpoint, ledger, "conversation".into(), 0, 1)
-            .await
-            .unwrap();
+        let observation = observe_live_conversation(
+            endpoint,
+            LiveLink::default(),
+            ledger,
+            "conversation".into(),
+            0,
+            1,
+        )
+        .await
+        .unwrap();
         server.await.unwrap();
         observation
+    }
+
+    /// T-512: an idle TUI looks once a second, and logged in to the daemon
+    /// each time; a daemon started again is still reached.
+    #[tokio::test]
+    async fn looks_for_a_live_turn_share_one_connection_until_it_closes() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::loopback(listener.local_addr().unwrap().port());
+        let own = || {
+            resolve_result(
+                "own-session",
+                ChatSessionStatus::Failed,
+                false,
+                CHAT_AGENT_PURPOSE,
+            )
+        };
+        let server = tokio::spawn(async move {
+            for looks in [3, 1] {
+                let (mut control, _) = listener.accept().await.unwrap();
+                answer_status_probe(&mut control).await;
+                for _ in 0..looks {
+                    answer_resolve(&mut control, own()).await;
+                }
+            }
+        });
+        let ledger = ChatSessionLedger::default();
+        ledger.record("conversation", "own-session");
+        let link = LiveLink::default();
+
+        for look in 0..4 {
+            let seen = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                observe_live_conversation(
+                    endpoint.clone(),
+                    link.clone(),
+                    ledger.clone(),
+                    "conversation".into(),
+                    0,
+                    1,
+                ),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("look {look} had no answer on the kept connection"))
+            .unwrap();
+            assert!(seen.is_none());
+        }
+        server.await.unwrap();
+
+        let elsewhere = DaemonEndpoint::loopback(endpoint.port ^ 1);
+        assert!(link.take(&elsewhere).is_none(), "another daemon's");
     }
 
     #[tokio::test]
@@ -2038,11 +2157,17 @@ mod tests {
             .unwrap();
         });
 
-        let observation =
-            observe_live_conversation(endpoint, ledger.clone(), "conversation".into(), 1, 1)
-                .await
-                .unwrap()
-                .unwrap();
+        let observation = observe_live_conversation(
+            endpoint,
+            LiveLink::default(),
+            ledger.clone(),
+            "conversation".into(),
+            1,
+            1,
+        )
+        .await
+        .unwrap()
+        .unwrap();
         observation.task.await.unwrap();
         server.await.unwrap();
 

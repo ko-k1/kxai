@@ -111,6 +111,8 @@ pub struct ChatWorkspaceState {
     pub(super) pending_undos: HashMap<ChatTabId, chat::PendingUndo>,
     pub(super) pending_live_observations: HashMap<ChatTabId, chat::PendingLiveObservation>,
     pub(super) live_observation_checks: HashMap<ChatTabId, std::time::Instant>,
+    /// The connection those checks share.
+    pub(super) live_link: crate::daemon::LiveLink,
     /// Reads of the daemon's stored conversation in flight, by tab.
     pub(super) pending_stored_reads: HashMap<ChatTabId, chat::PendingStoredRead>,
     /// Tabs whose stored conversation was read: once per tab is enough to
