@@ -207,17 +207,18 @@ struct AnthropicUsage {
 
 impl AnthropicUsage {
     fn normalized(self) -> LlmUsage {
-        let total_tokens = match (self.input_tokens, self.output_tokens) {
-            (Some(input), Some(output)) => Some(
-                input
-                    .saturating_add(output)
-                    .saturating_add(self.cache_creation_input_tokens.unwrap_or_default())
-                    .saturating_add(self.cache_read_input_tokens.unwrap_or_default()),
-            ),
-            _ => None,
-        };
+        // WHY added: this API's `input_tokens` is only what its cache neither
+        // held nor took, while `LlmUsage` counts all of the input there.
+        let input_tokens = self.input_tokens.map(|uncached| {
+            uncached
+                .saturating_add(self.cache_creation_input_tokens.unwrap_or_default())
+                .saturating_add(self.cache_read_input_tokens.unwrap_or_default())
+        });
+        let total_tokens = input_tokens
+            .zip(self.output_tokens)
+            .map(|(input, output)| input.saturating_add(output));
         ExactUsage {
-            input_tokens: self.input_tokens,
+            input_tokens,
             output_tokens: self.output_tokens,
             cached_input_tokens: self.cache_read_input_tokens,
             cache_write_tokens: self.cache_creation_input_tokens,
@@ -819,6 +820,31 @@ mod usage_tests {
         assert_eq!(usage.cache_write_tokens, Some(5));
         assert_eq!(usage.cached_input_tokens, Some(7));
         assert_eq!(usage.total_tokens, Some(19));
+        // T-517: all of the input, as the other providers count it. Only the
+        // 4 made the cost of a cached call a fraction of the real one, and
+        // the cache's share of it 100%.
+        assert_eq!(usage.input_tokens, Some(16));
+    }
+
+    #[test]
+    fn usage_without_a_cache_is_taken_as_it_is() {
+        let usage = AnthropicUsage {
+            input_tokens: Some(4),
+            output_tokens: Some(3),
+            ..AnthropicUsage::default()
+        }
+        .normalized();
+        assert_eq!(usage.input_tokens, Some(4));
+        assert_eq!(usage.cached_input_tokens, None);
+        assert_eq!(usage.total_tokens, Some(7));
+
+        // An input that was not reported stays unknown.
+        let partial = AnthropicUsage {
+            cache_read_input_tokens: Some(7),
+            ..AnthropicUsage::default()
+        }
+        .normalized();
+        assert_eq!((partial.input_tokens, partial.total_tokens), (None, None));
     }
 
     /// I-100 S1: a turn's last allowed call keeps its tools declared and

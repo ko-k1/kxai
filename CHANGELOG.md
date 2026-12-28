@@ -36,6 +36,9 @@
 - The banner of a `koteli-cli chat` whose output is piped stays in one piece: a log line could land between
   its rows. When the output takes no text, as on a full disk, the chat ends with an error instead of a panic
   at the banner (T-504).
+- Input tokens that an Anthropic-style API reports as cached count as input, as they do for the other providers.
+  The status bar's cache share read 100%, and `[prices]` costed such a call as if only its uncached part had been
+  sent. Attempts recorded before keep their lower counts (T-517).
 - **`/undo` no longer leaves empty folders behind.** Those the turn made are removed when nothing is in them; a
   turn that sorted 40 files left 11. It also says when a line the turn remembered stays, and that `/memory`
   removes it (T-509).

@@ -66,8 +66,8 @@ pub(super) fn context_after(telemetry: &LlmCallTelemetry) -> u64 {
 
 /// The whole input a provider counted.
 ///
-/// WHY from the total: Anthropic's `input_tokens` leaves out what was read
-/// from or written to its cache, and its total has it.
+/// WHY from the total: in a call to Anthropic that an older daemon made or
+/// stored, `input_tokens` leaves out what its cache held or took (T-517).
 fn counted_input(usage: &LlmUsage) -> Option<u64> {
     if usage.status != LlmUsageStatus::Exact {
         return None;
@@ -138,7 +138,8 @@ mod tests {
         );
     }
 
-    /// Anthropic's `input_tokens` is only what its cache did not hold.
+    /// An older daemon's `input_tokens` of a call to Anthropic is only what
+    /// its cache did not hold.
     #[test]
     fn cached_input_counts() {
         let cached = call("chat", exact(10, 40, 0, 1_540));

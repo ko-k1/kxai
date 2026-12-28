@@ -187,6 +187,16 @@ Task execution and history. Which capability to work on comes from
 - **Evidence**: test seen failing without it. The built TUI in a pty with a stub model that counts: 2387 shown after a call of 1357 + 966 tokens, 4739 after 3749 + 966, and 4739 after closing and reopening.
 - **Left**: after a compaction, a reopened session starts from the TUI's own estimate until its next call, since the stored last call is the compactor's.
 
+### What a call to Anthropic counts, found with T-513
+
+#### T-517: cached input counts as input for Anthropic, too
+- **Status**: ✅ done | **Priority**: medium | **Area**: `crates/infrastructure/src/model/anthropic.rs`, `crates/shared/src/context.rs`
+- **Desc**: `input_tokens` of a call holds all of its input, with the cached part inside, and costs and the cache share are worked out from that. The Anthropic adapter passed on the API's own `input_tokens`, which leaves out what the cache held or took. For 100 + 300 + 1600 tokens the cache share read 100%, and a cost took 100 tokens for the whole input.
+- **Done**: the adapter adds the three. Token totals were right before and are the same.
+- **Evidence**: test seen failing without it. The built daemon and TUI on a stand-in for `/v1/messages`: "cache hit 100%" before, "cache hit 80%" after, and `/context` says input 2000.
+- **UNVERIFIED**: Anthropic's own API; the sum is from its documentation of prompt caching.
+- **Left**: koteli never sends `cache_control`, so Anthropic's API itself caches nothing for it today and the counts differ only behind a server that caches by itself. LM Studio's `/v1/messages` counts cached input inside `input_tokens` already, so with it as provider `anthropic` the cached part counts twice, as it did in the totals before.
+
 ### Taking a turn back, from long sessions on 0.2.0-rc.3
 
 #### T-509: `/undo` removes the folders a turn made and names what it remembered
