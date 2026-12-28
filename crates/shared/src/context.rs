@@ -83,6 +83,8 @@ pub enum LlmUsageStatus {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LlmUsage {
     pub status: LlmUsageStatus,
+    /// All of the input: `cached_input_tokens` and `cache_write_tokens` are
+    /// parts of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
