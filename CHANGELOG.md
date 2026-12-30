@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.2.0-rc.4] — 2026-12-30
+
+The fourth pre-release of 0.2.0: what long sessions on a real model with 0.2.0-rc.3 ran into is fixed. A session
+that fills the model's context window goes on, and model servers on your own network are given the time they need.
+To upgrade, replace the three programs and start `kotelid` again: sessions, logins, and settings stay as they are.
+Its programs are for the same systems. Not checked for it: anything on Windows.
+
 ### Changed
 
 - **Turns on Claude models cost less with an Anthropic key.** koteli now asks Anthropic to keep the conversation
