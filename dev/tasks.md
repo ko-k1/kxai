@@ -186,6 +186,15 @@ Task execution and history. Which capability to work on comes from
 
 ### Releases
 
+#### T-524: the cut of 0.2.0-rc.4, without the tag
+- **Status**: ✅ done | **Priority**: high | **Area**: `Cargo.toml`, `CHANGELOG.md`, `docs/operations/release.md`
+- **Desc**: the user (2026-12-30): "runner is back online, check CI and prepare rc.4".
+- **Done** (2026-12-30): the workspace version, its 13 packages in `Cargo.lock`, and the changelog's dated section with what changed since rc.3 (T-504 to T-523). `dev/gaps.md` differs from rc.3's in one row, that no prompt offers "Allow on this dir" any more (T-510). No wire or stored format was broken: a followed run has one new optional field (`elapsed_ms`, T-515), and an undo record has optional ones (T-511).
+- **CI**: it last passed on `6b25c72c`; there is no result for what was merged since (#838 to #856). The Linux runner `srv-a-000` was offline, also on 2026-12-30, when only the Windows runner `H4CK1NG-H0ST` was online; GitHub cancelled the waiting run of `dev` after 24 hours.
+- **Evidence**: a home made by rc.3's programs (built from its tag), used by rc.4's, on a stand-in server: the login is there, `chat --resume` goes on in rc.3's session, and `/undo` takes back both files rc.3's turns had changed; the folders those turns made stay, since rc.3 did not record them. A turn of rc.4 on that home, undone, gives a file its date of 2020 back and leaves no folder. `koteli-cli` and the TUI of each version work with the other's daemon, and rc.3 still reads the home afterwards. The full gate's result is in the pull request.
+- **UNVERIFIED**: anything on Windows; the release builds, which the tag's workflow makes and starts, the Linux one on `srv-a-000`.
+- **Left to the user**: merge, then tag that commit `v0.2.0-rc.4`, which starts the release workflow; then the README's badge, `SECURITY.md`, the release page, and the status in `docs/operations/release.md`.
+
 #### T-503: the cut of 0.2.0-rc.3, without the tag
 - **Status**: ✅ done | **Priority**: high | **Area**: `Cargo.toml`, `CHANGELOG.md`, `docs/operations/release.md`
 - **Desc**: asked whether to merge the last three fixes from the long sessions and then prepare rc.3 as its own pull request, the user (2026-12-27): "yes, merge all three in order and prepare rc.3".
